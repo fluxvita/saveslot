@@ -3836,19 +3836,19 @@ describe("a write to an entity no write creates any longer, blocks of it unreada
   );
 
   it(
-    "the deletion carried out: refused, executed_deletion_on_row, nothing appended",
+    "the deletion carried out: not_found, nothing appended",
     async () => {
-      // As a deletion's replay refuses a row a carried-out deletion touched (its `deletion.executed`
-      // lists blocks of the row's events): this version cannot decode the row.
+      // As while it was pending: no amount is left. Once carried out it names no deletion
+      // (03-deletion «Writes after the deletion is carried out»).
       const b = await build();
       await carryOut(b.id);
       const at = await tail();
       const e = await thrown(b.write);
-      expect({ code: e?.code, reason: e?.detail?.reason, kind: e?.detail?.kind }).toEqual({
-        code: "internal",
-        reason: "not_implemented",
-        kind: "executed_deletion_on_row",
-      });
+      expect([e?.code, e?.detail?.reason, e?.detail?.deletions]).toEqual([
+        "not_found",
+        "entity",
+        undefined,
+      ]);
       expect(await tail()).toBe(at);
     },
     T,

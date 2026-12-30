@@ -1556,36 +1556,13 @@ export async function loadRow(tx: Tx, given: RowContext, param: string): Promise
     // pending or carried out (03-deletion «Cancelling a deletion and the grace period»: `not_found` only where it exists without
     // the pending deletions but not with them, or where no item of it remains; the criterion
     // depends only on the deleted set and which of it is pending).
-    // A row a carried-out deletion cleared blocks of cannot be decoded in this version: refused,
-    // as a deletion's replay refuses such a row, not answered as gone (07-scope «The grace period
-    // of 24 hours, cancelling (without checking the item version), writes and resends within the
-    // grace period»: `executed_deletion_on_row`).
-    // Told as the replay tells it: a `deletion.executed` whose positions list a block of one of the
-    // row's events. Where only pending ones list what decoding asks for, the row is read as it is
-    // judged below, with what they restated.
-    const decoded = async () => {
-      try {
-        return decodeRecords(ctx, asWritten);
-      } catch (e) {
-        if (!(e instanceof WriteError && e.detail.reason === "not_implemented")) throw e;
-        if (
-          !(await executedTouching(
-            tx,
-            asWritten.map((x) => x.header.seq as number),
-          ))
-        )
-          return (await reading()).records;
-        throw new WriteError("internal", `${e.message} (a row a carried-out deletion touched)`, {
-          reason: "not_implemented",
-          kind: "executed_deletion_on_row",
-        });
-      }
-    };
+    // Read as the row is judged below, with what the deletions restated: its events as written may
+    // lack blocks one lists or cleared.
     const remains =
       blocked === undefined &&
       origin === undefined &&
-      stateFromRecord(ctx.shape, await recordsInShape(tx, ctx.table, id, await decoded())).items
-        .length > 0;
+      stateFromRecord(ctx.shape, await recordsInShape(tx, ctx.table, id, (await reading()).records))
+        .items.length > 0;
     if (!remains) {
       throw new WriteError("not_found", "no such row or entity", {
         reason: "row" in ctx.target ? "row" : "entity",

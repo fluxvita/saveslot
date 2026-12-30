@@ -1,13 +1,17 @@
 // Writes and decisions on a row a deletion or its cancellation gave a conflict item's candidates
-// again (#1527), against the reference evaluator (03-deletion «Cancelling a deletion and the grace
-// period»; 09-event-format `item.refreshed`, `candidates/<k>`). Each sample is one of three shapes,
-// built, not searched for:
+// again (#1527), or left without the write that created it, against the reference evaluator
+// (03-deletion «Cancelling a deletion and the grace period»; 09-event-format `item.refreshed`,
+// `candidates/<k>`). Each sample is one of these shapes, built, not searched for:
 //
 // - `several` (either table): two or three candidates in one conflict item;
 // - `end` (state table): a candidate whose interval ends where another write starts (`next_change`),
 //   sometimes with a second candidate beside it;
 // - `opens` (state table): a candidate over days another write changed and the start of the first,
-//   which awaits a confirmation once that other write is deleted: the deletion opens its item.
+//   which awaits a confirmation once that other write is deleted: the deletion opens its item;
+// - `held` (the state table with both fields required, its only shape): a first write that gives an
+//   end, then one write of each field up to it. The first deleted, no write creates the entity any
+//   longer and the two hold it up (07-scope-v1 «The grace period of 24 hours, cancelling (without
+//   checking the item version), writes and resends within the grace period»).
 //
 // The words of one of its writes are deleted (the shape's own victim in most samples); the deletion
 // is left pending, carried out or cancelled. Then one to four steps: a write from the version now,
@@ -44,7 +48,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { expectAsGiven, expectNoGuard } from "./testing/as-given.fixture.ts";
 import {
   CHANGES,
-  COMPILED,
+  compiledOf,
   ENTITY,
   fromCells,
   itemsHeld,
@@ -81,7 +85,7 @@ type Step =
     }
   | { readonly t: "revoke" };
 interface Sample {
-  readonly shape: "several" | "end" | "opens";
+  readonly shape: "several" | "end" | "opens" | "held";
   /** `several`: how many candidates; the others: whether a second one stands beside. */
   readonly more: boolean;
   /** The first day of the candidates' interval, and whether a write of f3 comes in between. */
@@ -116,11 +120,13 @@ const step: fc.Arbitrary<Step> = fc.oneof(
   },
   { weight: 1, arbitrary: fc.record({ t: fc.constant("revoke" as const) }) },
 );
-const sample = (isState: boolean): fc.Arbitrary<Sample> =>
+const sample = (isState: boolean, both: boolean): fc.Arbitrary<Sample> =>
   fc.record({
-    shape: isState
-      ? fc.constantFrom("several" as const, "end" as const, "opens" as const)
-      : fc.constant("several" as const),
+    shape: both
+      ? fc.constant("held" as const)
+      : isState
+        ? fc.constantFrom("several" as const, "end" as const, "opens" as const)
+        : fc.constant("several" as const),
     more: fc.boolean(),
     d: fc.nat(1),
     note: fc.boolean(),
@@ -128,6 +134,8 @@ const sample = (isState: boolean): fc.Arbitrary<Sample> =>
     end: fc.constantFrom("pending" as const, "executed" as const, "cancelled" as const),
     steps: fc.array(step, { minLength: 1, maxLength: 4 }),
   });
+
+const BOTH = { kind: "state", required: ["f2", "f3"] } as unknown as typeof STATE;
 
 let main: ReusableStore;
 let scratch: ReusableStore;
@@ -144,8 +152,10 @@ afterAll(async () => {
 describe.each([
   { name: "event", schema: EVENT, isState: false },
   { name: "state", schema: STATE, isState: true },
+  { name: "state, both fields required,", schema: BOTH, isState: true },
 ])("$name table", ({ name, schema, isState }) => {
   const id = isState ? ENTITY : ROW;
+  const both = schema === BOTH;
   const seen: Record<string, number> = {};
   const count = (k: string) => {
     seen[k] = (seen[k] ?? 0) + 1;
@@ -173,7 +183,10 @@ describe.each([
     const q = async (sql: string, params: unknown[] = []): Promise<Any[]> =>
       (await store.read((tx) => tx.query(sql, params as never))).rows as Any[];
     await createTenant(store, ctx());
-    await run(store, createSlotEvents({ compiled: COMPILED as never, changes: CHANGES as never }));
+    await run(
+      store,
+      createSlotEvents({ compiled: compiledOf(schema) as never, changes: CHANGES as never }),
+    );
     const entries: LogEntry[] = [];
     /** The operations that wrote, in order, and each one's source. */
     const wrote: { op: number; source: string; seq: number }[] = [];
@@ -281,9 +294,13 @@ describe.each([
       } catch (e) {
         expectNoGuard(e);
         if (!(e instanceof WriteError) || o.current === undefined) throw e;
-        // A write on days the entity has no value, without the required field: the request is invalid,
+        // A write on days the entity has no value, without a required field: the request is invalid,
         // a check the reference evaluator does not model (delete-log-check.fixture.ts).
-        if (e.code === "validation_failed" && isState && o.set !== undefined && !("f2" in o.set)) {
+        if (
+          e.code === "validation_failed" &&
+          isState &&
+          schema.required.some((f) => o.set !== undefined && !(f in o.set))
+        ) {
           count("refused: the required field not given where there is no value");
           return undefined;
         }
@@ -372,12 +389,22 @@ describe.each([
     const made = async (o: Parameters<typeof send>[0]) => (await send(o)) as number;
     const D = (n: number) => (isState ? (DAY[Math.min(n, DAY.length - 1)] as string) : undefined);
     const a = await made({
-      set: p.note ? { f2: "v0", f3: "n0" } : { f2: "v0" },
+      set: p.note || both ? { f2: "v0", f3: "n0" } : { f2: "v0" },
       ver: 0,
       from: isState ? "2026-10-01" : undefined,
+      to: both ? "2026-12-20" : undefined,
     });
     let victim: number;
-    if (p.shape === "several") {
+    if (p.shape === "held") {
+      const b = await made({ set: { f2: "v1" }, ver: a, from: D(p.d), to: "next_change" });
+      await made({
+        set: { f3: "n1" },
+        ver: p.more ? a : b,
+        from: D(p.d + (p.note ? 0 : 1)),
+        to: "next_change",
+      });
+      victim = a;
+    } else if (p.shape === "several") {
       await made({ set: { f2: "v1" }, ver: a, from: D(p.d) });
       const c: number[] = [];
       for (const v of p.more ? ["c1", "c2", "c3"] : ["c1", "c2"])
@@ -463,6 +490,7 @@ describe.each([
             set: { [s.f]: `w${s.v}` },
             ver,
             from: D(s.d),
+            to: both ? "next_change" : undefined,
             current: ver === at,
           });
           if (took !== undefined) count(`${s.t} taken`);
@@ -538,7 +566,7 @@ describe.each([
         ref = await agree(where);
         judged++;
       }
-      if ((regiven || opened) && judged > 0) count(`${p.shape}, ${p.end}`);
+      if ((regiven || opened || both) && judged > 0) count(`${p.shape}, ${p.end}`);
       if (opened && judged > 0) count(`an item opened, ${p.end}`);
       if (p.end !== "pending") await replaysAsLive(store, scratch, spare, { exportedAt: now() });
       count("samples");
@@ -550,7 +578,7 @@ describe.each([
   it("the store, its log replayed from empty and the reference agree after every step", async () => {
     try {
       await fc.assert(
-        fc.asyncProperty(sample(isState), (p) => check(p)),
+        fc.asyncProperty(sample(isState, both), (p) => check(p)),
         {
           numRuns: RUNS,
           // Reports the counterexample found so far, rather than time out while shrinking it.
@@ -570,7 +598,7 @@ describe.each([
     // what holds it is "an item the deletion itself opened" in write-regiven-candidates.test.ts.
     const seed = { at: 20261224, used: SEED };
     if (enoughSamples({ check: "the shapes the generator makes", needs: 20, runs: RUNS, seed }))
-      for (const shape of isState ? ["several", "end"] : ["several"]) {
+      for (const shape of both ? ["held"] : isState ? ["several", "end"] : ["several"]) {
         const made = Object.entries(seen).filter(([k]) => k.startsWith(`${shape}, `));
         expect({ shape, made: made.reduce((sum, [, n]) => sum + n, 0) > 1 }).toEqual({
           shape,

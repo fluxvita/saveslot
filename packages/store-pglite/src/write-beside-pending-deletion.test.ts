@@ -153,23 +153,73 @@ describe.each([
   // 07-scope-v1 «The grace period of 24 hours, cancelling (without checking the item version), writes
   // and resends within the grace period».
   it(
-    "once the deletion is carried out, a request to it is refused and changes nothing",
+    "once the deletion is carried out, a request that read the row since is judged as before it",
     async () => {
       const { id } = await besidePending(history);
       await finish("executed", id, ["secretword", "2026-10-01"]);
+      for (const [, op] of REQUESTS) {
+        const was = await shown();
+        const r = await w("we said later", [
+          { table: "budget", entity, ver: await seenNow(), intent: "update", ...op },
+        ]);
+        expect(Object.values(r.ops[0].fields as Record<string, Op[]>).flat()).toMatchObject([
+          { result: "applied" },
+        ]);
+        expect(await shown()).not.toEqual(was);
+        await same();
+      }
+      expect(await holding(["secretword", "2026-10-01"])).toEqual([]);
+    },
+    T,
+  );
+
+  it(
+    "once the deletion is carried out, a request that had not seen it is refused and changes nothing",
+    async () => {
+      // As on any row (07-scope-v1 §3.4): read the row again, then write.
+      const { id } = await besidePending(history);
+      await finish("executed", id, ["secretword", "2026-10-01"]);
       const was = await shown();
-      expect(was).not.toEqual([]);
       const count = async () => (await rows("SELECT count(*) AS n FROM log_events"))[0].n;
       const events = await count();
-      const seen = await seenNow();
       for (const [, op] of REQUESTS)
         await expect(
-          w("we said later", [{ table: "budget", entity, ver: seen, intent: "update", ...op }]),
-        ).rejects.toMatchObject({
-          detail: { reason: "not_implemented", kind: "executed_deletion_on_row" },
-        });
+          w("we said later", [{ table: "budget", entity, ver, intent: "update", ...op }]),
+        ).rejects.toMatchObject({ detail: { reason: "not_implemented", deletions: [id] } });
       expect(await count()).toBe(events);
       expect(await shown()).toEqual(was);
+    },
+    T,
+  );
+
+  // One of the two deletions lists the interval of the first write, the other that of the last.
+  it.each([
+    ["the one of its creating write", 0],
+    ["the other", 1],
+  ] as const)(
+    "with two deletions, %s carried out and the other pending, a request that read the row since is judged",
+    async (_, first) => {
+      await history();
+      await say("we said spare", {
+        valid_from: "2026-11-10",
+        valid_to: "2026-11-20",
+        set: { amount: "7" },
+      });
+      const ids = [(await drop("secretword")).id, (await drop("we said spare")).id];
+      expect(await shown()).not.toEqual([]);
+      await finish("executed", ids[first] as string);
+      for (const [, op] of REQUESTS) {
+        const was = await shown();
+        const r = await w("we said later", [
+          { table: "budget", entity, ver: await seenNow(), intent: "update", ...op },
+        ]);
+        expect(Object.values(r.ops[0].fields as Record<string, Op[]>).flat()).toMatchObject([
+          { result: "applied" },
+        ]);
+        expect(await shown()).not.toEqual(was);
+        await same();
+      }
+      await finish("executed", ids[1 - first] as string, ["secretword", "we said spare"]);
     },
     T,
   );

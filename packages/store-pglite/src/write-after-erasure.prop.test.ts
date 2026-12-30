@@ -72,7 +72,7 @@ const TENANT = `tn_${"7".repeat(26)}`;
 const ACTORS = [`u_${"1".repeat(26)}`, `ci_${"2".repeat(26)}`] as const;
 const U = ACTORS[0];
 
-type Kind = "timeless" | "event" | "state" | "both";
+type Kind = "timeless" | "event" | "state" | "both" | "ending";
 const TABLES = {
   timeless: {
     name: "lunches",
@@ -116,7 +116,20 @@ const TABLES = {
       { name: "place", type: "text", required: true, description: "where" },
     ],
   },
+  /** The same over time; the first write gives an end, at which the later ones end too. */
+  ending: {
+    name: "stays",
+    kind: "base",
+    description: "a stay over time",
+    time: { type: "state", granularity: "date" },
+    fields: [
+      { name: "amount", type: "text", required: true, description: "how much" },
+      { name: "place", type: "text", required: true, description: "where" },
+    ],
+  },
 } as const;
+const isState = (kind: Kind) => kind === "state" || kind === "ending";
+const bothRequired = (kind: Kind) => kind === "both" || kind === "ending";
 const FIELDS = ["amount", "place"] as const;
 const FROM = "2026-11-01";
 
@@ -199,7 +212,7 @@ async function fresh(connections: readonly string[] = CONNECTIONS) {
       slot: "home",
       base_version: null,
       timezone: "UTC",
-      tables: [TABLES.timeless, TABLES.event, TABLES.state, TABLES.both],
+      tables: [TABLES.timeless, TABLES.event, TABLES.state, TABLES.both, TABLES.ending],
     },
   });
 }
@@ -391,8 +404,9 @@ const target = (key: "row" | "entity", id: string) => ({ [key]: id });
 /** Writes the history; the deleted step is chosen by the caller among `done`. */
 async function history(kind: Kind, steps: readonly Step[]): Promise<Built> {
   const table = TABLES[kind].name;
-  const key = kind === "state" ? "entity" : "row";
-  const valid = kind === "state" ? { valid_from: FROM } : {};
+  const key = isState(kind) ? "entity" : "row";
+  const valid = isState(kind) ? { valid_from: FROM } : {};
+  const whole = kind === "ending" ? { ...valid, valid_to: "2026-12-20" } : valid;
   const first = (amount: string, place: string | undefined) =>
     kind === "event"
       ? { day: "2026-11-01", amount, ...(place !== undefined ? { place } : {}) }
@@ -402,7 +416,12 @@ async function history(kind: Kind, steps: readonly Step[]): Promise<Built> {
     sv: 1,
     evidence: [{ kind: "user_message", text: "another one, 9" }],
     ops: [
-      { intent: "insert", table, ...valid, set: first("9", kind === "both" ? "out" : undefined) },
+      {
+        intent: "insert",
+        table,
+        ...whole,
+        set: first("9", bothRequired(kind) ? "out" : undefined),
+      },
     ],
   });
   const other = { id: o.ops[0].target[key] as string, ver: o.ops[0].ver as string };
@@ -411,7 +430,7 @@ async function history(kind: Kind, steps: readonly Step[]): Promise<Built> {
   const r0 = await wr({
     sv: 1,
     evidence: [{ kind: "user_message", text: "step 0: the first, 12 at home" }],
-    ops: [{ intent: "insert", table, ...valid, set: first("12", "home") }],
+    ops: [{ intent: "insert", table, ...whole, set: first("12", "home") }],
   });
   const id = r0.ops[0].target[key] as string;
   done.push({
@@ -638,7 +657,7 @@ const seen = {
   samples: 0,
   carried: 0,
   refused: {} as Record<string, number>,
-  tables: { timeless: 0, event: 0, state: 0, both: 0 } as Record<Kind, number>,
+  tables: { timeless: 0, event: 0, state: 0, both: 0, ending: 0 } as Record<Kind, number>,
   /** Rows with every required value left and no write that creates them, the deletions carried out. */
   heldUp: 0,
   steps: { update: 0, stale: 0, corroborate: 0, revoke: 0, undo: 0, failed: 0 } as Record<
@@ -651,11 +670,6 @@ const seen = {
   probed: 0,
   /** Writes compared, a field and a version each. */
   writesCompared: 0,
-  /**
-   * Writes refused `not_implemented` (`executed_deletion_on_row`) after the execution only, on a row
-   * a carried-out deletion cleared blocks of: left out of the comparison (see the exception).
-   */
-  refusedAfterExecution: 0,
   /**
    * Writes refused after the execution only, a deletion they missed now carried out (07-scope-v1
    * §3.4): the most conservative answer, taken one way.
@@ -716,12 +730,12 @@ const opOf = (v: string) => Number(/^v(\d+)\./.exec(v)?.[1]);
  * The shape of the row in the log, its deletions carried out (03-deletion «Writes after the
  * deletion is carried out»), told from the blocks alone, not by the kernel's rule:
  *
- * - `emptied`: no write on the row still has a value of a required field (`f1`; on `both` `f2`
+ * - `emptied`: no write on the row still has a value of a required field (`f1`; on `both` and `ending` `f2`
  *   too) that is applied or corroborated, by the latest a deletion's confirmation restated of it;
  * - `revoked`: its last whole revoke stands: no undo of it whose words are still there.
  */
 async function shapeInLog(id: string, kind: Kind): Promise<{ emptied: boolean; revoked: boolean }> {
-  const required = kind === "both" ? ["f1", "f2"] : ["f1"];
+  const required = bothRequired(kind) ? ["f1", "f2"] : ["f1"];
   const blocks = await rows(
     `SELECT c.seq::int AS seq, c.path, c.body FROM log_content c JOIN log_events e ON e.seq = c.seq
       WHERE e.type = 'write.base' AND e.target_row = $1 AND c.removed_by IS NULL
@@ -789,11 +803,10 @@ const SHAPES: Sample[] = [
     post: undefined,
   },
 ];
-/** Run first on the table with two required fields: its insert deleted, the row held up by two. */
-const HELD_UP: Sample[] = [
+/** Run first on each table with two required fields: its insert deleted, the row held up by two. */
+const HELD_UP: Omit<Sample, "kind">[] = [
   // With an undo of a revoke: the row is read.
   {
-    kind: "both",
     steps: [
       { k: "update", field: 1, stale: null, by: 0 },
       { k: "revoke", by: 0 },
@@ -805,7 +818,6 @@ const HELD_UP: Sample[] = [
   },
   // Revoked a second time.
   {
-    kind: "both",
     steps: [
       { k: "update", field: 1, stale: null, by: 0 },
       { k: "update", field: 0, stale: null, by: 0 },
@@ -932,15 +944,7 @@ async function check({ kind, steps, deleted, post }: Sample) {
   for (const c of cs) vers.add(`v${c}.0`);
   const list = [...vers].sort((x, y) => opOf(x) - opOf(y));
   const after = await probeAll(a, list);
-  // What the exceptions below read of the store with the deletions carried out: whether they
-  // cleared blocks of the row, and which deletions are carried out.
-  const clearedRow =
-    (
-      await rows(
-        "SELECT 1 FROM log_content c JOIN log_events e ON e.seq = c.seq WHERE c.removed_by IS NOT NULL AND e.target_row = $1 LIMIT 1",
-        [a.id],
-      )
-    ).length > 0;
+  // What the exceptions below read of the store with the deletions carried out: which are.
   const executedIds = new Set(
     (await rows("SELECT id FROM deletions WHERE state = 'executed'")).map((r) => String(r["id"])),
   );
@@ -1141,19 +1145,6 @@ async function check({ kind, steps, deleted, post }: Sample) {
       if (JSON.stringify(x) === JSON.stringify(y)) continue;
       if (refusedSeenBefore(y, n)) {
         seen.refusedSeenBefore++;
-        continue;
-      }
-      // A version limit 07-scope names, not the spec's answer: a write to a row whose creation was
-      // taken while items of it remain is judged as usual, but where a carried-out deletion cleared
-      // blocks of the row this version cannot decode it, and refuses (`not_implemented`,
-      // `executed_deletion_on_row`). Left out of the comparison only in exactly that shape, until
-      // such a row is judged.
-      if (
-        y?.kind === "executed_deletion_on_row" &&
-        x?.kind !== "executed_deletion_on_row" &&
-        clearedRow
-      ) {
-        seen.refusedAfterExecution++;
         continue;
       }
       // Judged before the execution on the state the pending deletions leave; after it, a row a
@@ -1375,22 +1366,17 @@ describe("a ver the row had: a write's and a premise's answer, without and with 
         revokedEmptied: seen.revokedEmptied >= MIN.revokedEmptied,
         revokedKept: seen.revokedKept >= MIN.revokedKept,
         // Most writes probed are compared: those `not_found` on both sides (naming the pending
-        // deletions before the execution only), those the version
-        // limit leaves out and those refused after the execution for a deletion they missed (taken
-        // one way) are a bounded share of them. Measured over `PROP_SEED` 1 to 20 and the default
-        // seed: at most 45.6% of the writes compared (seed 5, 500 of 1096); the bound is 69%, the
-        // largest with half again as margin.
+        // deletions before the execution only) and those refused after the execution for a deletion
+        // they missed (taken one way) are a bounded share of them. Measured over `PROP_SEED` 1 to 20
+        // and the default seed: at most 45.6% of the writes compared (seed 5, 500 of 1096); the
+        // bound is 69%, the largest with half again as margin.
         mostCompared:
-          (seen.goneWhilePending + seen.refusedAfterExecution + seen.refusedSeenBefore) * 100 <=
-          69 * seen.writesCompared,
-        // The version limits stay bounded: the writes the version limit leaves out and those refused
-        // after the execution for a deletion they missed. More would mean they swallow writes that
-        // should be compared. Measured over `PROP_SEED` 1 to 20 and the default seed: at most 23.0%
-        // of the writes compared (seed 13, 232 of 1010; seed 3, 232 of 1092 with 56 left out by the
-        // version limit, `executed_deletion_on_row` in one sample); the bound is 35%, the largest
-        // with half again as margin.
-        fewVersionLimits:
-          (seen.refusedAfterExecution + seen.refusedSeenBefore) * 100 <= 35 * seen.writesCompared,
+          (seen.goneWhilePending + seen.refusedSeenBefore) * 100 <= 69 * seen.writesCompared,
+        // The version limit stays bounded: the writes refused after the execution for a deletion they
+        // missed. More would mean it swallows writes that should be compared. Measured over
+        // `PROP_SEED` 1 to 20 and the default seed: at most 23.0% of the writes compared (seed 13,
+        // 232 of 1010); the bound is 35%, the largest with half again as margin.
+        fewVersionLimits: seen.refusedSeenBefore * 100 <= 35 * seen.writesCompared,
       };
       expect({ minima, counts }, `PROP_SEED=${SEED ?? "random"}`).toEqual({
         minima: Object.fromEntries(Object.keys(minima).map((k) => [k, true])),
@@ -1400,18 +1386,18 @@ describe("a ver the row had: a write's and a premise's answer, without and with 
     T_PROPERTY,
   );
 
-  it(
-    "the same on a table with two required fields, where two later writes may hold a row up between them",
-    async () => {
+  it.each(["both", "ending"] as const)(
+    "the same on a table with two required fields (%s), where two later writes may hold a row up between them",
+    async (kind) => {
       const [carried, heldUp, before] = [seen.carried, seen.heldUp, gathered.length];
-      await fc.assert(fc.asyncProperty(sampleOf(fc.constant<Kind>("both")), check), {
+      await fc.assert(fc.asyncProperty(sampleOf(fc.constant<Kind>(kind)), check), {
         numRuns: propRuns(15) + HELD_UP.length,
-        examples: HELD_UP.map((x): [Sample] => [x]),
+        examples: HELD_UP.map((x): [Sample] => [{ ...x, kind }]),
         ...(SEED !== undefined ? { seed: SEED } : {}),
         ...(process.env["PROP_PATH"] ? { path: process.env["PROP_PATH"], endOnFailure: true } : {}),
       });
       console.log(
-        `write-after-erasure.prop, two required: carried ${seen.carried - carried}, held up ${seen.heldUp - heldUp}`,
+        `write-after-erasure.prop, two required, ${kind}: carried ${seen.carried - carried}, held up ${seen.heldUp - heldUp}`,
       );
       expect(gathered.slice(before)).toEqual([]);
       // The fixed two at least.
