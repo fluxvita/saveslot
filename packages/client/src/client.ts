@@ -677,12 +677,20 @@ export function createClient(o: ClientOptions): Client {
       },
       shares: async ({ id, ...rest }) =>
         get(`/v1/artifacts/${seg(id)}/shares`, rest) as Promise<ArtifactSharesResult>,
-      invite: async ({ id, ...rest }) =>
-        withBody(
-          "POST",
-          `/v1/artifacts/${seg(id)}/shares`,
-          rest,
-        ) as Promise<ArtifactShareInviteResult>,
+      // It takes no body, and an empty object is one.
+      invite: async (p) => {
+        const { id, ...rest } = p;
+        const extra = Object.keys(rest);
+        if (extra.length > 0) {
+          throw new ClientUsageError(
+            `artifact.share_invite takes only id, not ${extra.join(", ")}`,
+          );
+        }
+        return send({
+          method: "POST",
+          path: `/v1/artifacts/${seg(id)}/shares`,
+        }) as Promise<ArtifactShareInviteResult>;
+      },
       confirmShare: async ({ id, ...rest }) =>
         withBody(
           "POST",
