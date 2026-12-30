@@ -3536,9 +3536,9 @@ interface ArtifactSharePreviewParams { id: ArtifactId; params?: Record<ParamName
 type ArtifactSharePreviewResult = Omit<SharedEvaluation, "share" | "etag">;
 
 interface ArtifactLinkParams { id: ArtifactId }
-interface ArtifactLinkResult { link: string }
+type ArtifactLinkResult = { link: string } | { link_lost: true };   // link_lost：链接在，但算不出来，要先换链接
 interface ArtifactResetLinkParams { id: ArtifactId }
-type ArtifactResetLinkResult = ArtifactLinkResult;
+interface ArtifactResetLinkResult { link: string }
 interface ArtifactPublishParams { id: ArtifactId; acceptance: string }
 type ArtifactPublishResult = PublicLink;
 
@@ -3556,7 +3556,7 @@ interface SharedListResult { shared: SharedEntry[]; cursor?: string }
 interface SharedEntry {
   share: ShareId;
   title?: UntrustedText;               // available 与 unavailable 都没有给时才有
-  from?: string;                       // 分享者，脱敏后的邮箱；没有时写「一位 SaveSlot 用户」
+  from?: UntrustedText;                // 分享者，脱敏后的邮箱；没有时写「一位 SaveSlot 用户」
   added_at?: Instant;
   available?: false;                   // 分享暂停或数据来源已不在，不说是哪一种
   unavailable?: true;                  // 所有者的租户暂时打不开
@@ -3570,7 +3570,7 @@ type SharedEvaluateResult =
 
 interface SharedEvaluation {
   share: ShareId;
-  from?: string;                       // 分享者，脱敏后的邮箱；没有时不给
+  from?: UntrustedText;                // 分享者，脱敏后的邮箱；没有时不给
   at: Instant;
   view: SharedView;
   params: Record<ParamName, ResolvedParam>;

@@ -3536,9 +3536,9 @@ interface ArtifactSharePreviewParams { id: ArtifactId; params?: Record<ParamName
 type ArtifactSharePreviewResult = Omit<SharedEvaluation, "share" | "etag">;
 
 interface ArtifactLinkParams { id: ArtifactId }
-interface ArtifactLinkResult { link: string }
+type ArtifactLinkResult = { link: string } | { link_lost: true };   // link_lost: there is a link, but it cannot be computed; it has to be reset first
 interface ArtifactResetLinkParams { id: ArtifactId }
-type ArtifactResetLinkResult = ArtifactLinkResult;
+interface ArtifactResetLinkResult { link: string }
 interface ArtifactPublishParams { id: ArtifactId; acceptance: string }
 type ArtifactPublishResult = PublicLink;
 
@@ -3555,7 +3555,7 @@ interface SharedListResult { shared: SharedEntry[]; cursor?: string }
 interface SharedEntry {
   share: ShareId;
   title?: UntrustedText;               // given only when neither available nor unavailable is
-  from?: string;                       // the sharer, as a masked address; when absent the page says "A SaveSlot user"
+  from?: UntrustedText;                // the sharer, as a masked address; when absent the page says "A SaveSlot user"
   added_at?: Instant;
   available?: false;                   // the share is paused or its data source is gone; which one is not said
   unavailable?: true;                  // the owner's tenant cannot be opened for the moment
@@ -3569,7 +3569,7 @@ type SharedEvaluateResult =
 
 interface SharedEvaluation {
   share: ShareId;
-  from?: string;                       // the sharer, as a masked address; absent when there is none
+  from?: UntrustedText;                // the sharer, as a masked address; absent when there is none
   at: Instant;
   view: SharedView;
   params: Record<ParamName, ResolvedParam>;

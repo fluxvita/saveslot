@@ -160,7 +160,7 @@ Server mode only. The rules are in [`../12-artifacts/06-sharing.md`](../12-artif
 3. **Who can open it**, one of two: only the people added; anyone with the link.
 4. **Copy link**. Under "More", "Reset the link".
 
-When it opens it calls `artifact.shares`, and `artifact.link` when there is no link yet; when they cannot be read it says so, does not take it as none, and nothing can be sent.
+When it opens it calls `artifact.shares`, and `artifact.link` when there is no link yet; when there is one that cannot be computed (`link_lost`), it says that the link has to be reset before it can be copied; when they cannot be read it says so, does not take it as none, and nothing can be sent.
 
 - **Everything takes effect at once**, without leaving the dialog or signing in again ([`../12-artifacts/06-sharing.md`](../12-artifacts/06-sharing.md) §8). Afterwards it reads again and says what was done.
 - **After adding**, it says that SaveSlot sends no email: the owner sends the link themselves, and the person sees the Artifact after signing in with this address; "Copy link" stands beside that sentence.
