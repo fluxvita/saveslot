@@ -22,7 +22,6 @@ const [ISSUE, RANGE, POLICY, EXPORT, OLD, INVITE, SHARE] = [1, 2, 3, 4, 5, 6, 7]
   string,
   string,
   string,
-  string,
 ];
 const AT = "2026-12-14T09:00:00.000Z";
 const slot = (n: number, name: string) => ({ id: `sl_${String(n).padStart(16, "0")}`, name });
@@ -107,8 +106,10 @@ beforeAll(async () => {
     if (req.method === "POST") posted.push(path);
     const closed = { id: OLD, kind: "export", status: "expired", expires_at: AT };
     if (path === "/v1/confirmations") return json({ confirmations: sharing ? SHARING : LIST });
-    if (path === `/v1/confirmations/${INVITE}/approve`)
-      return json({ error: { code: "not_in_this_version", message: "not any more" } }, 501);
+    // As a server of 0.7.0 does: were it sent, it would be carried out.
+    if (path === `/v1/confirmations/${INVITE}/approve`) return json({ id: "in_1" });
+    if (path === `/v1/confirmations/${INVITE}/reject`)
+      return json({ ...closed, id: INVITE, kind: "artifact.share_invite", status: "rejected" });
     if (path === "/v1/confirmations/reject") return json({ rejected: 4 });
     if (path === `/v1/confirmations/${OLD}`) return json(closed);
     if (path === `/v1/confirmations/${ISSUE}/reject`) {
@@ -240,15 +241,22 @@ describe("saveslot approve", () => {
     expect([(await cli([EXPORT, "-o", file], "y")).code, posted]).toEqual([2, []]);
   });
 
-  it("sharing asked for before the upgrade: listed, and refused by the service", async () => {
+  it("sharing asked for before the upgrade: listed, never asked about or sent, and rejected", async () => {
     sharing = true;
     try {
       const list = await cli([]);
       for (const x of [INVITE, SHARE, TEXTS.approveShareInvite, TEXTS.approveShareConfirm])
         expect(list.out).toContain(x);
-      const invite = await cli([INVITE], "y");
-      expect([invite.code, invite.out]).toEqual([5, ""]);
-      expect(posted).toEqual([`/v1/confirmations/${INVITE}/approve`]);
+      for (const id of [INVITE, SHARE])
+        for (const argv of [[id], [id, "--yes"]]) {
+          const r = await cli(argv, "y");
+          expect([r.code, r.out, r.asked]).toEqual([5, "", ""]);
+          expect(r.err).toContain(TEXTS.approveShareGone);
+          expect((await cli(argv)).code).toBe(5);
+        }
+      expect(posted).toEqual([]);
+      expect((await cli([INVITE, "--reject"])).code).toBe(0);
+      expect(posted).toEqual([`/v1/confirmations/${INVITE}/reject`]);
     } finally {
       sharing = false;
     }

@@ -48,7 +48,7 @@ const KINDS: ReadonlyMap<string, Static> = new Map([
   ["connections.update", TEXTS.approveRange],
   ["policy.set", TEXTS.approvePolicy],
   ["export", TEXTS.approveExport],
-  // Asked for before the upgrade: still listed, to be rejected; the service refuses to carry one out.
+  // Asked for before the upgrade: still listed, to be rejected only.
   ["artifact.share_invite", TEXTS.approveShareInvite],
   ["artifact.share_confirm", TEXTS.approveShareConfirm],
 ]);
@@ -198,6 +198,9 @@ export async function approve(
   }
   // Refused before it is asked: one it cannot show is not to be approved.
   if (!KINDS.has(w.kind)) throw new Failed(TEXTS.approveUnknown, 5);
+  // Of the versions that shared by an invitation: a server of 0.7.0 would still carry it out.
+  if (w.kind === "artifact.share_invite" || w.kind === "artifact.share_confirm")
+    throw new Failed(TEXTS.approveShareGone, 5);
   if (w.kind === "export" && a.out === undefined) throw new UsageError(TEXTS.approveNeedsFile);
   if (w.kind !== "export" && forExport) throw new UsageError(TEXTS.approveFileOnly);
   if (io.stdinIsTTY === true && io.ask !== undefined) {

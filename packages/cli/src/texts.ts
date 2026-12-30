@@ -393,7 +393,9 @@ export const TEXTS = {
   approveExport: s("export the whole log"),
   approveShareInvite: s("invite another account to see an Artifact"),
   approveShareConfirm: s("share an Artifact with another account"),
-  approveArtifact: s("Artifact:"),
+  approveShareGone: s(
+    "not done: an Artifact is no longer shared this way. Refuse this one with --reject, and share it in the web viewer: saveslot artifact share <ar_…>",
+  ),
   approveUnknown: s("an operation this SaveSlot does not know; update it"),
   approveFrom: s("asked for in the web viewer"),
   approveFromConsole: s("asked for in your provider's web app"),
