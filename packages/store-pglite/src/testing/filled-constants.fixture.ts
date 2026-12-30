@@ -14,6 +14,7 @@ import {
   executeDeletion,
   pending,
   previewDeletion,
+  query,
   resolve,
   schemaDraft,
   write,
@@ -220,6 +221,17 @@ export let ver = "";
 export const nowSeen = (v: string): void => {
   ver = v;
 };
+/** After a log was loaded: goes on from its version, on its one entity as it is now. */
+export const goOn = async (): Promise<void> => {
+  sv = Number((await rows("SELECT current_sv FROM slots"))[0]?.current_sv);
+  entity = (
+    await rows("SELECT DISTINCT target_row AS id FROM log_events WHERE type = 'write.base'")
+  ).map((x) => x.id)[0];
+  ver = await seenNow();
+};
+/** The version mark of the one entity now. */
+export const seenNow = async (): Promise<string> =>
+  ((await query(s.store, ctx(), { table: "budget", entity } as never)) as Any).rows[0].ver;
 /** A write to the one entity, saying `words`; `seen`: the version mark it saw, the last by default. */
 export const say = async (words: string, op: Op, seen = ver, actor = USER): Promise<string> => {
   const r = await w(

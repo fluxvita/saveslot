@@ -24,9 +24,9 @@
 //   4a. an index only cancelled deletions gave (§3.5 rule 1): once a block that gave it an interval
 //      is listed, the blocks resting on it, by `deps` or a carried item, are listed with it, to no
 //      new block; nothing is restated for it;
-//   6. what becomes invalid with them (§5.9 «those that become invalid as a consequence»), worked
-//      out by the caller (`invalidated`): the checksums of the switches that rebuilt a table since;
-//   7. the event's own `summary`.
+//   6. the event's own `summary`.
+// What becomes invalid with them (§5.9 «those that become invalid as a consequence»: the checksums of
+// the switches that rebuild a table otherwise) the caller adds, by the whole list.
 // Blocks of the deletion event itself are never listed besides its `summary`: what it gives
 // is what holds after it. Blocks removed by a tombstone are not listed; blocks another pending
 // deletion lists are (each deletion lists its own in full).
@@ -151,8 +151,6 @@ export interface PositionsInput {
   readonly index: PositionIndex;
   /** The deletion event's own seq. */
   readonly self: Seq;
-  /** §5.9 «those that become invalid as a consequence»: given by the caller until the rule is set. */
-  readonly invalidated?: readonly BlockAddress[];
   /**
    * Items (`<event>/<target>/<k>`) any block ever given for which rests, by its value or its
    * interval ends, on a contribution taken away or on an item this deletion restates on its own
@@ -384,8 +382,7 @@ export function positionsOf(input: PositionsInput): BlockAddress[] {
     }
   }
 
-  // 6 and 7.
-  for (const b of input.invalidated ?? []) add(b.seq, b.path);
+  // 6.
   add(self, "summary");
 
   return [...out.values()].sort((a, b) => a.seq - b.seq || cmp(a.path, b.path));
