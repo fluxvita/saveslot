@@ -129,7 +129,7 @@ SELECT pg_reload_conf();
 | `SAVESLOT_TRUST_VERIFIED_EMAIL` | 可选，只用于外部登录：`on` 表示相信平台标为已验证的邮箱，用户才能按邮箱把 Artifact 分享给指定的人。打开之前确认平台只在自己验证过之后才这样标 | `on` |
 | `SAVESLOT_VERIFY_EMAIL_URL` | 可选：去验证邮箱的地址，没有已验证邮箱的人打开分享的链接时给出 | `https://account.example.com/verify-email` |
 | `SAVESLOT_WEB_HELP_URL` | 可选：网页查看界面里链接到的帮助页 | `https://saveslot.example.com/help` |
-| `SAVESLOT_WEB_HOME_URL` | 可选，查看器顶栏的品牌标链接到的首页。没配时回到数据空间列表 | `https://saveslot.example.com/` |
+| `SAVESLOT_WEB_HOME_URL` | 可选，查看器顶栏的品牌标链接到的首页。没配时回到 Artifact 列表 | `https://saveslot.example.com/` |
 | `SAVESLOT_HOST_RETURN_URL` | 可选，给你自己的前端用：从那里发起的操作在确认页上处理完之后，链回这个地址。没配时不给链接 | `https://app.example.com/agents` |
 | `SAVESLOT_RECENT_LOGIN_SECONDS` | 可选，给你自己的前端用：人登录之后这么多秒之内，它可以不经确认接上至多 3 个新 Agent，只限缺省的 scope 与列出的 slot。设成 `0` 则每个都要确认；至多 3600 | `600`（缺省） |
 | `SAVESLOT_SETUP_URL` | 可选：你写给用户的接入说明页。设了，只拿到 MCP 地址的 Agent 能从 OAuth 元数据里找到它，靠猜路径摸到 HTTP 接口的 Agent 能从 401 和「没有这个路由」的报错里看到它 | `https://saveslot.example.com/setup` |

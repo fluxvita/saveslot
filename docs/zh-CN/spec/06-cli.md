@@ -560,7 +560,7 @@ skill 是一个目录，里面是带描述头的 `SKILL.md`，可附参考文件
 | `SAVESLOT_TRUST_VERIFIED_EMAIL` | 外部登录的平台标为已验证的邮箱是否可信（[`02-architecture.md`](02-architecture.md) §12「已验证的邮箱」）。`on` 时才能按邮箱把 Artifact 分享给指定的人。打开之前确认：这个平台只在自己验证过之后才标成已验证，不照抄别处转来的；否则别人能冒用邮箱看到分享给它的内容。只对外部登录有效，用本地账户时设了就拒绝启动 | `off` |
 | `SAVESLOT_VERIFY_EMAIL_URL` | 去验证邮箱的地址，登录后没有已验证邮箱的人打开分享的链接时给出（[`12-artifacts/06-sharing.md`](12-artifacts/06-sharing.md) §1「打开」）。原样使用，不拼上任何东西。必须是 `https://` | 不设：只写明要先验证邮箱 |
 | `SAVESLOT_WEB_HELP_URL` | 查看界面里的帮助链接，例如部署方自己的说明页；经 `WebSession.help_url` 交给界面（[`13-web-viewer/02-sessions.md`](13-web-viewer/02-sessions.md) §5）。必须是 `https://`，只有主机是回环地址时才收 `http://` | 不设：界面里没有帮助链接 |
-| `SAVESLOT_WEB_HOME_URL` | 部署方的首页，例如托管方自己的网站；经 `WebSession.home_url` 交给界面，查看界面顶栏的品牌标链到它（[`13-web-viewer/02-sessions.md`](13-web-viewer/02-sessions.md) §5）。必须是 `https://`，只有主机是回环地址时才收 `http://` | 不设：品牌标回数据空间列表 |
+| `SAVESLOT_WEB_HOME_URL` | 部署方的首页，例如托管方自己的网站；经 `WebSession.home_url` 交给界面，查看界面顶栏的品牌标链到它（[`13-web-viewer/02-sessions.md`](13-web-viewer/02-sessions.md) §5）。必须是 `https://`，只有主机是回环地址时才收 `http://` | 不设：品牌标回 Artifact 列表 |
 | `SAVESLOT_HOST_RETURN_URL` | 部署方自己的前端：从那里发起的操作，确认页结束之后链回的地址（[`13-web-viewer/08-reverification.md`](13-web-viewer/08-reverification.md) §8）。不论查看界面开没开。必须是 `https://`，只有主机是回环地址时才收 `http://` | 不设：不给回去的链接 |
 | `SAVESLOT_RECENT_LOGIN_SECONDS` | 人登录之后多久之内，部署方自己的前端可以在限度之内不经确认签发连接实例（[`13-web-viewer/08-reverification.md`](13-web-viewer/08-reverification.md) §2.1）。0 到 3600 的整数；0：每个都要确认 | `600` |
 | `SAVESLOT_RATE_LIMIT` | 按租户限流：每个租户每分钟最多的请求数，正整数；设为 0 与不设都是关 | 不设：关（自部署默认关，[`02-architecture.md`](02-architecture.md) §9） |
