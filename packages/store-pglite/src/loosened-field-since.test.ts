@@ -87,6 +87,26 @@ describe.each(["none", "event", "state"] as const)(
       T,
     );
     it(
+      "stops a write where the register has lost the first creation and no definition changed",
+      async () => {
+        await draft([budget([AMOUNT, NOTE], kind as Kind)]);
+        const one = await w("said one", [
+          { ...op({}, "amount", "a1"), intent: "insert", evidence_by_field: undefined },
+        ]);
+        const { target, ver } = one.ops[0];
+        await w("said two", [op({ ...target, ver, intent: "update" }, "note", "secret2")]);
+        await drop("said two");
+        const [c] = await rows(
+          "SELECT max(seq) AS seq FROM log_events WHERE type = 'deletion.confirmed'",
+        );
+        await s.store.write((tx) => tx.query("DELETE FROM row_origins"));
+        await expect(
+          w("said three", [op({ ...target, ver: `v${c.seq}.0`, intent: "update" }, "note", "n3")]),
+        ).rejects.toMatchObject({ code: "internal", detail: { reason: "inconsistent" } });
+      },
+      T,
+    );
+    it(
       "is not found while the field is required still",
       async () => {
         const { target, ver } = await taken();
