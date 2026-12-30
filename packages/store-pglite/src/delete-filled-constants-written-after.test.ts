@@ -3,7 +3,7 @@
 // constant and the filled stretches themselves: ./delete-filled-constants.test.ts). In logs of this
 // version and as releases before 0.7.0 wrote them. Fictional values.
 
-import { pending, query, resolve } from "@fluxvita/saveslot-kernel";
+import { pending, query, resolve, writeExport } from "@fluxvita/saveslot-kernel";
 import { constantsNamedForTests, unsaidDaysOffForTests } from "@fluxvita/saveslot-kernel/testing";
 import { describe, expect, it } from "vitest";
 import { endsMayBeUnnamed } from "../../test-backend/src/interval-ends-off.fixture.ts";
@@ -963,6 +963,59 @@ it.each(HOW)(
     expect(await shown()).toEqual(left);
     await finish(how, d.id, ["secretword"]);
     expect(await shown()).toEqual(how === "cancelled" ? before : left);
+  },
+  T,
+);
+
+// Two writes said the same of the same days, and the constant's stretch ends where an undo then put
+// the row back, up to the first's last day. Whichever goes first, once both are carried out the days
+// only they said are nowhere: no table of the database and no line of an export.
+it.each([
+  ["the one that repeated first", [["secretword"], ["othersecret"]]],
+  ["the one repeated first", [["othersecret"], ["secretword"]]],
+  ["both at once", [["othersecret", "secretword"]]],
+])(
+  "days only deleted writes said are left nowhere, %s",
+  async (_, order) => {
+    await draft([budget([text("amount"), text("owner")])]);
+    await start("we said one", "2026-10-01", { owner: "dora" });
+    const off = { intent: "revoke", valid_from: "2026-11-05", valid_to: "2026-11-11" };
+    const r: Any = await w("off for days", [{ table: "budget", entity, ver, ...off }]);
+    nowSeen(r.ops[0].ver);
+    const span = { valid_from: "2026-11-01", valid_to: "2026-11-07", set: { amount: "2" } };
+    for (const words of ["we said othersecret", "we said secretword"])
+      await say(words, { ...span, acknowledge: ["overwrite"] });
+    const q: Any = await query(s.store, ctx(), { table: "budget", entity } as never);
+    nowSeen(q.rows[0].ver);
+    await w("back", [
+      { table: "budget", entity, ver, revert: { undo: r.seq }, acknowledge: ["overwrite"] },
+    ]);
+    await draft([budget([text("amount"), FILLED])]);
+    const exported = async (): Promise<string> => {
+      let out = "";
+      await s.store.read((tx) =>
+        writeExport(
+          tx,
+          { includePendingDeletion: true, exportedAt: now() as never },
+          async (line) => {
+            out += line;
+          },
+        ),
+      );
+      return out;
+    };
+    const DAYS = ["2026-11-01", "2026-11-07"];
+    expect((await fills()).map((x) => JSON.parse(x.body).valid)).toEqual([
+      { from: "2026-11-05", to: "2026-11-07" },
+    ]);
+    for (const day of DAYS) expect(await exported()).toContain(day);
+    for (const words of order) {
+      const d = await drop(...words);
+      await finish("executed", d.id, words);
+    }
+    expect(await fills()).toEqual([]);
+    expect(await holding(DAYS)).toEqual([]);
+    for (const day of DAYS) expect(await exported()).not.toContain(day);
   },
   T,
 );

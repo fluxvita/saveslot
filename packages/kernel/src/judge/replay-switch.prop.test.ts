@@ -315,17 +315,10 @@ interface Filling {
 }
 
 /**
- * `all` judged on a table of `was`, with `switches` among them, then the deletion of `deleted` (a
- * source, or its place among those cited), here and by the evaluator, which also says where each
- * constant goes: both leave the same. How many stretches were filled and how many are left; nothing
- * where this version refuses the deletion.
+ * `all` judged on a table of `was`, with `switches` among them, here and by the evaluator, which also
+ * says where each constant goes. `log` has the switches, `kept` only the operations accepted.
  */
-function filledThenDeleted(
-  was: TableSchema,
-  all: readonly Op[],
-  switches: readonly Filling[],
-  deleted: string | number,
-): { filled: number; left: number } | undefined {
+function filledHistory(was: TableSchema, all: readonly Op[], switches: readonly Filling[]) {
   const cells = (x: TableSchema) => ({
     ...shape(x),
     fields: ["f1", "f2", "f3"] as FieldId[],
@@ -396,6 +389,22 @@ function filledThenDeleted(
   const listed = (xs: Parameters<typeof items>[0]) =>
     items(xs.filter((x) => !undecided.has(x.event)));
   expect(listed(state.items)).toEqual(listed(evaluateLog(was, log).final.items));
+  return { state, records, log, kept, filled, listed };
+}
+
+/**
+ * `all` judged on a table of `was`, with `switches` among them, then the deletion of `deleted` (a
+ * source, or its place among those cited), here and by the evaluator, which also says where each
+ * constant goes: both leave the same. How many stretches were filled and how many are left; nothing
+ * where this version refuses the deletion.
+ */
+function filledThenDeleted(
+  was: TableSchema,
+  all: readonly Op[],
+  switches: readonly Filling[],
+  deleted: string | number,
+): { filled: number; left: number } | undefined {
+  const { state, records, log, kept, filled, listed } = filledHistory(was, all, switches);
   const cited = [...new Set(kept.flatMap(sourcesOf))].sort();
   if (cited.length === 0) return undefined;
   const source = typeof deleted === "string" ? deleted : (cited[deleted % cited.length] as string);
@@ -464,6 +473,60 @@ describe("a state table, two switches each filling a constant", () => {
         }),
       ),
       { numRuns: propRuns(600) },
+    );
+    h.check();
+  });
+
+  // What a deletion is for, whatever the two sides above agree on: once everything said of a day is
+  // deleted, no constant's stretch begins or ends there. A day said with no source is left out.
+  it("a day all of whose sources are deleted is no end of a constant's stretch", () => {
+    const h = new Hits(0.3);
+    const said = (o: Op): string[] =>
+      "valid" in o && typeof o.valid === "object"
+        ? [o.valid.from, o.valid.to].flatMap((x) =>
+            x?.mode === "given" ? [x.value as string] : [],
+          )
+        : [];
+    fc.assert(
+      fc.property(
+        scenario(true),
+        fc.nat(),
+        fc.nat(),
+        h.track(({ ops, decisions }, where, between) => {
+          const all = judged(requiring(), ops, decisions).steps.map((x) => x.op);
+          fc.pre(all.length > 1);
+          const first = 1 + (where % (all.length - 1));
+          const second = first + (between % (all.length - first + 1));
+          const { state, records, kept } = filledHistory(requiring(), all, [
+            { after: first, to: requiring(F3), field: F3 },
+            { after: second, to: requiring(F2, F3), field: F2 },
+          ]);
+          const ends = (xs: RowState["items"]) =>
+            new Set(
+              xs
+                .filter((x) => x.schemaConst !== undefined)
+                .flatMap((x) => x.valid.flatMap((v) => [v.from, v.to]))
+                .filter((d) => d !== null),
+            );
+          for (const day of ends(state.items)) {
+            const by = kept.filter((o) => said(o).includes(day));
+            if (by.length === 0 || by.some((o) => sourcesOf(o).length === 0)) continue;
+            const gone = new Set(by.flatMap(sourcesOf));
+            try {
+              const left = replayDeletion(
+                state.table,
+                records,
+                deletedContributions(kept, gone, true),
+              );
+              expect(ends(left.state.items)).not.toContain(day);
+              h.hit();
+            } catch (e) {
+              if (!(e instanceof JudgeError && e.reason === "not_implemented")) throw e;
+            }
+          }
+        }),
+      ),
+      { numRuns: propRuns(300) },
     );
     h.check();
   });
@@ -616,4 +679,75 @@ describe("a state table, two switches each filling a constant", () => {
       expect(filledThenDeleted(requiring(), all, fill, "S4")).toEqual({ filled: 1, left: 0 });
     },
   );
+
+  // The second write on the field gave the day the first now ends at, and stated it itself: it is
+  // where the next field's write takes its end from, and the stretch before it ends there (#1972).
+  it("a day the write after took its end's giver from: whoever stated it is a source", () => {
+    const on = (n: number, valid: object, field: FieldId, seen: number) =>
+      wrote(n, valid, field, "2", seen);
+    const from = (day: string) => ({ from: days(day).from, to: { mode: "next_change" } });
+    const all = [
+      on(2, days("2026-11-03", "2026-11-09"), F3, 0),
+      on(4, from("2026-11-05"), F3, 0),
+      on(5, from("2026-11-05"), F2, 3),
+    ];
+    const fill = [{ after: 3, to: requiring(F2), field: F2 }];
+    expect(filledThenDeleted(requiring(), all, fill, "S4")).toEqual({ filled: 1, left: 0 });
+  });
+
+  // Two writes gave values in the revoke's hole, the second from where the first ends. The conflict
+  // is taken back up to there: the second gives that day too, by what it filled (#1972).
+  it("a stretch beginning where another write in the hole begins: that write is a source", () => {
+    const all = [
+      wrote(1, days("2026-10-01"), F3, "a"),
+      {
+        kind: "revoke",
+        op: 20,
+        event: 21,
+        seen: 10,
+        seenCurrent: true,
+        valid: days("2026-11-03", "2026-11-09"),
+      },
+      { ...wrote(3, days("2026-11-05", "2026-11-07"), F3, "b", 1), acknowledge: undefined },
+      wrote(4, days("2026-11-05", "2026-11-07"), F2, "1"),
+      wrote(5, days("2026-11-07", "2026-11-09"), F2, "9"),
+      takePrevious(6, 3, "existence"),
+    ] as unknown as Op[];
+    const fill = [{ after: 6, to: requiring(F3), field: F3 }];
+    expect(filledThenDeleted(requiring(), all, fill, "S5")).toEqual({ filled: 1, left: 0 });
+  });
+
+  // The undo puts the entity back from 11-07 on, where the write of S3 stops giving the state. The
+  // one that repeated its value gives none, so the stretch does not go with it (#1972).
+  it("a stretch ending where an undo put the entity back: not with a write that only repeated", () => {
+    const span = days("2026-11-01", "2026-11-07");
+    const all = [
+      wrote(1, days("2026-10-01"), F2, "1"),
+      {
+        kind: "revoke",
+        op: 20,
+        event: 21,
+        seen: 10,
+        seenCurrent: true,
+        valid: days("2026-11-05", "2026-11-11"),
+      },
+      wrote(3, span, F3, "2"),
+      {
+        ...wrote(5, span, F3, "2"),
+        fields: { [F3]: { value: "2", sources: ["S5"], explicit: true } },
+      },
+      {
+        kind: "undo",
+        op: 60,
+        event: 61,
+        target: 20,
+        includeLater: false,
+        seen: 50,
+        acknowledge: ["overwrite"],
+      },
+    ] as unknown as Op[];
+    const fill = [{ after: 5, to: requiring(F2), field: F2 }];
+    expect(filledThenDeleted(requiring(), all, fill, "S5")).toEqual({ filled: 1, left: 1 });
+    expect(filledThenDeleted(requiring(), all, fill, "S3")).toEqual({ filled: 1, left: 0 });
+  });
 });
