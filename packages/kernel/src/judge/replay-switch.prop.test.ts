@@ -514,4 +514,59 @@ describe("a state table, two switches each filling a constant", () => {
     ];
     expect(filledThenDeleted(requiring(F2), all, fill, "S4")).toEqual({ filled: 2, left: 1 });
   });
+
+  // The conflicting write read the first version, where only the constant ends at 11-03: the day is
+  // the constant's source's, which is not deleted when the constant goes with its other one (#1957).
+  const conflicting = (n: number, from: string, seen: number) =>
+    ({
+      ...wrote(n, { from: days(from).from, to: { mode: "next_change" } }, F2, "9", seen),
+      acknowledge: undefined,
+    }) as unknown as Op;
+  const takePrevious = (n: number, of: number, unit: unknown) =>
+    ({
+      kind: "resolve",
+      op: n * 10,
+      event: n * 10 + 1,
+      decision: "take_previous",
+      candidates: [of * 10 + 1],
+      unit,
+    }) as unknown as Op;
+
+  it("a day a constant and a revoke gave, the constant gone: what was put back stops there", () => {
+    const all = [
+      wrote(1, days("2026-10-01"), F2, "1"),
+      {
+        kind: "revoke",
+        op: 20,
+        event: 21,
+        seen: 10,
+        seenCurrent: true,
+        valid: days("2026-11-03", "2026-11-07"),
+      } as unknown as Op,
+      { kind: "revoke", op: 30, event: 31, seen: 20, seenCurrent: true } as unknown as Op,
+      { kind: "undo", op: 40, event: 41, target: 30, includeLater: false } as unknown as Op,
+      conflicting(5, "2026-11-01", 1),
+      takePrevious(6, 5, "existence"),
+    ];
+    const fill = [{ after: 2, to: requiring(F3), field: F3 }];
+    expect(filledThenDeleted(requiring(), all, fill, "S1")).toEqual({ filled: 2, left: 1 });
+  });
+
+  it("a day a constant and a kept write gave, the constant gone: a value written later stays", () => {
+    const later = wrote(5, days("2026-10-20"), F2, "3") as unknown as { fields: object };
+    const all = [
+      wrote(1, days("2026-11-07"), F2, "1"),
+      wrote(2, days("2026-10-10", "2026-11-03"), F2, "5"),
+      wrote(3, days("2026-10-01", "2026-10-10"), F2, "2"),
+      {
+        ...later,
+        fields: { ...later.fields, [F3]: { value: "y", sources: ["S5"] } },
+      } as unknown as Op,
+      conflicting(6, "2026-10-15", 1),
+      takePrevious(7, 6, [F2]),
+    ];
+    // As the product has a table: a field a constant filled does not decide whether there is a value.
+    const fill = [{ after: 3, to: requiring(), field: F3 }];
+    expect(filledThenDeleted(requiring(), all, fill, "S3")).toEqual({ filled: 2, left: 1 });
+  });
 });
