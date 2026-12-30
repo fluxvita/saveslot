@@ -668,6 +668,7 @@ async function revise(
     throw e;
   }
   await t.keep(rev);
+  await s.revised?.(found.artifact.id);
   const now = await c.tenant.store.read((tx) =>
     withAppStorage(tx, s.role, (a) => readArtifact(a, found.artifact.id)),
   );

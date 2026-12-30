@@ -342,7 +342,7 @@ describe("the instants of a login, added to the formats before them", () => {
       // As the formats before left them.
       await db.write((tx) =>
         tx.exec(`ALTER TABLE web_logins DROP COLUMN created_at;
-          ALTER TABLE external_logins DROP COLUMN created_at, DROP COLUMN auth_time;
+          ALTER TABLE external_logins DROP COLUMN created_at, DROP COLUMN auth_time, DROP COLUMN email;
           ALTER TABLE oauth_grants DROP COLUMN auth_time;
           ALTER TABLE oauth_codes DROP COLUMN slot_range;
           DROP TABLE pending_operations;
@@ -365,6 +365,7 @@ describe("the instants of a login, added to the formats before them", () => {
         "oauth 5->6",
         "accounts 1->2",
         "external 3->4",
+        "external 4->5",
       ]);
       expect(names(await columns())).toEqual(fresh);
       const rows = await db.read((tx) =>

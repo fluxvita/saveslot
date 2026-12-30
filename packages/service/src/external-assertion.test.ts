@@ -62,6 +62,24 @@ describe("an identity assertion", () => {
     expect("jti" in r && r.iat).toBe(Math.floor(NOW / 1000));
   });
 
+  it("gives an address only when it says it is verified, and is taken without one it can read", () => {
+    const at = (more: object) => {
+      const r = check(authorize((c) => ({ ...c, ...more })));
+      return "refused" in r ? r.refused : r.email;
+    };
+    expect(at({ email: "Lin@Example.com", email_verified: true })).toBe("lin@example.com");
+    for (const more of [
+      { email: "lin@example.com" },
+      ...[false, "true", 1, null].map((v) => ({ email: "lin@example.com", email_verified: v })),
+      { email_verified: true },
+      ...["lin", "", 7, null, ["lin@example.com"]].map((email) => ({
+        email,
+        email_verified: true,
+      })),
+    ])
+      expect(at(more), JSON.stringify(more)).toBeUndefined();
+  });
+
   it("for a session is taken without a nonce", () => {
     const t = signAssertion(GOOD_HEADER, goodClaims(NOW, { purpose: "session" }));
     expect(refusal(check(t, "session", undefined))).toBe("taken");

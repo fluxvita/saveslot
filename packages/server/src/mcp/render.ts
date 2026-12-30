@@ -4554,7 +4554,7 @@ function affectedArtifacts(x: unknown, lead: () => Part[]): Line[] {
           n === undefined
             ? []
             : t`, shared with ${count(n)} ${n === 1 ? t`other account` : t`other accounts`}`;
-        return t`${idOf(a["id"])} (${untrusted(String(a["title"] ?? ""))})${shared}`;
+        return t`${idOf(a["id"])} (${untrusted(String(a["title"] ?? ""))})${shared}${a["public"] === true ? t`, public to anyone with its link` : []}`;
       }),
       t`, `,
     )}`,

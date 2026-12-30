@@ -32,6 +32,7 @@
 // not use up another's `jti`. Internal to the package: not exported from it.
 
 import { createPublicKey, type JsonWebKey, type KeyObject, verify } from "node:crypto";
+import { comparableEmail } from "./email-address.ts";
 import { normalizeAddress } from "./request-source.ts";
 
 /** The longest assertion read at all. */
@@ -62,6 +63,12 @@ export interface Assertion {
   /** When the platform issued it, in seconds since the epoch, by the platform's clock. */
   readonly iat: number;
   readonly name: string | undefined;
+  /**
+   * The person's email address, when the platform says it has verified it (`email`, with
+   * `email_verified` true), in the form addresses are compared in. One of another form is as none:
+   * it refuses nobody's login.
+   */
+  readonly email?: string;
   /**
    * When the person last signed in interactively in this platform session (`auth_time`), in seconds
    * since the epoch, by the platform's clock. None when the assertion has none.
@@ -253,6 +260,9 @@ export function verifyAssertion(
     return refused("auth_time");
   }
 
+  const email =
+    own(claims, "email_verified") === true ? comparableEmail(own(claims, "email")) : undefined;
+
   if (own(claims, "purpose") !== o.purpose) return refused("purpose");
   if (o.purpose === "authorize") {
     const nonce = own(claims, "nonce");
@@ -267,6 +277,7 @@ export function verifyAssertion(
     exp,
     iat,
     name,
+    ...(email === undefined ? {} : { email }),
     ...(authTime === undefined ? {} : { authTime }),
     ...(source === undefined ? {} : { source }),
   };

@@ -47,12 +47,10 @@ import type {
   ArtifactListParams,
   ArtifactListResult,
   ArtifactRestoreParams,
-  ArtifactShareConfirmParams,
-  ArtifactShareConfirmResult,
-  ArtifactShareInviteParams,
-  ArtifactShareInviteResult,
   ArtifactSharesParams,
   ArtifactSharesResult,
+  ArtifactUnpublishParams,
+  ArtifactUnpublishResult,
   ArtifactUnshareParams,
   ArtifactUnshareResult,
   ArtifactUpdateParams,
@@ -330,19 +328,17 @@ export interface Client {
     update(p: WithSpecText<ArtifactUpdateParams>): Promise<ArtifactWriteResult>;
     restore(p: ArtifactRestoreParams): Promise<ArtifactWriteResult>;
     delete(p: ArtifactDeleteParams): Promise<ArtifactDeleteResult>;
-    /** Its invitations and shares: a user session only, in server mode, as the next three. */
+    /** Who can open it and the people added: a user session only, in server mode, as the next two. */
     shares(p: ArtifactSharesParams): Promise<ArtifactSharesResult>;
-    /** Makes an invitation; its link is in this answer only. */
-    invite(p: ArtifactShareInviteParams): Promise<ArtifactShareInviteResult>;
-    /** Confirms who accepted an invitation, or resumes a paused share. */
-    confirmShare(p: ArtifactShareConfirmParams): Promise<ArtifactShareConfirmResult>;
-    /** Withdraws a share or an invitation. */
+    /** Removes a person. */
     unshare(p: ArtifactUnshareParams): Promise<ArtifactUnshareResult>;
+    /** Its link no longer lets anyone in but the people added; the same when nothing is public. */
+    unpublish(p: ArtifactUnpublishParams): Promise<ArtifactUnpublishResult>;
   };
   /** Artifacts other accounts share with this one (12-artifacts/06-sharing): a user session only. */
   readonly shared: {
     list(p?: SharedListParams): Promise<SharedListResult>;
-    evaluate(p: SharedEvaluateParams): Promise<SharedEvaluateResult>;
+    evaluate(p: Extract<SharedEvaluateParams, { share: unknown }>): Promise<SharedEvaluateResult>;
   };
   readonly slots: {
     /** Removes an empty slot, by its ID only (04-contract §17). */
@@ -677,38 +673,16 @@ export function createClient(o: ClientOptions): Client {
       },
       shares: async ({ id, ...rest }) =>
         get(`/v1/artifacts/${seg(id)}/shares`, rest) as Promise<ArtifactSharesResult>,
-      // It takes no body, and an empty object is one.
-      invite: async (p) => {
-        const { id, ...rest } = p;
-        const extra = Object.keys(rest);
-        if (extra.length > 0) {
-          throw new ClientUsageError(
-            `artifact.share_invite takes only id, not ${extra.join(", ")}`,
-          );
-        }
-        return send({
-          method: "POST",
-          path: `/v1/artifacts/${seg(id)}/shares`,
-        }) as Promise<ArtifactShareInviteResult>;
-      },
-      confirmShare: async ({ id, ...rest }) =>
-        withBody(
-          "POST",
-          `/v1/artifacts/${seg(id)}/shares/confirm`,
-          rest,
-        ) as Promise<ArtifactShareConfirmResult>,
-      unshare: async (p) => {
-        const { id, ...of } = p;
-        // The path has one place for either: the prefix of the ID tells which.
-        const given = Object.values(of);
-        if (given.length !== 1) {
-          throw new ClientUsageError("artifact.unshare takes one of share and invitation");
-        }
-        return send({
+      unshare: async ({ id, share }) =>
+        send({
           method: "DELETE",
-          path: `/v1/artifacts/${seg(id)}/shares/${seg(given[0] as string)}`,
-        }) as Promise<ArtifactUnshareResult>;
-      },
+          path: `/v1/artifacts/${seg(id)}/shares/${seg(share)}`,
+        }) as Promise<ArtifactUnshareResult>,
+      unpublish: async ({ id }) =>
+        send({
+          method: "DELETE",
+          path: `/v1/artifacts/${seg(id)}/public`,
+        }) as Promise<ArtifactUnpublishResult>,
     },
     shared: {
       list: async (p = {}) => get("/v1/shared", p) as Promise<SharedListResult>,

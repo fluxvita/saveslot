@@ -11,8 +11,10 @@ import type {
   DeletionPreview as DeletionPreviewText,
   DeletionResidue as DeletionResidueText,
   DeletionStatus as DeletionStatusText,
+  DowngradePlan,
   HandleKeyFileError,
   RestoreErrorCode,
+  TableGroup,
 } from "@fluxvita/saveslot-service";
 import { BUILTIN_LOCALE } from "@fluxvita/saveslot-store-postgres/internal/locale";
 import { type ConfigEntry, type ConfigProblem, KEYS } from "./config.ts";
@@ -99,6 +101,8 @@ const FINGERPRINT_SETTING = {
   api_aliases: "SAVESLOT_API_ALIASES",
   artifact_url: "SAVESLOT_ARTIFACT_URL",
   viewer_url: "SAVESLOT_VIEWER_URL",
+  trust_verified_email: "SAVESLOT_TRUST_VERIFIED_EMAIL",
+  verify_email_url: "SAVESLOT_VERIFY_EMAIL_URL",
   web_help_url: "SAVESLOT_WEB_HELP_URL",
   web_home_url: "SAVESLOT_WEB_HOME_URL",
   host_return_url: "SAVESLOT_HOST_RETURN_URL",
@@ -623,10 +627,36 @@ export const TEXTS = {
   // variable, never its value: a connection URL may hold a password.
   server: {
     usage:
-      "usage: saveslot server init [--user <name> [--password-file <path>]] | start | restore --tenant <tenant> | --user <name> | user add|list|disable|enable|passwd | web revoke-all | tenant delete",
+      "usage: saveslot server init [--user <name> [--password-file <path>]] | start | restore --tenant <tenant> | --user <name> | user add|list|disable|enable|passwd | web revoke-all | tenant delete | downgrade",
     webUsage: "usage: saveslot server web revoke-all",
-    webRevoked: (sessions: number, codes: number, pending: number) =>
-      `Voided ${sessions} web ${sessions === 1 ? "session" : "sessions"} and ${codes} one-time ${codes === 1 ? "code" : "codes"} of the web viewer, and ${pending} ${pending === 1 ? "operation" : "operations"} waiting for confirmation`,
+    downgradeUsage: "usage: saveslot server downgrade [--yes]",
+    downgradeNeedsAlone:
+      "error: a server runs on this control database, or an upgrade does: stop every process first. Nothing was done",
+    downgradeRefused: (tables: TableGroup) =>
+      `error: the control database's ${tables} tables are of a format this version does not take back: only the step from 0.7.0's to this version's is taken back in place. To go further back, put back the backups taken before the upgrade. Nothing was done`,
+    downgradeNoTables:
+      "error: this database has none of SaveSlot's tables: is SAVESLOT_CONTROL_DATABASE_URL the right one? Nothing was done",
+    downgradeNothing:
+      "The control database's tables are of the formats of 0.7.0 already: nothing to do",
+    downgradePlan: (p: DowngradePlan) =>
+      [
+        "This takes the control database's tables back in place, for SaveSlot 0.7.0 to run on them:",
+        ...p.groups.map((g) => `  ${g.tables}: format ${g.from} to ${g.to}`),
+        "What is lost:",
+        `  ${p.links} ${p.links === 1 ? "link" : "links"} to Artifacts: every one of them stops working for good, also for people who have opened it. After an upgrade, send the new link`,
+        `  ${p.publicArtifacts} public ${p.publicArtifacts === 1 ? "Artifact" : "Artifacts"}: no longer public. 0.7.0 does not list them, and they do not count towards the 20 shares an Artifact may have`,
+        `  ${p.unopenedShares} ${p.unopenedShares === 1 ? "share" : "shares"} the other person has not opened yet. In 0.7.0 each is in the owner's list as a share with an unknown account: it gives nobody access, and counts towards the 20 until the owner removes it`,
+        "  the email addresses of the people Artifacts are shared with, and the owner's address as they see it",
+        "Shares people have opened stay in force: in 0.7.0 they find them in the list of what is shared with them.",
+        "Starting this version again upgrades the tables again; what was lost does not come back.",
+      ].join("\n"),
+    downgradeAsk: "Take the tables back? [y/N] ",
+    downgradeNeedsYes:
+      "error: this asks for a confirmation, and there is no terminal to ask on: pass --yes. Nothing was done",
+    downgraded: (p: DowngradePlan) =>
+      `Done: ${p.groups.map((g) => `${g.tables} is of format ${g.to}`).join(", ")}. Start SaveSlot 0.7.0 now, not this version`,
+    webRevoked: (r: { sessions: number; codes: number; pending: number; public: number }) =>
+      `Voided ${r.sessions} web ${r.sessions === 1 ? "session" : "sessions"} and ${r.codes} one-time ${r.codes === 1 ? "code" : "codes"} of the web viewer, and ${r.pending} ${r.pending === 1 ? "operation" : "operations"} waiting for confirmation; stopped ${r.public} public ${r.public === 1 ? "Artifact" : "Artifacts"}`,
     userUsage:
       "usage: saveslot server user add <name> [--password-file <path>] | list | disable <name> | enable <name> | passwd <name> [--password-file <path>]; with the external login: disable|enable --subject <account ID> [--issuer <issuer>]",
     userTakesName: (sub: string) => `saveslot server user ${sub} takes one account name`,

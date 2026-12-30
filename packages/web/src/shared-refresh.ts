@@ -5,22 +5,23 @@
 
 import type {
   ParamValue,
+  PublicEvaluateResult,
   SharedEvaluateResult,
-  SharedEvaluation,
 } from "@fluxvita/saveslot-contract";
-import { WebError } from "./client.ts";
+import { WebError } from "./web-error.ts";
 
 export const CHECK_EVERY_MS = 5 * 60_000;
 /** Back in the foreground: checked at once when the last check is at least this old. */
 export const CHECK_AGAIN_MS = 30_000;
 
+type Answer = SharedEvaluateResult | PublicEvaluateResult;
 export type SharedParams = Readonly<Record<string, ParamValue>>;
 
 export interface SharedState {
   /** `none`: nothing was given yet. `gone`: no such share, and none will come back. */
   readonly kind: "none" | "shown" | "unavailable" | "gone";
   /** With `shown` only. */
-  readonly evaluation?: SharedEvaluation;
+  readonly evaluation?: Extract<Answer, { queries: unknown }>;
   /** The parameters chosen last, also before their answer is there; none, the Artifact's defaults. */
   readonly params?: SharedParams;
   readonly checking: boolean;
@@ -37,10 +38,14 @@ export interface SharedRefreshDeps {
     readonly params?: SharedParams;
     readonly etag?: string;
     readonly signal: AbortSignal;
-  }) => Promise<SharedEvaluateResult>;
+  }) => Promise<Answer>;
   readonly hidden: () => boolean;
-  /** Told of a 401, after what is shown was taken away. */
-  readonly onUnauthorized: (login: string | undefined, reason: string | undefined) => void;
+  /** Told of a 401, after what is shown was taken away, with the parameters chosen last. */
+  readonly onUnauthorized: (params: SharedParams | undefined) => void;
+  /** Told what is left of the parameters chosen, once some are not taken any more. */
+  readonly onDropped?: (params: SharedParams | undefined) => void;
+  /** Chosen before the page was loaded. */
+  readonly params?: SharedParams;
   readonly now?: () => number;
 }
 
@@ -83,6 +88,8 @@ export class SharedRefresh {
   /** Begins, also after `dispose`: the page may be put up again. */
   open(): Promise<void> {
     this.#disposed = false;
+    if (this.#d.params !== undefined && this.#state.params === undefined)
+      this.#set({ ...this.#state, params: this.#d.params });
     return this.check();
   }
 
@@ -144,7 +151,7 @@ export class SharedRefresh {
       this.#set({ ...this.#state, checking: true });
       // The `etag` is of what is shown: not sent for parameters it was not made with.
       const etag = params === this.#madeWith ? evaluation?.etag : undefined;
-      let answer: SharedEvaluateResult | undefined;
+      let answer: Answer | undefined;
       let failed: unknown;
       this.#request = new AbortController();
       try {
@@ -160,8 +167,9 @@ export class SharedRefresh {
       const now = without(this.#state);
       const refused = failed instanceof WebError ? failed : undefined;
       if (refused?.status === 401) {
+        const { params: last } = this.#state;
         this.dispose();
-        this.#d.onUnauthorized(refused.login, refused.reason);
+        this.#d.onUnauthorized(last);
         return;
       }
       if (refused?.code === "not_found") return this.#end({ kind: "gone", checking: false });
@@ -177,9 +185,11 @@ export class SharedRefresh {
       }
       // Others were chosen meanwhile: what this one gave is no longer what is asked for.
       if (chosen !== params) continue;
-      // The Artifact takes other parameters than it did: with its defaults.
+      // The Artifact takes other parameters than it did: with its default for the one refused.
       if (refused?.code === "invalid_argument" && params !== undefined) {
-        this.#set(rest);
+        const left = withoutRefused(params, refused.body?.error["param"]);
+        this.#set({ ...rest, ...(left !== undefined ? { params: left } : {}) });
+        this.#d.onDropped?.(left);
         continue;
       }
       if (answer === undefined) return this.#end(this.#notUpdated(now, failed));
@@ -213,6 +223,14 @@ function without({
   ...s
 }: SharedState): SharedState {
   return s;
+}
+
+/** `params` but the one an error names (`p.<name>`, `params/<name>`); none left, or none named: all. */
+function withoutRefused(params: SharedParams, named: unknown): SharedParams | undefined {
+  const name = typeof named === "string" ? named.replace(/^(p\.|params\/)/, "") : "";
+  if (!Object.hasOwn(params, name)) return undefined;
+  const { [name]: _, ...left } = params;
+  return Object.keys(left).length > 0 ? left : undefined;
 }
 
 /** By their values: a choice changed and changed back is the same one. */

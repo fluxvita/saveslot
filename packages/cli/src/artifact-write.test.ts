@@ -561,6 +561,13 @@ describe("a deletion's preview and receipt: the Artifacts that reference its slo
     ).toContain(`  ${A} 「Spending board」 · ${says}`);
   });
 
+  it("a public one says that anyone with its link can see it", () => {
+    const open = { affected_artifacts: [{ ...affected.affected_artifacts[0], public: true }] };
+    expect(
+      render(deletionPreview(open as never, { handle: false }), terminal).split("\n"),
+    ).toContain(`  ${A} 「Spending board」 · public: anyone with its link can see it`);
+  });
+
   it("none: no such line", () => {
     expect(render(deletionPreview({} as never, { handle: false }), terminal)).not.toContain(
       TEXTS.deletionArtifacts,

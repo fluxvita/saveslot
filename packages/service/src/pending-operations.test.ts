@@ -418,14 +418,24 @@ describe("in the control database only", () => {
   it("revoke-all voids every one waiting, with the web tables or without them", async () => {
     await b.ops.begin(asked());
     await b.ops.begin(asked({ user: OTHER, asker: viewer("s3") }));
-    expect(await revokeAllWebSessions(db)).toEqual({ sessions: 3, codes: 0, pending: 2 });
+    expect(await revokeAllWebSessions(db)).toEqual({
+      sessions: 3,
+      codes: 0,
+      pending: 2,
+      public: 0,
+    });
     await db.write(async (tx) => {
       await tx.query("UPDATE pending_operations SET state = 'waiting', ended_at = NULL");
       await tx.query("DROP TABLE web_sessions");
       await tx.query("DROP TABLE web_codes");
       await tx.query("DELETE FROM control_meta WHERE key LIKE 'web\\_%'");
     });
-    expect(await revokeAllWebSessions(db)).toEqual({ sessions: 0, codes: 0, pending: 2 });
+    expect(await revokeAllWebSessions(db)).toEqual({
+      sessions: 0,
+      codes: 0,
+      pending: 2,
+      public: 0,
+    });
   });
 
   it("revoke-all while one is executing voids it once released", async () => {

@@ -19,7 +19,6 @@ import type {
   WriteCommonParams,
 } from "./common.ts";
 import type { ErrorCode, ErrorReason } from "./errors.ts";
-import type { InvitationBase, InvitationId } from "./invitations.ts";
 import type { SqlResult } from "./read.ts";
 import type { ArtifactColumn, ValidationDetail, ValidationDetailCode } from "./validation.ts";
 
@@ -56,6 +55,11 @@ export interface ArtifactSummary {
   health: ArtifactHealth;
   /** The address to view it at; none in local mode. */
   link?: string;
+  /**
+   * Its owner let anyone with the link open it (12-artifacts/07-public-links), paused or not: in
+   * `artifact.list` and `artifact.get`, to the owner's own sessions only.
+   */
+  public?: true;
 }
 
 export type { ArtifactColumn } from "./validation.ts";
@@ -342,11 +346,24 @@ export interface ShareChanges {
  */
 export interface ArtifactShare {
   share: ShareId;
-  state: "active" | "paused" | "source_removed" | "restored" | "account_unknown";
-  /** The other account's name when it accepted; none when `account_unknown`. */
+  /** Which is given when several fit: 12-artifacts/06-sharing §5. */
+  state:
+    | "active"
+    | "not_opened"
+    | "paused"
+    | "expired"
+    | "source_removed"
+    | "restored"
+    | "account_unknown";
+  /**
+   * The address the owner added, in the form addresses are compared in; for the owner only. None
+   * of a share from before addresses were added, and when `account_unknown`.
+   */
+  email?: string;
+  /** The other account's name when it claimed the share; none when `not_opened` or `account_unknown`. */
   account?: UntrustedText;
-  /** The latest confirmation; none when `restored`. */
-  confirmed_at?: Instant;
+  /** The latest adding; none when `account_unknown`. */
+  added_at?: Instant;
   /** Given when paused. */
   changes?: ShareChanges;
   /** Given when paused and it can be resumed now; sent back as it is to resume. */
@@ -355,27 +372,31 @@ export interface ArtifactShare {
   blocked?: "share_unavailable" | "share_linked_table";
 }
 
-/** An invitation that has not become a share. */
-export interface ArtifactInvitation extends InvitationBase {
-  artifact: ArtifactId;
-}
-
-/** artifact.share_invite */
-export interface ArtifactShareInviteParams {
-  id: ArtifactId;
-}
-export interface ArtifactShareInviteResult extends ArtifactInvitation {
-  /** Returned this once only. */
-  link: string;
-}
-
-/** artifact.shares: the oldest first */
+/** artifact.shares: the first added first */
 export interface ArtifactSharesParams {
   id: ArtifactId;
 }
 export interface ArtifactSharesResult {
-  invitations: ArtifactInvitation[];
+  /** Who can open the link: the people added, or anyone who has it. */
+  access: "added" | "anyone";
+  /** Absent while there is none yet, or when it cannot be computed (`link_lost`). */
+  link?: string;
+  /** There is a link, and it has to be reset before it can be copied again. */
+  link_lost?: true;
+  /** Given while it is public, paused, or stopped by a restore. */
+  public?: PublicLink;
+  /** What to publish with; none with `blocked`. */
+  acceptance?: string;
   shares: ArtifactShare[];
+  /** Always empty: only the command line of 0.7.0 reads it. */
+  invitations: [];
+  /** Whether people can be added: not where the deployment gives no verified email address. */
+  can_add: boolean;
+  /**
+   * The caller as the others see them, masked; when absent they see "A SaveSlot user". To a web
+   * session only.
+   */
+  shown_as?: string;
   /**
    * What the other account would see were it shared, confirmed or resumed now, of the same share
    * hash as each `acceptance` of this answer. Exactly one of this and `blocked` is given.
@@ -384,6 +405,48 @@ export interface ArtifactSharesResult {
   /** Why it cannot be shared now; the answer then has no `acceptance`. */
   blocked?: "share_unavailable" | "share_linked_table";
 }
+/** An Artifact anyone with the link can see (12-artifacts/07-public-links), for its owner. */
+export interface PublicLink {
+  share: ShareId;
+  state: "active" | "paused" | "source_removed" | "restored";
+  /** None when `restored`. */
+  published_at?: Instant;
+  /** When the title or the text last changed since it was published; none when it did not. */
+  text_changed_at?: Instant;
+  /** As those of `ArtifactShare`. */
+  changes?: ShareChanges;
+  acceptance?: string;
+  blocked?: "share_unavailable" | "share_linked_table";
+}
+
+/** artifact.link, which makes the link when there is none */
+export interface ArtifactLinkParams {
+  id: ArtifactId;
+}
+/** `link_lost`: there is one, and it has to be reset before it can be copied again. */
+export type ArtifactLinkResult = { link: string } | { link_lost: true };
+
+/** artifact.reset_link */
+export interface ArtifactResetLinkParams {
+  id: ArtifactId;
+}
+export type ArtifactResetLinkResult = { link: string };
+
+/** artifact.publish; one paused is resumed */
+export interface ArtifactPublishParams {
+  id: ArtifactId;
+  acceptance: string;
+}
+export type ArtifactPublishResult = PublicLink;
+
+/** artifact.unpublish; the same when nothing is public */
+export interface ArtifactUnpublishParams {
+  id: ArtifactId;
+}
+export interface ArtifactUnpublishResult {
+  unpublished: true;
+}
+
 export interface ShareGives {
   /** The bound columns the share hash covers, by query; a query with none is not in it. */
   columns: Record<QueryName, string[]>;
@@ -391,22 +454,52 @@ export interface ShareGives {
   params: ParamName[];
 }
 
-/** artifact.share_confirm; with `share`, resumes a paused one */
-export type ArtifactShareConfirmParams = { id: ArtifactId; acceptance: string } & (
-  | { invitation: InvitationId }
+/** artifact.share: adds an address; with `share`, resumes a paused one */
+export type ArtifactShareParams = { id: ArtifactId; acceptance: string } & (
+  | { email: string }
   | { share: ShareId }
 );
-export type ArtifactShareConfirmResult = ArtifactShare;
+export type ArtifactShareResult = ArtifactShare;
+
+/** artifact.share_preview: what the other person sees when they open it */
+export interface ArtifactSharePreviewParams {
+  id: ArtifactId;
+  params?: SharedEvaluateParams["params"];
+}
+export type ArtifactSharePreviewResult = Omit<SharedEvaluation, "share" | "etag">;
 
 /** artifact.unshare */
-export type ArtifactUnshareParams = { id: ArtifactId } & (
-  | { share: ShareId }
-  | { invitation: InvitationId }
-);
-export type ArtifactUnshareResult = { withdrawn: true } & (
-  | { share: ShareId }
-  | { invitation: InvitationId }
-);
+export interface ArtifactUnshareParams {
+  id: ArtifactId;
+  share: ShareId;
+}
+export interface ArtifactUnshareResult {
+  withdrawn: true;
+  share: ShareId;
+  /** The Artifact is public: they still see it by the link. */
+  still_public?: true;
+}
+
+/** public.evaluate: for anyone, by the token of the link */
+export interface PublicEvaluateParams {
+  token: string;
+  if_none_match?: string;
+}
+export type PublicEvaluateResult =
+  | (Omit<SharedEvaluation, "share" | "from" | "params" | "view"> & {
+      view: Omit<SharedView, "params">;
+    })
+  | { not_modified: true; etag: string }
+  /** Paused, or its data source is gone; which one is not said. */
+  | { available: false };
+
+/** shared.open: by the token of a link, or by a share of the list */
+export type SharedOpenParams = { token: string } | { share: ShareId };
+export type SharedOpenResult =
+  /** The view credential, for the sandboxed page. */
+  | { view: string; expires_at: Instant }
+  /** It is the caller's own. */
+  | { own: ArtifactId };
 
 /** shared.list */
 export interface SharedListParams {
@@ -422,9 +515,9 @@ export interface SharedEntry {
   share: ShareId;
   /** Only when neither `available` nor `unavailable` is given. */
   title?: UntrustedText;
-  /** The name the sharer gave themselves; absent when none. */
+  /** The sharer, as a masked address; absent when there is none. */
   from?: UntrustedText;
-  confirmed_at?: Instant;
+  added_at?: Instant;
   /** Paused, or its data source is gone; which one is not said. */
   available?: false;
   /** The owner's tenant cannot be opened for the moment. */
@@ -432,11 +525,14 @@ export interface SharedEntry {
 }
 
 /** shared.evaluate */
-export interface SharedEvaluateParams {
-  share: ShareId;
+export type SharedEvaluateParams = (
+  | { share: ShareId }
+  /** The view credential, which names the share: from the sandboxed page. */
+  | { view: string }
+) & {
   params?: Record<ParamName, ParamValue>;
   if_none_match?: string;
-}
+};
 
 /** The Spec as given to the other account: no queries, no hidden block. */
 export type SharedView = Record<string, unknown>;
@@ -457,7 +553,7 @@ export type SharedOutcome =
 
 export interface SharedEvaluation {
   share: ShareId;
-  /** The name the sharer gave themselves, not verified; absent when none. */
+  /** The sharer, as a masked address; absent when there is none. */
   from?: UntrustedText;
   /** The evaluation instant. */
   at: Instant;

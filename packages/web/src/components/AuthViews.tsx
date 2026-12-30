@@ -4,20 +4,25 @@
 import { useState } from "react";
 import { getStrings, type ViewerLocale } from "../i18n.ts";
 import { isDeepViewerPath } from "../routes.ts";
+import { sandboxStrings } from "../sandbox/i18n.ts";
 import { beginSignIn } from "../signin.ts";
 
 export function SignedOutView({
   login,
   currentPath,
+  asked = false,
   locale,
   onRetry,
 }: {
   readonly login: string | undefined;
   readonly currentPath: string;
+  /** To see what someone shared, not because a session ended. */
+  readonly asked?: boolean;
   readonly locale: ViewerLocale;
   readonly onRetry: () => void;
 }) {
   const s = getStrings(locale);
+  const opening = sandboxStrings(locale);
   const [redirecting, setRedirecting] = useState(false);
 
   const handleServerSignIn = async () => {
@@ -34,8 +39,8 @@ export function SignedOutView({
   if (login !== undefined) {
     return (
       <section className="wv-center-stage">
-        <h1>{s.signedOutTitle}</h1>
-        <p>{s.sessionExpiredNote}</p>
+        <h1>{asked ? opening.signIn : s.signedOutTitle}</h1>
+        <p>{asked ? opening.signInWhat : s.sessionExpiredNote}</p>
         <div className="wv-center-actions">
           <button
             type="button"

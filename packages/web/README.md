@@ -34,7 +34,7 @@ Once the service serves the viewer, the same pages run against it (`saveslot ope
 pnpm --filter @fluxvita/saveslot-web build
 ```
 
-Writes `dist/app/`: `index.html` without a hash, `.vite/manifest.json`, and scripts and styles under `assets/` with a build hash (01-origins §3: the hashed files are cached for good, the entry page is not).
+Writes `dist/app/`: `index.html` without a hash, `.vite/manifest.json`, and scripts and styles under `static/` with a build hash (01-origins §3: the hashed files are cached for good, the entry page is not).
 
 ## What a page must keep to
 

@@ -1,11 +1,10 @@
-// One's own name, for the people one shares with (docs/spec/13-web-viewer/05-browsing.md «One's own
-// name»): to see, change and clear it, and the line of the invitation that says which one is shown.
+// One's own name, for one's own records (docs/spec/13-web-viewer/05-browsing.md «One's own
+// name»): to see, change and clear it.
 
 import { useState } from "react";
 import type { WebClient } from "../client.ts";
 import { useFresh } from "../hooks/useAsked.ts";
 import { getStrings, type ViewerLocale } from "../i18n.ts";
-import { formatError } from "../pending-helpers.ts";
 import { ActionDialog } from "./ActionDialog.tsx";
 import { Fresh } from "./AskDialogs.tsx";
 
@@ -59,48 +58,10 @@ export function NameDialog({
           </p>
         )}
         <ul className="wv-share-notes">
-          <li>{t.whoSees}</li>
           <li>{t.records}</li>
           <li>{t.without}</li>
         </ul>
       </Fresh>
     </ActionDialog>
-  );
-}
-
-/** Which name an invitation shows. Not required: when it cannot be read, that is all it says. */
-export function NameShown({
-  client,
-  locale,
-  changed,
-  onEdit,
-  onUnauthorized,
-}: Props & {
-  /** As it was saved here since this was read. */
-  readonly changed: OwnName | undefined;
-  readonly onEdit: () => void;
-}) {
-  const s = getStrings(locale);
-  const t = s.shared.own;
-  const read = useFresh((signal) => client.ownName(signal), onUnauthorized);
-  const now = changed ?? read.value;
-  const words =
-    now !== undefined
-      ? (now.name ?? t.none)
-      : read.failed !== undefined
-        ? `${t.unread} ${formatError(read.failed)}`
-        : s.loading;
-  return (
-    <dl className="wv-share-facts wv-own-name">
-      <dt>{t.shown}</dt>
-      <dd>
-        <span>{words}</span>
-        {now !== undefined && (
-          <button type="button" className="wv-btn wv-btn-sm" onClick={onEdit}>
-            {now.name === undefined ? t.fill : t.change}
-          </button>
-        )}
-      </dd>
-    </dl>
   );
 }

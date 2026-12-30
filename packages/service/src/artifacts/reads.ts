@@ -59,6 +59,7 @@ import {
   sameHash,
 } from "./hashes.ts";
 import type { ArtifactSetting } from "./setting.ts";
+import { publicStanding } from "./share-storage.ts";
 import {
   countArtifacts,
   countRevisions,
@@ -262,6 +263,16 @@ export async function summaryOf(
   };
 }
 
+/** The Artifacts anyone with the link can open, told to the owner only. */
+const anyoneOf = async (
+  c: ArtifactCall,
+  s: ArtifactSetting,
+): Promise<ReadonlySet<string> | undefined> => {
+  const named = c.principal === "user" ? await s.publicNamed?.() : undefined;
+  if (named === undefined || named.length === 0) return undefined;
+  return c.tenant.store.read((tx) => withAppStorage(tx, s.role, (a) => publicStanding(a, named)));
+};
+
 export const restoresOf = async (c: Pick<TenantCall, "tenant">): Promise<number> =>
   (await c.tenant.anchor.read(c.tenant.tenant)).restoreCount;
 
@@ -343,8 +354,12 @@ export async function artifactList(c: ArtifactCall): Promise<unknown> {
     };
   });
   const page = rows.list.slice(0, limit);
+  const anyone = await anyoneOf(c, s);
   const artifacts = await Promise.all(
-    page.map((a) => summaryOf(c, s, a, restores, rows.actors, rows.names)),
+    page.map(async (a) => ({
+      ...(await summaryOf(c, s, a, restores, rows.actors, rows.names)),
+      ...(anyone?.has(a.id) === true ? { public: true as const } : {}),
+    })),
   );
   const last = page[page.length - 1];
   const out = {
@@ -1140,7 +1155,8 @@ async function getOnce(c: ArtifactCall): Promise<unknown> {
   }
   // The summary with its slot as `seen` read it (no second read for the name), or gone when it went
   // during the call: as the rest of the answer, no slot name and `source_removed` (`summaryOf`).
-  out["artifact"] = await summaryOf(
+  const isPublic = (await anyoneOf(c, s))?.has(found.artifact.id) === true;
+  const summary = await summaryOf(
     c,
     s,
     concluded === undefined ? found.artifact : { ...found.artifact, health: concluded },
@@ -1150,6 +1166,7 @@ async function getOnce(c: ArtifactCall): Promise<unknown> {
       !went && found.slot !== undefined ? [[found.slot.slot as string, found.slot.name]] : [],
     ),
   );
+  out["artifact"] = isPublic ? { ...summary, public: true } : summary;
   // The revisions are the page: as many as the caller keeps, the earlier ones on the next page.
   const keep = kept(c, out, revisions.length);
   if (keep === undefined) return out;

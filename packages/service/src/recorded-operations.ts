@@ -42,6 +42,7 @@ export interface RecordedParams {
     readonly after_seq?: number;
     readonly include_pending_deletion: boolean;
   };
+  /** The two of a version that shared by an invitation: only shown (`isOldSharing`). */
   "artifact.share_invite": RecordedShare;
   /** Who accepted and the short code are not recorded: read when shown. */
   "artifact.share_confirm": RecordedShare & {

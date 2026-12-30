@@ -112,14 +112,6 @@ beforeAll(async () => {
         told.push(event);
         warned.push({ event, ...fields });
       },
-      // Whose account it is cannot be read.
-      sharing: {
-        otherAccount: async () => {
-          throw Object.assign(new Error("robin's friend is not to be read"), {
-            code: "ECONNRESET",
-          });
-        },
-      } as unknown as NonNullable<Parameters<typeof handleOAuth>[2]["sharing"]>,
       confirmations,
       pending,
       userCaller: (tenant, user) => {
@@ -257,7 +249,7 @@ it("a platform that does not ask again: its new login is the same signing in, an
   expect(await statusOf(y.id)).toBe("executed");
 });
 
-it("whose account a share is for cannot be read: only refusing is offered, and why is logged without it", async () => {
+it("a share asked for by a version that shared by an invitation: only refusing is offered", async () => {
   const { id, page } = await ask("share", false, true);
   who = external("l5", newSignIn());
   const { status, text } = await get(page);
@@ -265,12 +257,10 @@ it("whose account a share is for cannot be read: only refusing is offered, and w
   expect(text).toContain("Weekly runs");
   expect(text).not.toContain(DO);
   expect(text).toContain('value="decline"');
-  expect(text).toContain("open this page again in a moment");
-  expect(text).not.toContain("robin's friend");
-  expect(warned).toEqual([
-    { event: "confirmation_account_unread", confirmation: id, error: "ECONNRESET" },
-  ]);
-  expect((await press(text, "decline")).status).toBe(200);
+  // Pressed all the same: not taken.
+  expect((await press(text, "do")).status).toBe(400);
+  expect(await statusOf(id)).toBe("waiting");
+  expect((await press((await get(page)).text, "decline")).status).toBe(200);
   expect(await statusOf(id)).toBe("rejected");
 });
 

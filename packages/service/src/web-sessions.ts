@@ -14,6 +14,7 @@
 
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import type { ReadTx, Tx } from "@fluxvita/saveslot-kernel";
+import { clearAllPublic } from "./artifact-links.ts";
 import type { UserId } from "./control-plane.ts";
 import { formatState, refusalOf, type TableFormat } from "./control-tables.ts";
 import type { DerivedKeys } from "./cursor.ts";
@@ -22,8 +23,14 @@ import { voidAllPending, voidPendingOf } from "./pending-operations.ts";
 import { type ControlDb, ControlPlaneError, isInstant } from "./server-control-plane.ts";
 import { tokenHash } from "./tokens.ts";
 
-/** This version's format of the web group. */
-export const WEB_FORMAT = 1;
+/**
+ * This version's format of the web group. 2 keeps with a session what its login gave: the verified
+ * email address, and whether there was an instant of signing in (`auth_time`).
+ */
+export const WEB_FORMAT = 2;
+
+/** The oldest format of the web group this version upgrades. */
+export const OLDEST_WEB_FORMAT = 1;
 
 /** The advisory lock the group's init and upgrade take: "SaveWeb1". */
 const INIT_LOCK = 0x5361_7665_5765_6231n;
@@ -32,6 +39,14 @@ const INIT_LOCK = 0x5361_7665_5765_6231n;
 export const WEB_CODE_SECONDS = 60;
 /** A web session's lifetime, from its redemption; not renewed (02-sessions §2.3). */
 export const WEB_SESSION_SECONDS = 12 * 60 * 60;
+
+/**
+ * What format 2 adds, the same where the tables are made and where they upgrade. Both are empty in
+ * the sessions already there: such a one opens nothing shared with an address until its person
+ * signs in again, and counts as having the instant.
+ */
+const SESSION_FACTS =
+  "ALTER TABLE web_sessions ADD COLUMN email text, ADD COLUMN has_auth_time boolean";
 
 const DDL = `
 CREATE TABLE web_codes (
@@ -59,6 +74,7 @@ CREATE INDEX web_sessions_user ON web_sessions (user_id);
 CREATE INDEX web_sessions_login ON web_sessions (login);
 CREATE INDEX web_sessions_login_sid ON web_sessions (login_sid);
 CREATE INDEX web_sessions_expires ON web_sessions (expires_at);
+${SESSION_FACTS};
 `;
 
 /** The web tables as a group of the control database (02-architecture §8). */
@@ -67,8 +83,8 @@ export const WEB_TABLES: TableFormat = {
   key: "web_format",
   lock: INIT_LOCK.toString(),
   current: WEB_FORMAT,
-  oldest: WEB_FORMAT,
-  steps: [],
+  oldest: OLDEST_WEB_FORMAT,
+  steps: [{ from: 1, run: SESSION_FACTS }],
   since: "0.5.0",
 };
 
@@ -209,6 +225,8 @@ export interface WebSessionRow {
    * renamed meanwhile shows its old name until the session ends.
    */
   readonly name: string;
+  /** The verified email address of its login, in the form addresses are compared in; never logged. */
+  readonly email?: string;
   readonly establishedAt: string;
   readonly expiresAt: string;
 }
@@ -352,8 +370,9 @@ export class WebSessions {
         const expiresAt = plusSeconds(o.now, WEB_SESSION_SECONDS);
         await tx.query(
           `INSERT INTO web_sessions
-             (token_hash, user_id, login, login_sid, name, code_hash, established_at, expires_at)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+             (token_hash, user_id, login, login_sid, name, code_hash, established_at, expires_at,
+              email, has_auth_time)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
           [
             tokenHash(token),
             user,
@@ -363,6 +382,8 @@ export class WebSessions {
             hash,
             o.now,
             expiresAt,
+            login.email ?? null,
+            login.hasAuthTime ?? false,
           ],
         );
         if (o.replaces !== undefined) {
@@ -375,6 +396,7 @@ export class WebSessions {
             login: row.login,
             sid: login.sid,
             name: login.name,
+            ...(login.email === undefined ? {} : { email: login.email }),
             establishedAt: o.now,
             expiresAt,
           } satisfies WebSessionRow,
@@ -418,8 +440,9 @@ export class WebSessions {
         name: string;
         established_at: string;
         expires_at: string;
+        email: string | null;
       }>(
-        `SELECT user_id, login, login_sid, name, established_at, expires_at FROM web_sessions
+        `SELECT user_id, login, login_sid, name, established_at, expires_at, email FROM web_sessions
            WHERE token_hash = $1`,
         [tokenHash(token)],
       ),
@@ -432,6 +455,7 @@ export class WebSessions {
       login: s.login,
       sid: s.login_sid ?? undefined,
       name: s.name,
+      ...(s.email === null ? {} : { email: s.email }),
       establishedAt: s.established_at,
       expiresAt: s.expires_at,
     };
@@ -493,12 +517,23 @@ const CHECKED = Symbol("web tables checked");
  * waiting to be confirmed voided, after the control database is restored from a backup; how many of
  * each. The last also where the web group is not there.
  */
-export async function revokeAllWebSessions(
-  db: ControlDb,
-): Promise<{ readonly sessions: number; readonly codes: number; readonly pending: number }> {
+export async function revokeAllWebSessions(db: ControlDb): Promise<{
+  readonly sessions: number;
+  readonly codes: number;
+  readonly pending: number;
+  /** Artifacts that were public. */
+  readonly public: number;
+}> {
   return db.write(async (tx) => {
     if (!(await hasWebTables(tx)))
-      return { sessions: 0, codes: 0, pending: await voidAllPending(tx) };
+      return {
+        sessions: 0,
+        codes: 0,
+        public: await clearAllPublic(tx),
+        pending: await voidAllPending(tx),
+      };
+    // The links before all of them, as a tenant's deletion takes them (02-architecture §12).
+    const stopped = await clearAllPublic(tx);
     // The codes first, as a sign-out deletes them: none is redeemed into a session after.
     const c = await tx.query<{ n: number }>(
       "WITH gone AS (DELETE FROM web_codes RETURNING 1) SELECT count(*)::int AS n FROM gone",
@@ -511,6 +546,7 @@ export async function revokeAllWebSessions(
       sessions: Number(s.rows[0]?.n ?? 0),
       // After the sessions, as a sign-out has it.
       pending: await voidAllPending(tx),
+      public: stopped,
     };
   });
 }

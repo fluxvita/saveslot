@@ -98,7 +98,8 @@ describe("parseRoute (ID-only addresses)", () => {
     expect(routeSection(parseRoute("/pending/pi_1"))).toBe("pending");
     expect(routeSection(parseRoute("/artifacts/ar_1"))).toBe("artifacts");
     expect(parseRoute("/shared")).toEqual({ kind: "shared_list" });
-    expect(parseRoute("/shared/sh_1")).toEqual({ kind: "shared", share: "sh_1" });
+    expect(parseRoute("/shared/sh_1")).toEqual({ kind: "shared_open", share: "sh_1" });
+    expect(parseRoute("/shared/open")).toEqual({ kind: "shared_open" });
     expect(routeSection(parseRoute("/shared/sh_1"))).toBe("artifacts");
     expect(routeSection(parseRoute("/reads"))).toBe("reads");
     expect(routeSection(parseRoute("/connections"))).toBe("connections");

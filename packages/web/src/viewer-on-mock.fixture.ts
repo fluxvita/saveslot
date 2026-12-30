@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 import { type Browser, chromium, firefox, type Page, webkit } from "playwright";
 import { build } from "vite";
 import { afterAll, beforeAll } from "vitest";
-import { createMockStore, handleMock, type MockScenario } from "./mock/handler.ts";
+import { createMockStore, handleMock, type MockScenario, type MockStore } from "./mock/handler.ts";
 
 export const T = 120_000;
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -32,12 +32,15 @@ export function viewerOnMock(): {
   readonly open: (path: string, timezoneId?: string) => Promise<Page>;
   /** No browser is installed here, and none is required. */
   readonly skipped: () => boolean;
+  /** What the mock keeps, for a test to change as somebody else would. */
+  readonly store: () => MockStore;
 } {
   let out = "";
   let server: Server | undefined;
   let origin = "";
   let browser: Browser | undefined;
   let skip = false;
+  const store = createMockStore();
 
   beforeAll(async () => {
     try {
@@ -62,7 +65,7 @@ export function viewerOnMock(): {
     if (env === undefined) delete process.env["NODE_ENV"];
     else process.env["NODE_ENV"] = env;
     // Server mode, signed in: a page can be opened by its address.
-    const scenario: MockScenario = { mode: "server", state: "ok", store: createMockStore() };
+    const scenario: MockScenario = { mode: "server", state: "ok", store };
     server = createServer(async (req, res) => {
       const url = req.url ?? "/";
       const path = new URL(url, "http://x").pathname;
@@ -117,5 +120,5 @@ export function viewerOnMock(): {
     return page;
   }
 
-  return { open, skipped: () => skip };
+  return { open, skipped: () => skip, store: () => store };
 }

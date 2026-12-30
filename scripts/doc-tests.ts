@@ -57,6 +57,7 @@ export const WEB_TESTS: readonly string[] = [
   "packages/kernel/src/content-readers.test.ts",
   "packages/kernel/src/old-log-tables.test.ts",
   "packages/kernel/src/principal-comparisons.test.ts",
+  "packages/server/src/web-files.test.ts",
   "packages/service/src/identity.test.ts",
   "scripts/check-company-name.test.ts",
   "scripts/check-conflict-markers.test.ts",

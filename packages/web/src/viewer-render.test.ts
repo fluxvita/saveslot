@@ -261,13 +261,13 @@ describe("Viewer React rendering contracts", () => {
     await server?.close();
   });
 
-  it("keeps only display options through sign-in and accepts declared values", async () => {
+  it("keeps the fragment through sign-in but not a code, and accepts declared values", async () => {
     const { linkedParams } = (await server.ssrLoadModule(
       "/src/components/ArtifactDetailPage.tsx",
     )) as { linkedParams: (spec: Record<string, unknown>, hash: string) => unknown };
-    const hash = "#p.period=last_7_days&p.kind=run&code=ignored&other=ignored";
+    const hash = "#p.period=last_7_days&p.kind=run&code=ignored&share";
     expect(viewerPath({ pathname: "/artifacts/a", search: "", hash })).toBe(
-      "/artifacts/a#p.period=last_7_days&p.kind=run",
+      "/artifacts/a#p.period=last_7_days&p.kind=run&share",
     );
     const spec = {
       params: {

@@ -35,6 +35,8 @@ export const SERVER_VARIABLES = [
   "SAVESLOT_API_ALIASES",
   "SAVESLOT_ARTIFACT_URL",
   "SAVESLOT_VIEWER_URL",
+  "SAVESLOT_TRUST_VERIFIED_EMAIL",
+  "SAVESLOT_VERIFY_EMAIL_URL",
   "SAVESLOT_WEB_HELP_URL",
   "SAVESLOT_WEB_HOME_URL",
   "SAVESLOT_HOST_RETURN_URL",
@@ -176,6 +178,13 @@ export interface ServerConfig {
    * starts. Absent: no app is shown as known.
    */
   readonly knownAppsFile?: string;
+  /**
+   * `SAVESLOT_TRUST_VERIFIED_EMAIL`: an address the external login's platform marks as verified is
+   * trusted, and Artifacts can be shared by address. Absent: off.
+   */
+  readonly trustVerifiedEmail?: true;
+  /** `SAVESLOT_VERIFY_EMAIL_URL`: where to verify an address. Absent: not set. */
+  readonly verifyEmailUrl?: string;
   /**
    * The external login's three settings, all set; absent, the identity provider is the local
    * accounts. The address and the key file are checked when they are read (server-identity.ts).
@@ -680,6 +689,18 @@ export function readServerConfig(
   });
   const artifactLink = take("SAVESLOT_ARTIFACT_URL", false, artifactUrl);
   const viewerBase = take("SAVESLOT_VIEWER_URL", false, viewerUrl);
+  // Said by an external login alone: with the local accounts, setting it at all is a mistake.
+  const trustEmail = take("SAVESLOT_TRUST_VERIFIED_EMAIL", false, (s) => {
+    if (s !== "on" && s !== "off") throw new Bad("on or off");
+    if (IDENTITY_VARIABLES.every((v) => (env[v] ?? "") === ""))
+      throw new Bad("for the external login only (SAVESLOT_IDENTITY_*), which is not set");
+    return s === "on";
+  });
+  const verifyEmailUrl = take("SAVESLOT_VERIFY_EMAIL_URL", false, (s) => {
+    const url = pageUrl(s);
+    if (!url.startsWith("https://")) throw new Bad("not an https:// address");
+    return url;
+  });
   const helpUrl = take("SAVESLOT_WEB_HELP_URL", false, pageUrl);
   const homeUrl = take("SAVESLOT_WEB_HOME_URL", false, pageUrl);
   const hostReturn = take("SAVESLOT_HOST_RETURN_URL", false, pageUrl);
@@ -852,6 +873,8 @@ export function readServerConfig(
     ...(aliases !== undefined && aliases.length > 0 ? { apiAliases: aliases } : {}),
     ...(artifactLink !== undefined ? { artifactUrl: artifactLink } : {}),
     ...(viewerBase !== undefined ? { viewerUrl: viewerBase } : {}),
+    ...(trustEmail === true ? { trustVerifiedEmail: true } : {}),
+    ...(verifyEmailUrl !== undefined ? { verifyEmailUrl } : {}),
     // The burst means nothing while the limit is off (06-cli §4.1).
     ...(perMinute > 0 ? { rateLimit: { perMinute, burst: burst ?? perMinute } } : {}),
     tenantRequestsMax: requestsMax,

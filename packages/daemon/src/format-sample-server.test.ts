@@ -14,6 +14,7 @@ import { join } from "node:path";
 import {
   addLocalUser,
   CursorKeys,
+  downgradeTables,
   initControlPlane,
   initExternalLogin,
   initLocalAccounts,
@@ -414,6 +415,34 @@ describe.skipIf(!ON_POSTGRES || KEPT.length === 0)(
       },
       T,
     );
+
+    // The one step back in place (02-architecture §8 «The control database's upgrade»): from this
+    // version's tables to those of 0.7.0, as 0.7.0 itself made them.
+    it.each(KEPT.filter((k) => k.tableFormats?.control === 7))(
+      "$name: upgraded and taken back, its control database's tables are those it was dumped with",
+      async ({ name }) => {
+        const d = deployment();
+        await restore(d.control, join(REPO, SAMPLES_DIR, name, "control.sql"));
+        const store = await testBackend().open({ kind: "pglite", dir: d.control });
+        open.push(store);
+        const [formats, tables] = [await tableFormatsIn(store), await tablesOf(store)];
+        const groups = inOrder(tableFormats());
+        await upgradeTables(store, groups);
+        expect(await tablesOf(store)).not.toEqual(tables);
+        await downgradeTables(store, groups);
+        expect(await tablesOf(store)).toEqual(tables);
+        expect(await tableFormatsIn(store)).toEqual(formats);
+        await upgradeTables(store, groups);
+        expect(await tableFormatsIn(store)).not.toEqual(formats);
+      },
+      T,
+    );
+
+    it("a kept sample has the formats the step back goes to", () => {
+      expect(KEPT.map((k) => k.tableFormats)).toContainEqual(
+        expect.objectContaining({ control: 7, external: 4, web: 1 }),
+      );
+    });
   },
 );
 

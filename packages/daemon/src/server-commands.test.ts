@@ -15,6 +15,7 @@ import {
   OAUTH_FORMAT,
   serverGeneration,
   type TableFormatOverrides,
+  WEB_FORMAT,
   WEB_TABLES,
 } from "@fluxvita/saveslot-service";
 import { type ControlDatabase, openControlDatabase } from "@fluxvita/saveslot-store-postgres";
@@ -208,7 +209,7 @@ describe("saveslot server web revoke-all", () => {
       expect(none).toMatchObject({
         code: 0,
         err: "",
-        out: `${TEXTS.server.webRevoked(0, 0, 0)}\n`,
+        out: `${TEXTS.server.webRevoked({ sessions: 0, codes: 0, pending: 0, public: 0 })}\n`,
       });
       await initWebTables(db.store);
       const user = `u_${"1".repeat(26)}`;
@@ -221,7 +222,11 @@ describe("saveslot server web revoke-all", () => {
               ('t2', '${user}', 'l2', 'robin', 'c2', '2026-01-01T00:00:00.000Z', '2099-01-01T00:00:00.000Z');`),
       );
       const r = await server(["web", "revoke-all"], { env: env(keyFile), openControl: db.open });
-      expect(r).toMatchObject({ code: 0, err: "", out: `${TEXTS.server.webRevoked(2, 1, 0)}\n` });
+      expect(r).toMatchObject({
+        code: 0,
+        err: "",
+        out: `${TEXTS.server.webRevoked({ sessions: 2, codes: 1, pending: 0, public: 0 })}\n`,
+      });
       const left = await db.store.read(async (tx) => [
         (await tx.query("SELECT count(*)::int AS n FROM web_sessions")).rows[0]?.["n"],
         (await tx.query("SELECT count(*)::int AS n FROM web_codes")).rows[0]?.["n"],
@@ -299,9 +304,114 @@ describe("saveslot server: the web viewer's tables", () => {
           ).rows,
       );
       expect(meta).toEqual([
-        { key: "web_format", value: "1" },
+        { key: "web_format", value: String(WEB_FORMAT) },
         { key: "web_since", value: WEB_TABLES.since },
       ]);
+    },
+    T,
+  );
+});
+
+describe("saveslot server downgrade (06-cli §4.1)", () => {
+  const formatsOf = async (store: TenantStore) =>
+    (
+      await store.read((tx) =>
+        tx.query(
+          "SELECT value FROM control_meta WHERE key IN ('format', 'server_generation') ORDER BY key",
+        ),
+      )
+    ).rows.map((r) => r["value"]);
+  const asking = (answer: string | undefined) => {
+    const asked: string[] = [];
+    return {
+      asked,
+      terminal: () => ({
+        readHidden: async (q: string) => {
+          asked.push(q);
+          if (answer === undefined) throw new Error("interrupted");
+          return answer;
+        },
+        close: () => {},
+      }),
+    };
+  };
+
+  it(
+    "says what is lost and asks; not confirmed, changes nothing; confirmed, takes the tables back",
+    async () => {
+      const db = await controlDb();
+      const e = env(join(keyDir(), "handle-key"));
+      const o = { env: e, openControl: db.open };
+      expect((await server(["init"], o)).code).toBe(0);
+      const before = await formatsOf(db.store);
+      const none = await server(["downgrade"], { ...o, terminal: () => undefined });
+      expect(none.code).toBe(8);
+      expect(none.err).toContain("pass --yes");
+      expect(none.out).toContain(`control: format ${CONTROL_FORMAT} to ${CONTROL_FORMAT - 1}`);
+      expect(none.out).toContain("0 shares the other person has not opened yet");
+      expect(none.out).toContain("0 links to Artifacts: every one of them stops working for good");
+      const no = asking("n");
+      expect((await server(["downgrade"], { ...o, terminal: no.terminal })).code).toBe(8);
+      expect(no.asked).toHaveLength(1);
+      expect(
+        (await server(["downgrade"], { ...o, terminal: asking(undefined).terminal })).code,
+      ).toBe(130);
+      expect(await formatsOf(db.store)).toEqual(before);
+      const yes = await server(["downgrade"], { ...o, terminal: asking("y").terminal });
+      expect(yes).toMatchObject({ code: 0, err: "" });
+      expect(yes.out).toContain("Start SaveSlot 0.7.0 now");
+      expect((await formatsOf(db.store))[0]).toBe(String(CONTROL_FORMAT - 1));
+      const again = await server(["downgrade", "--yes"], o);
+      expect(again).toMatchObject({ code: 0, err: "" });
+      expect(again.out).toContain("nothing to do");
+      // This version's init upgrades them again.
+      expect((await server(["init"], o)).code).toBe(0);
+      expect((await formatsOf(db.store))[0]).toBe(String(CONTROL_FORMAT));
+    },
+    T,
+  );
+
+  it(
+    "refuses a format it does not take back and a database without tables (5), and arguments it does not know (2)",
+    async () => {
+      const db = await controlDb();
+      const o = { env: env(join(keyDir(), "handle-key")), openControl: db.open };
+      expect((await server(["init"], o)).code).toBe(0);
+      await db.store.write((tx) => tx.exec(AS_CONTROL_FORMAT_1));
+      const r = await server(["downgrade", "--yes"], o);
+      expect(r.code).toBe(5);
+      expect(r.err).toContain("control tables are of a format this version does not take back");
+      expect((await formatsOf(db.store))[0]).toBe("1");
+      const empty = await controlDb();
+      const none = await server(["downgrade", "--yes"], { ...o, openControl: empty.open });
+      expect([none.code, none.out]).toEqual([5, ""]);
+      expect(none.err).toContain("none of SaveSlot's tables");
+      const usage = await server(["downgrade", "--now"], o);
+      expect(usage).toMatchObject({ code: 2, opened: 0 });
+    },
+    T,
+  );
+
+  // PGlite has one connection to a database: a server holding the lock exists on PostgreSQL only.
+  it.runIf(TEST_BACKEND === "postgres")(
+    "while a server holds the lock: refused with 7, nothing changed",
+    async () => {
+      const db = await controlDb();
+      const o = { env: env(join(keyDir(), "handle-key")), openControl: db.open };
+      expect((await server(["init"], o)).code).toBe(0);
+      const before = await formatsOf(db.store);
+      const holder = await secondConnection(db.dir);
+      try {
+        await holder.write((tx) =>
+          tx.query("SELECT pg_try_advisory_lock_shared($1)", [SERVER_LOCK.toString()]),
+        );
+        const r = await server(["downgrade", "--yes"], o);
+        expect(r.code).toBe(7);
+        expect(r.err).toContain("stop every process first");
+        expect(await formatsOf(db.store)).toEqual(before);
+      } finally {
+        await holder.close();
+      }
     },
     T,
   );

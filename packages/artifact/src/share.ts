@@ -88,3 +88,27 @@ export function sharedView(spec: ArtifactSpec): Omit<ArtifactSpec, "queries"> {
     }),
   };
 }
+
+/** The fields that hold words a reader sees, in the Spec and in its blocks. */
+const WORDS: ReadonlySet<string> = new Set([
+  "title",
+  "description",
+  "note",
+  "body",
+  "label",
+  "groups",
+]);
+
+/**
+ * The words of `sharedView`, with where each stands among them: what the share hash does not cover
+ * and whoever sees the Artifact reads (12-artifacts/06-sharing «3. The share hash»). The layout and
+ * the parameters' declarations are not in it.
+ */
+export function sharedWords(spec: ArtifactSpec): unknown {
+  const words = (v: unknown): unknown[] =>
+    v === null || typeof v !== "object"
+      ? []
+      : Object.entries(v).flatMap(([k, x]) => (WORDS.has(k) ? [[k, x]] : words(x)));
+  const { params: _, blocks, ...top } = sharedView(spec);
+  return [words(top), blocks.map((b) => [b.id, words(b)])];
+}

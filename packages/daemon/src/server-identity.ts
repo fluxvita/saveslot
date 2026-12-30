@@ -102,6 +102,7 @@ export async function openIdentity(o: {
         backend: o.backend,
         cell: o.config.cellName,
         cells: new Set([o.config.cellName]),
+        trustEmail: o.config.trustVerifiedEmail === true,
         now: () => Date.parse(o.now()),
         ...(o.log === undefined ? {} : { log: o.log }),
         ...(o.holders === undefined ? {} : { holders: o.holders }),

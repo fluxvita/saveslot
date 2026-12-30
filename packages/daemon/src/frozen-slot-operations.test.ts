@@ -608,11 +608,17 @@ const PROBES: Readonly<Record<Operation, readonly Probe[]>> = {
   // Server mode only, and never within a use of the tenant (`SharingOperations`, not `runOperation`):
   // a slot that is frozen is held by service's artifacts/share-access.test.ts and share.test.ts.
   "artifact.shares": [],
-  "artifact.share_invite": [],
-  "artifact.share_confirm": [],
+  "artifact.share": [],
+  "artifact.share_preview": [],
   "artifact.unshare": [],
+  // In service's artifacts/publishing.test.ts.
+  "artifact.link": [],
+  "artifact.reset_link": [],
+  "artifact.publish": [],
+  "artifact.unpublish": [],
   "shared.list": [],
   "shared.evaluate": [],
+  "shared.open": [],
   "artifact.catalog": [
     { by: "block types", params: () => ({}), frozen: each("silent"), control: answered },
   ],

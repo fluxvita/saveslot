@@ -2075,11 +2075,12 @@ export async function handleMock(scenario: MockScenario, req: MockRequest): Prom
   }
 
   if (scenario.mode === "server" && scenario.store !== undefined) {
-    const answer = handleSharing(
-      scenario.store.sharing,
-      { path, method, body: req.body, etag: req.headers["if-none-match"] },
-      ask,
-    );
+    const answer = handleSharing(scenario.store.sharing, {
+      path,
+      method,
+      body: req.body,
+      etag: req.headers["if-none-match"],
+    });
     if (answer !== undefined) return answer;
   }
 

@@ -122,6 +122,20 @@ export async function listArtifacts(
   return r.rows.map(artifactOf);
 }
 
+/** Which of `ids` are Artifacts there now. */
+export async function artifactsThere(
+  a: AppTx,
+  ids: readonly string[],
+): Promise<ReadonlySet<string>> {
+  if (ids.length === 0) return new Set();
+  const r = await a.query<{ id: string }>(
+    `SELECT id FROM ${S}.artifacts
+      WHERE id = ANY (ARRAY(SELECT jsonb_array_elements_text($1::jsonb)))`,
+    [JSON.stringify(ids)],
+  );
+  return new Set(r.rows.map((x) => x.id));
+}
+
 /** How many Artifacts there are, only those whose slot passes `slots` when given (a page's total). */
 export async function countArtifacts(
   a: AppTx,

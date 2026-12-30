@@ -83,7 +83,7 @@ export function currentParams(
       map[key] = explicit;
       continue;
     }
-    const resolved = evaluation?.params[key];
+    const resolved = evaluation?.params?.[key];
     if (decl.kind === "date_range") {
       if (resolved?.kind === "date_range") {
         map[key] =
@@ -147,7 +147,7 @@ export function ParamsBar({
         }
         const decl = declaredAs;
         const val = currentParamMap[key];
-        const resolved = evaluation?.params[key];
+        const resolved = evaluation?.params?.[key];
 
         if (decl.kind === "date_range") {
           const offeredPresets: DateRangePreset[] = [decl.default];

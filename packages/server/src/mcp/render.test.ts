@@ -4430,9 +4430,12 @@ describe("the Artifact results: what the first review found", () => {
       affected_artifacts: [
         { id: AR, title: "Spending by day", shared_with: 2 },
         { id: `ar_${"B".repeat(16)}`, title: "Mine only" },
+        { id: `ar_${"C".repeat(16)}`, title: "For anyone", public: true },
       ],
     };
     const text = renderStrict("deletion_preview", result, new Date("2026-12-01T10:00:00Z"));
+    expect(text).toMatch(/For anyone[^,]*\), public to anyone with its link/);
+    expect(text.match(/public to anyone/g)).toHaveLength(1);
     expect(text).toMatch(/Spending by day[^,]*\), shared with 2 other accounts, ar_B/);
     expect(text.match(/shared with/g)).toHaveLength(1);
   });

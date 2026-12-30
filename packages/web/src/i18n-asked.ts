@@ -68,8 +68,6 @@ export interface AskedStrings {
   readonly titleIssue: (name: string) => string;
   readonly titleUpdate: (name: string) => string;
   readonly titlePolicy: (name: string) => string;
-  readonly titleInvite: (artifact: string) => string;
-  readonly titleShare: (account: string) => string;
   readonly waiting: (until: string) => string;
   readonly openPage: string;
   readonly signInFirst: string;
@@ -85,20 +83,15 @@ export interface AskedStrings {
   readonly doneUpdate: (name: string) => string;
   readonly donePolicy: (name: string) => string;
   readonly doneExport: string;
-  readonly doneInvite: string;
-  readonly doneShare: (account: string) => string;
   readonly failed: string;
   readonly failedIssue: string;
   readonly failedPolicy: string;
   readonly failedExport: string;
-  readonly failedInvite: string;
-  readonly failedShare: string;
   readonly failedReason: string;
   readonly notDone: Readonly<Record<"rejected" | "expired" | "voided", string>>;
   readonly unknown: string;
   readonly unknownPolicy: string;
   readonly unknownExport: string;
-  readonly unknownShare: string;
 
   readonly leaveWaiting: (n: number) => string;
   readonly leaveExecuting: (n: number) => string;
@@ -187,8 +180,6 @@ export const ASKED_ZH: AskedStrings = {
   titleIssue: (n) => `签发连接「${n}」`,
   titleUpdate: (n) => `改「${n}」的数据空间范围`,
   titlePolicy: (n) => `改「${n}」的策略`,
-  titleInvite: (n) => `邀请别人看「${n}」`,
-  titleShare: (n) => `分享给「${n}」`,
   waiting: (until) => `还没有执行，等你确认。${until} 过期。`,
   openPage: "打开确认页",
   signInFirst: "确认时要重新登录一次。确认页在新标签页打开。",
@@ -204,15 +195,10 @@ export const ASKED_ZH: AskedStrings = {
   doneUpdate: (n) => `已改「${n}」的数据空间范围。`,
   donePolicy: (n) => `已改「${n}」的策略。`,
   doneExport: "下载已开始，有没有写完看确认的地方：浏览器或终端。",
-  doneInvite: "邀请已发出。链接在确认的那一页上，只显示一次；没有抄下来就撤回这份邀请，另发一份。",
-  doneShare: (n) => `「${n}」现在看得到了。`,
   failed: "没有得到成功的结果，但它可能已经生效。先看连接列表，再决定要不要重新发起。",
   failedIssue: "列表里已有这个连接、而你没见到它的令牌时，吊销它再签发。",
   failedPolicy: "没有得到成功的结果，但它可能已经生效。先看下面当前的策略，再决定要不要重新发起。",
   failedExport: "没有得到成功的结果，但文件可能已经写出。先看写出的文件，再决定要不要重新发起。",
-  failedInvite:
-    "没有得到成功的结果，但邀请可能已经发出。先看分享里的邀请；有、而你没拿到链接的，撤回它再发。",
-  failedShare: "没有得到成功的结果，但它可能已经生效。先看分享的列表，再决定要不要重新发起。",
   failedReason: "如果有原因，在你确认的地方。",
   notDone: {
     rejected: "已拒绝，没有执行。需要时可以重新发起。",
@@ -222,7 +208,6 @@ export const ASKED_ZH: AskedStrings = {
   unknown: "查不到这项操作了，不知道结果。先看连接列表，再决定要不要重新发起。",
   unknownPolicy: "查不到这项操作了，不知道结果。先看下面当前的策略，再决定要不要重新发起。",
   unknownExport: "查不到这项操作了，不知道结果。先看有没有写出的文件，再决定要不要重新发起。",
-  unknownShare: "查不到这项操作了，不知道结果。先看分享的列表，再决定要不要重新发起。",
 
   leaveWaiting: (n) => `有 ${n} 项操作还在等待确认，退出后会作废，不会执行。`,
   leaveExecuting: (n) => `有 ${n} 项操作正在执行，退出不会停下它，会照常执行完。`,
@@ -318,8 +303,6 @@ export const ASKED_EN: AskedStrings = {
   titleIssue: (n) => `Issue the connection “${n}”`,
   titleUpdate: (n) => `Change the slot range of “${n}”`,
   titlePolicy: (n) => `Change the policy of “${n}”`,
-  titleInvite: (n) => `Invite someone to see “${n}”`,
-  titleShare: (n) => `Share with “${n}”`,
   waiting: (until) => `Not done yet: it waits for you to confirm it. It expires at ${until}.`,
   openPage: "Open the confirmation page",
   signInFirst: "You sign in again to confirm it. The page opens in a new tab.",
@@ -336,9 +319,6 @@ export const ASKED_EN: AskedStrings = {
   donePolicy: (n) => `The policy of “${n}” is changed.`,
   doneExport:
     "The download has begun; whether the file is whole is said where you confirmed it, by the browser or the terminal.",
-  doneInvite:
-    "The invitation is made. Its link is on the page where you confirmed it, shown once; if you did not copy it, withdraw this invitation and make another.",
-  doneShare: (n) => `“${n}” can see it now.`,
   failed:
     "No successful result came back, but it may have taken effect. Look at the list of connections before asking again.",
   failedIssue:
@@ -347,10 +327,6 @@ export const ASKED_EN: AskedStrings = {
     "No successful result came back, but it may have taken effect. Look at the policy below before asking again.",
   failedExport:
     "No successful result came back, but the file may have been written. Look at the file before asking again.",
-  failedInvite:
-    "No successful result came back, but the invitation may have been made. Look under Sharing; when it is there and you did not get its link, withdraw it and make another.",
-  failedShare:
-    "No successful result came back, but it may have taken effect. Look under Sharing before asking again.",
   failedReason: "The reason, if there is one, is where you confirmed it.",
   notDone: {
     rejected: "Refused: it was not done. You can ask for it again.",
@@ -363,8 +339,6 @@ export const ASKED_EN: AskedStrings = {
     "This operation can no longer be looked up, so its result is not known. Look at the policy below before asking again.",
   unknownExport:
     "This operation can no longer be looked up, so its result is not known. Look for the file before asking again.",
-  unknownShare:
-    "This operation can no longer be looked up, so its result is not known. Look under Sharing before asking again.",
 
   leaveWaiting: (n) =>
     `${s(n, "operation still waits", "operations still wait")} for confirmation. Signing out voids ${n === 1 ? "it" : "them"}: not done.`,
