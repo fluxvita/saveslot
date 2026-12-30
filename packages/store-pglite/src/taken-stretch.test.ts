@@ -320,3 +320,21 @@ describe("a value taken stays out of what the taken write only repeated", () => 
     T,
   );
 });
+
+it(
+  "a history whose only open item waits for a person has no conflict to take from",
+  async () => {
+    // taken-stretch.prop.test.ts, seed -846481549: E, by another, is what waits; D repeats C.
+    expect(
+      await history([
+        ["A", null, "1", "01-01"],
+        ["B", "A", "2", "01-06", "01-11"],
+        ["C", "B", "3", "01-06", "01-11"],
+        ["D", "A", "3", "01-06", "01-11"],
+        ["E", "C", "2", "01-06", "01-16", "other"],
+        { take: "D" },
+      ]),
+    ).toBe(false);
+  },
+  T,
+);
