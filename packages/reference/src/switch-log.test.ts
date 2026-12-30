@@ -345,6 +345,45 @@ describe("a deletion by source across a schema switch", () => {
     expect(taken([...log, del(7, "S2")])).toEqual([{ from: "2026-10-20", to: "2026-11-07" }]);
   });
 
+  // The fourth write, on the other field, gives the entity a value from 11-07, and the conflict is
+  // taken back up to that day. The constant fills f1 from there: S4 is a source of the stretch, by
+  // way of what was put back, though the entity has a value on both sides of the day by then.
+  it("a constant from where a previous value was put back up to goes with whoever gave that day", () => {
+    const log = [
+      put(1, { f1: "1" }, { valid: days("10-01") } as Partial<WriteOp>),
+      {
+        kind: "revoke",
+        op: 2,
+        event: 2,
+        seen: 1,
+        seenCurrent: true,
+        valid: days("11-03", "11-09"),
+        validSources: ["S2"],
+      },
+      put(3, { f1: "3" }, { valid: days("11-05", "11-07"), seen: 1 } as Partial<WriteOp>),
+      put(4, { f2: "4" }, { valid: days("11-07", "11-09"), ...over(3) } as Partial<WriteOp>),
+      {
+        kind: "resolve",
+        op: 5,
+        event: 5,
+        decision: "take_previous",
+        candidates: [3],
+        unit: "existence",
+      },
+      {
+        ...change(6, none, {}),
+        constraints: { f1: { required: true } },
+        backfill: { f1: "unset" },
+      },
+    ] as unknown as LogEntry[];
+    const filled = (x: LogEntry[]) =>
+      evaluateLog(none, x).final.fields["f1" as FieldId]?.find((v) => v.value === "unset")?.valid;
+    const stretch = [{ from: "2026-11-07", to: "2026-11-09" }];
+    expect(filled(log)).toEqual(stretch);
+    expect(filled([...log, del(7, "S4")])).toBeUndefined();
+    expect(filled([...log, del(7, "S1")])).toEqual(stretch);
+  });
+
   it("without a deletion, the log gives what the switch gives on its own", () => {
     const before: LogEntry[] = [
       put(1, { f1: "1.24", f2: "a" }, { from: "10-01" }),
