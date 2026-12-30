@@ -749,4 +749,15 @@ describe("a tool's command, --help (06 §3.5)", () => {
     expect(r.out).toContain("Not for: totals, joins → saveslot record sql");
     expect(r.out).not.toContain("saveslot slot list:");
   });
+
+  it("describes every command there is that is a tool's, and none this version does not have", async () => {
+    const described: string[] = [];
+    for (const group of new Set(withTool.map((c) => c.split(" ")[0] as string))) {
+      const r = await cli([group, "--help"]);
+      expect(r.code, group).toBe(0);
+      for (const m of r.out.matchAll(/^saveslot ([a-z-]+(?: [a-z-]+)*):$/gm))
+        described.push(m[1] as string);
+    }
+    expect(described.sort()).toEqual(withTool.filter((c) => CURRENT_OPTIONS.has(c)).sort());
+  });
 });
