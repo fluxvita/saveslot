@@ -759,18 +759,20 @@ function withoutAddedFields(
 
 /**
  * The first piece of a field of the row, outside the stretches `listed` gives of it, that another
- * item gives once settled than its open cells say, in words; none when there is none.
+ * item gives once settled than its open cells say, in words; none when there is none. The row's
+ * existence is looked at with `existence` only.
  */
-function movedOutside(
-  row: DeletionRow,
+export function movedOutside(
+  row: Pick<DeletionRow, "openCells">,
   settled: Settled,
   listed: (field: string) => IntervalSet,
+  existence = false,
 ): string | undefined {
   const fields = new Set<string>([
     ...row.openCells.map((c) => c.field),
     ...settled.cells.map((c) => c.field),
   ]);
-  fields.delete("existence");
+  if (!existence) fields.delete("existence");
   // An empty cell no item gives says nothing a missing cell does not: whether the entity has
   // a value there is the gaps' to say, held above.
   const giverOf = (by: { event: Seq; target: string; k: number } | null, noValue: boolean) =>

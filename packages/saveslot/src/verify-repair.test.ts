@@ -18,7 +18,8 @@ const home = join(root, "home");
 const quiet: CommandIO = { out: () => {}, err: () => {} };
 const TABLES = ["none", "event", "state"];
 
-async function saveslot(...argv: string[]) {
+const saveslot = (...argv: string[]) => run(home, ...argv);
+async function run(home: string, ...argv: string[]) {
   let out = "";
   let err = "";
   const code = await dispatch(
@@ -112,5 +113,62 @@ describe("saveslot verify --repair", () => {
     expect(again.code).toBe(0);
     expect(again.out).toContain("no value differs from what the log gives");
     expect((await verified()).events).toBe(after.events);
+  });
+});
+
+// The write that gave the field deleted after the repair, the field made optional before: the export
+// has a repair that lists `amount` alone, over a row `note` is left of (09-event-format §5.14).
+describe("saveslot verify --repair, then a deletion", () => {
+  const [from, to] = [join(root, "from"), join(root, "to")];
+  afterAll(async () => {
+    for (const h of [from, to]) await serviceCommand("stop", ["--home", h], quiet);
+  });
+
+  it("exports what another store imports, and reads the same", async () => {
+    const samples = JSON.parse(
+      gunzipSync(
+        readFileSync(
+          fileURLToPath(
+            new URL(
+              "../../test-backend/fixtures/resettled-loosened/0.6.0.json.gz",
+              import.meta.url,
+            ),
+          ),
+        ),
+      ).toString("utf8"),
+    ) as Record<string, { log: string[] }>;
+    const old = join(root, "loosened.ndjson");
+    writeFileSync(old, `${samples["state 2026-03-25 optional"]?.log.join("\n")}\n`);
+    const ok = async (h: string, ...argv: string[]) => {
+      const r = await run(h, ...argv);
+      expect(r.code, `${argv.join(" ")}: ${r.err}`).toBe(0);
+      return r.out;
+    };
+    const read = async (h: string) =>
+      (
+        JSON.parse(await ok(h, "record", "read", "home.budget", "--json")) as {
+          rows: { valid_from: string; valid_to: string | null; values: unknown }[];
+        }
+      ).rows.map((x) => [x.valid_from, x.valid_to, x.values]);
+    for (const h of [from, to]) {
+      await ok(h, "init");
+      await ok(h, "start");
+    }
+    await ok(from, "import", old, "--yes");
+    expect(await ok(from, "verify", "--repair", "--yes")).toContain("put right: 1");
+    const found = JSON.parse(await ok(from, "source", "find", "said one", "--json")) as {
+      sources: { id: string }[];
+    };
+    const preview = JSON.parse(
+      await ok(from, "deletion", "preview", "--source", found.sources[0]?.id as string, "--json"),
+    ) as { confirm: string };
+    await ok(from, "deletion", "apply", preview.confirm, "--yes");
+    const left = await read(from);
+    expect(JSON.stringify(left)).toContain("n2");
+
+    const file = join(root, "after.ndjson");
+    await ok(from, "export", "-o", file);
+    await ok(to, "import", file, "--yes");
+    expect(await read(to)).toEqual(left);
   });
 });
