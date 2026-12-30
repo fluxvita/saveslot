@@ -370,3 +370,42 @@ Putting back only some of the databases does not work: 0.5.4 refuses to start on
 **An export is a way back for a single tenant only** when none of its tables or fields ever had a display name (`label`) and no whole slot was ever deleted in it, cancelled deletions included. Otherwise the export says event format 4, which 0.5 refuses at import (`unsupported_format`), changing nothing. A deletion by source data still in its grace period does not stand in the way: exported as usual, it is final once imported; exported with `--include-pending-deletion`, it can still be cancelled until it is due.
 
 Specification: [`../spec/02-architecture.md`](../spec/02-architecture.md) §8 "Format versions, export, import and restore", "The upgrade mechanism".
+
+## 12. Upgrading to 0.7.0
+
+0.7.0 changes the formats of the control database, so do as section 2's "Upgrading to a version that changes the control database's format stops every process" says. It also takes the tenant databases' storage format from 8 to 9. There is no way back in place: afterwards 0.6 opens neither, and going back is only by the snapshots taken before. Coming from 0.5, read section 11 too: what it says to check and to look at afterwards holds as well.
+
+**Before you stop**
+
+- **Check the connections**: each process now uses 10 connections the limits do not count, where 0.6 used 9, and up to 10 more for reads (`SAVESLOT_TENANT_READ_CONNECTIONS`). With the defaults that is up to 70 a process, where it was 59, and 3 for each import at the same time (section 2, "Make sure the database has enough connections").
+- **A front end of your own that uses console sessions has to be changed first.** Issuing a connection, widening its slot range, changing a slot's policy and exporting are now confirmed on a page of the service: the answer is 403 `reverification_required` with the address of that page, `confirm_url`. Issuing one soon after the person signed in can go without it (`SAVESLOT_RECENT_LOGIN_SECONDS`).
+- **Optional: the role for restricted SQL**, `saveslot_sql` (section 1). Without it everything works as before.
+- Settings that are new and must be the same in every process: `SAVESLOT_SQL_ROLE`, `SAVESLOT_RECENT_LOGIN_SECONDS`, `SAVESLOT_HOST_RETURN_URL`. All three may be left out.
+
+**The upgrade, in this order**
+
+1. Stop every process, and wait until each has exited.
+2. With everything stopped, take a snapshot of the control database and of every tenant database (or use the database's own dump). They go back together, so they have to be of the same moment. In server mode SaveSlot makes no backup of its own.
+3. Start one process of 0.7.0, or run `saveslot server init` first. It upgrades the control database before it serves.
+4. When its `/ready` answers 200, start the others.
+
+Each tenant is upgraded the first time it is opened, under the tenant's lock, and its requests wait meanwhile. The step adds a table, a column and an index, and drops a column and a table nothing reads any more; it rewrites no data table. When a tenant's upgrade fails, it stays at format 8 with its data unaffected, and is tried again as section 9 describes.
+
+An app whose sign-in was under way when you stopped has to start it again. Sign-ins and connections from before keep working.
+
+**Checking that it worked**
+
+- The service log has `control_upgraded` once for each set of tables you use, by its `tables`: `control` from 6 to 7, `oauth` from 5 to 6, `accounts` from 1 to 2, `external` from 3 to 4. If you ran `server init` first, they are not in the log: `server init` said so in the terminal.
+- For each tenant opened since, it has `upgraded` with `from` 8 and `to` 9, and no `upgrade_failed`.
+- To see it in the databases: `SELECT value FROM control_meta WHERE key = 'format'` in the control database gives 7, and `SELECT value FROM meta WHERE key = 'storage_format'` in a tenant's database gives 9. A tenant nobody has used since still says 8; that is not a fault.
+- Sign in with one account, read something you know, and run `saveslot verify`. It now also lists values an earlier version left different from what the log gives. If it lists any, `saveslot verify --repair` shows each as it is and as it should be, and puts them right once confirmed. Do this before you change the structure of a table it names.
+
+Keep the snapshots until you are sure you will not go back, then delete them: what users delete after the upgrade is still in them.
+
+**Going back to 0.6.2** is done as section 11 says for 0.5.4, with 0.6.2 in its place: stop every process, dump the databases as they are now, put back all of them from the snapshots, start 0.6.2. The same is lost, and has to be done again: everything written since, deletions made since, a deletion cancelled since, connections revoked or narrowed since. The shares of Artifacts and the names people gave themselves are gone too.
+
+Putting back only some of the databases does not work: 0.6.2 refuses to start on a control database of format 7 (exit code 5), and refuses a tenant database of format 9 (`format_too_new`), changing nothing.
+
+**Do not count on an export as a way back.** 0.6.2 refuses one that says event format 5 (`unsupported_format`), changing nothing, and an export says so once the log holds something only 0.7.0 writes, such as some deletions by source, some writes that only cite an earlier source, or values put right with `verify --repair`.
+
+Specification: [`../spec/02-architecture.md`](../spec/02-architecture.md) §8 "Format versions, export, import and restore", "The upgrade mechanism".
