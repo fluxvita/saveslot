@@ -1,5 +1,33 @@
 # @fluxvita/saveslot-artifact
 
+## 0.7.0
+
+### Minor Changes
+
+- a9dc705: In an Artifact's table, a `text` cell that `tone_column` colors is now shown as a tag, with a dot before it, the way an enum value is. It was bold text in that color. So a state the query words with `CASE` ("Overdue") looks like one read from an enum field. This changes saved pages, and pages of others that use `@fluxvita/saveslot-ui`. The same as before: a cell without a tone, an empty cell, a cell of any other type, and the first column when `bar_column` draws a bar behind it. A tag too long for its cell now ends in an ellipsis.
+  
+  The writing guidance an agent reads (`artifact_blocks`) changes where following it made a page worse: the width of a calendar goes by its number of weeks; the first N rows are asked for with `LIMIT` in the SQL, not with `max_rows`, which marks the block as showing only a part; `tone_column` takes `good`, `warn` and `bad` only, and color is not to be the only sign of a state. New in it: how to put numbers from several sources in one `stats`, and what a funnel counts.
+- c69036f: Application-layer storage has a table for the shares of Artifacts, and its format is now 2: a tenant's storage is upgraded when it is first opened, with nothing to do. A version before this one refuses Artifacts on a tenant opened by this one.
+- 09b9d8e: A `goals` block of an Artifact can show a value that is to come down to a target, such as a weight or a debt: `polarity_column` takes `down_to` for such a row, and the new optional `start_column` gives the value when the goal was set. The row says how much is left ("0.7 kg to go") or "Reached", and with a start its bar shows how much of the way is done. Before, a weight goal could only be written as `down_good`, which means a ceiling: it showed a full bar and "Over 101%" until the goal was reached. A page that has a goal written that way stays as it is until its query says `down_to`; the page cannot tell which of the two was meant.
+  
+  What changes on saved pages:
+  
+  - A ceiling that is passed says by how much ("Over by ¥65"), not as a share of the ceiling ("Over 119%"). With a ceiling of 0 it now says so too; before, it said nothing.
+  - A row whose progress cannot be computed (no current value, no target, a target of 0) has no bar. It had an empty one, which reads as no progress yet.
+  
+  For a page that embeds `@fluxvita/saveslot-ui`: upgrade the package before a page uses `down_to`. An older one draws such a row as a share of the target. In the exported type `UiStrings`, `goalOver` takes the amount as text instead of a number of percent, and `goalLeft`, `goalReached` and `percentagePoints` are new.
+
+### Patch Changes
+
+- Updated dependencies [c69036f]
+- Updated dependencies [3073c91]
+- Updated dependencies [0e028f4]
+- Updated dependencies [5c7b1d3]
+- Updated dependencies [4dab32a]
+- Updated dependencies [900c673]
+- Updated dependencies [74aace1]
+  - @fluxvita/saveslot-contract-core@0.7.0
+
 ## 0.7.0-rc.1
 
 ### Patch Changes

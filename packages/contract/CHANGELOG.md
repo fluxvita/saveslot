@@ -1,5 +1,106 @@
 # @fluxvita/saveslot-contract
 
+## 0.7.0
+
+### Minor Changes
+
+- c69036f: Application-layer storage has a table for the shares of Artifacts, and its format is now 2: a tenant's storage is upgraded when it is first opened, with nothing to do. A version before this one refuses Artifacts on a tenant opened by this one.
+- 8d6fa48: `history` with `as_of` reads a table that was dropped since, as it was at any moment before the drop: by the name it had then, in the shape it had then. Until now the name was refused with `unknown_table`, though the rows were still kept. A connection whose range lists tables reads it only when the range has that table. When another table has the name now, a row or entity ID says which is meant, and a key means the dropped one, whose name it was at that moment.
+  
+  `timeline`, `changes` and an `as_of` after the drop still refuse the name; the refusal now carries `dropped: {seq}`, the operation that dropped the table, and the tool and command texts say to read it with an `as_of` earlier than that.
+- 63901b8: **A deployer's own front end needs a change before this upgrade.** In server mode, a user session exchanged for an identity assertion (a console session) no longer issues a connection, widens a connection's slot range, changes a slot's policy or exports directly. The server records the operation and answers 403 `reverification_required`, as it does for the web viewer, and the person confirms it on the service's own page or with `saveslot approve`. A front end that does not know this answer sees these four fail, and nothing is carried out.
+  
+  - What the front end has to do: on 403 `reverification_required`, send the person to `confirm_url` (an export is confirmed on the command line only), then ask `GET /v1/confirmations/{pending}` how it ended and read the data again. A new connection's token is shown on the confirmation page and is not given to the front end.
+  - A console session cannot approve what waits: `POST /v1/confirmations/{id}/approve` answers 403 `insufficient_scope` with `required_scope: "cli_session"`. It can list, look up and reject.
+  - What it asked for ends with the platform session: a logout notice voids it, and the console session being replaced does not. To have the person sign in again, do so within the same platform session.
+  - `SAVESLOT_HOST_RETURN_URL` (optional, the same in every process) is where the confirmation page links back to.
+  - A user session signed in on the command line does these operations directly, as before. `GET /v1/confirmations` gives `from` for each: `viewer` or `console`; `saveslot approve` shows it.
+- f54a3f8: In server mode, an operation a web session asked for can also be confirmed on a page of the service: the answer 403 `reverification_required` carries its address, `confirm_url`. The page shows what was recorded and what follows from it, and carries it out only under a sign-in made after the operation was asked for; one sign-in carries out one operation. Refusing needs no new sign-in. A new token is shown there once and does not reach the viewer. An export is still carried out on the command line only. The table `pending_operations` gets two columns for this in the same upgrade of remote authorization 5 to 6.
+- 4d9ff4a: A web session may now ask to issue a connection, widen a connection's slot range, change a slot's policy and export. None of them is carried out for the page: the server records the operation with its parameters and answers 403 `reverification_required`, and the person confirms that record on the command line with `saveslot approve`, in local mode and in server mode. The result (a token, the exported file) goes to the command line and never to the page. One not confirmed within 10 minutes expires, and signing out of the viewer voids what that session asked for. In server mode the control database gets the table `pending_operations`, in the same upgrade of remote authorization 5 to 6 as the sign-in instants. `saveslot server web revoke-all` also voids every operation that waits, and says how many.
+- 47398bd: `saveslot verify` and `saveslot doctor` now say when deletions already carried out left copies of the deleted value in the log, as deletions made by earlier versions could. `doctor` gives how many; `verify` lists where each one is and what kind of copy it is, never what it holds. These copies still go into exports and backups. Where a field's unit or precision was changed since, a copy whose value can no longer be compared is listed apart. They are not counted as problems, and this version does not remove them.
+- 3073c91: What was written to a table dropped since can be deleted by its source, and that deletion cancelled; a source that also wrote to other tables is deleted whole. Until now both were refused with `internal`, so that such a source could never be deleted. The preview, the receipts and the item's details name the table by the last name it had, with its ID in the new optional `dropped_table`, as another table may have that name now. The table stays dropped, and none of its items is opened again. A schema change that drops a table no longer names it in `source_deletion_lost`. A log with such a deletion can be replayed and imported by 0.7.0 or later only; an earlier version says that a newer one wrote it.
+- 70a5997: An Artifact says when the tables it uses last changed, beside the time it was queried: "Tables used last changed Dec 26, 21:04". The evaluation (`ArtifactEvaluation`) carries it as `tables_changed_at`. It is optional: absent when the Artifact reads linked tables only, whose changes SaveSlot does not record. A change of the tables gives a new `etag` also where the results are the same.
+  
+  For a page that embeds `@fluxvita/saveslot-ui`: in the exported type `UiStrings`, `tablesChanged` is new.
+- f3f59ef: The evaluation of an Artifact (`ArtifactEvaluation`) carries `timezone`, the time zone of the slot it reads. It is optional: absent when that slot is not there any more.
+- e152382: An Artifact is no longer marked as needing repair because a provider of linked tables could not be reached for a moment: its health stays what it was, and the health check says to check again later. A problem of the health check now also carries `reason` and `retry_after` when a query was `unavailable`.
+- 3a0f5ae: `history_show`, `saveslot history show` and the viewer's record history say whether a change revoked a record or restored it, in the words `history_changes` has. They said only "whether it exists", and the intent could not tell, since an undo keeps the intent of the write it undoes. In the contract, a `"*"` item of a timeline has the optional `exists`: `false` for a revoke, `true` for a record brought back.
+  
+  One result changes for readers: a revoke of a stretch of time, when what gave that stretch has been deleted, is now `removed` in a timeline ("removed by a deletion"), without its interval; it was still given as `applied`. When that deletion is cancelled, it is `applied` again, with its interval.
+- c3b94f3: A deployer's own front end can connect an agent without the confirmation page soon after the person signed in. In server mode, a console session's `connections.issue` is carried out directly, with the new token in the answer, when the person signed in no more than `SAVESLOT_RECENT_LOGIN_SECONDS` ago (600 by default), the scopes are among the default ones, the slots are listed rather than all, and no more than 3 have been issued for that signing in. Any other is confirmed as before.
+  
+  - The identity assertion has to carry `auth_time`, the instant the person last signed in interactively. Without it every connection is confirmed.
+  - `connections.list` marks such a connection `issued_via: "recent_login"`, and `saveslot connection list` says so.
+  - Such a connection stays when the person signs out; only revoking it ends it. A script injected into the front end could use this to connect agents of its own within the limits above. Set `SAVESLOT_RECENT_LOGIN_SECONDS=0` to have every connection confirmed. The setting must be the same in every process.
+- 0e028f4: The log can record members: people other than the owner who can enter a tenant. No command and no page makes one yet. For a host of the kernel, `registerMember`, `renameMember`, `changeMember`, `revokeMember` and `revokeOnAccountDeletion` are new, and a member with `saveslot.connect` can issue connections, which are revoked with it.
+  
+  - The name of a connection is now unique among the connections and members of a tenant together.
+  - `Actor.kind` can be `member`. A client that lists every kind has to take it.
+  - A connection a member issued carries `member` in `connections.list`.
+  - The storage format 9 that comes with this release now also holds who issued each connection. A store made by an unreleased build of `main` at format 9 is not upgraded: make it again.
+  - An export with a member's events has `event_format` 5, which 0.6 refuses, saying that a newer version wrote it.
+- b12c717: In server mode a user can give their SaveSlot and themselves a name: `tenants.rename` (`PATCH /v1/tenant`, `{name?, user_name?}`; `null` clears one), and `tenants.list` (`GET /v1/tenants`) gives them back. Both take a user session, not a connection. Where a read or an administrative operation names the user (`Actor.name`), it now gives the name they filled in, for old records too, and still the ID when there is none. Whoever can see the record sees the name, connections included. A write's receipt goes on giving the ID.
+  
+  The server has the page on which another account accepts an invitation (`/invite`). Nothing can be shared by it yet: no operation sends an invitation in this version.
+  
+  The first start of this version upgrades the control database to format 7, and an earlier version no longer opens it. Back it up first if you may go back.
+- 5c7b1d3: Deleting a source now also clears what a write that cites it says besides values. When a write refers to a message recorded earlier and none of its values rest on it (it changes nothing, or its values are pointed at other evidence), its task label, request key or idempotency key, temporary names and, where the message was its evidence, the interval as written used to stay in the log and in exports. The write now records which earlier sources it cites, so a later deletion finds it.
+  
+  Writes made before this version did not record it: deleting the source does not find them. An export of a slot where such a write changed nothing says `event_format` 5, which 0.6 does not import.
+  
+  A deletion refused because of a premise (`not_in_this_version`, `kind: "premise"`) now names in `ops` the writes that declared the premises, and in `sources` which of the sources asked for meet one, so the others can be deleted without them. In `sources` of an error, `state` is now optional.
+- 4dab32a: This version reads writes made on the page of an Artifact, which a later version will record; it writes none. A source's `kind` can be `page_action`: the request of such a write, one for the values the user gave (level `user_stated`) and one for those the page preset (`agent_inferred`). It is listed, searched, read and deleted as an `api_call` is, and cannot be given or referred to as evidence. More kinds may follow: a client shows one it does not know as it is. A field whose value came from a `page_action` has a `level` with `literal: "na"`; until now a `level` came only with `literal: "hit"`.
+  
+  The event format version is 5 and the tenant storage format 9: a store is upgraded in place when this version first opens it, and 0.6 then refuses to open it, so going back means putting back the backup made before the upgrade.
+- 2492a01: What is written to the log is written by a principal the tenant registered. Appending a new operation now checks its `actor`: a user or a connection the log never registered is refused with a `LogAppendError` that names the ID, and nothing is written. Writes through the service are not affected: it takes only registered principals already.
+  
+  **Incompatible** for a program that writes through `@fluxvita/saveslot-kernel` directly with an ID it never registered. Its tenant still opens, reads, exports and imports as before. To write again:
+  
+  - With a connection's ID (`ci_…`): call `issueConnection` once, as the tenant's active user, with that ID in `id`. What it wrote stays under the same ID.
+  - With a user's ID (`u_…`): only creating and importing a tenant register a user. There are three ways:
+    - Write as the registered user.
+    - Issue a connection and write with its ID. What was written stays under the old ID and counts as another's: where a slot's policy `undo_revoke_others` is `user_confirms`, undoing or revoking it needs the user's confirmation.
+    - Export the tenant, and import it into an empty one as that user: the import registers the user, and the ID can write again. Every other user and connection still active is disabled by the import, and this version cannot enable them again.
+  
+  An import and `log.reconcile` say which such IDs a log holds, in two new optional members of their results, `unregistered_actors` (each ID and its number of events, at most 100) and `unregistered_actors_total`; `saveslot import` prints how many. Where such a connection is named, in a receipt, an item or a history, it is now called a connection and not a user, and a slot it created has a creator in the list.
+- fb3f694: **Breaking for TypeScript callers**: `WriteResult` and `ResolveResult` are now unions told apart by `replayed`: `FirstWriteResult | ReplayedWriteResult`, `FirstResolveResult | ReplayedResolveResult`. The JSON is the same as before. A receipt given again (`replayed: true`) could already lack what a deletion took since; the types now say so. What to change:
+  
+  - Look at `replayed` before reading, in `fields`, the `item`, `effective`, `current_ver`, `previous` or `impact` of a candidate or a part awaiting confirmation, or the `valid` of a part: in a replayed receipt each may be absent. After `if (r.replayed === true) …`, what is left is a first receipt, with these keys as they were.
+  - An entry of `ops` that is only `{ op_index }`, and `original_deleted`, are in a replayed receipt only. In a first receipt every entry of `ops` is an `OpResult`.
+  - `interface X extends WriteResult` no longer compiles, as an interface cannot extend a union: write `type X = WriteResult & { … }`, or extend one of the two. The same for `ResolveResult`.
+  
+  `ReplayedOpResult` and `ReplayedFieldResult` are the types of an op's and a field's result in a replayed receipt.
+- 28947e6: The preview and the receipt of a deletion say when a row comes back. A deletion can take a revoke with an interval out of effect, when the interval's dates came only from what is deleted; the row is then there again. Until now it was listed as kept, with some fields going back to an earlier value. Its result now has `absent_before: true`, and the command line, the MCP text and the web page say that it did not exist before the deletion and does after it.
+- 487afce: In server mode, you can share one Artifact with another account of the same deployment. `saveslot artifact share` shows which columns that account would see and gives an invitation link, once. When the person has accepted it, `saveslot artifact share-confirm` shows who it is, with a short code to compare with theirs, and shares it. They see live results and never the SQL, the slot or any other Artifact. `saveslot artifact shares` lists what is shared, and `saveslot artifact unshare` ends it at once.
+  
+  - A share is paused when what it covers changes: a query, a parameter, a bound column, or the definition of a table it reads. `share-confirm` shows the change, with the SQL before and after, and resumes it.
+  - One asked for in the web viewer or in the deployer's front end waits until you confirm it on the confirmation page or with `saveslot approve`.
+  - What the other account views is in your read records, marked with the share. It does not count as read by you.
+  - The preview and the receipt of a deletion say with how many accounts an Artifact that reads the slot is shared.
+  
+  The operations are `artifact.share_invite`, `artifact.shares`, `artifact.share_confirm`, `artifact.unshare`, `shared.list` and `shared.evaluate`, for user sessions and web sessions only: a connection cannot share. In local mode they answer `not_in_this_version`.
+- 35b88ce: In server mode, an Artifact can be shared in the web viewer. Its menu has "Sharing": what the other account would see, the invitations and the shares, each with what can be done about it. Inviting, confirming and resuming are asked for there and confirmed outside the page. A line above the Artifact says when a share is paused, was ended by a restore, or waits for you, and the dialog that deletes the Artifact says with how many accounts it is shared.
+  
+  "Shared with me", from the list of Artifacts, shows what others share with you. It checks every five minutes while it is in front, and takes away at once what you can no longer see.
+  
+  `shared.evaluate` also gives `from`, the name the person who shares gave themselves. The web components take the evaluation of a shared Artifact as well as your own.
+- 3f29ca1: The read origin can hold `share` and `viewer`, for an evaluation made for an account an Artifact is shared with. Such a read is in the read record under the owner's user, and does not count as the owner having read: it gives no `sv`, `ver` or `item_ver` to a later write that leaves them out, does not move `my_last_read`, and is not among the reads `history` finds by `as_of: { task }`. Nothing makes such a read yet.
+- e745430: `saveslot verify` now lists values that read as something other than what the log gives, and `saveslot verify --repair` shows each one as it is and as it should be, and puts them all right once you confirm. Two kinds are left by earlier versions: totals of a derived table imported before 0.6.2 from a log with a deletion carried out, and rows whose unit or decimal places changed while a deletion was pending that was then cancelled, on 0.6.0 or earlier (5 kg read as 5 g). If either may have happened to you, run `saveslot verify` after the upgrade, and put the values right before you change the structure of the table: such a change fails while one of its rows is wrong. A row a pending deletion touches has to wait until that deletion is cancelled or carried out. A wrong row that makes the rule of a derived table fail is put right too, and the table is worked out after; until then it is named as not checked. Reads as of a moment before the repair still give what was read then. A connection that read one of the wrong values sees `possibly_affected` on that row afterwards.
+- c3b8823: Writing to a row that a deletion in its grace period affects, or naming such a row as a premise of another write, now says so. Such a write takes away the possibility to cancel the deletion, and nothing told the Agent or the user. The receipt carries a warning for each such deletion (`pending_deletion_on_target`), on the op that wrote to the row or named it: the deletion's ID, when it is due (`expires_at`, optional), and, in the text an Agent and the command line give, that it can no longer be cancelled. A row read is marked `pending_deletion`, with the deletion due last when there are several. Both were in the contract and never given. What can be written or cancelled does not change.
+- 351ed97: A deletion's preview and receipt say which value each field goes back to and which write gave it, stretch by stretch on a state table (`reverted_to`, now a list for each field; no version gave it before), and in which intervals an entity has a value again, for example where a revoke no longer applies (`gaps_closed`). They also list the rows that lose a stretch of their history when the deletion is carried out, and whether a row's values stay as they are (`history_erased`). The command line, MCP and the web viewer show all three.
+
+### Patch Changes
+
+- 7038233: Agents are told that a linked table is written with `kind: "linked"`, where they are given its `link` and in the guide on schema documents; their first `slot_change` was refused without it. `channel_list` and `channel_tables` also say that a change that only adds linked tables needs no asking first and the user is told after, as `slot_change` says already.
+- Updated dependencies [c69036f]
+- Updated dependencies [3073c91]
+- Updated dependencies [0e028f4]
+- Updated dependencies [5c7b1d3]
+- Updated dependencies [4dab32a]
+- Updated dependencies [900c673]
+- Updated dependencies [74aace1]
+  - @fluxvita/saveslot-contract-core@0.7.0
+
 ## 0.7.0-rc.1
 
 ### Minor Changes

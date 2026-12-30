@@ -1,6 +1,6 @@
 {
   "name": "@fluxvita/saveslot-daemon",
-  "version": "0.7.0-rc.1",
+  "version": "0.7.0",
   "description": "Process entry for the SaveSlot service: backend selection, configuration, background task scheduler.",
   "license": "Apache-2.0",
   "repository": {
