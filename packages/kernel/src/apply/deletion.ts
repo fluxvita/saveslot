@@ -735,10 +735,11 @@ export function planDeletionCancelled(seq: Seq, present: Obj, input: Cancellatio
 }
 
 /**
- * `changes` of a row without cells on fields `added` by a switch since it was last written to. A
- * switch gives such a field no cell (./rebuild.ts carries those there were); one a deletion gave,
- * with no value and no giver, would make the deletion the row's last change where it changed
- * nothing. Told from the log, not from the cells there are, so that a replay does the same.
+ * `changes` of a row without the cells no item gives on fields `added` by a switch since it was
+ * last written to. A switch gives such a field no cell (./rebuild.ts carries those there were); one
+ * a deletion gave, with no value and no giver, would make the deletion the row's last change where
+ * it changed nothing. A constant the switch filled has a giver, and its cell stays. Told from the
+ * log, not from the cells there are, so that a replay does the same.
  */
 function withoutAddedFields(
   changes: readonly Change[],
@@ -748,7 +749,11 @@ function withoutAddedFields(
   return changes.map((c) => {
     if (c.kind !== "cells") return c;
     const field = c.columns.indexOf("field_id");
-    return { ...c, rows: c.rows.filter((x) => !added.has(x[field] as string)) };
+    const giver = c.columns.indexOf("src_event");
+    return {
+      ...c,
+      rows: c.rows.filter((x) => x[giver] !== null || !added.has(x[field] as string)),
+    };
   });
 }
 
