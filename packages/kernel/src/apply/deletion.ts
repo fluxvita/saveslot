@@ -762,6 +762,54 @@ function withoutAddedFields(
   });
 }
 
+type Given = { readonly from: string | null; readonly to: string | null; readonly giver: string };
+
+/**
+ * Which item gives a cell, and whether it says that the entity has no value. An empty cell no item
+ * gives says nothing a missing cell does not: whether the entity has a value there is the gaps' to
+ * say (`planRows`).
+ */
+const giverOf = (by: { event: Seq; target: string; k: number } | null, noValue: boolean): string =>
+  by === null && !noValue
+    ? "none"
+    : `${by === null ? "-" : key(by.event, by.target, by.k)}|${noValue}`;
+
+const giverAt = (cells: readonly Given[], piece: Interval): string =>
+  // A constant a switch gave lies over the empty cell there, which the switch leaves open
+  // (./rebuild.ts, `withoutEmpty`).
+  cells.find(
+    (c) => c.giver !== "none" && meet([{ from: c.from, to: c.to } as Interval], [piece]).length > 0,
+  )?.giver ?? "none";
+
+const givenIn = (s: Settled, field: string): Given[] =>
+  s.cells
+    .filter((c) => c.field === field)
+    .map((c) => ({
+      from: c.valid?.from ?? null,
+      to: c.valid?.to ?? null,
+      giver: giverOf(c.by, c.noValue === true),
+    }));
+
+/** The whole time cut at every end of `xs`. */
+function piecesOf(
+  xs: readonly { readonly from: string | null; readonly to: string | null }[],
+): Interval[] {
+  const points = [...new Set(xs.flatMap((c) => [c.from, c.to]).filter((x) => x !== null))].sort(
+    cmp,
+  ) as string[];
+  const bounds: (string | null)[] = [null, ...points, null];
+  return bounds
+    .slice(1)
+    .map((to, i) => ({ from: bounds[i] ?? null, to }) as Interval)
+    .filter((x) => x.from === null || x.to === null || x.from < x.to);
+}
+
+/** Where both give a field by the same item, or by none. */
+function givenAlike(a: Settled, b: Settled, field: string): IntervalSet {
+  const [x, y] = [givenIn(a, field), givenIn(b, field)];
+  return canonical(piecesOf([...x, ...y]).filter((p) => giverAt(x, p) === giverAt(y, p)));
+}
+
 /**
  * The first piece of a field of the row, outside the stretches `listed` gives of it, that another
  * item gives once settled than its open cells say, in words; none when there is none. The row's
@@ -778,22 +826,6 @@ export function movedOutside(
     ...settled.cells.map((c) => c.field),
   ]);
   if (!existence) fields.delete("existence");
-  // An empty cell no item gives says nothing a missing cell does not: whether the entity has
-  // a value there is the gaps' to say, held above.
-  const giverOf = (by: { event: Seq; target: string; k: number } | null, noValue: boolean) =>
-    by === null && !noValue
-      ? "none"
-      : `${by === null ? "-" : key(by.event, by.target, by.k)}|${noValue}`;
-  const giverAt = (
-    cells: readonly { from: string | null; to: string | null; giver: string }[],
-    piece: Interval,
-  ) =>
-    // A constant a switch gave lies over the empty cell there, which the switch leaves open
-    // (./rebuild.ts, `withoutEmpty`).
-    cells.find(
-      (c) =>
-        c.giver !== "none" && meet([{ from: c.from, to: c.to } as Interval], [piece]).length > 0,
-    )?.giver ?? "none";
   for (const f of fields) {
     const was = row.openCells
       .filter((c) => c.field === f)
@@ -802,21 +834,9 @@ export function movedOutside(
         to: c.valid_to,
         giver: giverOf(c.src, c.no_value),
       }));
-    const is = settled.cells
-      .filter((c) => c.field === f)
-      .map((c) => ({
-        from: c.valid?.from ?? null,
-        to: c.valid?.to ?? null,
-        giver: giverOf(c.by, c.noValue === true),
-      }));
+    const is = givenIn(settled, f);
     const skip = canonical(listed(f));
-    const points = [
-      ...new Set([...was, ...is, ...skip].flatMap((c) => [c.from, c.to]).filter((x) => x !== null)),
-    ].sort(cmp) as string[];
-    const bounds: (string | null)[] = [null, ...points, null];
-    for (let i = 0; i + 1 < bounds.length; i++) {
-      const piece = { from: bounds[i] ?? null, to: bounds[i + 1] ?? null } as Interval;
-      if (piece.from !== null && piece.to !== null && piece.from >= piece.to) continue;
+    for (const piece of piecesOf([...was, ...is, ...skip])) {
       if (meet([piece], skip).length > 0) continue;
       const before = giverAt(was, piece);
       const after = giverAt(is, piece);
@@ -888,18 +908,31 @@ function planRows(
       empties: gainedEmpties(earlier, row.table, xs, s, row.openCells),
       lost: lostEmpties(earlier, row.table, xs, s, row.openCells),
     });
-    const gainedAsMet = () => {
-      if (earlier.length === 0 || row.clearedLater || row.staleBefore) return [];
+    /** The row as the event met it, settled by the definition of now. */
+    const asMet = () => {
       const met = registered(
         row,
         itemsAfter(seq, { ...row, ...row.met }, new Map(), new Set()).items,
       );
-      const as = settleRowChanges(row.table, row.rowId, met, row.openCells, row.count, seq, intent);
-      return [gainedBy(met, as.settled)];
+      return {
+        items: met,
+        settled: settleRowChanges(row.table, row.rowId, met, row.openCells, row.count, seq, intent)
+          .settled,
+      };
     };
-    const byDefinition = [gainedBy(items, settled), ...gainedAsMet()];
-    const gained = (field: string): IntervalSet =>
-      canonical(byDefinition.flatMap((x) => [...x.values, ...x.empties(field), ...x.lost(field)]));
+    const met = earlier.length === 0 || row.clearedLater || row.staleBefore ? undefined : asMet();
+    const byDefinition =
+      met === undefined ? gainedBy(items, settled) : gainedBy(met.items, met.settled);
+    // Where the row would have changed so without the event. What the event itself gives or takes
+    // there is given by another item than the definition alone would have it, and is to be listed.
+    const gained = (field: string): IntervalSet => {
+      const all = canonical([
+        ...byDefinition.values,
+        ...byDefinition.empties(field),
+        ...byDefinition.lost(field),
+      ]);
+      return met === undefined ? all : meet(all, givenAlike(met.settled, settled, field));
+    };
     const settledChanges = withoutAddedFields(settling, row.addedSince);
     // A deletion D' confirmed after this event touches the row (only in a replay from empty
     // storage, ./apply.ts `clearedLater`): what this event recorded may rest on what D' removed, so
@@ -958,7 +991,7 @@ function planRows(
         !row.staleBefore &&
         !gone &&
         changed &&
-        (!gainedAny || movedOutside(row, settled, gained))
+        (!gainedAny || movedOutside(row, settled, gained, true))
       )
         throw inconsistent(seq, `${row.rowId} changes but the deletion does not list it`);
       if (gone || changed || opens.length > 0) changes.push(...settledChanges);

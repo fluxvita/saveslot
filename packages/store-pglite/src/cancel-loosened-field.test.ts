@@ -4,7 +4,7 @@
 // result lists it (03-deletion «Cancelling a deletion and the grace period»). Fictional data.
 
 import { pending, query, resolve } from "@fluxvita/saveslot-kernel";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   AMOUNT,
   type Any,
@@ -27,6 +27,31 @@ import {
   useFilledConstants,
   w,
 } from "./testing/filled-constants.fixture.ts";
+
+/** While `trying`, what a cancellation without each stretch of its results is refused for. */
+const omitted: { field: string; refused: string | undefined }[] = [];
+let trying = false;
+vi.mock("../../kernel/src/apply/deletion.ts", async (original) => {
+  const real: Any = await original();
+  return {
+    ...real,
+    planDeletionCancelled: (seq: Any, present: Any, input: Any) => {
+      for (const path of trying ? Object.keys(present) : []) {
+        const field = /^results\/\d+\/fields\/(f\d+)\//.exec(path)?.[1];
+        if (field === undefined) continue;
+        const rest = Object.fromEntries(Object.entries(present).filter(([k]) => k !== path));
+        let refused: string | undefined;
+        try {
+          real.planDeletionCancelled(seq, rest, input);
+        } catch (e) {
+          refused = String((e as Error).message);
+        }
+        omitted.push({ field, refused });
+      }
+      return real.planDeletionCancelled(seq, present, input);
+    },
+  };
+});
 
 useFilledConstants();
 
@@ -300,6 +325,89 @@ describe("an entity, its writes on days of their own", () => {
       await both(true);
       await same();
       await end("cancelled", id);
+      await same();
+    },
+    T,
+  );
+
+  /** The next write sees the entity as it is on the days it has values from the start. */
+  const seen = async () => {
+    const r: Any = await query(s.store, ctx(), {
+      table: "budget",
+      entity,
+      valid_at: "2026-04-01",
+    } as never);
+    nowSeen(r.rows[0].ver);
+  };
+  // The deletion takes the undo and the write over it, so that what was undone twice speaks again;
+  // the row as the cancellation met it is by what the deletion restated. Of two required fields one
+  // is made optional since.
+  it(
+    "an undo and the write over it deleted in one, one of two required fields made optional: given back",
+    async () => {
+      const P = ["2026-05-03", "2026-08-11"] as const;
+      await both(false);
+      await say("said one", {
+        intent: "insert",
+        valid_from: "2026-03-25",
+        valid_to: "2026-04-25",
+        set: { amount: "a1", rate: "r1" },
+      });
+      await on("said two", ...P, { amount: "a2", rate: "r2" });
+      await undo("said two");
+      await seen();
+      await on("said q", ...P, { amount: "a3", rate: "r3" });
+      await undo("said q");
+      await seen();
+      await on("said y", ...P, { amount: "a9", rate: "r9" });
+      await seen();
+      await on("said n", ...P, { note: "n4" });
+      const { id } = await drop("undo two", "said y");
+      await same();
+      await both(true);
+      await same();
+      await end("cancelled", id);
+      await same();
+    },
+    T,
+  );
+
+  // What the cancellation gives back is its own doing, though the definition alone gives the entity
+  // a value on the same days: left out of its results, it is refused.
+  it.each([
+    [
+      "the entity has a value there by the definition of now alone",
+      async () => {
+        await draft(table(false));
+        await start("said one", "2026-03-25", { amount: "a1" });
+        await on("said two", "2026-03-25", undefined, { note: "n2" });
+        const { id } = await drop("said one");
+        await draft(table(true));
+        return id;
+      },
+      ["f1"],
+    ],
+    [
+      "one of two required fields made optional, over an undone write",
+      async () => {
+        await overUndone(false);
+        const { id } = await drop("said three");
+        await both(true);
+        return id;
+      },
+      ["f1", "f3"],
+    ],
+  ] as const)(
+    "a stretch the cancellation gives back left out of its results is refused: %s",
+    async (_, history, fields) => {
+      const id = await history();
+      omitted.length = 0;
+      trying = true;
+      await end("cancelled", id);
+      trying = false;
+      const own = omitted.filter((x) => (fields as readonly string[]).includes(x.field));
+      expect([...new Set(own.map((x) => x.field))].sort()).toEqual([...fields]);
+      expect(own.filter((x) => x.refused === undefined)).toEqual([]);
       await same();
     },
     T,
