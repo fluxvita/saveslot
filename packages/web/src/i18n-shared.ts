@@ -13,12 +13,7 @@ export interface SharedStrings {
   readonly fromNone: string;
   readonly since: (at: string) => string;
   readonly notAvailable: string;
-  readonly unreadTitle: string;
   readonly unread: string;
-  /** What is shown is of the evaluation at `at`. */
-  readonly notUpdated: (at: string) => string;
-  /** The same, when what is shown is for the parameters chosen before. */
-  readonly notUpdatedForChoice: (at: string) => string;
 
   // The owner's side («Sharing one's own Artifact»).
   readonly share: string;
@@ -189,10 +184,7 @@ export const SHARED_ZH: SharedStrings = {
   fromNone: "分享的人：一位 SaveSlot 用户",
   since: (at) => `${at} 添加`,
   notAvailable: "现在看不了，可以问分享的人",
-  unreadTitle: "读不到",
   unread: "暂时读不到，稍后再试",
-  notUpdated: (at) => `没能更新，显示的内容截至 ${at}。`,
-  notUpdatedForChoice: (at) => `没能按新的选择更新，显示的仍是之前选择的结果，截至 ${at}。`,
 
   share: "分享",
   shareWhat: (x) => `分享「${x}」`,
@@ -352,11 +344,7 @@ export const SHARED_EN: SharedStrings = {
   fromNone: "Shared by: a SaveSlot user",
   since: (at) => `added ${at}`,
   notAvailable: "Not available now; you can ask the person who shared it",
-  unreadTitle: "Could not be read",
   unread: "Could not be read just now; try again later",
-  notUpdated: (at) => `Could not be updated. What is shown is as of ${at}.`,
-  notUpdatedForChoice: (at) =>
-    `Could not be updated for your new choice. What is shown is still for the one before, as of ${at}.`,
 
   share: "Share",
   shareWhat: (x) => `Share “${x}”`,
