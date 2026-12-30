@@ -11,7 +11,7 @@ English · [简体中文](../../zh-CN/spec/12-artifacts/07-public-links.md)
 
 ## 1. One link, two ways to open it
 
-**Each Artifact has one link** (`pl_…`), made when someone is first added or the link is first copied. Who can open it is a setting of the owner's:
+**Each Artifact has one link** (`pl_…`), made when someone is first added or the sharing dialog is first opened (`artifact.link`). Who can open it is a setting of the owner's:
 
 | Setting | Who can open it |
 |---|---|
@@ -22,7 +22,7 @@ English · [简体中文](../../zh-CN/spec/12-artifacts/07-public-links.md)
 - **Publishing** (`artifact.publish`) names the Artifact and gives back the `acceptance` the owner was shown. It covers the Artifact ID and the share hash ([`06-sharing.md`](06-sharing.md) §3); when it is not that of the present, nothing is published and `confirmation_mismatch` (`changed`) is reported. What cannot be shared now ([`06-sharing.md`](06-sharing.md) §2) cannot be published either, with the same errors. Publishing one in force again reports `invalid_argument` (`already_public`); publishing a paused one (§2) **resumes** it, recording the new share hash.
 - **Stopping** (`artifact.unshare`, naming the public share's ID) goes back to "only people added"; the people added are not affected. Stopping one already stopped gives the same result. At most one second after it returns, no process gives the result any more (§3). What was already seen cannot be taken back.
 - **Resetting the link** (`artifact.reset_link`): nobody can open the old link any more, and the people added need the new one too; the setting of who can open it stays. It is for a link that reached the wrong people, or when the key links are computed from has leaked (§6).
-- **Listing**: `artifact.shares` gives the link, who can open it, the public share's ID, the instant it was published and its state, one of `active`, `paused`, `source_removed` and `restored` of [`06-sharing.md`](06-sharing.md) §5; a paused one comes with `changes` and `acceptance` as there. When it is not public, the `acceptance` to publish with is given. When the link cannot be computed (that key is no longer in the key file), it is not given, and the answer says that the link has to be reset before it can be copied again.
+- **Listing**: `artifact.shares` only reads and makes no link; it gives the link (when there is one), who can open it, the public share's ID, the instant it was published and its state, one of `active`, `paused`, `source_removed` and `restored` of [`06-sharing.md`](06-sharing.md) §5; a paused one comes with `changes` and `acceptance` as there. When it is not public, the `acceptance` to publish with is given. When the link cannot be computed (that key is no longer in the key file), it is not given, and the answer says that the link has to be reset before it can be copied again.
 
 **Order of writing.** Publishing first writes the share in application-layer storage, then records its ID on the link's index row; stopped in between, visitors see nothing. Before writing the share, the share hash is computed again as in [`06-sharing.md`](06-sharing.md) §1 step 2 and checked while holding the lock on the Artifact's row, and the same transaction ends any other public share in force of this Artifact. Stopping first clears the share's ID on the index row, then ends the share, so it cannot be undone from the clearing on.
 
@@ -150,7 +150,8 @@ Someone else's Artifact is only ever shown on the **sandboxed page**; public one
 | The viewer's origin | `POST /web/artifacts/{id}/public` | `artifact.publish`: `{acceptance}` | The owner's web session |
 | The viewer's origin | `POST /web/artifacts/{id}/link/reset` | `artifact.reset_link` | The same |
 | Service origin | `DELETE /v1/artifacts/{id}/shares/{share ID}`, and the same on `/web` | `artifact.unshare` | The owner's user session; on `/web`, the web session |
-| The viewer's origin | `POST /web/shared/open` | Getting a view credential: `{token}` or `{share}` | The web session of any account |
+| The viewer's origin | `POST /web/artifacts/{id}/link` | `artifact.link`: gives the link, making it when there is none | The owner's web session |
+| The viewer's origin | `POST /web/shared/open` | `shared.open`: `{token}` or `{share}`, answered `{view, expires_at}`; for the owner it is `{own}`, their own Artifact's ID | The web session of any account |
 | The viewer's origin | `POST /s/evaluate` | `public.evaluate`: `{token, if_none_match?}` | Anyone, without credentials |
 | The viewer's origin | `POST /s/shared/evaluate` | `shared.evaluate`: `{view, params?, if_none_match?}` | Whoever holds the view credential |
 

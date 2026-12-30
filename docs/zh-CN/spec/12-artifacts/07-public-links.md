@@ -11,7 +11,7 @@
 
 ## 1. 一个链接，两种打开方式
 
-**每个 Artifact 有一个链接**（`pl_…`），第一次添加人或第一次复制链接时建立。谁能用它打开，是所有者的一项设置：
+**每个 Artifact 有一个链接**（`pl_…`），第一次添加人，或第一次打开分享的弹窗（`artifact.link`）时建立。谁能用它打开，是所有者的一项设置：
 
 | 设置 | 谁能打开 |
 |---|---|
@@ -22,7 +22,7 @@
 - **公开**（`artifact.publish`）：指明 Artifact，带回所有者看到的 `acceptance`。`acceptance` 含 Artifact ID 与共享哈希（[`06-sharing.md`](06-sharing.md) §3），与此刻的不符就不公开，报 `confirmation_mismatch`（`changed`）。此刻不能分享的（[`06-sharing.md`](06-sharing.md) §2）同样不能公开，报的错误相同。在效的再公开一次，报 `invalid_argument`（`already_public`）；暂停的（§2）再公开，是**恢复**，改记新的共享哈希。
 - **停止公开**（`artifact.unshare`，指明公开授权的 ID）：回到「只有添加的人」，被添加的人不受影响。已停止的再停止返回同一结果。返回之后至多一秒，没有进程再给出结果（§3）。已经看过的收不回来。
 - **换链接**（`artifact.reset_link`）：旧链接从此谁都打不开，被添加的人也要用新的；谁能打开的设置不变。用在链接传给了不该给的人、或算链接的密钥泄露时（§6）。
-- **列出**：`artifact.shares` 给链接、谁能打开、公开授权的 ID、公开的时刻与状态；状态是 [`06-sharing.md`](06-sharing.md) §5 的 `active`、`paused`、`source_removed`、`restored`，暂停的照那里给 `changes` 与 `acceptance`。没有公开的，给公开要带回的 `acceptance`。算不出链接时（那把密钥已从密钥文件里去掉）不给链接，写明要换链接才能再复制。
+- **列出**：`artifact.shares` 只读，不建链接；它给链接（还没有的不给）、谁能打开、公开授权的 ID、公开的时刻与状态；状态是 [`06-sharing.md`](06-sharing.md) §5 的 `active`、`paused`、`source_removed`、`restored`，暂停的照那里给 `changes` 与 `acceptance`。没有公开的，给公开要带回的 `acceptance`。算不出链接时（那把密钥已从密钥文件里去掉）不给链接，写明要换链接才能再复制。
 
 **写的先后**。公开：先在应用层存储里写授权，再在链接的索引行上记下它的 ID；停在中间时访问者看不到。写授权之前照 [`06-sharing.md`](06-sharing.md) §1 第 2 步重算共享哈希、持 Artifact 行的锁核对，并在同一个事务里结束这个 Artifact 别的在效的公开授权。停止：先清掉索引行上的授权 ID，再结束授权，所以从清掉起就不可逆。
 
@@ -150,7 +150,8 @@
 | 查看界面的来源 | `POST /web/artifacts/{id}/public` | `artifact.publish`：`{acceptance}` | 所有者的网页会话 |
 | 查看界面的来源 | `POST /web/artifacts/{id}/link/reset` | `artifact.reset_link` | 同上 |
 | 服务来源 | `DELETE /v1/artifacts/{id}/shares/{授权 ID}`，`/web` 上同样 | `artifact.unshare` | 所有者的用户会话；`/web` 上是网页会话 |
-| 查看界面的来源 | `POST /web/shared/open` | 换查看凭证：`{token}` 或 `{share}` | 任何账户的网页会话 |
+| 查看界面的来源 | `POST /web/artifacts/{id}/link` | `artifact.link`：给出链接，还没有就建立 | 所有者的网页会话 |
+| 查看界面的来源 | `POST /web/shared/open` | `shared.open`：`{token}` 或 `{share}`，答 `{view, expires_at}`；所有者自己打开的答 `{own}`，是自己的 Artifact ID | 任何账户的网页会话 |
 | 查看界面的来源 | `POST /s/evaluate` | `public.evaluate`：`{token, if_none_match?}` | 任何人，不带凭证 |
 | 查看界面的来源 | `POST /s/shared/evaluate` | `shared.evaluate`：`{view, params?, if_none_match?}` | 持有查看凭证的 |
 
