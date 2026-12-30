@@ -7,7 +7,7 @@
 
 import { readdirSync, readFileSync } from "node:fs";
 import { gunzipSync } from "node:zlib";
-import { importIntoStaging, pending, resolve } from "@fluxvita/saveslot-kernel";
+import { appendImportEvent, importIntoStaging, pending, resolve } from "@fluxvita/saveslot-kernel";
 import { describe, expect, it } from "vitest";
 import { bodyOf } from "./testing/export-file.fixture.ts";
 import {
@@ -20,6 +20,7 @@ import {
   finish,
   HOW,
   type Kind,
+  now,
   type Op,
   rows,
   s,
@@ -27,7 +28,9 @@ import {
   say,
   start,
   T,
+  TENANT,
   text,
+  USER,
   useFilledConstants,
   w,
 } from "./testing/filled-constants.fixture.ts";
@@ -313,6 +316,66 @@ describe("a log of a release", () => {
         .sort();
       expect(got).toEqual(x.now);
       expect(got.join()).toContain("n3");
+    },
+    T,
+  );
+});
+
+// A release up to 0.7.0-rc.0 put such an undo in effect at the confirmation (the same maker, `undo-in-effect/`).
+// It stays as recorded; the cancellation of that deletion gives the value back and has the undo wait again.
+describe("a log of a release whose deletion of another request put a waiting undo in effect", () => {
+  const FILE = new URL(
+    "../../test-backend/fixtures/undo-in-effect/0.7.0-rc.0.json.gz",
+    import.meta.url,
+  );
+  const samples = JSON.parse(gunzipSync(readFileSync(FILE)).toString("utf8")) as Record<
+    "state, carried out" | "state, pending",
+    { log: string[]; now: string[] }
+  >;
+  const values = async () =>
+    (await table())
+      .map((r) => {
+        const { row_id: _r, entity_id: _e, ...v } = JSON.parse(r);
+        return JSON.stringify(v);
+      })
+      .sort();
+  const items = () => rows("SELECT type, state FROM pending_items");
+  const load = async (x: { log: string[] }) => {
+    await s.reset();
+    const { manifest } = await importIntoStaging({ staging: s.store, body: bodyOf(x.log) });
+    await appendImportEvent(s.store, { user: USER, tenant: TENANT, manifest, now: now() } as never);
+  };
+  const inEffect = [{ type: "awaiting_confirmation", state: "superseded" }];
+
+  it(
+    "carried out: imports to what the release read",
+    async () => {
+      const x = samples["state, carried out"];
+      await load(x);
+      expect(await values()).toEqual(x.now);
+      expect(x.now.join()).not.toContain("a2");
+      expect(await items()).toEqual(inEffect);
+      await same();
+    },
+    T,
+  );
+  it.each(HOW)(
+    "pending: imports to what the release read, then %s",
+    async (how) => {
+      const x = samples["state, pending"];
+      await load(x);
+      expect(await values()).toEqual(x.now);
+      expect(x.now.join()).not.toContain("a2");
+      expect(await items()).toEqual(inEffect);
+      const [d] = await rows("SELECT id FROM deletions");
+      await finish(how, d.id, ["secret4", "2027-05-05"]);
+      if (how === "executed") {
+        expect(await values()).toEqual(x.now);
+        expect(await items()).toEqual(inEffect);
+      } else {
+        expect((await values()).filter((r) => r.includes('"a2"'))).toHaveLength(1);
+        expect(await items()).toEqual([{ type: "awaiting_confirmation", state: "open" }]);
+      }
     },
     T,
   );

@@ -8,6 +8,10 @@
 //   SAVESLOT_LOOSENED_OUT=<file> pnpm exec vitest run packages/store-pglite/src/loosened-field-sample-make.test.ts
 //
 // With SAVESLOT_LOOSENED_IN_ONE=1, the two changes of the schema in one switch as well (0.7.0-rc.0).
+// With SAVESLOT_LOOSENED_UNDO=1, an undo instead that waited for a person when the field was made
+// optional, and that the deletion of another request put in effect (fixtures/undo-in-effect/).
+// The content of a pending deletion is exported with it then, so that it can still be cancelled:
+// its day is that of the test's clock, within the grace period.
 // It writes, gzipped, by case: the export, and the table's rows as the release read them. Fictional data.
 
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -30,6 +34,7 @@ import { it } from "vitest";
 import { PgliteBackend } from "./backend.ts";
 
 const OUT = process.env["SAVESLOT_LOOSENED_OUT"];
+const UNDO = process.env["SAVESLOT_LOOSENED_UNDO"] === "1";
 // biome-ignore lint/suspicious/noExplicitAny: results read as JSON
 type Any = any;
 type Op = Record<string, unknown>;
@@ -48,7 +53,7 @@ it.runIf(OUT !== undefined)(
     const out: Record<string, { log: string[]; now: string[] }> = {};
     // Both changes in one switch too, where asked for: a release up to 0.6.2 refuses the deletion then.
     const ways = process.env["SAVESLOT_LOOSENED_IN_ONE"] === "1" ? [false, true] : [false];
-    for (const kind of ["state", "event", "none"] as const)
+    for (const kind of UNDO ? (["state"] as const) : (["state", "event", "none"] as const))
       for (const [carried, once] of ways.flatMap(
         (o) =>
           [
@@ -64,7 +69,9 @@ it.runIf(OUT !== undefined)(
         const anchor = openFileAnchorStore(join(root, "anchor.json"));
         let minute = 0;
         const now = () =>
-          new Date(Date.parse("2026-11-10T08:00:00.000Z") + ++minute * 60_000).toISOString();
+          new Date(
+            Date.parse(`2026-11-${UNDO ? 14 : 10}T08:00:00.000Z`) + ++minute * 60_000,
+          ).toISOString();
         const ctx = (): Any =>
           createOpsContext({
             tenant: TENANT,
@@ -115,7 +122,7 @@ it.runIf(OUT !== undefined)(
         };
         let target: Op | undefined;
         let ver: string | undefined;
-        const say = async (words: string, set: Op, span: Op = {}) => {
+        const say = async (words: string, set: Op | undefined, span: Op = {}) => {
           const r: Any = await write(store, ctx(), {
             sv,
             evidence: [{ kind: "user_message", text: words }],
@@ -124,9 +131,13 @@ it.runIf(OUT !== undefined)(
                 table: "budget",
                 ...(target === undefined
                   ? { intent: "insert" }
-                  : { ...target, ver, intent: "update" }),
+                  : set === undefined
+                    ? target
+                    : { ...target, ver, intent: "update" }),
                 ...span,
-                set: { ...set, ...(kind === "event" ? { on: "2026-05-05" } : {}) },
+                ...(set === undefined
+                  ? {}
+                  : { set: { ...set, ...(kind === "event" ? { on: "2026-05-05" } : {}) } }),
                 // The day from this request too, so that it stays when the first one goes.
                 ...(kind === "event" && target !== undefined
                   ? { evidence_by_field: { on: [0], note: [0] } }
@@ -140,7 +151,15 @@ it.runIf(OUT !== undefined)(
         try {
           await createTenant(store, ctx());
           await draft(text("amount", { required: true }), text("note"));
-          if (kind === "state") {
+          if (UNDO) {
+            await say("said one", { amount: "a1" }, { valid_from: "2026-12-28" });
+            await say("said two", { amount: "a2" }, { valid_from: "2026-03-25" });
+            const [two] = await rows("SELECT max(op) AS op FROM log_events");
+            await say("said three", { note: "n3" }, { valid_from: "2026-03-25" });
+            await say("said four", { note: "secret4" }, { valid_from: "2027-05-05" });
+            // It would leave the entity without a value, the amount being required: it waits.
+            await say("said undo", undefined, { revert: { undo: Number(two.op) } });
+          } else if (kind === "state") {
             await say("said one", { amount: "a1" }, { valid_from: "2026-12-28" });
             await say("said two", { amount: "a2" }, { valid_from: "2026-03-25" });
             await say(
@@ -153,9 +172,9 @@ it.runIf(OUT !== undefined)(
             await say("said three", { note: "n3" });
           }
           if (!once) await draft(text("amount"), text("note"));
-          await draft(text("amount"), text("note"), text("more"));
+          if (!UNDO) await draft(text("amount"), text("note"), text("more"));
           const [x] = await rows(
-            "SELECT s.source_id AS id FROM sources s JOIN log_content c ON c.seq = s.seq WHERE c.path = 'text' AND c.body LIKE '%said two%'",
+            `SELECT s.source_id AS id FROM sources s JOIN log_content c ON c.seq = s.seq WHERE c.path = 'text' AND c.body LIKE '%said ${UNDO ? "four" : "two"}%'`,
           );
           const { binding } = await previewDeletion(store, { sources: [x.id] } as never);
           const d: Any = await confirmDeletion(store, anchor, ctx(), {
@@ -173,9 +192,13 @@ it.runIf(OUT !== undefined)(
           );
           const log: string[] = [];
           await store.read((tx) =>
-            writeExport(tx, { exportedAt: now() as never }, async (l) => {
-              log.push(l.replace(/\n$/, ""));
-            }),
+            writeExport(
+              tx,
+              { includePendingDeletion: UNDO, exportedAt: now() as never },
+              async (l) => {
+                log.push(l.replace(/\n$/, ""));
+              },
+            ),
           );
           const name = `${kind}, ${once ? "in one switch, " : ""}${carried ? "carried out" : "pending"}`;
           out[name] = {
