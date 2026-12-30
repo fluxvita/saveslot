@@ -1,8 +1,8 @@
 // The soak's issues: one per failing test, opened once and commented on when it fails again while
-// open; a soak that left no report gets one too; the GitHub calls are the ones the REST interface
+// open; a soak that left no report gets one too, and the files it did not reach; the GitHub calls are the ones the REST interface
 // documents. The tracker here is a stand-in.
 
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
@@ -10,7 +10,9 @@ import {
   github,
   type Issue,
   marker,
+  type Reported,
   readFailures,
+  readReported,
   report,
   type SoakRun,
   type Tracker,
@@ -34,6 +36,13 @@ const failure = (o: Partial<SoakFailure> = {}): SoakFailure => ({
     '{ seed: -652076658, path: "80:3:2", endOnFailure: true }',
     'Counterexample: [{"ops":[]}]',
   ],
+  ...o,
+});
+
+const found = (failures: SoakFailure[], o: Partial<Reported> = {}): Reported => ({
+  failures,
+  silent: [],
+  unreached: [],
   ...o,
 });
 
@@ -62,7 +71,7 @@ function stand(open: Issue[] = []) {
 describe("report", () => {
   it("a new failure opens an issue with the file, the test, the seed and path, the counterexample and the run", async () => {
     const s = stand();
-    const done = await report([failure()], RUN, s.tracker);
+    const done = await report(found([failure()]), RUN, s.tracker);
     expect(s.labels()).toBe(1);
     expect(s.made).toHaveLength(1);
     const [issue] = s.made;
@@ -90,7 +99,11 @@ describe("report", () => {
       { number: 7, body: "unrelated" },
       { number: 9, body: `${marker(key)}\nThe property soak found a failure.` },
     ]);
-    const done = await report([failure({ lines: ['{ seed: 5, path: "1" }'] })], RUN, s.tracker);
+    const done = await report(
+      found([failure({ lines: ['{ seed: 5, path: "1" }'] })]),
+      RUN,
+      s.tracker,
+    );
     expect(s.made).toEqual([]);
     expect(s.comments).toHaveLength(1);
     expect(s.comments[0]?.issue).toBe(9);
@@ -101,11 +114,11 @@ describe("report", () => {
   it("one issue per test: two tests, two issues; one test failing twice in a run, one issue with both", async () => {
     const s = stand();
     await report(
-      [
+      found([
         failure({ round: 1 }),
         failure({ test: "state table > another", round: 1 }),
         failure({ round: 3, lines: ['{ seed: 3, path: "3" }'] }),
-      ],
+      ]),
       RUN,
       s.tracker,
     );
@@ -118,13 +131,13 @@ describe("report", () => {
   it("a stalled run, no test named: an issue for its file, saying so", async () => {
     const s = stand();
     await report(
-      [
+      found([
         failure({
           test: undefined,
           outcome: "stalled",
           lines: ["stopped after 15 min without finishing"],
         }),
-      ],
+      ]),
       RUN,
       s.tracker,
     );
@@ -135,17 +148,34 @@ describe("report", () => {
 
   it("a soak that failed without its report: an issue of its own, then comments on it", async () => {
     const s = stand();
-    await report([], RUN, s.tracker);
+    await report(found([], { silent: ["soak-2"] }), RUN, s.tracker);
     expect(s.made[0]?.title).toBe("soak: the property soak did not report");
     expect(s.made[0]?.body).toContain("failed without leaving its report");
-    await report([], RUN, s.tracker);
+    expect(s.made[0]?.body).toContain("Without one: `soak-2`.");
+    await report(found([], { silent: ["soak-1", "soak-2"] }), RUN, s.tracker);
+    expect(s.made).toHaveLength(1);
+    expect(s.comments.map((c) => c.issue)).toEqual([100]);
+  });
+
+  it("files not reached: one issue naming them all, not one that says the soak did not report", async () => {
+    const s = stand();
+    await report(found([], { unreached: ["a.prop.test.ts", "b.prop.test.ts"] }), RUN, s.tracker);
+    expect(s.made.map((x) => x.title)).toEqual([
+      "soak: the property soak did not reach every file",
+    ]);
+    expect(s.made[0]?.body).toContain("- `a.prop.test.ts`\n- `b.prop.test.ts`\n");
+    await report(found([], { unreached: ["b.prop.test.ts"] }), RUN, s.tracker);
     expect(s.made).toHaveLength(1);
     expect(s.comments.map((c) => c.issue)).toEqual([100]);
   });
 
   it("a very long counterexample is cut in the issue, the artifact named for the rest", async () => {
     const s = stand();
-    await report([failure({ lines: [`Counterexample: ${"x".repeat(10_000)}`] })], RUN, s.tracker);
+    await report(
+      found([failure({ lines: [`Counterexample: ${"x".repeat(10_000)}`] })]),
+      RUN,
+      s.tracker,
+    );
     expect(s.made[0]?.body.length).toBeLessThan(6_000);
     expect(s.made[0]?.body).toContain("the whole line is in the run's artifact");
   });
@@ -159,6 +189,40 @@ describe("readFailures", () => {
     expect(readFailures(join(dir, "missing"))).toEqual([]);
     writeFileSync(join(dir, "failures.jsonl"), `${JSON.stringify(failure())}\n`);
     expect(readFailures(dir)).toEqual([failure()]);
+  });
+});
+
+describe("readReported", () => {
+  const dir = mkdtempSync(join(tmpdir(), "soak-parts-"));
+  afterAll(() => rmSync(dir, { recursive: true, force: true }));
+  const part = (k: number, files: Record<string, string>) => {
+    mkdirSync(join(dir, `soak-${k}`));
+    for (const [name, text] of Object.entries(files))
+      writeFileSync(join(dir, `soak-${k}`, name), text);
+  };
+
+  it("takes every part: the failures with their artifact, the parts without a summary or missing, the files not reached", () => {
+    const line = `${JSON.stringify(failure())}\n`;
+    part(1, { "failures.jsonl": "", "unreached.json": "[]\n", "summary.md": "" });
+    part(2, { "failures.jsonl": line, "unreached.json": '["a","b"]\n', "summary.md": "" });
+    // Stopped before its end, a failure found by then.
+    part(3, { "failures.jsonl": line });
+    expect(readReported(dir, 4)).toEqual({
+      failures: [
+        { ...failure(), artifact: "soak-2" },
+        { ...failure(), artifact: "soak-3" },
+      ],
+      silent: ["soak-3", "soak-4"],
+      unreached: ["a", "b"],
+    });
+  });
+
+  it("one soak: its output in the directory itself", () => {
+    expect(readReported(join(dir, "soak-2")).failures).toEqual([
+      { ...failure(), artifact: "soak" },
+    ]);
+    expect(readReported(join(dir, "soak-9")).silent).toEqual(["soak"]);
+    expect(() => readReported(dir, Number("x"))).toThrow("SOAK_SHARDS");
   });
 });
 
