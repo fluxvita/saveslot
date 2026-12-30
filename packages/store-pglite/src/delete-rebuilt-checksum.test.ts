@@ -1,8 +1,8 @@
 // Which switches' `tables/<t>` checksums a deletion lists (09-event-format §5.9, `positions`,
 // "those that become invalid as a consequence"): those of the tables a replay from empty storage
-// builds otherwise once the deletion's blocks are cleared, and no other. Left out, the log could be
-// neither imported nor, once the deletion is carried out, replayed; listed for nothing, an import
-// would no longer hold the table to its checksum. Fictional data.
+// may build otherwise once the deletion's blocks are cleared, and none before them. Left out, the
+// log could be neither imported nor, once the deletion is carried out, replayed; listed for
+// nothing, an import would no longer hold the table to its checksum. Fictional data.
 
 import { readdirSync, readFileSync } from "node:fs";
 import { gunzipSync } from "node:zlib";

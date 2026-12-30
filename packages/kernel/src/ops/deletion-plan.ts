@@ -590,7 +590,7 @@ export async function rowOfOp(tx: ReadTx, seq: Seq, i: string): Promise<string |
 }
 
 /**
- * The `tables/<t>` blocks of the switches whose recorded checksum no longer holds (09 §5.9
+ * The `tables/<t>` blocks of the switches whose recorded checksum may no longer hold (09 §5.9
  * `positions`, "those that become invalid as a consequence"): a replay from empty storage builds the
  * table without what the deletion cleared. A switch that rebuilt a table
  *
@@ -599,7 +599,8 @@ export async function rowOfOp(tx: ReadTx, seq: Seq, i: string): Promise<string |
  *   write, cleared too where the item is only given again; a constant's stretch, of the switch that
  *   filled it as well; what an earlier deletion or a cancellation gave an item.
  *
- * No other: its checksum still holds, and an import holds the table to it.
+ * Every other checksum still holds, and an import holds the table to it. One of these may hold too
+ * (what the deletion takes was written over since); it is listed all the same, without rebuilding.
  */
 async function checksumsInvalidated(
   tx: ReadTx,
