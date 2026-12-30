@@ -70,6 +70,7 @@ export function AskedList({
   const s = getStrings(locale);
   const t = s.asked;
   const id = useId();
+  const here = client.session?.confirms_in_browser !== false;
   if (list.length === 0) return null;
   return (
     <section className="wv-asked-list" aria-label={t.heading}>
@@ -85,7 +86,7 @@ export function AskedList({
           </div>
           {x.status === "waiting" && (
             <>
-              {x.confirmUrl !== undefined && (
+              {here && x.confirmUrl !== undefined && (
                 <>
                   <p>{t.signInFirst}</p>
                   <a
@@ -99,7 +100,7 @@ export function AskedList({
                 </>
               )}
               <p>
-                {x.confirmUrl !== undefined ? t.orTerminal : t.inTerminal}{" "}
+                {here && x.confirmUrl !== undefined ? t.orTerminal : t.inTerminal}{" "}
                 <code>saveslot approve</code>
               </p>
               <p className="wv-hint-text">{t.reload}</p>

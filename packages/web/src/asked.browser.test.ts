@@ -477,6 +477,59 @@ it.for([
 
 // Last: it signs the mock's session out.
 it(
+  "a session that cannot confirm in the browser: each of the four says so before anything is filled in, and what waits has no link there",
+  async (ctx) => {
+    if (skipped()) return ctx.skip();
+    const page = await open("/connections");
+    const words = dialogOf(page).getByText(t.notHere);
+    await button(page, t.issue).click();
+    await dialogOf(page).getByLabel(t.issueName).waitFor();
+    expect(await words.count()).toBe(0);
+    await page.route("**/web/session", async (r) => {
+      const a = await r.fetch();
+      await r.fulfill({ response: a, json: { ...(await a.json()), confirms_in_browser: false } });
+    });
+    await page.reload();
+    const told = async () => {
+      await words.waitFor();
+      const at = await words.boundingBox();
+      const first = await dialogOf(page).locator("input, fieldset, p").first().boundingBox();
+      expect(at?.y).toBeLessThan(first?.y ?? 0);
+      const note = dialogOf(page).locator(".wv-not-here");
+      expect(await note.locator("code").innerText()).toBe("saveslot approve");
+      expect(await note.getByRole("button", { name: s.pendingCopyCommand }).count()).toBe(1);
+    };
+    const closed = async () => {
+      await send(page, s.cancel).click();
+      await dialogOf(page).waitFor({ state: "detached" });
+    };
+    await page.getByRole("button", { name: t.widen, exact: true }).first().click();
+    await told();
+    await closed();
+    await page.goto(new URL("/", page.url()).href);
+    await button(page, t.export).click();
+    await told();
+    await closed();
+    await page.goto(new URL(`/slots/${MOCK_LEDGER_SLOT_ID}`, page.url()).href);
+    await button(page, t.policyChange).click();
+    await told();
+    await closed();
+    await page.goto(new URL("/connections", page.url()).href);
+    await button(page, t.issue).click();
+    await told();
+    // It can be asked for all the same.
+    await dialogOf(page).getByLabel(t.issueName).fill("Script");
+    await dialogOf(page).getByLabel("saveslot.read").check();
+    await dialogOf(page).getByLabel(t.issueAll).check();
+    await send(page, t.submit).click();
+    await asked(page).getByText(t.inTerminal).waitFor();
+    expect(await asked(page).getByRole("link").count()).toBe(0);
+    await page.context().close();
+  },
+  T,
+);
+
+it(
   "signing out tells what is voided from what goes on",
   async (ctx) => {
     if (skipped()) return ctx.skip();

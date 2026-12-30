@@ -17,6 +17,7 @@ import { readAsked, useAsk, useAskedList, useFresh } from "../hooks/useAsked.ts"
 import { getStrings, type ViewerLocale } from "../i18n.ts";
 import { formatError } from "../pending-helpers.ts";
 import { ActionDialog } from "./ActionDialog.tsx";
+import { CopyText } from "./CopyText.tsx";
 import { Words } from "./Words.tsx";
 
 export interface AskDialogProps {
@@ -49,6 +50,29 @@ export const askRefusal =
   (locale: ViewerLocale) =>
   (e: WebError): string | undefined =>
     e.code === "rate_limited" ? getStrings(locale).asked.tooMany(e.retryAfter) : undefined;
+
+const APPROVE = "saveslot approve";
+
+/** Before anything is filled in: where it has to be confirmed, when that cannot be in the browser. */
+export function NotHere({
+  client,
+  locale,
+}: {
+  readonly client: WebClient;
+  readonly locale: ViewerLocale;
+}) {
+  const s = getStrings(locale);
+  if (client.session?.confirms_in_browser !== false) return null;
+  return (
+    <div className="wv-banner wv-banner-warn wv-not-here">
+      <span>{s.asked.notHere}</span>
+      <code>{APPROVE}</code>
+      <CopyText text={APPROVE} small t={s.shared}>
+        {s.pendingCopyCommand}
+      </CopyText>
+    </div>
+  );
+}
 
 /** What a dialog reads when it opens, or that it could not be read: then nothing can be sent. */
 export function Fresh({
@@ -170,6 +194,7 @@ export function IssueDialog({ client, onDone, ...p }: AskDialogProps & { place: 
         onDone();
       }}
     >
+      <NotHere client={client} locale={p.locale} />
       <p className="wv-hint-text">
         <Words text={t.issueFor} />
       </p>
@@ -258,6 +283,7 @@ export function PolicyDialog({
         onDone();
       }}
     >
+      <NotHere client={client} locale={p.locale} />
       <Fresh failed={failed} loading={policy === undefined} locale={p.locale}>
         {policy !== undefined && (
           <>
@@ -370,6 +396,7 @@ export function ExportDialog({ client, onDone, ...p }: AskDialogProps & { place:
         onDone();
       }}
     >
+      <NotHere client={client} locale={p.locale} />
       <p className="wv-hint-text">{t.exportWhat}</p>
       <p className="wv-hint-text">
         <Words text={t.exportWhere} />

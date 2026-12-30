@@ -361,6 +361,22 @@ describe("a one-time code and its redemption", () => {
           )
         ).rows;
       expect(await marks()).toEqual([{ email: "lin@example.com", has_auth_time: true }]);
+      // Said only of an external login known to say nothing of it.
+      const noAuthTime = async () => (await web.sessionOf(r.token, NOW))?.noAuthTime;
+      expect([r.session.noAuthTime, await noAuthTime()]).toEqual([undefined, undefined]);
+      for (const [sid, has, said] of [
+        ["sid-from-row", false, true],
+        ["sid-from-row", null, undefined], // Made before it was recorded.
+        [null, false, undefined], // A local account's, which confirms by its password.
+      ] as const) {
+        await db.write((tx) =>
+          tx.query(
+            "UPDATE web_sessions SET login_sid = $2, has_auth_time = $3 WHERE token_hash = $1",
+            [tokenHash(r.token), sid, has],
+          ),
+        );
+        expect(await noAuthTime(), `${sid} ${has}`).toBe(said);
+      }
       // A login that has ended gets no code.
       await db.write((tx) => tx.query("DELETE FROM web_logins WHERE id = $1", [s.login]));
       await expect(
