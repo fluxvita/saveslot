@@ -558,6 +558,8 @@ function ResumeDialog({ client, artifactId, blocks, now, onDone, ...p }: StepPro
     alike.set(key, [...(alike.get(key) ?? []), x]);
   }
   const cannot = paused.find((x) => x.acceptance === undefined);
+  /** They are resumed one by one: whom a refusal comes too late for. */
+  const done = useRef<string[]>([]);
   return (
     <Ask
       {...p}
@@ -565,11 +567,19 @@ function ResumeDialog({ client, artifactId, blocks, now, onDone, ...p }: StepPro
       confirm={t.resume}
       ready={paused.length > 0 && cannot === undefined}
       noAnswer={t.resumeNoAnswer}
+      refusal={(e) => {
+        if (done.current.length === 0) return undefined;
+        const some = t.resumedSome(done.current.join(", "));
+        const why = e.code === "confirmation_mismatch" ? undefined : refusalOf(e, t);
+        return why === undefined ? some : `${some} ${why}`;
+      }}
       run={async () => {
+        done.current = [];
         for (const x of paused) {
           if (x.acceptance === undefined) return;
           if (x.of === "public") await client.publish(artifactId, x.acceptance);
           else await client.share(artifactId, { share: x.share }, x.acceptance);
+          done.current.push(x.who);
         }
         onDone(t.resumed);
       }}

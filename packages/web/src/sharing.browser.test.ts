@@ -222,6 +222,51 @@ it(
 );
 
 it(
+  "resuming two, the second refused: who was resumed is said, and not that nothing was done",
+  async (ctx) => {
+    if (skipped()) return ctx.skip();
+    const page = await open(HOME);
+    const share = { state: "paused", added_at: "2026-12-10T10:00:00.000Z" };
+    const two = [
+      { ...share, share: "sh_1", email: "ada@example.com", acceptance: "a1" },
+      { ...share, share: "sh_2", email: "max@example.com", acceptance: "a2" },
+    ];
+    let posts = 0;
+    await page.route(`**${SHARES}`, async (r) => {
+      if (r.request().method() === "POST") {
+        posts++;
+        if (posts > 1)
+          return r.fulfill({
+            status: 409,
+            json: { error: { code: "confirmation_mismatch", message: "x" } },
+          });
+        two[0] = {
+          ...share,
+          state: "active",
+          share: "sh_1",
+          email: "ada@example.com",
+          acceptance: "",
+        };
+        return r.fulfill({ json: { share: two[0] } });
+      }
+      const now = await (await r.fetch()).json();
+      return r.fulfill({ json: { ...now, shares: two } });
+    });
+    await openSharing(page);
+    await sharing(page).getByRole("button", { name: t.seeChanges }).click();
+    const ask = dialog(page, t.resumeTitle);
+    await ask.getByText(t.resumeWho("ada@example.com, max@example.com")).waitFor();
+    await ask.getByRole("button", { name: t.resume }).click();
+    await ask.getByText(t.resumedSome("ada@example.com")).waitFor();
+    expect(await ask.getByText(t.changedNow).count()).toBe(0);
+    // What is asked now is the one that is left.
+    await ask.getByText(t.resumeWho("max@example.com"), { exact: true }).waitFor();
+    await page.context().close();
+  },
+  T,
+);
+
+it(
   "the link: copied, given to copy by hand when that is refused, reset after asking, and reset first when it is lost",
   async (ctx) => {
     if (skipped()) return ctx.skip();

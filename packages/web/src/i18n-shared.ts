@@ -87,6 +87,8 @@ export interface SharedStrings {
   readonly resumeTitle: string;
   readonly resumeWho: (who: string) => string;
   readonly resumed: string;
+  /** A refusal came after some were resumed. */
+  readonly resumedSome: (who: string) => string;
   readonly resumeNoAnswer: string;
   readonly changes: string;
   readonly queryChanged: (name: string) => string;
@@ -282,6 +284,8 @@ export const SHARED_ZH: SharedStrings = {
   resumeTitle: "让别人继续看？",
   resumeWho: (x) => `恢复之后又能看的：${x}`,
   resumed: "已恢复，别人又能看了。",
+  resumedSome: (who) =>
+    `已经恢复：${who}。其余的没有恢复，仍然看不到。请看过现在的内容，再点一次。`,
   resumeNoAnswer: "没有收到回答，可能已经恢复了。请关闭后看名单。",
   changes: "全部改动",
   queryChanged: (n) => `「${n}」改过，对方看到的行可能变多。`,
@@ -456,6 +460,8 @@ export const SHARED_EN: SharedStrings = {
   resumeTitle: "Let them see it again?",
   resumeWho: (x) => `Who can see it again: ${x}`,
   resumed: "Resumed: they can see it again.",
+  resumedSome: (who) =>
+    `Resumed: ${who}. The rest were not, and still cannot see it. Look at it as it is now, and press again.`,
   resumeNoAnswer: "No answer came, and it may have been resumed. Close this and look at the list.",
   changes: "All that changed",
   queryChanged: (n) => `“${n}” was changed: they may see more rows than before.`,
