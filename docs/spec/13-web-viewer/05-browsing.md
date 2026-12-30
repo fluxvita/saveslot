@@ -177,7 +177,7 @@ When it opens it calls `artifact.shares`, and `artifact.link` when there is no l
 - When it is public, "Anyone with the link can see this"; when its title or texts changed since it was published (`text_changed_at`), that too.
 - When people can see it, how many; those who have not opened it yet count, those that expired do not.
 - When one is paused, that the other person cannot see it now, with "See what changed"; when one is no longer in force because the tenant was restored from a backup (`restored`), that it has to be added or published again. `account_unknown` and `source_removed` are not mentioned: nobody can use the former, and for the latter this page already says that the data source is gone.
-- With none of these, nothing. The list of Artifacts marks those that are public.
+- With none of these, nothing. The list of Artifacts marks those whose link is set to "anyone with the link" (`ArtifactSummary.public`); it does not say whether that is paused, which the dialog does.
 
 `restored` and `account_unknown` can be used by nobody any more: in the dialog each says what happened to it, and its button is "Take off the list", not "Remove".
 
