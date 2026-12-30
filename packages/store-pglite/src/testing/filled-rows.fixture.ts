@@ -40,6 +40,38 @@ export const sayOf = async (
   row.ver = r.ops[0].ver ?? row.ver;
 };
 
+/** One table's two rows, `<name>gap` as in `filledRows`; a write on the first that rests on a third row, its days ending where the filled stretch does. */
+export const premisedRows = async (): Promise<[FilledRow, FilledRow]> => {
+  await draft([budget([AMOUNT, text("owner")])]);
+  const begin = async (name: string): Promise<FilledRow> => {
+    const r: Any = await w(`we said ${name}base`, [
+      {
+        table: "budget",
+        intent: "insert",
+        valid_from: "2026-01-01",
+        set: { amount: name, owner: "ann" },
+      },
+    ]);
+    return { table: "budget", entity: r.ops[0].target.entity, ver: r.ops[0].ver };
+  };
+  const [one, two, seen] = [await begin("one"), await begin("two"), await begin("seen")];
+  const gap = (from: string, to: string) => ({
+    valid_from: from,
+    valid_to: to,
+    set: { owner: null },
+  });
+  await sayOf(one, "we said onegap", gap("2026-03-02", "2026-04-03"));
+  await sayOf(two, "we said twogap", gap("2026-06-04", "2026-07-05"));
+  await draft([budget([AMOUNT, FILLED])]);
+  await sayOf(one, "we said onepremised", {
+    valid_from: "2026-03-25",
+    valid_to: "next_change",
+    set: { owner: "dan" },
+    premises: [{ table: "budget", entity: seen.entity, ver: seen.ver }],
+  });
+  return [one, two];
+};
+
 /** The two rows: of each, `<name>gap` stated the days filled, March 2nd to April 3rd or June 4th to July 5th. */
 export const filledRows = async (
   where: (typeof WHERE)[number],

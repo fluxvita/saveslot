@@ -26,6 +26,7 @@ import {
   goOnFromVersion,
   HOW,
   now,
+  preview,
   rows,
   s,
   same,
@@ -34,12 +35,18 @@ import {
   USER,
   useFilledConstants,
 } from "./testing/filled-constants.fixture.ts";
-import { type FilledRow, filledRows, sayOf, WHERE } from "./testing/filled-rows.fixture.ts";
+import {
+  type FilledRow,
+  filledRows,
+  premisedRows,
+  sayOf,
+  WHERE,
+} from "./testing/filled-rows.fixture.ts";
 
 useFilledConstants();
 
 const DIR = new URL("../../test-backend/fixtures/filled-rows/v0.7.0-rc.0/", import.meta.url);
-type Where = (typeof WHERE)[number];
+type Where = (typeof WHERE)[number] | "premised rows";
 const loaded = async (where: Where): Promise<[FilledRow, FilledRow]> => {
   const file = gunzipSync(readFileSync(new URL(`${where.replace(" ", "-")}.ndjson.gz`, DIR)));
   await s.reset();
@@ -145,3 +152,51 @@ describe.each([
     });
   });
 });
+
+// A premise's days are in the head of the operation that declares it, which the list is not held to
+// above: no deletion of this version clears one, it is refused instead (07-scope-v1 «7. Deletion»).
+// Releases before 0.7.0 named the constant there, and what another row was filled for is no reason
+// to refuse.
+describe.each([
+  ["this version", premisedRows, false],
+  ["0.7.0-rc.0", () => loaded("premised rows"), true],
+] as const)(
+  "a premise's days ending where a filled stretch does, in a log of %s",
+  (_, made, named) => {
+    const days = async () => {
+      const [x] = await rows(
+        `SELECT c.body, EXISTS (SELECT 1 FROM block_deps d JOIN log_events w ON w.seq = d.dep_event
+         WHERE d.seq = c.seq AND d.path = c.path AND w.type = 'schema.switched') AS named
+       FROM log_content c WHERE c.path = 'ops/0/premise_valid/0'`,
+      );
+      return { during: JSON.parse(x.body).during, named: x.named };
+    };
+    const as = { during: { from: "2026-03-25", to: "2026-04-03" }, named };
+
+    it.each(HOW)(
+      "what another row was filled for is deleted, the premise as it was, the deletion %s",
+      async (how) => {
+        await made();
+        expect(await days()).toEqual(as);
+        const d = await drop("twogap");
+        expect(d.fills).toBe(1);
+        expect(await days()).toEqual(as);
+        await finish(how, d.id, ["twogap", "2026-06-04", "2026-07-05"]);
+        expect(await days()).toEqual(as);
+      },
+      T,
+    );
+
+    it(
+      "what its own row was filled for: refused for the premise",
+      async () => {
+        await made();
+        await expect(preview("onegap")).rejects.toMatchObject({
+          detail: { reason: "not_implemented", kind: "premise" },
+        });
+        expect(await days()).toEqual(as);
+      },
+      T,
+    );
+  },
+);

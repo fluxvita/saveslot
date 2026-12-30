@@ -22,5 +22,17 @@
       "entity": "e_SJND93RH5BBS784PKGKKM6YSY5",
       "ver": "v54.0"
     }
+  ],
+  "premised rows": [
+    {
+      "table": "budget",
+      "entity": "e_SSZXED3MTJ2GERYTH6SPYA85F2",
+      "ver": "v31.0"
+    },
+    {
+      "table": "budget",
+      "entity": "e_EXRGQ5R0Q0EWTV4Q25329JT1JX",
+      "ver": "v21.0"
+    }
   ]
 }
