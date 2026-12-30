@@ -2,12 +2,16 @@
 // (03-data-model/03-deletion.md «Other», the row for the constant `backfill`; 09-event-format §3.5):
 // writes that wait, are acknowledged, undone and confirmed, by two people; earlier deletions carried
 // out, cancelled or still pending; one switch that fills a constant or two, and one that makes the
-// required field optional, with a rebuild at once, later or not; the log in the shape of
-// this version or of one before 0.7.0. After every deletion, confirmed and then carried out or
-// cancelled: the log replays from empty and imports from its export to the same tables, and nothing
-// a request deleted said, its days included, is in any table. Every request states days of its own,
-// so each day tells whose it is. Two more rows the first switch fills, one in a second table, are
-// written by requests no deletion takes: none of their blocks is ever listed. Which stretches go is delete-filled-constants.prop.test.ts's.
+// required field optional, with a rebuild at once, later or not; one that changes a unit; one that
+// adds a field, filled or not; the log in the shape of this version or of one before 0.7.0. After
+// every deletion, confirmed and then carried out or cancelled: the log replays from empty and
+// imports from its export to the same tables, and nothing a request deleted said, its days
+// included, is in any table. A replay goes wrong as the live tables do, so a read of now is also
+// held against one as of the last operation, and the tables and the version cells after a
+// cancellation against those before the deletion; and the history goes on after a cancellation.
+// Every request states days of its own, so each day tells whose it is. Two more rows the first
+// switch fills, one in a second table, are written by requests no deletion takes: none of their
+// blocks is ever listed. Which stretches go is delete-filled-constants.prop.test.ts's.
 // Fictional data.
 
 import { mkdtempSync, rmSync } from "node:fs";
@@ -20,6 +24,7 @@ import {
   createOpsContext,
   createTenant,
   executeDeletion,
+  history,
   JudgeError,
   pending,
   previewDeletion,
@@ -43,10 +48,10 @@ import { listedOfOtherRows } from "./testing/listed-rows.fixture.ts";
 import { replaysAsLive } from "./testing/replays-as-live.fixture.ts";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
 
-vi.setConfig({ testTimeout: 260_000 });
+vi.setConfig({ testTimeout: 1_200_000 });
 const SEED = process.env["PROP_SEED"] === undefined ? undefined : Number(process.env["PROP_SEED"]);
 fc.configureGlobal({
-  interruptAfterTimeLimit: 240_000,
+  interruptAfterTimeLimit: 1_100_000,
   markInterruptAsFailure: true,
   ...(SEED !== undefined ? { seed: SEED } : {}),
   ...(process.env["PROP_PATH"] ? { path: process.env["PROP_PATH"], endOnFailure: true } : {}),
@@ -59,8 +64,12 @@ const TENANT = `tn_${"7".repeat(26)}`;
 const USER = `u_${"1".repeat(26)}`;
 const B = `ci_${"3".repeat(26)}`;
 const tally: Record<string, number> = {};
+/** What the steps after a cancellation reach is counted apart: the guards below are about the others. */
+const AFTERWARDS = "after a cancellation: ";
+let afterwards = false;
 const count = (k: string, by = 1) => {
-  tally[k] = (tally[k] ?? 0) + by;
+  const at = afterwards ? AFTERWARDS + k : k;
+  tally[at] = (tally[at] ?? 0) + by;
 };
 takeFilledRows();
 let s: ReusableStore;
@@ -72,12 +81,14 @@ let minute = 0;
 let n = 0;
 const now = () =>
   new Date(Date.parse("2026-11-14T09:00:00.000Z") + ++minute * 60_000).toISOString();
-const ctx = (actor = USER) =>
+/** The task of the reads this file makes to compare: the days they ask for are theirs. */
+const COMPARING = "comparing";
+const ctx = (actor = USER, task = "w") =>
   createOpsContext({
     tenant: TENANT,
     actor,
     trigger: null,
-    task: "w",
+    task,
     visibility: { kind: "all" },
     idempotency_window: 600_000,
     idempotency_key_window: 86_400_000,
@@ -98,12 +109,20 @@ afterAll(async () => {
 }, 240_000);
 
 const text = (name: string, more: Op = {}) => ({ name, type: "text", description: name, ...more });
+const load = (unit: "kg" | "g") => ({
+  name: "load",
+  type: "quantity",
+  unit,
+  scale: 2,
+  description: "a load",
+});
 async function draft(
   base_version: number | null,
   owner: Op,
   note: Op = {},
   amount: Op = { required: true },
   more: readonly Op[] = [],
+  unit: "kg" | "g" = "kg",
 ) {
   const d: Any = await schemaDraft(s.store, ctx(), {
     document: {
@@ -119,6 +138,7 @@ async function draft(
           text("amount", amount),
           text("owner", owner),
           text("note", note),
+          load(unit),
           ...more,
         ]),
       })),
@@ -169,6 +189,8 @@ const step = fc.record({
     "loosen",
     "loosen",
     "rebuild",
+    // The load's unit changed.
+    "unit",
   ),
   at: fc.nat({ max: 11 }),
   days: fc.option(fc.integer({ min: 1, max: 6 }), { nil: undefined }),
@@ -176,6 +198,17 @@ const step = fc.record({
   clear: fc.boolean(),
 });
 type Step = typeof step extends fc.Arbitrary<infer S> ? S : never;
+/** What comes after a cancellation: the table changed, another request deleted, a write. */
+const later: fc.Arbitrary<Step> = fc.record({
+  how: fc.constantFrom("rebuild", "rebuild", "unit", "loosen", "drop", "drop", "write"),
+  at: fc.nat({ max: 11 }),
+  days: fc.constant(undefined),
+  set: fc.uniqueArray(fc.constantFrom("amount", "owner", "note"), { minLength: 1, maxLength: 2 }),
+  clear: fc.boolean(),
+});
+/** A request that gives a load too, and a field added filled: told by `at`. */
+const gives = (at: number) => at % 3 === 1;
+const filled = (at: number) => at % 2 === 1;
 /** The days of request `j`: no other request has one of them, nor the clock (a deletion's due day). */
 const dayOf = (slot: number, j: number, end: 0 | 1) =>
   new Date(Date.UTC(2020, 0, 1 + slot * 40 + j * 2 + end)).toISOString().slice(0, 10);
@@ -209,7 +242,8 @@ const LEADS: readonly (readonly Step[])[] = [
 ];
 /** Refused by the rules: the request leaves nothing. */
 const refused = (e: unknown) => {
-  const { code } = e as Any;
+  const { code, name } = e as Any;
+  if (name === "AssertionError") throw e;
   if (
     !(e instanceof WriteError || e instanceof JudgeError) &&
     (code === undefined || code === "internal")
@@ -224,6 +258,20 @@ const ALL_AMOUNTS = -1;
 const REBUILT: Step[] = [lead("loosen"), lead("rebuild"), lead("switch"), lead("write")];
 /** Histories this search found, run every time, before the random ones. */
 const FOUND = [
+  // A field added with a constant, and the deletion of the request it begins with cancelled: the
+  // constant's cell was gone from the version table, so the next field could not be added and
+  // nothing else deleted. A replay lacked it too, and nothing came after the cancellation then.
+  [
+    { owner: false, at: 0, split: "any" },
+    [],
+    [{ ...lead("rebuild"), at: 1 }],
+    [1],
+    "cancelled",
+    false,
+    0,
+    false,
+    [lead("rebuild"), lead("drop", true), lead("write")],
+  ],
   // An undo of the owner, `amount` made optional and the table rebuilt, every request that gave an
   // amount deleted: the undo's cell without a value is on the owner only by the new definition, and
   // the import stopped at the rebuild (found with the search steered to such histories).
@@ -423,8 +471,8 @@ const FIXED = [...FOUND, ...MADE];
 /**
  * The least of the random histories that must reach one of the first four of `REACHED`: a guard
  * against the generator degrading as a whole, set for a false failure below 1e-4 at the default 20.
- * Of 102 random histories 84 reached one, p = 0.82: fewer than 4 of 20 do with probability 1e-10,
- * and 1.1e-4 were the share to fall by three tenths (0.58).
+ * Of 40 random histories 30 reached one before their last deletion, p = 0.75: fewer than 4 of 20 do
+ * with probability 3e-8, and 6e-4 were the share to fall by three tenths (0.525).
  */
 const LEAST_REACHING = 4;
 
@@ -442,8 +490,10 @@ const property = async () => {
     old: boolean,
     leading: number,
     dropLast: boolean,
+    next: readonly Step[] = [],
   ) => {
     await s.reset();
+    afterwards = false;
     minute = 0;
     said.clear();
     anchor = openFileAnchorStore(join(root, `anchor-${++n}.json`));
@@ -458,24 +508,46 @@ const property = async () => {
     let named = false;
     let gapUndo: number | undefined;
     // What the table's definition is since the first switch: `note` filled, `amount` optional, fields added.
-    let [tight, loose, added] = [false, false, 0];
+    // Of each field added, whether it was filled with a constant.
+    let [tight, loose, grams] = [false, false, false];
+    let added: readonly boolean[] = [];
     // `amount` was made optional and no switch has rebuilt the table since: no row is settled by it.
     let unsettled = false;
-    const redefine = async (to: { tight?: boolean; loose?: boolean; added?: number }) => {
-      const next = { tight, loose, added, ...to };
+    const redefine = async (to: {
+      tight?: boolean;
+      loose?: boolean;
+      grams?: boolean;
+      added?: readonly boolean[];
+    }) => {
+      const next = { tight, loose, grams, added, ...to };
       await draft(
         sv,
         { required: true },
         next.tight ? { required: true, ...(tight ? {} : { backfill: { const: "none" } }) } : {},
         next.loose ? {} : { required: true },
-        Array.from({ length: next.added }, (_, i) => text(`more${i}`)),
+        next.added.map((f, i) =>
+          text(
+            `more${i}`,
+            f
+              ? { required: true, ...(i < added.length ? {} : { backfill: { const: "given" } }) }
+              : {},
+          ),
+        ),
+        next.grams ? "g" : "kg",
       );
       const now = Number((await rows("SELECT current_sv FROM slots"))[0].current_sv);
-      if (now === sv) return false;
+      if (now === sv) {
+        // Beside a pending deletion only.
+        expect(waiting, "a switch that did not go through").not.toEqual([]);
+        return false;
+      }
       sv = now;
       unsettled =
-        next.tight === tight && next.added === added && (unsettled || next.loose !== loose);
-      ({ tight, loose, added } = next);
+        next.tight === tight &&
+        next.added === added &&
+        next.grams === grams &&
+        (unsettled || next.loose !== loose);
+      ({ tight, loose, grams, added } = next);
       return true;
     };
     const waiting: { id: string; of: { gone?: boolean } }[] = [];
@@ -526,6 +598,7 @@ const property = async () => {
         set: {
           amount: "a00",
           ...(first.owner && first.split === "none" ? { owner: "o00" } : {}),
+          ...(gives(first.at) ? { load: { value: "1.5", unit: "kg" } } : {}),
         },
       },
       [zero],
@@ -553,12 +626,16 @@ const property = async () => {
         if (await redefine({ tight: true })) count("second switch");
         return;
       }
+      if (x.how === "unit") {
+        if (sv >= 2 && (await redefine({ grams: !grams }))) count("unit changed");
+        return;
+      }
       if (x.how === "loosen" || x.how === "rebuild") {
         if (sv < 2 || (x.how === "loosen" && loose)) return;
         const to = x.how === "loosen" ? { loose: true } : {};
-        if (
-          await redefine({ ...to, ...(x.how === "rebuild" || x.clear ? { added: added + 1 } : {}) })
-        ) {
+        const more = x.how === "rebuild" || x.clear ? { added: [...added, filled(x.at)] } : {};
+        if (await redefine({ ...to, ...more })) {
+          if ("added" in more && filled(x.at)) count("a filled field added");
           count(x.how === "rebuild" ? "rebuilt" : "loosened");
           if (x.how === "loosen" && x.clear) count("loosened and rebuilt");
         }
@@ -709,6 +786,7 @@ const property = async () => {
           amount: `a${nn}`,
           ...(sv > 1 || x.clear ? { owner: `o${nn}` } : {}),
           ...(tight ? { note: `n${nn}` } : {}),
+          ...Object.fromEntries(added.flatMap((f, i) => (f ? [[`more${i}`, `m${nn}`]] : []))),
         };
         await put(
           { entity, intent: "update", ver: await cur(), acknowledge: ["overwrite"], ...span, set },
@@ -788,12 +866,16 @@ const property = async () => {
         {
           entity,
           intent: "update",
-          ver: x.how === "stale" ? vers[0] : vers.at(-1),
+          // A deletion has changed the row since the last write: read again.
+          ver: x.how === "stale" ? vers[0] : afterwards ? await cur() : vers.at(-1),
           valid_from: from,
           ...(to === undefined ? {} : { valid_to: to }),
-          set: Object.fromEntries(
-            x.set.map((f) => [f, x.clear && f !== "amount" ? null : `${f[0]}${nn}`]),
-          ),
+          set: {
+            ...Object.fromEntries(
+              x.set.map((f) => [f, x.clear && f !== "amount" ? null : `${f[0]}${nn}`]),
+            ),
+            ...(gives(x.at) ? { load: { value: `${j}.5`, unit: "kg" } } : {}),
+          },
         },
         [from, ...(to === undefined ? [] : [to])],
       );
@@ -850,17 +932,77 @@ const property = async () => {
     }
     count(old ? "histories old" : "histories new");
     // The table by the versions made: a draft refused beside a pending deletion is in the log too.
-    const table = async () => {
-      const [last] = await rows<{ name: string }>(
-        `SELECT table_name AS name FROM information_schema.tables
-         WHERE table_schema = current_schema() AND table_name ~ '^t_t1_v[0-9]+$'
-         ORDER BY length(table_name) DESC, table_name DESC LIMIT 1`,
-      );
-      return (await rows<{ r: Any }>(`SELECT to_jsonb(x) - 'last_ver' AS r FROM "${last?.name}" x`))
+    const last = async () =>
+      (
+        await rows<{ name: string }>(
+          `SELECT table_name AS name FROM information_schema.tables
+           WHERE table_schema = current_schema() AND table_name ~ '^t_t1_v[0-9]+$'
+           ORDER BY length(table_name) DESC, table_name DESC LIMIT 1`,
+        )
+      )[0]?.name;
+    const listed = async (sql: string) =>
+      (await rows<{ r: Any }>(sql))
         .map((x) => (typeof x.r === "string" ? x.r : JSON.stringify(x.r)))
         .sort();
+    const table = async () =>
+      listed(`SELECT to_jsonb(x) - 'last_ver' AS r FROM "${await last()}" x`);
+    /**
+     * The open cells: the stretch, the value and its giver, without which operation wrote them. Not
+     * those nothing gives, which only read as empty: a switch leaves one as it is, beside the
+     * constant it fills (09 §6.2), and the row's next operation closes it.
+     */
+    const cells = async () =>
+      listed(
+        `SELECT to_jsonb(x) - 'rec_from' - 'rec_to' - 'intent' AS r
+         FROM "${await last()}__ver" x
+         WHERE rec_to IS NULL AND (src_event IS NOT NULL OR no_value)`,
+      );
+    /** What the entity reads as now, day by day, is what history says of the last operation. */
+    const readsAlike = async () => {
+      const [e] = await rows("SELECT max(seq) AS seq FROM log_events");
+      const then: Any = await history(s.store, ctx(USER, COMPARING), {
+        table: "budget",
+        entity,
+        mode: "as_of",
+        as_of: Number(e.seq),
+      } as never).catch((e: Any) => {
+        // Gone with what was deleted: it has no row now either.
+        if (e?.code !== "not_found") throw e;
+        return { rows: [] };
+      });
+      const ends = [
+        ...then.rows,
+        ...(await rows(
+          `SELECT valid_from::text AS valid_from, valid_to::text AS valid_to
+           FROM "${await last()}" WHERE entity_id = $1`,
+          [entity],
+        )),
+      ].flatMap((x: Any) => [x.valid_from, x.valid_to]);
+      for (const day of new Set<string>(ends.filter((d) => typeof d === "string"))) {
+        const read: Any = await query(s.store, ctx(USER, COMPARING), {
+          table: "budget",
+          entity,
+          valid_at: day,
+        } as never);
+        // While a deletion is pending, an end no kept request states is left out: such a stretch
+        // may be the one that day, as far as its other end says.
+        const on = then.rows.filter(
+          (x: Any) =>
+            !(x.valid_from > day) && !(typeof x.valid_to === "string" && x.valid_to <= day),
+        );
+        const known = on.every((x: Any) => "valid_from" in x && "valid_to" in x);
+        const [was, is] = [on, read.rows].map((of) => of.map((x: Any) => x.values));
+        if (known) expect(was, `on ${day}`).toEqual(is);
+        else {
+          expect(was, `on ${day}`).toEqual(expect.arrayContaining(is));
+          const sure = on.filter((x: Any) => "valid_from" in x && "valid_to" in x);
+          expect(is, `on ${day}`).toEqual(expect.arrayContaining(sure.map((x: Any) => x.values)));
+        }
+      }
     };
+    await readsAlike();
     const was = await table();
+    const had = await cells();
     const all = [...said.values()].filter((x) => !x.gone && !x.dropped);
     if (all.length === 0) return;
     const edge = [...said.values()]
@@ -913,6 +1055,7 @@ const property = async () => {
     // Each names its constant, so that the line above asks something.
     expect(Number(held.n)).toBe(bystanders.length);
     await replaysAsLive(s.store, ra, rb, { exportedAt: now() });
+    await readsAlike();
     if (how === "cancelled") {
       try {
         await cancelDeletion(s.store, anchor, ctx(), {
@@ -926,14 +1069,28 @@ const property = async () => {
       }
       count("cancelled");
       const after = await table();
-      if (!unsettled) expect(after).toEqual(was);
-      else {
+      await readsAlike();
+      if (!unsettled) {
+        expect(after).toEqual(was);
+        expect(await cells()).toEqual(had);
+      } else {
         // The row is settled by the deletion and its cancellation, so the stretches it has only since
         // `amount` is optional show (05-time «When a required field is made optional»): these alone.
         expect(after).toEqual(expect.arrayContaining(was));
         const more = after.filter((x) => !was.includes(x)).map((x) => JSON.parse(x).f_f1);
         expect(more).toEqual(more.map(() => null));
         if (more.length > 0) count("shown once settled");
+      }
+      afterwards = true;
+      const end = async () => Number((await rows("SELECT max(seq) AS seq FROM log_events"))[0].seq);
+      for (const x of next) {
+        const before = await end();
+        const done = await take(x).then(
+          () => true,
+          (e) => refused(e),
+        );
+        if (done === true && (await end()) > before) count(`${x.how} done`);
+        await readsAlike();
       }
     } else {
       await executeDeletion(s.store, anchor, {
@@ -958,12 +1115,14 @@ const property = async () => {
       for (const m of erased.flatMap((x) => [x.words, ...x.days]))
         for (const { t } of tables)
           expect(
-            await rows(`SELECT x::text AS x FROM "${t}" x WHERE x::text LIKE $1 LIMIT 1`, [
-              `%${m}%`,
-            ]),
+            await rows(
+              `SELECT x::text AS x FROM "${t}" x WHERE x::text LIKE $1 AND x::text NOT LIKE '%,${COMPARING},%' LIMIT 1`,
+              [`%${m}%`],
+            ),
             `${m} in ${t}`,
           ).toEqual([]);
     }
+    await readsAlike();
     await replaysAsLive(s.store, ra, rb, { exportedAt: now() });
   };
   const of = (k: string) => tally[k] ?? 0;
@@ -996,14 +1155,23 @@ const property = async () => {
       fc.boolean(),
       fc.nat({ max: LEADS.length - 1 }),
       fc.boolean(),
+      fc.array(later, { maxLength: 3 }),
       checked,
     ),
-    { numRuns: runs + FIXED.length, examples: FIXED.map((x) => [...x] as never) },
+    {
+      numRuns: runs + FIXED.length,
+      examples: FIXED.map((x) => [...x, ...(x.length > 8 ? [] : [[]])] as never),
+    },
   );
   // One counterexample run again reaches what it reaches.
   if (process.env["PROP_PATH"]) return;
   for (const k of REACHED)
     expect(byFixed[k] ?? 0, `${k}, by the fixed histories`).toBeGreaterThan(0);
+  for (const how of ["rebuild", "drop", "write"])
+    expect(
+      byFixed[`${AFTERWARDS}${how} done`] ?? 0,
+      `${how}, after a cancellation`,
+    ).toBeGreaterThan(0);
   expect(reaching, "random histories that reached one").toBeGreaterThanOrEqual(LEAST_REACHING);
   expect(of("refused")).toBeLessThanOrEqual(runs * 0.4);
 };
