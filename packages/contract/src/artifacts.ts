@@ -505,6 +505,19 @@ export interface ArtifactUnshareResult {
   still_public?: true;
 }
 
+/** public.evaluate: for anyone, by the token of the link */
+export interface PublicEvaluateParams {
+  token: string;
+  if_none_match?: string;
+}
+export type PublicEvaluateResult =
+  | (Omit<SharedEvaluation, "share" | "from" | "params" | "view"> & {
+      view: Omit<SharedView, "params">;
+    })
+  | { not_modified: true; etag: string }
+  /** Paused, or its data source is gone; which one is not said. */
+  | { available: false };
+
 /** shared.list */
 export interface SharedListParams {
   /** 20 by default and at most. */

@@ -23,12 +23,12 @@ import type { AnchorStore, OpsContext, slotState } from "@fluxvita/saveslot-kern
 import { withAppStorage } from "../app-storage.ts";
 import { ContractError } from "../contract-error.ts";
 import type { CursorKeys } from "../cursor.ts";
-import { ARTIFACT_BUDGET_MS, evaluateQueries } from "./evaluate.ts";
+import { ARTIFACT_BUDGET_MS, cutToSize, evaluateQueries } from "./evaluate.ts";
 import { keyedHash, parseBaselines } from "./hashes.ts";
 import { invalid, liveSlot, narrowed, seen, settingOf, specOf, type TenantCall } from "./reads.ts";
 import { sharedNow } from "./share-content.ts";
 import { BUSY_RETRY_AFTER, noShare, shareable } from "./share-owner.ts";
-import { inForce, readShare } from "./share-storage.ts";
+import { inForce, PUBLIC_VIEWER, publicInForce, readShare } from "./share-storage.ts";
 import { readArtifact } from "./storage.ts";
 
 type SlotState = NonNullable<Awaited<ReturnType<typeof slotState>>>;
@@ -42,11 +42,14 @@ export interface SharedCall {
   readonly ctx: OpsContext;
   readonly cursors: CursorKeys;
   readonly share: string;
+  /** Of a public share `PUBLIC_VIEWER`: no account of its own (07-public-links §6). */
   readonly viewer: string;
   /** The sharer as this person sees them, masked; none when there is no address. */
   readonly from?: string;
   readonly params?: unknown;
   readonly ifNoneMatch?: unknown;
+  /** The response size, when it is less than an evaluation's own. */
+  readonly maxBytes?: number;
   readonly clock?: () => number;
   readonly warn?: (event: string, fields: Readonly<Record<string, string>>) => void;
 }
@@ -64,7 +67,8 @@ async function lookUp(c: Pick<SharedCall, "tenant" | "share" | "viewer">) {
     return at === undefined ? undefined : { ...at, slot: await liveSlot(tx, at.artifact.slot) };
   });
   // The one answer for all of these: which it was is not told.
-  if (found === undefined || !inForce(found.share, restores) || found.share.viewer !== c.viewer)
+  const stands = c.viewer === PUBLIC_VIEWER ? publicInForce : inForce;
+  if (found === undefined || !stands(found.share, restores) || found.share.viewer !== c.viewer)
     throw noShare();
   return found;
 }
@@ -104,7 +108,7 @@ function written(
 }
 
 type Found = Awaited<ReturnType<typeof lookUp>>;
-type Asked = Pick<SharedCall, "tenant" | "from" | "params" | "clock" | "warn">;
+type Asked = Pick<SharedCall, "tenant" | "from" | "params" | "maxBytes" | "clock" | "warn">;
 
 /** Whether the slot is no longer as it was read: another version, or frozen since. */
 const slotMoved = (was: SlotState, now: SlotState | undefined) =>
@@ -139,7 +143,12 @@ async function givenOf(
     origin: {
       artifact: artifact.id,
       rev: artifact.rev,
-      ...(share !== undefined ? { share: share.id, viewer: share.viewer } : {}),
+      ...(share === undefined
+        ? {}
+        : {
+            share: share.id,
+            ...(share.viewer !== PUBLIC_VIEWER ? { viewer: share.viewer } : {}),
+          }),
     },
     budgetMs: ARTIFACT_BUDGET_MS[settingOf(c.tenant).mode],
     columns,
@@ -157,7 +166,7 @@ async function givenOf(
     params: r.params as SharedEvaluation["params"],
     timezone: slot.timezone,
     queries: Object.fromEntries(
-      Object.entries(evaluated.queries).map(([name, q]) => [name, given(q)]),
+      Object.entries(cutToSize(evaluated.queries, c.maxBytes)).map(([name, q]) => [name, given(q)]),
     ),
     ...(meta !== undefined ? { blocks_meta: meta } : {}),
   };
