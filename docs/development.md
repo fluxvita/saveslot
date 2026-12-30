@@ -110,6 +110,8 @@ CI runs `pnpm check`, split into three jobs (`check:static`, `test:unit`, `test:
 
 CI also scans the commits for secrets with gitleaks. On a pull request that changes connector-core or connector-ts it runs connector-core's tests on PostgreSQL (`pnpm test:postgres:connector-core`). After a merge it also runs `pnpm test:postgres`; every night, and on a release branch, also `pnpm check` on Node 26. When a pull request changes nothing but documents (the Markdown, image, JSON and YAML files under `docs/`, changesets, the Markdown files at the root, the examples under `examples/`) and the web packages (`packages/web` and `packages/ui`, except their `package.json`), only the unit and property tests that can read what changed run: the tests that read documents, the web packages' own, those of the packages that depend on them, and the tests elsewhere that read their files. `scripts/doc-tests.ts` lists the first and the last, and a test that reads a document or a web package and is not on its list fails in CI. With any other file changed, everything runs.
 
+In CI each test file is also watched for the code it depends on: one that reads, lists, starts or loads code of the repository that it does not import fails, and prints the line to add to `READS` in `scripts/test-reads.ts`. To see it locally, run the file with `TEST_READS=1`.
+
 ## Run one test
 
 Tests run from the repository root. Vitest resolves workspace packages to their TypeScript sources, so you do not need to build first.
