@@ -28,7 +28,7 @@ import { NotFoundView } from "./components/NotFoundView.tsx";
 import { PendingDetailPage } from "./components/PendingDetailPage.tsx";
 import { PendingListPage } from "./components/PendingListPage.tsx";
 import { ReadsPage } from "./components/ReadsPage.tsx";
-import { RelayPage } from "./components/RelayPage.tsx";
+import { openAgain, RelayPage } from "./components/RelayPage.tsx";
 import { RowDetailPage } from "./components/RowDetailPage.tsx";
 import { SharedListPage } from "./components/SharedListPage.tsx";
 import { SlotDetailPage } from "./components/SlotDetailPage.tsx";
@@ -51,7 +51,7 @@ import {
   slotsPath,
   tablePath,
 } from "./routes.ts";
-import { relayAddress } from "./sandbox/address.ts";
+import { readFragment, relayAddress } from "./sandbox/address.ts";
 import type { WebSession } from "./session.ts";
 import { useViewerTitle } from "./viewer-title.ts";
 import { routeTitle } from "./viewer-title-format.ts";
@@ -418,7 +418,12 @@ export function App({
             currentPath={currentPath}
             asked={route.kind === "shared_open"}
             locale={locale}
-            onRetry={reloadSession}
+            onRetry={() => {
+              const { opened } = readFragment(window.location.hash);
+              if (route.kind === "shared_open" && opened !== undefined && "token" in opened)
+                openAgain(opened);
+              else void reloadSession();
+            }}
           />
         )}
 

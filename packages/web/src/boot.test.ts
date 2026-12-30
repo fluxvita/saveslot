@@ -1,7 +1,7 @@
 // What the page does once on loading (./boot.ts), against the mock: local mode's code redeemed
 // alone; server mode's whole sign-in (02-sessions §2.1: a verifier kept, the login entry, the
 // code back in the fragment, redeemed with that verifier, back to the path kept); a failed
-// redemption dropping what was kept; no session at all.
+// redemption dropping the verifier and going back to the path; no session at all.
 
 import { describe, expect, it } from "vitest";
 import { type BootPlace, boot } from "./boot.ts";
@@ -68,12 +68,14 @@ describe("boot", () => {
     expect(store.m.has(SIGN_IN_KEY)).toBe(false);
   });
 
-  it("a redemption that fails: what was kept dropped, signed out with where to sign in again", async () => {
+  it("a redemption that fails: the verifier dropped, signed out with where to sign in again, back at the path and the fragment kept", async () => {
     const scenario = scenarioFrom("server,unauthenticated");
     const store = memory();
-    await beginSignIn(store, "/oauth/web", "/");
+    await beginSignIn(store, "/oauth/web", "/shared/open#t=a-link");
     // A code the login entry never issued for this verifier.
-    const s = await boot(clientOf(scenario), placeOf("code=mock-code-9", store).place);
+    const { place, replaced } = placeOf("code=mock-code-9", store);
+    const s = await boot(clientOf(scenario), place);
+    expect(replaced).toEqual([undefined, "/shared/open#t=a-link"]);
     expect(s).toEqual({ kind: "signed_out", login: "/oauth/web", failed: "code_invalid" });
     expect(store.m.has(SIGN_IN_KEY)).toBe(false);
   });

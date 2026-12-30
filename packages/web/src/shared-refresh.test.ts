@@ -145,6 +145,35 @@ it("other parameters: no etag of the ones before; no longer taken, the defaults,
   expect(page.state()).toMatchObject({ kind: "shown", failed: expect.any(WebError) });
 });
 
+it("a parameter not taken any more goes alone, and what is left is told", async () => {
+  const told: unknown[] = [];
+  const asked: unknown[] = [];
+  const not = (param: string) =>
+    new WebError(400, { error: { code: "invalid_argument", param } }, undefined);
+  const refusals = [not("p.who"), not("params/when")];
+  const chosen = new SharedRefresh({
+    evaluate: async ({ params }) => {
+      asked.push(params);
+      const e = refusals.shift();
+      if (e !== undefined) throw e;
+      return made("a");
+    },
+    hidden: () => false,
+    onUnauthorized: () => signedOut++,
+    onDropped: (left) => told.push(left),
+    params: { who: "b", when: "c", what: "d" },
+  });
+  await chosen.open();
+  expect(asked).toEqual([
+    { who: "b", when: "c", what: "d" },
+    { when: "c", what: "d" },
+    { what: "d" },
+  ]);
+  expect(told).toEqual(asked.slice(1));
+  expect(chosen.state()).toMatchObject({ kind: "shown", params: { what: "d" } });
+  chosen.dispose();
+});
+
 it("chosen while one is on its way: one at a time, then only the last", async () => {
   let answer: (r: SharedEvaluateResult) => void = () => {};
   const asked: unknown[] = [];

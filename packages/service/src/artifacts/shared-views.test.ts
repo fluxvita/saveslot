@@ -17,6 +17,7 @@ const TOKEN = randomBytes(32).toString("base64url");
 
 let opened: Opened;
 let stands: boolean;
+let broken: boolean;
 let now: string;
 let asked: unknown[];
 let evaluated: unknown[];
@@ -25,13 +26,16 @@ const views = (verifyEmailUrl?: string) =>
     opening: {
       open: async (...a) => {
         asked.push(a);
+        if (broken) throw new Error("connection lost");
         return opened;
       },
       stillOpen: async (o) => {
         asked.push(o);
+        if (broken) throw new Error("connection lost");
         return stands ? (SHARED as never) : undefined;
       },
     },
+    warn: () => {},
     shared: {
       evaluate: async (...a) => {
         evaluated.push(a);
@@ -51,6 +55,7 @@ const refusal = (p: Promise<unknown>) =>
 beforeEach(() => {
   opened = SHARED as Opened;
   stands = true;
+  broken = false;
   now = "2026-12-12T17:30:00.000Z";
   [asked, evaluated] = [[], []];
 });
@@ -108,4 +113,14 @@ it("opened by one of the two, named once", async () => {
   for (const p of [{}, { token: TOKEN, share: "sh_1" }, { token: 7 }, { next: "/" }])
     expect(await refusal(views().open(who, p))).toMatchObject({ code: "invalid_argument" });
   expect(asked).toEqual([]);
+});
+
+it("the control database cannot be read: to be tried again, opening and evaluating", async () => {
+  const v = views();
+  const { view } = (await v.open(who, { token: TOKEN })) as { view: string };
+  broken = true;
+  const busy = { code: "unavailable", reason: "busy", retry_after: 1 };
+  expect(await refusal(v.open(who, { token: TOKEN }))).toEqual(busy);
+  expect(await refusal(v.evaluate({ view }))).toEqual(busy);
+  expect(evaluated).toEqual([]);
 });

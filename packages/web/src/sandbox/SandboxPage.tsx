@@ -75,9 +75,10 @@ export function SandboxPage({
       // For a new one, once its hour is over. One never good is not replaced by itself: the two
       // pages would send each other back and forth.
       onUnauthorized: (chosen) => (taken ? onRelay(chosen) : setRefused(true)),
+      onDropped: onChosen,
       ...(credential !== undefined && given.chosen !== undefined ? { params: given.chosen } : {}),
     });
-  }, [credential, token, given, onRelay]);
+  }, [credential, token, given, onChosen, onRelay]);
   const state = useSyncExternalStore(page.subscribe, page.state, page.state);
   useEffect(() => {
     void page.open();
@@ -151,14 +152,14 @@ export function SandboxPage({
   const hasParams = credential !== undefined && Object.keys(view["params"] ?? {}).length > 0;
   return (
     <>
-      <p className="wv-banner" data-testid="by-a-user">
+      <p className="wv-banner wv-banner-neutral" data-testid="by-a-user">
         <span>
           {s.byAUser}
           {credential !== undefined && (
             <>
               {" "}
               {"from" in evaluation && typeof evaluation.from === "string"
-                ? `${s.from(evaluation.from)} · ${s.unverified}`
+                ? s.from(evaluation.from)
                 : s.fromNone}{" "}
               {s.whoLooked}
             </>

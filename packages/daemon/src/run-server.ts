@@ -1766,6 +1766,7 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
         shared,
         keys: cursors.derive(VIEW_CREDENTIAL_PURPOSE),
         now,
+        warn,
         ...(config.verifyEmailUrl !== undefined ? { verifyEmailUrl: config.verifyEmailUrl } : {}),
       });
       views = sharedViews;

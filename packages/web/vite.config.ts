@@ -1,5 +1,5 @@
 // Build and dev server for the web viewer (docs/spec/13-web-viewer).
-// The built dist/ is served by the service in both modes; every asset under assets/ gets a content
+// The built dist/ is served by the service in both modes; every file under static/ gets a content
 // hash so the service can send immutable cache headers (01-origins.md §3). No inline script or
 // style is emitted into index.html (CSP `script-src 'self'; style-src 'self'`).
 
@@ -95,6 +95,11 @@ export default defineConfig({
     outDir: "dist/app",
     emptyOutDir: true,
     assetsInlineLimit: 0,
+    // Browsers keep these files for a year with the headers they came with, and a page in a sandbox
+    // cannot read one kept from before it could. So the number is that of the headers: another one
+    // whenever the service gives the hashed files other headers (01-origins §3; ../server/src/
+    // web-files.ts, `HASHED_HEADERS`). Up to 0.7.0 the directory was assets/.
+    assetsDir: "static/1",
     // No module preload polyfill: it is the one inline script Vite can add to the entry page.
     modulePreload: { polyfill: false },
     // The viewer, and the sandboxed page that shows what someone else shares, apart from it.

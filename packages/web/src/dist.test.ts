@@ -58,10 +58,10 @@ describe("the built viewer", () => {
       for (const m of readFileSync(join(out, f), "utf8").matchAll(
         /["'/]([\w.-]+-[\w-]{8}\.js)["']/g,
       ))
-        load(join("assets", m[1] as string));
+        load(join("static/1", m[1] as string));
     };
     for (const m of readFileSync(join(out, "s/index.html"), "utf8").matchAll(
-      /(assets\/[^"]+\.js)"/g,
+      /(static\/1\/[^"]+\.js)"/g,
     ))
       load(m[1] as string);
     expect(loaded.size).toBeGreaterThan(1);
@@ -69,7 +69,10 @@ describe("the built viewer", () => {
       expect(readFileSync(join(out, f), "utf8"), f).not.toMatch(
         /sessionStorage|localStorage|document\.cookie|\/web\//,
       );
-    const assets = built.filter((f) => f.startsWith("assets/"));
+    // Nothing where versions up to 0.7.0 had theirs, kept by browsers without the header by which
+    // the sandboxed page can read them.
+    expect(built.filter((f) => f.startsWith("assets/"))).toEqual([]);
+    const assets = built.filter((f) => f.startsWith("static/1/"));
     expect(assets.length).toBeGreaterThan(0);
     for (const a of assets) expect(a).toMatch(/-[A-Za-z0-9_-]{8}\.(js|css)$/);
   }, 120_000);

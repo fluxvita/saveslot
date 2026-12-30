@@ -54,6 +54,17 @@ export function sandboxHeaders(origin: string): Readonly<Record<string, string>>
   };
 }
 
+/**
+ * What the files named by their content's hash add. Browsers keep them for a year as they came: with
+ * any change here, the directory the build puts them in gets another number (packages/web/
+ * vite.config.ts, `assetsDir`), so that a copy kept with the headers before is not used.
+ */
+export const HASHED_HEADERS: Readonly<Record<string, string>> = {
+  "cache-control": "public, max-age=31536000, immutable",
+  // The sandboxed page has no origin, so to it these come from another.
+  "access-control-allow-origin": "*",
+};
+
 /** The headers `/web/…`'s answers add (01-origins §3). */
 export const VIEWER_API_HEADERS: Readonly<Record<string, string>> = {
   "cache-control": "no-store",
@@ -178,15 +189,7 @@ export async function serveWebFile(
   res.writeHead(200, {
     "content-type": type,
     "content-length": body.length,
-    ...(sandboxed
-      ? {}
-      : hashed.has(rel)
-        ? {
-            "cache-control": "public, max-age=31536000, immutable",
-            // The sandboxed page has no origin, so to it these come from another.
-            "access-control-allow-origin": "*",
-          }
-        : { "cache-control": "no-cache" }),
+    ...(sandboxed ? {} : hashed.has(rel) ? HASHED_HEADERS : { "cache-control": "no-cache" }),
   });
   res.end(req.method === "HEAD" ? undefined : body);
   return 200;

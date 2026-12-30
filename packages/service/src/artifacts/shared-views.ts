@@ -14,7 +14,7 @@ import { invalid } from "./reads.ts";
 import type { sharedEvaluate } from "./share-evaluate.ts";
 import type { SharedOpening } from "./share-open.ts";
 import { noShare } from "./share-owner.ts";
-import type { SharedWithMe } from "./shared.ts";
+import { readControl, type SharedDeps, type SharedWithMe } from "./shared.ts";
 
 export interface SharedViewsDeps {
   readonly opening: Pick<SharedOpening, "open" | "stillOpen">;
@@ -22,6 +22,7 @@ export interface SharedViewsDeps {
   /** Of `VIEW_CREDENTIAL_PURPOSE`. */
   readonly keys: DerivedKeys;
   readonly now: () => string;
+  readonly warn: SharedDeps["warn"];
   /** Where to verify an address (06-cli §4.1 `SAVESLOT_VERIFY_EMAIL_URL`). */
   readonly verifyEmailUrl?: string;
 }
@@ -43,10 +44,8 @@ export class SharedViews {
       throw invalid(given.find((k) => k !== "token" && k !== "share") ?? "token");
     const value = params[name];
     if (typeof value !== "string") throw invalid(name);
-    const r = await this.#d.opening.open(
-      name === "token" ? { linkHash: linkTokenHash(value) } : { share: value },
-      who.session,
-    );
+    const by = name === "token" ? { linkHash: linkTokenHash(value) } : { share: value };
+    const r = await readControl(this.#d.warn, () => this.#d.opening.open(by, who.session));
     if (r.is === "own") return { own: r.artifact };
     if (r.is === "shared") return signView(this.#d.keys, { ...who, share: r.share }, this.#d.now());
     // Of the session alone: said for a link that is real and for one that is not.
@@ -74,7 +73,10 @@ export class SharedViews {
         reason: "view_expired",
       });
     const user = of.user as UserId;
-    if ((await this.#d.opening.stillOpen({ ...of, user })) === undefined) throw noShare();
+    const stands = await readControl(this.#d.warn, () =>
+      this.#d.opening.stillOpen({ ...of, user }),
+    );
+    if (stands === undefined) throw noShare();
     return this.#d.shared.evaluate(user, {
       share: of.share,
       params: o.params,

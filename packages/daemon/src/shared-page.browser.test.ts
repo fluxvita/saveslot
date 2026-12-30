@@ -69,6 +69,11 @@ describe.skipIf(!RUN)("what someone else shares, in a browser", () => {
   let context: BrowserContext;
   let page: Page;
   let errors: string[] = [];
+  /** The viewer as 0.7.0 laid its files out, and whether it is what the front serves. */
+  let earlier = "";
+  let isEarlier = false;
+  /** The paths of the pages and the files asked for. */
+  let got: string[] = [];
   /** The requests to the page's two endpoints: their cookie and origin. */
   let sent: { path: string; cookie: string | undefined; origin: string | undefined }[] = [];
 
@@ -117,15 +122,17 @@ describe.skipIf(!RUN)("what someone else shares, in a browser", () => {
       writeUserSession(tx, users["robin"] as UserId, { expiresAt: "2099-01-01T00:00:00.000Z" }),
     );
     const files = join(tmp.root, "viewer");
-    execFileSync(
-      "pnpm",
-      ["exec", "vite", "build", "--outDir", files, "--emptyOutDir", "--logLevel", "error"],
-      {
-        cwd: fileURLToPath(new URL("../../web", import.meta.url)),
-        env: { ...process.env, NODE_ENV: "production" },
-        stdio: "inherit",
-      },
-    );
+    earlier = join(tmp.root, "earlier");
+    for (const [to, ...more] of [[files], [earlier, "--assetsDir", "assets"]] as const)
+      execFileSync(
+        "pnpm",
+        ["exec", "vite", "build", "--outDir", to, "--emptyOutDir", "--logLevel", "error", ...more],
+        {
+          cwd: fileURLToPath(new URL("../../web", import.meta.url)),
+          env: { ...process.env, NODE_ENV: "production" },
+          stdio: "inherit",
+        },
+      );
     const keys = join(tmp.root, "keys");
     mkdirSync(keys, { mode: 0o700 });
     const handleKeyFile = join(keys, "handle-key");
@@ -172,6 +179,18 @@ describe.skipIf(!RUN)("what someone else shares, in a browser", () => {
     );
     front = createTlsServer({ key: readFileSync(key), cert: readFileSync(cert) }, (req, res) => {
       const path = req.url ?? "/";
+      if (req.method === "GET") got.push(path);
+      if (isEarlier && req.method === "GET" && !path.startsWith("/web/")) {
+        // As 0.7.0: kept for a year, and nothing said of other origins.
+        const kept = path.startsWith("/assets/");
+        const type = path.endsWith(".js") ? "text/javascript" : "text/css";
+        res.writeHead(200, {
+          "content-type": kept ? type : "text/html; charset=utf-8",
+          "cache-control": kept ? "public, max-age=31536000, immutable" : "no-cache",
+        });
+        res.end(readFileSync(join(earlier, kept ? path : "index.html")));
+        return;
+      }
       if (path.startsWith("/s/") && req.method === "POST")
         sent.push({ path, cookie: req.headers.cookie, origin: req.headers.origin });
       const on = request(
@@ -197,7 +216,7 @@ describe.skipIf(!RUN)("what someone else shares, in a browser", () => {
   beforeEach(async () => {
     context = await browser.newContext({ locale: "en-US", ignoreHTTPSErrors: true });
     page = await context.newPage();
-    [errors, sent] = [[], []];
+    [errors, sent, got, isEarlier] = [[], [], [], false];
     page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
     page.on("pageerror", (e) => errors.push(String(e)));
   }, T);
@@ -329,6 +348,23 @@ describe.skipIf(!RUN)("what someone else shares, in a browser", () => {
     return { web, close: () => own.close() };
   };
 
+  /** Answers the next `times` evaluations as the service does a credential that is over. */
+  const refuseCredential = async (p: Page, times: number) => {
+    const seen = { refused: 0, relayed: 0 };
+    p.on("request", (r) => {
+      if (r.url().endsWith("/web/shared/open")) seen.relayed++;
+    });
+    await p.route("**/s/shared/evaluate", (r) => {
+      if (r.request().method() !== "POST" || seen.refused >= times) return r.continue();
+      seen.refused++;
+      return r.fulfill({
+        status: 401,
+        headers: { "access-control-allow-origin": "*" },
+        json: { error: { code: "unauthenticated", message: "x", reason: "view_expired" } },
+      });
+    });
+    return seen;
+  };
   const heading = (p: Page, name: string) => p.getByRole("heading", { level: 1, name });
   const shows = (p: Page, words: string) =>
     p.getByText(words, { exact: false }).first().waitFor({ timeout: 30_000 });
@@ -430,6 +466,37 @@ describe.skipIf(!RUN)("what someone else shares, in a browser", () => {
   );
 
   it(
+    "a browser that keeps the files of 0.7.0, which another origin may not read: the page shows after the upgrade",
+    async () => {
+      const owner = await asOwner();
+      const { id, title } = await made();
+      const at = `/web/artifacts/${id}`;
+      const { link } = await owner.web("POST", `${at}/link`);
+      const { acceptance } = await owner.web("GET", `${at}/shares`);
+      await owner.web("POST", `${at}/public`, { acceptance });
+      await owner.close();
+
+      isEarlier = true;
+      got = [];
+      await page.goto(`${viewer}/shared/open`);
+      await heading(page, "Sign in to view").waitFor({ timeout: 30_000 });
+      const before = got.filter((p) => p.startsWith("/assets/"));
+      expect(before.length).toBeGreaterThan(1);
+      isEarlier = false;
+      got = [];
+      await page.goto(link);
+      await heading(page, title).waitFor({ timeout: 30_000 });
+      await shows(page, "plum jam of August");
+      // No address of a file kept from then is asked for by the page.
+      const files = got.filter((p) => /\.(js|css)$/.test(p));
+      expect(files.length).toBeGreaterThan(1);
+      expect(files.filter((p) => !p.startsWith("/static/1/"))).toEqual([]);
+      expect(errors.filter((e) => /CORS|Access-Control|Content.Security/i.test(e))).toEqual([]);
+    },
+    T,
+  );
+
+  it(
     "somebody added: signs in from the link, sees it, keeps what they chose over a reload, and nothing once removed",
     async () => {
       const owner = await asOwner();
@@ -441,6 +508,11 @@ describe.skipIf(!RUN)("what someone else shares, in a browser", () => {
 
       // Not signed in: led by itself to where they are asked to, and back to what was opened.
       await page.goto(link);
+      await heading(page, "Sign in to view").waitFor({ timeout: 30_000 });
+      // Trying the link again asks for it from the start.
+      const again = page.waitForRequest((r) => r.url() === `${viewer}/s/evaluate`);
+      await page.locator(".wv-center-actions .wv-btn:not(.wv-btn-primary)").click();
+      await again;
       await askedToSignIn(page);
       await signIn(page, "blair");
       // A session without the address is told so, and nothing of the Artifact.
@@ -489,6 +561,27 @@ describe.skipIf(!RUN)("what someone else shares, in a browser", () => {
       await page.getByRole("heading", { name: "This page cannot be seen now" }).waitFor();
       expect(await page.getByText(title).count()).toBe(0);
       expect(new URL(page.url()).pathname).toBe("/s/");
+      await page.unroute("**/s/shared/evaluate");
+
+      // A credential refused after it was good, its hour being over: for a new one, by itself.
+      await page.reload();
+      await heading(page, title).waitFor({ timeout: 30_000 });
+      const turns = await refuseCredential(page, 1);
+      await page
+        .getByRole("button", { name: /refresh/i })
+        .first()
+        .click();
+      await expect.poll(() => turns.relayed, { timeout: 30_000 }).toBe(1);
+      await shows(page, "quince jelly of October");
+      expect(turns.refused).toBe(1);
+      await page.unroute("**/s/shared/evaluate");
+      // One refused at its first use: said, and not sent back and forth for another.
+      const never = await refuseCredential(page, Number.POSITIVE_INFINITY);
+      await page.reload();
+      await page.getByRole("heading", { name: "This page cannot be seen now" }).waitFor();
+      await page.waitForTimeout(2_000);
+      expect(never).toEqual({ refused: 1, relayed: 1 });
+      expect(await page.getByText(title).count()).toBe(0);
       await page.unroute("**/s/shared/evaluate");
 
       const [share] = (await v1("GET", `/v1/artifacts/${id}/shares`)).shares;

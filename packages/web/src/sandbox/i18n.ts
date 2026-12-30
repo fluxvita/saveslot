@@ -11,7 +11,6 @@ export interface SandboxStrings {
   readonly byAUser: string;
   readonly from: (name: string) => string;
   readonly fromNone: string;
-  readonly unverified: string;
   readonly whoLooked: string;
   readonly gone: string;
   readonly goneWhat: string;
@@ -40,7 +39,6 @@ const ZH: SandboxStrings = {
   byAUser: "这是用户发布的内容，不代表本站。",
   from: (name) => `分享的人：${name}`,
   fromNone: "分享的人：一位 SaveSlot 用户",
-  unverified: "名字由对方自己填写，没有核实过。",
   whoLooked: "分享的人看得到谁看过、什么时候看的。",
   gone: "现在看不到这个页面",
   goneWhat: "可以再试一次，或者问给你链接的人。",
@@ -69,7 +67,6 @@ const EN: SandboxStrings = {
   byAUser: "This was published by a user and does not speak for this site.",
   from: (name) => `Shared by: ${name}`,
   fromNone: "Shared by a SaveSlot user",
-  unverified: "The name is the one they gave themselves; it has not been verified.",
   whoLooked: "The person who shared it can see who looked, and when.",
   gone: "This page cannot be seen now",
   goneWhat: "You can try again, or ask the person who gave you the link.",

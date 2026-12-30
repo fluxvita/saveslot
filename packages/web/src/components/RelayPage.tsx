@@ -13,6 +13,9 @@ import { sandboxStrings } from "../sandbox/i18n.ts";
 import { useViewerTitle } from "../viewer-title.ts";
 import { WebError } from "../web-error.ts";
 
+/** The link from the start: it may have been made public since. Only when the person asks. */
+export const openAgain = (opened: Opened) => window.location.assign(sandboxAddress({ opened }));
+
 export function RelayPage({
   client,
   share,
@@ -107,9 +110,16 @@ export function RelayPage({
       )}
       <div className="wv-center-actions">
         {refused !== undefined ? (
-          <button type="button" className="wv-btn wv-btn-primary" onClick={onOtherAccount}>
-            {s.otherAccount}
-          </button>
+          <>
+            <button type="button" className="wv-btn wv-btn-primary" onClick={onOtherAccount}>
+              {s.otherAccount}
+            </button>
+            {opened !== undefined && "token" in opened && (
+              <button type="button" className="wv-btn" onClick={() => openAgain(opened)}>
+                {s.again}
+              </button>
+            )}
+          </>
         ) : (
           opened !== undefined && (
             <button type="button" className="wv-btn" onClick={() => void open(() => true)}>

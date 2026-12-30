@@ -42,6 +42,8 @@ export interface SharedRefreshDeps {
   readonly hidden: () => boolean;
   /** Told of a 401, after what is shown was taken away, with the parameters chosen last. */
   readonly onUnauthorized: (params: SharedParams | undefined) => void;
+  /** Told what is left of the parameters chosen, once some are not taken any more. */
+  readonly onDropped?: (params: SharedParams | undefined) => void;
   /** Chosen before the page was loaded. */
   readonly params?: SharedParams;
   readonly now?: () => number;
@@ -183,9 +185,11 @@ export class SharedRefresh {
       }
       // Others were chosen meanwhile: what this one gave is no longer what is asked for.
       if (chosen !== params) continue;
-      // The Artifact takes other parameters than it did: with its defaults.
+      // The Artifact takes other parameters than it did: with its default for the one refused.
       if (refused?.code === "invalid_argument" && params !== undefined) {
-        this.#set(rest);
+        const left = withoutRefused(params, refused.body?.error["param"]);
+        this.#set({ ...rest, ...(left !== undefined ? { params: left } : {}) });
+        this.#d.onDropped?.(left);
         continue;
       }
       if (answer === undefined) return this.#end(this.#notUpdated(now, failed));
@@ -219,6 +223,14 @@ function without({
   ...s
 }: SharedState): SharedState {
   return s;
+}
+
+/** `params` but the one an error names (`p.<name>`, `params/<name>`); none left, or none named: all. */
+function withoutRefused(params: SharedParams, named: unknown): SharedParams | undefined {
+  const name = typeof named === "string" ? named.replace(/^(p\.|params\/)/, "") : "";
+  if (!Object.hasOwn(params, name)) return undefined;
+  const { [name]: _, ...left } = params;
+  return Object.keys(left).length > 0 ? left : undefined;
 }
 
 /** By their values: a choice changed and changed back is the same one. */

@@ -39,6 +39,21 @@ const unread = () =>
     retry_after: BUSY_RETRY_AFTER,
   });
 
+/** Reads the control database; one that cannot be read is told as an owner's tenant is. */
+export async function readControl<T>(warn: SharedDeps["warn"], read: () => Promise<T>): Promise<T> {
+  try {
+    return await read();
+  } catch (e) {
+    if (e instanceof ContractError) throw e;
+    const state = sqlStateOf(e);
+    warn("shared_index_unread", {
+      error: errorKind(e),
+      ...(state !== undefined ? { sql_state: state } : {}),
+    });
+    throw unread();
+  }
+}
+
 /** Evaluations of one share a minute, one at a time (06-sharing «4. What the other account sees»). */
 export const SHARE_EVALUATIONS_PER_MINUTE = 30;
 
@@ -88,19 +103,8 @@ export class SharedWithMe {
     );
   }
 
-  /** Reads the control database; one that cannot be read is told as an owner's tenant is. */
-  async #control<T>(read: () => Promise<T>): Promise<T> {
-    try {
-      return await read();
-    } catch (e) {
-      if (e instanceof ContractError) throw e;
-      const state = sqlStateOf(e);
-      this.#d.warn("shared_index_unread", {
-        error: errorKind(e),
-        ...(state !== undefined ? { sql_state: state } : {}),
-      });
-      throw unread();
-    }
+  #control<T>(read: () => Promise<T>): Promise<T> {
+    return readControl(this.#d.warn, read);
   }
 
   /** As the owner, in their tenant; its anchor is in the control database, so read as that is. */

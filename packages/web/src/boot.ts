@@ -82,7 +82,7 @@ export async function boot(client: WebClient, place: BootPlace): Promise<BootSta
 
 async function steps(client: WebClient, place: BootPlace): Promise<BootState> {
   const code = codeIn(place.hash);
-  // Kept once only: a failure drops it, and signing in again makes a new one (§2.1 step 3).
+  // The verifier is kept once only: signing in again makes a new one (§2.1 step 3).
   const pending = takeSignIn(place.store);
   let session: WebSession;
   if (code !== undefined) {
@@ -91,6 +91,8 @@ async function steps(client: WebClient, place: BootPlace): Promise<BootState> {
       // Redeemed once, never retried: a second redemption voids the first one's session.
       session = await client.redeem(code, pending?.verifier);
     } catch (e) {
+      // Where signing in again leads back to: the address holds nothing of it.
+      if (pending !== undefined) place.replace(pending.path);
       return signedOut(client, failure(e));
     }
     if (pending !== undefined) place.replace(pending.path);

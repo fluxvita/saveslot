@@ -1,12 +1,12 @@
 // Which of the viewer's files are cached for a year (13-web-viewer/01-origins §3): those the build's
 // manifest lists, never one guessed from its name, never the entry page.
 
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingHttpHeaders, request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { hashedFiles, serveWebFile } from "./web-files.ts";
+import { HASHED_HEADERS, hashedFiles, serveWebFile } from "./web-files.ts";
 
 const root = mkdtempSync(join(tmpdir(), "saveslot-web-files-"));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -132,6 +132,8 @@ describe("serveWebFile", () => {
         );
         expect(csp).not.toMatch(/'self'|allow-same-origin/);
         expect(csp).toContain("frame-ancestors 'none'");
+        // Nothing injected into the page can send elsewhere.
+        expect(csp.split("; ")).toContain("connect-src https://view.example");
         expect(headers).toMatchObject({
           "cache-control": "no-store",
           "referrer-policy": "no-referrer",
@@ -151,5 +153,17 @@ describe("serveWebFile", () => {
     } finally {
       await new Promise((r) => server.close(r));
     }
+  });
+
+  it("the hashed files' headers go with their directory: other headers, another directory", () => {
+    // To change either, change both: what browsers kept with the headers before is for a year.
+    const config = readFileSync(new URL("../../web/vite.config.ts", import.meta.url), "utf8");
+    expect([/assetsDir: "([^"]+)"/.exec(config)?.[1], HASHED_HEADERS]).toEqual([
+      "static/1",
+      {
+        "cache-control": "public, max-age=31536000, immutable",
+        "access-control-allow-origin": "*",
+      },
+    ]);
   });
 });

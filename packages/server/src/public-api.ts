@@ -106,15 +106,6 @@ export async function handlePublic(
   const open = path === PUBLIC_EVALUATE_PATH;
   const takes = open ? ["token", "if_none_match"] : ["view", "params", "if_none_match"];
   try {
-    if (req.method === "OPTIONS") {
-      res.writeHead(204, {
-        "access-control-allow-methods": "POST",
-        "access-control-allow-headers": "Content-Type",
-        "access-control-max-age": "600",
-      });
-      res.end();
-      return;
-    }
     if (req.method !== "POST") {
       res.writeHead(405, { allow: "OPTIONS, POST", "content-length": 0 });
       res.end();
