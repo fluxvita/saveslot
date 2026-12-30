@@ -2239,13 +2239,11 @@ describe("the web viewer's routes, server mode", () => {
         "readSession",
         "resolveTableById",
       ];
-      // Requests of the version before, which the service does not take any more.
-      const old = ["confirmShare", "inviteToShare"];
       const all = Object.entries(Object.getOwnPropertyDescriptors(WebClient.prototype))
         .filter(([name, d]) => name !== "constructor" && typeof d.value === "function")
         .map(([name]) => name);
       expect(
-        all.filter((x) => !called.has(x) && x !== "redeem" && !old.includes(x)).sort(),
+        all.filter((x) => !called.has(x) && x !== "redeem").sort(),
         "a method of the client neither called here nor known to be a read",
       ).toEqual(reads);
     },

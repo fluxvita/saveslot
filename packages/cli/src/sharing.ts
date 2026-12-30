@@ -2,12 +2,7 @@
 // 07-public-links): the command line lists who can see an Artifact and takes that away. It gives it to
 // nobody, since an agent can run a command too: `saveslot artifact share` opens the dialog (./run.ts).
 
-import type {
-  ArtifactInvitation,
-  ArtifactShare,
-  ArtifactSharesResult,
-  Client,
-} from "@fluxvita/saveslot-client";
+import type { Client } from "@fluxvita/saveslot-client";
 import { sharesLines } from "./render/sharing.ts";
 import { id, type Line, t, words } from "./render/text.ts";
 import { TEXTS } from "./texts.ts";
@@ -17,17 +12,6 @@ export interface SharingOutput {
   readonly json: unknown;
   readonly lines: Line[];
 }
-
-type Named = { readonly invitation: string } | { readonly share: string };
-
-/** The invitation or the share `of` names, of those listed. */
-export const listedAs = (
-  r: ArtifactSharesResult,
-  of: Named,
-): ArtifactInvitation | ArtifactShare | undefined =>
-  "invitation" in of
-    ? r.invitations.find((x) => x.id === of.invitation)
-    : r.shares.find((x) => x.share === of.share);
 
 /** `saveslot artifact shares <ar_…>`. */
 export async function sharesCommand(

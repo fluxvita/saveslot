@@ -1812,15 +1812,13 @@ describe("sharing an Artifact with another account, server mode", () => {
         "tenant_not_empty",
       ]);
 
-      // Requests of the version before, which the service does not take any more.
-      const old = ["artifacts.confirmShare", "artifacts.invite"];
       const operations = (on: object, at = ""): string[] =>
         Object.entries(on).flatMap(([k, v]) =>
           typeof v === "function" ? [at + k] : operations(v as object, `${at}${k}.`),
         );
       expect(
         operations(plain)
-          .filter((x) => !called.has(x) && !old.includes(x))
+          .filter((x) => !called.has(x))
           .sort(),
         "an operation of the client neither called here nor known to be a GET",
       ).toEqual([

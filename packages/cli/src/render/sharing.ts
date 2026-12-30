@@ -1,14 +1,7 @@
 // The text of sharing an Artifact (06-cli §4, the `saveslot artifact` rows; 12-artifacts/06-sharing):
-// what the other account would see, what changed since a share was confirmed, the invitations and the
-// shares. The other account's name, column names and queries were written elsewhere: untrusted.
+// who can open it, the shares, and what changed since one was given. The other account's name, column names and queries were written elsewhere: untrusted.
 
-import type {
-  ArtifactInvitation,
-  ArtifactShare,
-  ArtifactSharesResult,
-  ShareChanges,
-  ShareGives,
-} from "@fluxvita/saveslot-client";
+import type { ArtifactShare, ArtifactSharesResult, ShareChanges } from "@fluxvita/saveslot-client";
 import { type Static, TEXTS } from "../texts.ts";
 import { code, id, join, type Line, type Part, t, time, untrusted, words } from "./text.ts";
 
@@ -27,15 +20,6 @@ const names = (xs: readonly string[]): Part[] =>
     xs.map((x) => [untrusted(x)]),
     t`, `,
   );
-
-/** What the other account sees, and what it can switch. */
-export const givesLines = (g: ShareGives): Line[] => [
-  [words(TEXTS.shareSees)],
-  ...Object.entries(g.columns).map(([query, cs]) => t`  ${untrusted(query)}: ${names(cs)}`),
-  g.params.length === 0
-    ? [words(TEXTS.shareNoParams)]
-    : t`${words(TEXTS.shareParams)} ${names(g.params)}`,
-];
 
 /** Why an Artifact, or a paused share, cannot be shared now. */
 export const blockedText = (why: string | undefined): Static =>
@@ -84,14 +68,6 @@ export function changesLines(c: ShareChanges): Line[] {
   ];
 }
 
-/** Who the other account is: its name when it accepted, and the code to tell the person by. */
-export const accountLines = (x: { readonly account?: string; readonly code?: string }): Line[] => [
-  t`${words(TEXTS.shareAccount)} ${untrusted(x.account ?? "")}`,
-  ...(x.code !== undefined
-    ? [t`${words(TEXTS.shareCode)} ${untrusted(x.code)} (${words(TEXTS.shareCodeHint)})`]
-    : []),
-];
-
 const shareLine = (s: ArtifactShare): Part[] =>
   t`${id(s.share)} ${code(s.state, SHARE_STATES)}${
     s.email !== undefined ? t` · ${untrusted(s.email)}` : []
@@ -122,14 +98,3 @@ export function sharesLines(r: ArtifactSharesResult): Line[] {
     ...r.shares.flatMap((s) => [shareLine(s), ...changedLines(s)]),
   ];
 }
-
-/** An invitation made: its link, this once. */
-export const invitedLines = (r: ArtifactInvitation & { readonly link: string }): Line[] => [
-  t`${words(TEXTS.shareInvited)} (${id(r.id)}), ${words(TEXTS.shareUntil)} ${time(r.expires_at)}`,
-  t`  ${untrusted(r.link)}`,
-];
-
-/** A share confirmed or resumed. */
-export const confirmedLines = (s: ArtifactShare): Line[] => [
-  t`${words(TEXTS.shareDone)} ${shareLine(s)}`,
-];

@@ -19,7 +19,6 @@ import type {
   WriteCommonParams,
 } from "./common.ts";
 import type { ErrorCode, ErrorReason } from "./errors.ts";
-import type { InvitationBase, InvitationId } from "./invitations.ts";
 import type { SqlResult } from "./read.ts";
 import type { ArtifactColumn, ValidationDetail, ValidationDetailCode } from "./validation.ts";
 
@@ -365,28 +364,12 @@ export interface ArtifactShare {
   account?: UntrustedText;
   /** The latest adding; none when `account_unknown`. */
   added_at?: Instant;
-  /** Of the versions that shared by an invitation; never given. */
-  confirmed_at?: Instant;
   /** Given when paused. */
   changes?: ShareChanges;
   /** Given when paused and it can be resumed now; sent back as it is to resume. */
   acceptance?: string;
   /** Why a paused one cannot be resumed now. */
   blocked?: "share_unavailable" | "share_linked_table";
-}
-
-/** An invitation that has not become a share. */
-export interface ArtifactInvitation extends InvitationBase {
-  artifact: ArtifactId;
-}
-
-/** artifact.share_invite */
-export interface ArtifactShareInviteParams {
-  id: ArtifactId;
-}
-export interface ArtifactShareInviteResult extends ArtifactInvitation {
-  /** Returned this once only. */
-  link: string;
 }
 
 /** artifact.shares: the first added first */
@@ -404,8 +387,6 @@ export interface ArtifactSharesResult {
   public?: PublicLink;
   /** What to publish with; none with `blocked`. */
   acceptance?: string;
-  /** Of the versions that shared by an invitation; always empty. */
-  invitations: ArtifactInvitation[];
   shares: ArtifactShare[];
   /** Whether people can be added: not where the deployment gives no verified email address. */
   can_add: boolean;
@@ -485,19 +466,11 @@ export interface ArtifactSharePreviewParams {
 }
 export type ArtifactSharePreviewResult = Omit<SharedEvaluation, "share" | "etag">;
 
-/** artifact.share_confirm, of the versions before artifact.share */
-export type ArtifactShareConfirmParams = { id: ArtifactId; acceptance: string } & (
-  | { invitation: InvitationId }
-  | { share: ShareId }
-);
-export type ArtifactShareConfirmResult = ArtifactShare;
-
 /** artifact.unshare */
-export type ArtifactUnshareParams = { id: ArtifactId } & (
-  | { share: ShareId }
-  /** Of the versions that shared by an invitation: refused. */
-  | { invitation: InvitationId }
-);
+export interface ArtifactUnshareParams {
+  id: ArtifactId;
+  share: ShareId;
+}
 export interface ArtifactUnshareResult {
   withdrawn: true;
   share: ShareId;
@@ -543,8 +516,6 @@ export interface SharedEntry {
   /** The sharer, as a masked address; absent when there is none. */
   from?: UntrustedText;
   added_at?: Instant;
-  /** Of the versions that shared by an invitation; never given. */
-  confirmed_at?: Instant;
   /** Paused, or its data source is gone; which one is not said. */
   available?: false;
   /** The owner's tenant cannot be opened for the moment. */

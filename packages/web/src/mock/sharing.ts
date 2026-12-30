@@ -208,7 +208,6 @@ export function handleSharing(
       access: mine && sharing.public !== undefined ? "anyone" : "added",
       ...(mine && sharing.link !== undefined ? { link: linkOf(sharing.link) } : {}),
       ...(mine && sharing.public !== undefined ? { public: sharing.public } : {}),
-      invitations: [],
       shares: mine ? sharing.shares : [],
       can_add: true,
       shown_as: "al***@example.com",

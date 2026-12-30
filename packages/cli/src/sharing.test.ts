@@ -23,7 +23,6 @@ const LIST = {
     published_at: AT,
     blocked: "share_linked_table",
   },
-  invitations: [],
   can_add: true,
   shares: [
     { share: ON, state: "not_opened", email: "kim@example.com", added_at: AT },
@@ -173,7 +172,6 @@ it("shares: who can open it, a line each; for a paused one, what changed, the SQ
   expect(r.out.split("\n").filter((l) => l.startsWith(TEXTS.shareAdded))).toEqual([]);
   list = {
     access: "added",
-    invitations: [],
     shares: [],
     can_add: true,
     blocked: "share_unavailable",

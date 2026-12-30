@@ -50,10 +50,7 @@ export interface ArtifactSharingDeps {
 }
 
 /** What `artifact.shares` says of the people added (04-contract-types §10.5). */
-export type OwnSharing = Pick<
-  ArtifactSharesResult,
-  "invitations" | "shares" | "can_add" | "gives" | "blocked"
->;
+export type OwnSharing = Pick<ArtifactSharesResult, "shares" | "can_add" | "gives" | "blocked">;
 
 /** How often adding judges a row again that changed while it was judged. */
 const TRIES = 4;
@@ -80,8 +77,6 @@ export class ArtifactSharing {
   async list(tenant: TenantId, artifact: string, offer: Offer): Promise<OwnSharing> {
     const { shared, blocked } = offer;
     return {
-      // The command line and the viewer still read it: it goes with what they had for it.
-      invitations: [],
       shares: await this.#shares(tenant, artifact, offer),
       can_add: this.#d.byEmail,
       ...(blocked !== undefined
