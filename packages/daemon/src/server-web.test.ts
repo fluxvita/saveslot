@@ -2075,6 +2075,23 @@ describe("the web viewer's routes, server mode", () => {
       expect(await refused(visit({ token, share: "sh_x" }))).toEqual([400, "invalid_argument"]);
       expect(await refused(visit({ token: "wrong" }))).toEqual([404, "not_found"]);
       expect((await visit({}, {}, "GET")).status).toBe(405);
+      // What a browser asks before a page without an origin sends JSON; and a refusal can be read.
+      const asked = await visit(
+        {},
+        {
+          "access-control-request-method": "POST",
+          "access-control-request-headers": "content-type",
+        },
+        "OPTIONS",
+      );
+      expect([asked.status, asked.headers["access-control-allow-headers"]]).toEqual([
+        204,
+        "Content-Type",
+      ]);
+      for (const r of [asked, await visit({ token: "wrong" })]) {
+        expect(r.headers["access-control-allow-origin"]).toBe("*");
+        expect(r.headers).not.toHaveProperty("access-control-allow-credentials");
+      }
       // The service origin has no such path.
       expect(
         (await send(s, { method: "POST", path: "/s/evaluate", host: SERVICE_HOST })).status,

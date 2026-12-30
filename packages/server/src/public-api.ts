@@ -3,8 +3,8 @@
 // session: these answers can be read by any page, and are given for what the body holds alone. No
 // cookie is read or set, and a request with `Authorization` is refused.
 //
-// The body is JSON whatever its `Content-Type`: a page without an origin that sent
-// `application/json` would be asking for a preflight first, which nothing here answers.
+// The body is JSON whatever its `Content-Type`; a browser asks before it sends one that says so, and
+// is answered here.
 
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { PublicEvaluateResult } from "@fluxvita/saveslot-contract";
@@ -70,8 +70,17 @@ export async function handlePublic(
 ): Promise<void> {
   for (const [k, v] of Object.entries(HEADERS)) res.setHeader(k, v);
   try {
+    if (req.method === "OPTIONS") {
+      res.writeHead(204, {
+        "access-control-allow-methods": "POST",
+        "access-control-allow-headers": "Content-Type",
+        "access-control-max-age": "600",
+      });
+      res.end();
+      return;
+    }
     if (req.method !== "POST") {
-      res.writeHead(405, { allow: "POST", "content-length": 0 });
+      res.writeHead(405, { allow: "OPTIONS, POST", "content-length": 0 });
       res.end();
       return;
     }
