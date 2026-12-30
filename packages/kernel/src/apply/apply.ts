@@ -90,7 +90,7 @@ import { eraseRetiredIn, eraseStretchIn } from "./erase.ts";
 import { filledStretches, fillingSwitches, rowConstants } from "./fills.ts";
 import type { FreshRows, SlotVersions } from "./fresh-rows.ts";
 import { flagOf, type ItemInput, planItem } from "./items.ts";
-import { definitionsSettling } from "./loosened.ts";
+import { definitionsSettling, type Listings, listingsBefore } from "./loosened.ts";
 import {
   ApplyError,
   type BlockDepRow,
@@ -1046,6 +1046,12 @@ async function readDeletion(
     for (const x of r.rows) targets.set(x.target_row, x.target_table);
   }
   const rows: DeletionRow[] = [];
+  const listings = new Map<string, Listings>();
+  const listingsOf = (table: string): Listings => {
+    const known = listings.get(table) ?? listingsBefore(tx, table, ev.seq);
+    listings.set(table, known);
+    return known;
+  };
   const versions = await slotVersions(tx, ev.header["slot"] as string);
   const constOf = constsOf(tx, ev.header["slot"] as string);
   const listed = new Set<string>();
@@ -1232,6 +1238,7 @@ async function readDeletion(
         versionAt(versions, ev.seq),
         rowId,
         ev.seq,
+        listingsOf(tableId),
       ),
       stored: items,
       // Of the filled stretches those in effect: at a confirmation, what the source table has
@@ -2845,6 +2852,7 @@ async function write(tx: Tx, seq: Seq, c: Change, opts: ApplyOptions = {}): Prom
         switchOp: c.op,
         backfill: c.backfill,
         constOf: constsOf(tx, c.slot),
+        listings: listingsBefore(tx, c.to.id, seq),
       };
       for (const id of await rebuildRows(tx, spec)) {
         let planned: Awaited<ReturnType<typeof planRebuildRow>>;
