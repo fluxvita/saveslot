@@ -39,6 +39,7 @@
 - `X-Content-Type-Options: nosniff`、`Referrer-Policy: same-origin`、`Cross-Origin-Opener-Policy: same-origin`。
 - 带构建哈希的静态文件 `Cache-Control: public, max-age=31536000, immutable`；入口页 `index.html` 不带哈希，`Cache-Control: no-cache`，升级之后打开就拿到新版。哪些文件带构建哈希，以构建的清单为准（Vite 的 `.vite/manifest.json`，在隐藏名下，从不提供出去），绝不按文件名去猜：只有清单列出的文件是 `immutable`；其余文件，以及即使被列出的 `index.html`，都是 `no-cache`；没有清单或清单不成形时，所有文件都是 `no-cache`。清单只在启动时读一次：换了文件要重启；`/web/…` 的响应 `Cache-Control: no-store`、`Cross-Origin-Resource-Policy: same-origin`。
 - `style-src` 不放 `'unsafe-inline'`：组件经 DOM 的样式接口（CSSOM）设置样式不受它限制，但不能写 `style` 属性字符串或内联 `<style>`；选图表与表格组件时要核对这一点。
+- **沙箱页**（`/s/`，显示别人的 Artifact，[`../12-artifacts/07-public-links.md`](../12-artifacts/07-public-links.md) §8）的响应头与上面不同，只有它这样：内容安全策略另加 `sandbox allow-scripts allow-top-navigation-by-user-activation`，绝不加 `allow-same-origin`；各项里的 `'self'` 换成查看界面的来源，例如 `connect-src https://view.example.com`；不发 `Cross-Origin-Opener-Policy`；`Referrer-Policy: no-referrer`、`X-Robots-Tag: noindex`、`Cache-Control: no-store`。它没有来源，所以带构建哈希的静态文件与 `/s/` 的两个端点带 `Access-Control-Allow-Origin: *`，不带 `Access-Control-Allow-Credentials`；`/web/…` 与别的文件不带。
 - **滚动升级时的静态文件**：新旧两个版本的进程同时在负载均衡之后时，新版入口页引用的文件可能落到旧进程上找不到（404）。
 - **查看界面自己的文件没有加载出来，或者很久还没到时**，页面用中英文写明，并给出重新加载；它不自动重载。本机模式重载就要重新登录，正在编辑的内容也会丢。这段话写在入口页里，不靠脚本，也不靠样式表：它放在样式表之前，否则样式表卡住时它也显示不出来；样式表让它在最初几秒里不显示。重新加载保留地址里的片段，还没用掉的一次性码也就还在。之后才加载的图表文件没有加载出来时，写在那个图表自己的一格里（[`04-host-components.md`](04-host-components.md) §1）。
 

@@ -132,7 +132,7 @@
 
 **沙箱页拿不到访问者的会话。** 它的内容是别人的 Agent 写的，而访问者可能正登录着；渲染一旦出错，不能让它用访问者的会话去做事。所以 `/s/` 的响应在内容安全策略里另加 `sandbox allow-scripts allow-top-navigation-by-user-activation`，**不给 `allow-same-origin`**：浏览器把这一页当作没有来源的页面，它读不到查看界面的 Cookie 与存储，发出的请求不带 Cookie、`Origin` 是 `null`，`/web` 一律拒绝。
 
-- **为它放开的**：`/s/` 的两个端点与带内容哈希的静态文件带 `Access-Control-Allow-Origin: *`，不允许带凭证；没有来源的页面否则读不到它们。这一页的 `connect-src` 写明查看界面的来源，不写 `'self'`：有的浏览器在没有来源的页面里不认 `'self'`。它不发 `Cross-Origin-Opener-Policy`，那与 `sandbox` 不能同用。别的路径的响应头都不变。
+- **为它放开的**：`/s/` 的两个端点与带内容哈希的静态文件带 `Access-Control-Allow-Origin: *`，不允许带凭证；没有来源的页面否则读不到它们。这一页的内容安全策略里写明查看界面的来源，不写 `'self'`：有的浏览器在没有来源的页面里不认 `'self'`。全部响应头见 [`../13-web-viewer/01-origins.md`](../13-web-viewer/01-origins.md) §3。它不发 `Cross-Origin-Opener-Policy`，那与 `sandbox` 不能同用。别的路径的响应头都不变。
 - **它有自己的入口文件**，不带查看界面其余的代码，不读写浏览器的存储。
 - **两个端点不设也不读 Cookie**；带 `Authorization` 的请求拒绝。
 - **不能被嵌入**，照查看界面的 `frame-ancestors 'none'`；另加 `X-Robots-Tag: noindex`。
