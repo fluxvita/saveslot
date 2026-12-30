@@ -586,4 +586,34 @@ describe("a state table, two switches each filling a constant", () => {
     const fill = [{ after: 2, to: requiring(), field: F3 }];
     expect(filledThenDeleted(requiring(), all, fill, "S2")).toEqual({ filled: 2, left: 1 });
   });
+
+  // The conflict was taken back up to where the write on the other field gives the entity a value:
+  // that write gave the day, and the constant's stretch beside begins (or ends) there (#1972).
+  it.each([
+    [
+      "begins",
+      days("2026-11-03", "2026-11-09"),
+      days("2026-11-05", "2026-11-07"),
+      days("2026-11-07", "2026-11-09"),
+    ],
+    [
+      "ends",
+      days("2026-11-01", "2026-11-07"),
+      days("2026-11-03", "2026-11-05"),
+      days("2026-11-01", "2026-11-03"),
+    ],
+  ])(
+    "a stretch that %s where a previous value was put back up to: whoever gave that day is a source",
+    (_, off, stale, other) => {
+      const all = [
+        wrote(1, days("2026-10-01"), F3, "a"),
+        { kind: "revoke", op: 20, event: 21, seen: 10, seenCurrent: true, valid: off },
+        { ...wrote(3, stale, F3, "b", 1), acknowledge: undefined },
+        wrote(4, other, F2, "1"),
+        takePrevious(5, 3, "existence"),
+      ] as unknown as Op[];
+      const fill = [{ after: 5, to: requiring(F3), field: F3 }];
+      expect(filledThenDeleted(requiring(), all, fill, "S4")).toEqual({ filled: 1, left: 0 });
+    },
+  );
 });

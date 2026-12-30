@@ -1619,13 +1619,25 @@ class Replay {
   ): Map<Point, { own: false; by: Set<string> }> {
     const decided = this.decidedItems.get(n);
     const out = new Map<Point, { own: false; by: Set<string> }>();
+    const segs = this.segments();
+    const has = (s: Iv | undefined) => s !== undefined && this.hasValue(s, n - 1);
+    const { required } = this.schema;
     for (const p of endpoints(back.map((x) => x.valid))) {
+      // Where the entity began or stopped having a value before it, the fields that decide that give
+      // the end too, as in `linesOf`.
+      const edge =
+        this.isState && has(segs.find((x) => x.to === p)) !== has(segs.find((x) => x.from === p));
       const by = this.items.filter(
         (x) =>
           x.op < n &&
           (effective(x.status) || decided?.has(etKey(x.event, x.target)) === true) &&
           endsAt(x, p) &&
-          (x.target === back[0]?.target || x.target === "existence"),
+          (x.target === back[0]?.target ||
+            x.target === "existence" ||
+            (edge &&
+              (required.length === 0 ||
+                x.constant === true ||
+                required.includes(x.target as FieldId)))),
       );
       if (by.length > 0)
         out.set(p, { own: false, by: new Set(by.map((x) => etKey(x.event, x.target))) });
@@ -3016,6 +3028,9 @@ class Replay {
               etKey(x.event, x.target),
             ),
           ];
+          // What a previous value was put back up to: whoever gave that end when it was.
+          if (by?.kind === "resolve" && by.take === undefined && line !== undefined && !line.own)
+            for (const k of line.by) add(k, p);
           const ending = this.items.filter((x) => endsAt(x, p));
           const own = ending.filter((x) => settled.includes(etKey(x.event, x.target)));
           // An undo's write-back that none of these ends there was cut by another write before it.
