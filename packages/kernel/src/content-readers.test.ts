@@ -153,6 +153,10 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
       why: "whether any deletion's confirmation or cancellation before the read lists the row, to skip decoding the slot's deletions when none does (listedByDeletion): their `positions` (the `seq` of each entry), `results/<k>/target` (the row named) and the `event` of `restated/<k>`, never a value; looked up by `log_content`'s key for the deletion events `log_events` gives by type (rawContentOf), as deletionChanges reads them; a block a later deletion lists may be read, which only lets more rows through to the reading that hides it",
       readers: { listedByDeletion: 1 },
     },
+    "apply/loosened.ts": {
+      why: `${META}: the rows a deletion, a cancellation or a \`values.resettled\` lists (\`results/<k>/target\`, \`rows/<k>\`)`,
+      readers: { listingsBefore: 1 },
+    },
     "apply/apply.ts": {
       why: "apply: a deletion's and a cancellation's own rows and the content they restore; a whole slot's tombstone: the compiled definitions of the slot's versions, to drop their tables; covered events' paths (whose bodies it does not use); whether the `key` block holding a partition's mapping is pending (its address only); the versions' compiled definitions (retiredDerivedOf, and physicalTablesOf: a touched table's physical tables, current and retired); which blocks a tombstone later in the log cleared on a row (clearedLater: addresses and `removed_by` only of the row's blocks and of earlier deletion events' `restated/*`; those events' `results/*/target` and `positions` and a cancellation's `target`, metadata); a tombstone's deletion's own `target` and the `key` blocks it holds (readExecution, addresses and metadata); the current version's compiled definition, with the versions in effect (versionsInEffect, for a written row's table when the write pipeline gives none); else metadata",
       readers: {

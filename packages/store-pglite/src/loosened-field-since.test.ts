@@ -4,7 +4,15 @@
 // (03-deletion «First-creation mark (recomputed)»: a schema change since does not change it), the open cells
 // by that of the write which last settled the row. Fictional data.
 
-import { history, pending, query, resolve } from "@fluxvita/saveslot-kernel";
+import {
+  appendOperation,
+  applyEvents,
+  eventsOf,
+  history,
+  pending,
+  query,
+  resolve,
+} from "@fluxvita/saveslot-kernel";
 import { describe, expect, it } from "vitest";
 import {
   AMOUNT,
@@ -14,8 +22,10 @@ import {
   draft,
   drop,
   end,
+  entity,
   finish,
   type Kind,
+  now,
   type Op,
   rows,
   s,
@@ -24,6 +34,7 @@ import {
   start,
   T,
   text,
+  USER,
   useFilledConstants,
   w,
 } from "./testing/filled-constants.fixture.ts";
@@ -239,6 +250,29 @@ describe.each(["none", "event", "state"] as const)(
       },
       T,
     );
+    // The deletion settled the row by the definition of now, whichever kind of target its result names.
+    it(
+      "stops a rebuild where the cells the deletion settled since are gone",
+      async () => {
+        await draft([budget([AMOUNT, NOTE], kind as Kind)]);
+        const one = await w("said one", [
+          { ...op({}, "amount", "a1"), intent: "insert", evidence_by_field: undefined },
+        ]);
+        const { target, ver } = one.ops[0];
+        await w("said two", [op({ ...target, ver, intent: "update" }, "note", "n2")]);
+        await draft([budget([LOOSE, NOTE], kind as Kind)]);
+        await drop("said one");
+        const lost = await s.store.write((tx) =>
+          tx.query("DELETE FROM t_t1_v1__ver WHERE rec_to IS NULL RETURNING 1"),
+        );
+        expect(lost.rows).not.toEqual([]);
+        await draft([budget([LOOSE, NOTE, MORE], kind as Kind)]).catch(() => {});
+        expect((await rows("SELECT type FROM log_events ORDER BY seq")).at(-1)?.type).toBe(
+          "schema.migration_failed",
+        );
+      },
+      T,
+    );
     it(
       "is not found while the field is required still",
       async () => {
@@ -285,6 +319,29 @@ describe("the cells of an entity settled since its field was made optional", () 
     const d = await drop(...words);
     await finish(how, d.id, how === "executed" ? ["secret1"] : []);
   };
+  const settledAgain = async () => {
+    const at = now();
+    await s.store.write(async (tx) => {
+      const [slot] = (await tx.query("SELECT id FROM slots")).rows as Any[];
+      const o = await appendOperation(tx, {
+        actor: USER as never,
+        now: at as never,
+        events: [
+          {
+            type: "values.resettled",
+            v: 5,
+            slot: slot.id,
+            blocks: {
+              ctx: { now: at, today: at.slice(0, 10), ruleset_version: 1, policy_version: 1 },
+              target: {},
+              "rows/0": { table: "t1", entity, fields: ["f1", "f2"] },
+            },
+          } as never,
+        ],
+      });
+      await applyEvents(tx, eventsOf(o));
+    });
+  };
   /** What settled the entity last, by the definition of now. */
   const LAST: Record<string, () => Promise<void>> = {
     "a write": async () => {
@@ -307,6 +364,41 @@ describe("the cells of an entity settled since its field was made optional", () 
       await undone();
       await later();
       await gone("executed", "said one", "said three");
+    },
+    "its values settled again": async () => {
+      await undone(true);
+      await settledAgain();
+    },
+    "a deletion that changed only its sources": async () => {
+      await draft([budget([AMOUNT, NOTE])]);
+      await start("said zero", "2027-02-02", { amount: "a0", note: "n0" });
+      for (const [x, k] of [
+        ["said over it", "1"],
+        ["said over both", "2"],
+      ])
+        await say(x as string, {
+          valid_from: "2027-02-02",
+          set: { amount: `a${k}`, note: `n${k}` },
+        });
+      await say("said one", { valid_from: "2026-03-25", set: { amount: "secret1" } });
+      await say("said two", {
+        valid_from: "2026-05-03",
+        valid_to: "2026-08-11",
+        set: { note: "n2" },
+      });
+      await undo("said two");
+      await undo("said one");
+      await draft([budget([LOOSE, NOTE])]);
+      const d = await drop("said over it");
+      const [e] = await rows(
+        "SELECT max(seq) AS seq FROM log_events WHERE type = 'deletion.confirmed'",
+      );
+      const results = await rows(
+        "SELECT body FROM log_content WHERE seq = $1 AND path LIKE 'results/%/target'",
+        [e.seq],
+      );
+      expect(results.map((x) => JSON.parse(x.body).outcome)).toEqual(["sources_changed"]);
+      await end("executed", d.id);
     },
   };
   const rebuilt = async () => {
@@ -342,6 +434,48 @@ describe("the cells of an entity settled since its field was made optional", () 
       T,
     );
   });
+
+  // A replay finds the events after the rebuild in the log already: they settled nothing before it.
+  it.each(["executed", "cancelled"] as const)(
+    "are carried over a rebuild, a deletion after it %s, and the log replays to them",
+    async (how) => {
+      await undone(how === "cancelled");
+      expect(await rebuilt()).toBe("schema.switched");
+      await gone(how, how === "executed" ? "said one" : "said zero");
+      await same();
+    },
+    T,
+  );
+
+  // The same definitions are asked by a deletion that touches the row and lists nothing of it, here
+  // of a note another covers.
+  it.each(["whole", "damaged"])(
+    "a deletion that changes nothing of an entity whose values were settled again, a cell of it %s",
+    async (cell) => {
+      await draft([budget([AMOUNT, NOTE])]);
+      await start("said zero", "2027-02-02", { amount: "a0", note: "n0" });
+      const day = { valid_from: "2027-03-03", valid_to: "2027-04-04" };
+      await say("said under it", { ...day, set: { note: "n3" } });
+      await say("said over it", { ...day, set: { note: "n4" } });
+      const days = { valid_from: "2026-05-03", valid_to: "2026-08-11" };
+      await say("said two", { ...days, set: { amount: "a2", note: "n2" } });
+      await undo("said two");
+      await draft([budget([LOOSE, NOTE])]);
+      await settledAgain();
+      if (cell === "whole") {
+        await drop("said under it");
+        await same();
+        return;
+      }
+      const done = await s.store.write((tx) => tx.query(`${DAMAGES["gone"]} RETURNING 1`));
+      expect(done.rows).toHaveLength(1);
+      const events = () => rows("SELECT count(*)::int AS n FROM log_events");
+      const before = await events();
+      await expect(drop("said under it")).rejects.toThrow("the deletion does not list it");
+      expect(await events()).toEqual(before);
+    },
+    T,
+  );
 
   it.each(["said one", "said three"])(
     "a write rebuilt over, then taken by a deletion, %s first: carried over, and the log replays to them",

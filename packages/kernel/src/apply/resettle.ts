@@ -44,7 +44,14 @@ import {
 } from "../time/index.ts";
 import { movedOutside } from "./deletion.ts";
 import { pendingByRow } from "./deletion-version.ts";
-import { definitionsSettling, gainedByDefinition, gainedEmpties, lostEmpties } from "./loosened.ts";
+import {
+  definitionsSettling,
+  gainedByDefinition,
+  gainedEmpties,
+  type Listings,
+  listingsBefore,
+  lostEmpties,
+} from "./loosened.ts";
 import { ApplyError, type Change } from "./model.ts";
 import { asText, decodeStored } from "./rebuild.ts";
 import { constsOf, type RestatedHere, type RowItem, rowItems } from "./row-items.ts";
@@ -110,6 +117,13 @@ export async function readResettled(
     });
   }
   const placed = new Set<string>();
+  /** By table, read once for its rows. */
+  const listings = new Map<string, Listings>();
+  const listingsOf = (table: string): Listings => {
+    const known = listings.get(table) ?? listingsBefore(tx, table, seq);
+    listings.set(table, known);
+    return known;
+  };
   const rows: ResettledRow[] = [];
   const listed = Object.entries(present).flatMap(([path, v]) => {
     const m = /^rows\/(\d+)$/.exec(path);
@@ -190,6 +204,7 @@ export async function readResettled(
         now.sv,
         rowId,
         seq,
+        listingsOf(table.id),
       ),
       ...(await withValues(tx, table, rowId, await cells(tx, table, rowId))),
     });
