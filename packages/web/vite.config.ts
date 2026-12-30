@@ -97,6 +97,12 @@ export default defineConfig({
     assetsInlineLimit: 0,
     // No module preload polyfill: it is the one inline script Vite can add to the entry page.
     modulePreload: { polyfill: false },
+    // The viewer, and the sandboxed page that shows what someone else shares, apart from it.
+    rolldownOptions: {
+      input: ["index.html", "s/index.html"].map((page) =>
+        fileURLToPath(new URL(page, import.meta.url)),
+      ),
+    },
     // The list of the files Vite named with their content's hash (`.vite/manifest.json`): the
     // service caches those for a year, and nothing else (13-web-viewer/01-origins §3).
     manifest: true,

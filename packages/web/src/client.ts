@@ -47,8 +47,8 @@ import type {
   ReadsListParams,
   ReadsListResult,
   ResolveResult,
-  SharedEvaluateResult,
   SharedListResult,
+  SharedOpenResult,
   SlotPolicy,
   SlotsRemoveResult,
   SourcesGetResult,
@@ -68,70 +68,9 @@ import type {
 } from "./browsing-contract.ts";
 import type { QualifiedTableName } from "./labels.ts";
 import type { WebErrorBody, WebSession } from "./session.ts";
+import { parseRetryAfter, serviceError, WebError } from "./web-error.ts";
 
-/**
- * An answer's body as the service's error body, `{"error": {"code": "…", …}}`; undefined for
- * anything else (a gateway's `{"message": "Bad Gateway"}`, an array, a string), which is then no
- * body of the service's, as a non-JSON answer is.
- */
-function serviceError(body: unknown): WebErrorBody | undefined {
-  if (body === null || typeof body !== "object") return undefined;
-  const e = (body as { error?: unknown }).error;
-  if (e === null || typeof e !== "object" || typeof (e as { code?: unknown }).code !== "string")
-    return undefined;
-  return body as WebErrorBody;
-}
-
-/**
- * Parses `retry_after` from the service error body or HTTP `Retry-After` response header (in seconds).
- */
-function parseRetryAfter(
-  header: string | null,
-  body: WebErrorBody | undefined,
-): number | undefined {
-  const fromBody = body?.error["retry_after"];
-  if (typeof fromBody === "number" && Number.isFinite(fromBody) && fromBody > 0) {
-    return Math.ceil(fromBody);
-  }
-  if (header !== null) {
-    const trimmed = header.trim();
-    if (/^\d+$/.test(trimmed)) {
-      const secs = Number(trimmed);
-      if (Number.isFinite(secs) && secs > 0) return secs;
-    } else {
-      const dateMs = Date.parse(trimmed);
-      if (Number.isFinite(dateMs)) {
-        const diff = Math.ceil((dateMs - Date.now()) / 1000);
-        if (diff > 0) return diff;
-      }
-    }
-  }
-  return undefined;
-}
-
-/** A refused call: the HTTP status and the error body's code, reason and the rest. */
-export class WebError extends Error {
-  override readonly name = "WebError";
-  readonly status: number;
-  readonly code: string;
-  readonly reason: string | undefined;
-  /** Server mode, 401: where to log in. */
-  readonly login: string | undefined;
-  /** 429 `rate_limited`: seconds to wait before retrying. */
-  readonly retryAfter: number | undefined;
-  readonly body: WebErrorBody | undefined;
-  constructor(status: number, body: WebErrorBody | undefined, retryAfter?: number) {
-    super(body?.error.message ?? body?.error.code ?? `HTTP ${status}`);
-    this.status = status;
-    // No error body of the service's: the 421 (plain text, 02-sessions §5), or something in front
-    // of the service answering.
-    this.code = body?.error.code ?? (status === 421 ? "misdirected" : "http_error");
-    this.reason = body?.error.reason;
-    this.login = body?.login;
-    this.retryAfter = retryAfter ?? parseRetryAfter(null, body);
-    this.body = body;
-  }
-}
+export { WebError };
 
 export interface WebClientOptions {
   /** `fetch`, the global one by default (tests give their own). */
@@ -583,20 +522,9 @@ export class WebClient {
     });
   }
 
-  /** `POST /web/shared/{share}/evaluate` (`shared.evaluate`). */
-  evaluateShared(
-    share: string,
-    o: { params?: Readonly<Record<string, ParamValue>>; etag?: string; signal?: AbortSignal } = {},
-  ) {
-    return this.#call<SharedEvaluateResult>(
-      "POST",
-      `/web/shared/${encodeURIComponent(share)}/evaluate`,
-      {
-        body: o.params !== undefined ? { params: o.params } : {},
-        ...(o.etag !== undefined ? { headers: { "if-none-match": o.etag } } : {}),
-        ...(o.signal !== undefined ? { signal: o.signal } : {}),
-      },
-    );
+  /** Whether what a link or the list names is for this account: a view credential for it. */
+  openShared(opened: { readonly token: string } | { readonly share: string }) {
+    return this.#call<SharedOpenResult>("POST", "/web/shared/open", { body: opened });
   }
 
   /** `POST /web/export` (`export`), with its defaults. */

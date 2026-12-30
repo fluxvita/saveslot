@@ -7,6 +7,7 @@ import { createRoot } from "react-dom/client";
 import { App } from "./App.tsx";
 import { boot, viewerPath } from "./boot.ts";
 import { WebClient } from "./client.ts";
+import { parseRoute } from "./routes.ts";
 
 const root = document.getElementById("root");
 if (root === null) throw new Error("the entry page has no #root");
@@ -16,11 +17,16 @@ const started = boot(client, {
   replace: (path) =>
     history.replaceState(null, "", path ?? window.location.pathname + window.location.search),
   store: window.sessionStorage,
-  // The first load starts the sign-in itself when there is no session (02-sessions §2.1).
-  start: {
-    path: viewerPath(window.location),
-    go: (url) => window.location.assign(url),
-  },
+  // The first load starts the sign-in itself when there is no session (02-sessions §2.1); the relay
+  // page says first why it asks for one.
+  ...(parseRoute(window.location.pathname).kind === "shared_open"
+    ? {}
+    : {
+        start: {
+          path: viewerPath(window.location),
+          go: (url: string) => window.location.assign(url),
+        },
+      }),
 });
 createRoot(root).render(
   <StrictMode>

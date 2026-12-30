@@ -5,7 +5,7 @@ import type { Page } from "playwright";
 import { expect, it } from "vitest";
 import { getStrings } from "./i18n.ts";
 import { ARTIFACTS } from "./mock/fixtures.ts";
-import { MOCK_INVITATION, MOCK_PAUSED, MOCK_RESTORED, MOCK_SHARED } from "./mock/sharing.ts";
+import { MOCK_INVITATION, MOCK_PAUSED, MOCK_RESTORED } from "./mock/sharing.ts";
 import { T, viewerOnMock } from "./viewer-on-mock.fixture.ts";
 
 const { open, skipped } = viewerOnMock();
@@ -60,47 +60,6 @@ it(
     await page.route("**/web/shared", (r) => r.fulfill({ json: { shared: [] } }));
     await button(page, s.refreshNow).click();
     await page.getByRole("heading", { name: t.emptyTitle }).waitFor();
-    await page.context().close();
-  },
-  T,
-);
-
-it(
-  "a share: shown with nothing that leads to the owner's data, kept when not updated, taken away when not available or withdrawn",
-  async (ctx) => {
-    if (skipped()) return ctx.skip();
-    const page = await open(`/shared/${MOCK_SHARED.shown}`);
-    await page.getByRole("heading", { level: 1, name: SPENDING.title }).waitFor();
-    await page.getByText(t.unverified).waitFor();
-    // When the note was written, and not that data changed since: that is the owner's to know.
-    await page.locator(".ss-insight-meta", { hasText: /^Written / }).waitFor();
-    expect(await page.locator(".ss-insight-stale").count()).toBe(0);
-    // Not a menu, a layout, a pending item, a record.
-    expect(await button(page, s.moreActions).count()).toBe(0);
-    expect(await button(page, s.editLayout).count()).toBe(0);
-    expect(await page.locator(".wv-detail-page a").count()).toBe(0);
-    const stored = await page.evaluate(() =>
-      JSON.stringify([{ ...localStorage }, { ...sessionStorage }]),
-    );
-    expect(stored).not.toContain(SPENDING.title);
-
-    let answer: Record<string, unknown> = {};
-    let status = 200;
-    await page.route("**/web/shared/*/evaluate", (r) => r.fulfill({ status, json: answer }));
-    const refresh = page.locator(".wv-detail-page").getByRole("button", { name: /refresh/i });
-    [status, answer] = [503, { error: { code: "unavailable", message: "x", retry_after: 1 } }];
-    await refresh.first().click();
-    await page.getByRole("alert").getByText("Could not be updated").waitFor();
-    expect(await page.getByRole("heading", { level: 1, name: SPENDING.title }).count()).toBe(1);
-
-    [status, answer] = [200, { share: MOCK_SHARED.shown, available: false }];
-    await page.getByRole("alert").getByRole("button", { name: s.retry }).click();
-    await page.getByRole("heading", { name: t.notAvailable }).waitFor();
-    expect(await page.getByText(SPENDING.title).count()).toBe(0);
-
-    [status, answer] = [404, { error: { code: "not_found", message: "x", reason: "share" } }];
-    await button(page, s.retry).click();
-    await page.getByTestId("unified-not-found").waitFor();
     await page.context().close();
   },
   T,

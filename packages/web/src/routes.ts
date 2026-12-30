@@ -18,7 +18,8 @@ export type ViewerRoute =
   | { readonly kind: "artifacts" }
   | { readonly kind: "artifact"; readonly id: string }
   | { readonly kind: "shared_list" }
-  | { readonly kind: "shared"; readonly share: string }
+  /** The relay page; `share` from the earlier address `/shared/{share_id}`. */
+  | { readonly kind: "shared_open"; readonly share?: string }
   | { readonly kind: "reads" }
   | { readonly kind: "connections" }
   | { readonly kind: "not_found" };
@@ -82,8 +83,9 @@ export function parseRoute(pathname: string): ViewerRoute {
   }
 
   if (segments[0] === "shared" && segments.length === 2) {
+    if (segments[1] === "open") return { kind: "shared_open" };
     const share = decodeSegment(segments[1] ?? "");
-    return share === undefined ? { kind: "not_found" } : { kind: "shared", share };
+    return share === undefined ? { kind: "not_found" } : { kind: "shared_open", share };
   }
 
   return { kind: "not_found" };
@@ -103,7 +105,7 @@ export function routeSection(route: ViewerRoute): NavSection {
     case "artifacts":
     case "artifact":
     case "shared_list":
-    case "shared":
+    case "shared_open":
       return "artifacts";
     case "reads":
       return "reads";
@@ -126,7 +128,6 @@ export const artifactsPath = (): string => "/artifacts";
 export const artifactPath = (artifactId: string): string =>
   `/artifacts/${encodeURIComponent(artifactId)}`;
 export const sharedListPath = (): string => "/shared";
-export const sharedPath = (share: string): string => `/shared/${encodeURIComponent(share)}`;
 export const readsPath = (): string => "/reads";
 export const connectionsPath = (): string => "/connections";
 
