@@ -28,7 +28,9 @@ export interface UncheckedRebuild {
  * The deletions that cleared, after the switch at `seq`, a block that went into its rebuild of
  * `table`: a contribution of a write on the table before it, a constant's stretch filled into the
  * table by it or an earlier switch, or an item an earlier deletion or cancellation gave again on
- * one of its rows. A block a deletion pending at the switch lists is not one: the table was built
+ * one of its rows. Such an event with rows on several tables counts for each of them, whichever item
+ * was cleared: a cleared `restated/<k>` does not say which row it was on, and the deletion that
+ * cleared it comes later in the log, which an import has not read yet. A block a deletion pending at the switch lists is not one: the table was built
  * without it then as well. Addresses, `removed_by` and metadata blocks only; none: the table has to
  * agree with its checksum.
  */
