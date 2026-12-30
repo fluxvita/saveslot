@@ -1581,8 +1581,11 @@ class Replay {
       );
       const by = this.items.filter(
         (x) =>
-          x.op <= cur &&
-          (x.op <= seen || (x.status === "applied" && !isEmpty(intersect(x.valid, res.valid)))) &&
+          // A constant is seen at every version (01-objects «The version mark ver»).
+          (x.constant === true ||
+            (x.op <= cur &&
+              (x.op <= seen ||
+                (x.status === "applied" && !isEmpty(intersect(x.valid, res.valid)))))) &&
           x.event !== o.event &&
           effective(x.status) &&
           endsAt(x, p) &&
@@ -1635,15 +1638,8 @@ class Replay {
     const line = this.rec.lines.get(key)?.get(p);
     // Not told apart by the evaluation: an item's own start or end.
     if (line === undefined || line.own) return true;
-    return [...line.by].some((k) => {
-      if (this.deletedKey(k) || !this.given(k, p)) return false;
-      // A constant gives a day only while it has a stretch with it.
-      const o = this.opsByEvent.get(Number(k.slice(0, k.indexOf("/"))));
-      return (
-        o?.kind !== "switch" ||
-        this.items.some((x) => etKey(x.event, x.target) === k && endsAt(x, p))
-      );
-    });
+    // Through a constant too, also one the deletion took: whoever stated its end, not deleted, still does.
+    return [...line.by].some((k) => !this.deletedKey(k) && this.given(k, p));
   }
 
   /**
