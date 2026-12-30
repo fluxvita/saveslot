@@ -225,7 +225,7 @@ import {
 import { type Referrer, referrersOf } from "./referrers.ts";
 import { givenItems, refProblems, type StoredTargets, tableInRange } from "./refs.ts";
 import { findWriteRequest, requestKeyOf } from "./request-key.ts";
-import { exemptions, readRowRecords } from "./row-as-given.ts";
+import { exemptions, type RowRead, readRowRecords } from "./row-as-given.ts";
 import { evidenceSource, placeEvidence } from "./sources.ts";
 import { recordsInShape } from "./switched.ts";
 
@@ -1534,6 +1534,9 @@ export async function loadRow(tx: Tx, given: RowContext, param: string): Promise
     given.restores !== undefined ? given : { ...given, restores: await restoreHistory(tx) };
   const id = ("row" in ctx.target ? ctx.target.row : ctx.target.entity) as string;
   const origin = await rowTable(tx, id);
+  const asWritten = await rowEvents(tx, ctx.table, id, { ownOpsOnly: true });
+  let row: RowRead | undefined;
+  const reading = async () => (row ??= await readRowRecords(tx, ctx, id, asWritten));
   if (origin !== ctx.table) {
     // Removed whole by deletions still pending: absent now, present with every pending deletion
     // taken out; then every one touching its contributions, by operation (03-deletion «Cancelling a deletion and the grace period»,
@@ -1558,20 +1561,20 @@ export async function loadRow(tx: Tx, given: RowContext, param: string): Promise
     // of 24 hours, cancelling (without checking the item version), writes and resends within the
     // grace period»: `executed_deletion_on_row`).
     // Told as the replay tells it: a `deletion.executed` whose positions list a block of one of the
-    // row's events. Any other refusal of decoding goes through as it is.
+    // row's events. Where only pending ones list what decoding asks for, the row is read as it is
+    // judged below, with what they restated.
     const decoded = async () => {
-      const events = await rowEvents(tx, ctx.table, id, { ownOpsOnly: true });
       try {
-        return decodeRecords(ctx, events);
+        return decodeRecords(ctx, asWritten);
       } catch (e) {
         if (!(e instanceof WriteError && e.detail.reason === "not_implemented")) throw e;
         if (
           !(await executedTouching(
             tx,
-            events.map((x) => x.header.seq as number),
+            asWritten.map((x) => x.header.seq as number),
           ))
         )
-          throw e;
+          return (await reading()).records;
         throw new WriteError("internal", `${e.message} (a row a carried-out deletion touched)`, {
           reason: "not_implemented",
           kind: "executed_deletion_on_row",
@@ -1591,12 +1594,11 @@ export async function loadRow(tx: Tx, given: RowContext, param: string): Promise
       });
     }
   }
-  const asWritten = await rowEvents(tx, ctx.table, id, { ownOpsOnly: true });
   // A row pending deletions touched: judged on the state their replay leaves, as `apply` stores it
   // (./row-replay.ts). Elsewhere (a deletion carried out, a cancellation, a row written again after
   // a deletion, where that replay does not answer), the row as the log last gave it
   // (./row-as-given.ts): the same judgements `apply` stored.
-  const read = await readRowRecords(tx, ctx, id, asWritten);
+  const read = await reading();
   const replayed = read.replayed;
   // In the current version's shape, with the constants schema switches gave it.
   const state = stateFromRecord(ctx.shape, await recordsInShape(tx, ctx.table, id, read.records));
