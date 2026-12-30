@@ -368,6 +368,47 @@ describe("user_confirms: an undo", () => {
     },
     T,
   );
+
+  it(
+    "A undoes its own undo of a revoke with include_later, B having written since: awaiting, other_writer, acknowledged or not",
+    async () => {
+      const e = await w(
+        [{ intent: "insert", table: "entities", valid_from: "2026-11-01", set: { b: "b0" } }],
+        A,
+      );
+      const entity = e.ops[0].target.entity as string;
+      const gone = await w([{ intent: "revoke", table: "entities", entity, ver: ver(e) }], A);
+      const back = await w([{ table: "entities", entity, revert: { undo: gone.seq } }], A);
+      const b = await w(
+        [
+          {
+            intent: "update",
+            table: "entities",
+            entity,
+            ver: ver(back),
+            valid_from: "2026-11-05",
+            set: { c: "y" },
+          },
+        ],
+        B,
+      );
+      await confirming();
+      const u = await w(
+        [
+          {
+            table: "entities",
+            entity,
+            ver: ver(b),
+            revert: { undo: back.seq, include_later: true },
+            acknowledge: ["overwrite"],
+          },
+        ],
+        A,
+      );
+      expect(u.pending).toEqual([expect.objectContaining({ reason: "other_writer" })]);
+    },
+    T,
+  );
 });
 
 describe("user_confirms: an undo, writers beyond the impact (§2)", () => {
