@@ -91,7 +91,7 @@ const BY_FIELD: Allowed = {
   "daemon/src/run-server.ts": [1, "the import is the user session's; any other is refused"],
   "server/src/api.ts": [
     5,
-    "the import, opening the viewer, moving the clock and confirming what waits are the user session's; any other is refused; the user alone is told where the viewer shares, any other refused by the operation itself",
+    "the import, opening the viewer, moving the clock and confirming what waits are the user session's; any other is refused; the user alone is told where the viewer shares, any other is refused by the operation's scope",
   ],
   "service/src/calls.ts": [1, "an operation of the user session only; any other is refused"],
   "service/src/auth.ts": [
