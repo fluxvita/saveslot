@@ -43,6 +43,7 @@ import {
   definitionsSettling,
   gainedByDefinition,
   gainedEmpties,
+  lostEmpties,
 } from "./loosened.ts";
 import { ApplyError, type Backfill, type Change } from "./model.ts";
 import { type ConstOf, rowItems } from "./row-items.ts";
@@ -344,6 +345,7 @@ export async function planRebuildRow(
   );
   const gained = gainedByDefinition(before, to, items, settled, openCells);
   const empties = gainedEmpties(before, to, items, settled, openCells);
+  const lost = lostEmpties(before, to, items, settled, openCells);
   /** Where the entity may have a value now and had none before the switch. */
   const given = unionOf(filled, gained);
   const sameSrc = (
@@ -417,9 +419,10 @@ export async function planRebuildRow(
       // A constant gives the entity a value (09 §5.5), so it closes what says that there is none: a
       // revoke's cell, which is on no field, and a field's `no_value` cell, which shows as empty there,
       // from the same item (held to it above). In a replay without a write already cleared, both can
-      // still stand at the switch. A field made optional takes both away in the same way.
+      // still stand at the switch. A field made optional takes both away in the same way, and its own
+      // `no_value` cells where the entity still has no value: only the required ones say so.
       const none = c.field === "existence" || c.no_value;
-      const left = minus(whole, none ? given : recorded(c.field));
+      const left = minus(whole, none ? unionOf(given, lost(c.field)) : recorded(c.field));
       // An empty converted cell (no source, not `no_value`) is reopened as empty remainders, which
       // have no source either: they are its own.
       const empty = c.src === null && !c.no_value;
