@@ -19,12 +19,15 @@ import {
 } from "@fluxvita/saveslot-kernel";
 import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
 import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
+import { takeFilledRows } from "./testing/filled-rows-taken.fixture.ts";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
 
 // biome-ignore lint/suspicious/noExplicitAny: results read as JSON
 type Any = any;
 type Op = Record<string, unknown>;
 const T = 240_000;
+
+takeFilledRows();
 
 let s: ReusableStore;
 let dir: string;
