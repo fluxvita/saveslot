@@ -63,6 +63,7 @@ export const WEB_TESTS: readonly string[] = [
   "scripts/check-spec-refs.test.ts",
   "scripts/checks.test.ts",
   "scripts/doc-tests.test.ts",
+  "scripts/package-exports.test.ts",
   "scripts/release-line.test.ts",
   "scripts/shared-sources.test.ts",
   "scripts/smoke-install.test.ts",
