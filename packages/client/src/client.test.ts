@@ -524,7 +524,7 @@ describe("artifacts", () => {
     const at = `/v1/artifacts/${AR}/shares`;
     for (const [call, method, url, body] of [
       [() => client.artifacts.shares({ id: AR }), "GET", at, undefined],
-      [() => client.artifacts.invite({ id: AR }), "POST", at, {}],
+      [() => client.artifacts.invite({ id: AR }), "POST", at, undefined],
       [
         () => client.artifacts.confirmShare({ id: AR, invitation: inv, acceptance: "a" }),
         "POST",
@@ -546,7 +546,7 @@ describe("artifacts", () => {
         { if_none_match: "e" },
       ],
     ] as const)
-      expect(await r(call)).toMatchObject({ method, url, ...(body !== undefined ? { body } : {}) });
+      expect(await r(call)).toMatchObject({ method, url, body });
     expect(
       await r(() => client.artifacts.evaluate({ artifact: AR, if_none_match: "e1" })),
     ).toMatchObject({

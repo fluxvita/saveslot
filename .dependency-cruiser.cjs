@@ -62,8 +62,9 @@ const TEST_DEPS = {
   // The skills' tests compile every table they define with the kernel, derived tables too, and
   // hold the tools a skill names to the server's MCP tool list.
   skills: ["kernel", "server"],
-  // The daemon's tests drive the web viewer's client against the real `/web` routes (13-web-viewer).
-  daemon: ["web"],
+  // The daemon's tests drive the web viewer's client against the real `/web` routes (13-web-viewer),
+  // and the client and the command line against the real `/v1` ones.
+  daemon: ["web", "client", "cli"],
   // The PGlite tests render a receipt the kernel gave as MCP writes it: what a deletion took of a
   // receipt sent again is said in its text (replayed-receipt-text.test.ts).
   "store-pglite": ["server"],
