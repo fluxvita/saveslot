@@ -66,7 +66,7 @@ export const COMPILED = {
   ],
 };
 /** `COMPILED` with the fields of `schema` required, on both tables. */
-const compiledOf = (schema: TableSchema) => ({
+export const compiledOf = (schema: TableSchema) => ({
   ...COMPILED,
   tables: COMPILED.tables.map((t) => ({
     ...t,

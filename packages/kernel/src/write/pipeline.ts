@@ -219,13 +219,12 @@ import {
   decodeRecords,
   encodeOp,
   type RowContext,
-  restatementBlocks,
   type StoredEvent,
 } from "./record.ts";
 import { type Referrer, referrersOf } from "./referrers.ts";
 import { givenItems, refProblems, type StoredTargets, tableInRange } from "./refs.ts";
 import { findWriteRequest, requestKeyOf } from "./request-key.ts";
-import { exemptions, readRowRecords } from "./row-as-given.ts";
+import { exemptions, type RowRead, readRowRecords, recordsWithoutPending } from "./row-as-given.ts";
 import { evidenceSource, placeEvidence } from "./sources.ts";
 import { recordsInShape } from "./switched.ts";
 
@@ -1418,16 +1417,15 @@ const EXISTING_KEYS = 10;
 
 /**
  * Whether the row or entity exists with every pending deletion taken out and the revokes in effect
- * set aside (03-deletion «Cancelling a deletion and the grace period»):
- * its contributions read with the blocks pending deletions list, without the events of deletion
- * and cancellation operations; the blocks deletions carried out cleared stay out. Not the full
- * replay the spec defines: the judgements are the write-time ones. Where a carried-out deletion
- * restated an item of the row, the two may differ (the item in effect only by that restatement),
- * and this version refuses, `not_implemented` (`executed_deletion_on_row`), as a deletion's replay
- * refuses a row a carried-out deletion touched: that restatement was worked out with the deletions
- * pending then, not without them.
+ * set aside (03-deletion «Cancelling a deletion and the grace period»): its contributions read with
+ * the blocks pending deletions list, without the events of deletion and cancellation operations.
+ * Not the full replay the spec defines: the judgements are the write-time ones, and where a
+ * carried-out deletion touched the row, those the log last gave (`recordsWithoutPending`). One made
+ * while a pending deletion was there was made without what that one takes: where the row does not
+ * exist by it, this version refuses, `not_implemented` (`executed_deletion_on_row`), unless nothing
+ * left could give the row.
  */
-async function existsWithoutPending(tx: ReadTx, ctx: RowContext): Promise<boolean> {
+async function existsWithoutPending(tx: Tx, ctx: RowContext): Promise<boolean> {
   const id = ("row" in ctx.target ? ctx.target.row : ctx.target.entity) as string;
   const events = await rowEvents(tx, ctx.table, id, { includePendingDeletionBlocks: true });
   const deletionOps = new Set(
@@ -1438,65 +1436,21 @@ async function existsWithoutPending(tx: ReadTx, ctx: RowContext): Promise<boolea
     ).rows.map((r) => Number(r.seq)),
   );
   const own = events.filter((e) => !deletionOps.has(e.header.op ?? e.header.seq));
-  let records: ReturnType<typeof decodeRecords>;
-  try {
-    records = decodeRecords(ctx, own);
-  } catch (e) {
-    // A block a carried-out deletion cleared: whether the row would exist cannot be told, and the
-    // pending deletions are not named.
-    if (
-      e instanceof WriteError &&
-      e.detail.reason === "not_implemented" &&
-      (await executedTouching(
-        tx,
-        own.map((x) => x.header.seq as number),
-      ))
-    )
-      return false;
-    throw e;
-  }
-  const executed = (
-    await tx.query<{ seq: unknown }>(
-      "SELECT confirmed_seq AS seq FROM deletions WHERE state = 'executed'",
-    )
-  ).rows.map((r) => Number(r.seq));
-  if (executed.length > 0) {
-    const rowSeqs = new Set(events.map((e) => e.header.seq as number));
-    const blocks = (
-      await tx.query<{ seq: unknown; path: string; body: string }>(
-        `SELECT seq, path, body FROM ${rawContentOf("$1", "x.path LIKE 'restated/%'")} c WHERE body IS NOT NULL`,
-        [executed] as never,
-      )
-    ).rows;
-    const bySeq = new Map<number, Record<string, unknown>>();
-    for (const b of blocks) {
-      const m = bySeq.get(Number(b.seq)) ?? {};
-      m[b.path] = JSON.parse(b.body) as unknown;
-      bySeq.set(Number(b.seq), m);
-    }
-    for (const m of bySeq.values()) {
-      for (const { restatement: x } of restatementBlocks(ctx, m as never)) {
-        if (!rowSeqs.has(x.item.event)) continue;
-        throw new WriteError(
-          "internal",
-          "a write on a row gone with pending deletions, a carried-out deletion having restated its items, is not implemented",
-          { reason: "not_implemented", kind: "executed_deletion_on_row" },
-        );
-      }
-    }
-  }
-  return existsWithRevokesAside(stateFromRecord(ctx.shape, records));
-}
-
-/**
- * Whether a row no write creates any longer exists all the same, with the revokes in effect set
- * aside: later writes, none of them with every required field, may give them all between them.
- */
-async function existsNow(tx: Tx, ctx: RowContext, id: string): Promise<boolean> {
-  const events = await rowEvents(tx, ctx.table, id, { ownOpsOnly: true });
-  const { records } = await readRowRecords(tx, ctx, id, events);
-  return existsWithRevokesAside(
-    stateFromRecord(ctx.shape, await recordsInShape(tx, ctx.table, id, records)),
+  const seqs = own.map((x) => x.header.seq as number);
+  if (!(await executedTouching(tx, seqs)))
+    return existsWithRevokesAside(stateFromRecord(ctx.shape, decodeRecords(ctx, own)));
+  const left = await recordsWithoutPending(tx, ctx, id, own);
+  const state = stateFromRecord(ctx.shape, await recordsInShape(tx, ctx.table, id, left.records));
+  if (existsWithRevokesAside(state)) return true;
+  // A field nothing left has a value of: gone without the pending ones too.
+  const possible = state.table.valued.every((f) =>
+    left.possible.some((x) => x.target === f && x.content.kind === "value"),
+  );
+  if (left.settled || !possible) return false;
+  throw new WriteError(
+    "internal",
+    "a write on a row gone with pending deletions, one carried out having judged its items while they were pending, is not implemented",
+    { reason: "not_implemented", kind: "executed_deletion_on_row" },
   );
 }
 
@@ -1534,6 +1488,9 @@ export async function loadRow(tx: Tx, given: RowContext, param: string): Promise
     given.restores !== undefined ? given : { ...given, restores: await restoreHistory(tx) };
   const id = ("row" in ctx.target ? ctx.target.row : ctx.target.entity) as string;
   const origin = await rowTable(tx, id);
+  const asWritten = await rowEvents(tx, ctx.table, id, { ownOpsOnly: true });
+  let row: RowRead | undefined;
+  const reading = async () => (row ??= await readRowRecords(tx, ctx, id, asWritten));
   if (origin !== ctx.table) {
     // Removed whole by deletions still pending: absent now, present with every pending deletion
     // taken out; then every one touching its contributions, by operation (03-deletion «Cancelling a deletion and the grace period»,
@@ -1542,10 +1499,19 @@ export async function loadRow(tx: Tx, given: RowContext, param: string): Promise
     // the origin of a row no write creates any longer), so the two agree. Otherwise the ordinary
     // `not_found`: a pending deletion touching the row is not why it is gone.
     const touched = (await readPendingTargets(tx)).on(ctx.table, id);
+    // Read as the row is judged below, with what the deletions restated: its events as written may
+    // lack blocks one lists or cleared.
+    const now = async () =>
+      stateFromRecord(
+        ctx.shape,
+        await recordsInShape(tx, ctx.table, id, (await reading()).records),
+      );
+    // Whether it exists now is asked first, the revokes in effect set aside: later writes, none of
+    // them with every required field, may give them all between them.
     const blocked =
       touched !== undefined &&
-      (await existsWithoutPending(tx, ctx)) &&
-      !(await existsNow(tx, ctx, id))
+      !existsWithRevokesAside(await now()) &&
+      (await existsWithoutPending(tx, ctx))
         ? touched
         : undefined;
     // No write creates it any longer, but items of it remain (a revoke, a candidate): it is not
@@ -1553,36 +1519,7 @@ export async function loadRow(tx: Tx, given: RowContext, param: string): Promise
     // pending or carried out (03-deletion «Cancelling a deletion and the grace period»: `not_found` only where it exists without
     // the pending deletions but not with them, or where no item of it remains; the criterion
     // depends only on the deleted set and which of it is pending).
-    // A row a carried-out deletion cleared blocks of cannot be decoded in this version: refused,
-    // as a deletion's replay refuses such a row, not answered as gone (07-scope «The grace period
-    // of 24 hours, cancelling (without checking the item version), writes and resends within the
-    // grace period»: `executed_deletion_on_row`).
-    // Told as the replay tells it: a `deletion.executed` whose positions list a block of one of the
-    // row's events. Any other refusal of decoding goes through as it is.
-    const decoded = async () => {
-      const events = await rowEvents(tx, ctx.table, id, { ownOpsOnly: true });
-      try {
-        return decodeRecords(ctx, events);
-      } catch (e) {
-        if (!(e instanceof WriteError && e.detail.reason === "not_implemented")) throw e;
-        if (
-          !(await executedTouching(
-            tx,
-            events.map((x) => x.header.seq as number),
-          ))
-        )
-          throw e;
-        throw new WriteError("internal", `${e.message} (a row a carried-out deletion touched)`, {
-          reason: "not_implemented",
-          kind: "executed_deletion_on_row",
-        });
-      }
-    };
-    const remains =
-      blocked === undefined &&
-      origin === undefined &&
-      stateFromRecord(ctx.shape, await recordsInShape(tx, ctx.table, id, await decoded())).items
-        .length > 0;
+    const remains = blocked === undefined && origin === undefined && (await now()).items.length > 0;
     if (!remains) {
       throw new WriteError("not_found", "no such row or entity", {
         reason: "row" in ctx.target ? "row" : "entity",
@@ -1591,12 +1528,11 @@ export async function loadRow(tx: Tx, given: RowContext, param: string): Promise
       });
     }
   }
-  const asWritten = await rowEvents(tx, ctx.table, id, { ownOpsOnly: true });
   // A row pending deletions touched: judged on the state their replay leaves, as `apply` stores it
   // (./row-replay.ts). Elsewhere (a deletion carried out, a cancellation, a row written again after
   // a deletion, where that replay does not answer), the row as the log last gave it
   // (./row-as-given.ts): the same judgements `apply` stored.
-  const read = await readRowRecords(tx, ctx, id, asWritten);
+  const read = await reading();
   const replayed = read.replayed;
   // In the current version's shape, with the constants schema switches gave it.
   const state = stateFromRecord(ctx.shape, await recordsInShape(tx, ctx.table, id, read.records));
