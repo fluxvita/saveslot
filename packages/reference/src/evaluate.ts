@@ -1622,6 +1622,19 @@ class Replay {
     const segs = this.segments();
     const has = (s: Iv | undefined) => s !== undefined && this.hasValue(s, n - 1);
     const { required } = this.schema;
+    // A write that gave a value in the hole of a revoke running on past `p`: it, and not the revoke,
+    // is what makes the hole stop there (03-deletion «The authoritative definition of reverting» step 8).
+    const fills = (x: Item, p: Point) =>
+      x.content.kind === "value" &&
+      (required.length === 0 || required.includes(x.target as FieldId)) &&
+      this.items.some(
+        (r) =>
+          r.content.kind === "revoke" &&
+          r.op < x.op &&
+          effective(r.status) &&
+          containsPoint(r.valid, p) &&
+          !endsAt(r, p),
+      );
     for (const p of endpoints(back.map((x) => x.valid))) {
       // Where the entity began or stopped having a value before it, the fields that decide that give
       // the end too, as in `linesOf`.
@@ -1630,10 +1643,12 @@ class Replay {
       const by = this.items.filter(
         (x) =>
           x.op < n &&
-          (effective(x.status) || decided?.has(etKey(x.event, x.target)) === true) &&
+          // Who gives the state there: a write that only repeated the value gives none.
+          (x.status === "applied" || decided?.has(etKey(x.event, x.target)) === true) &&
           endsAt(x, p) &&
           (x.target === back[0]?.target ||
             x.target === "existence" ||
+            (back[0]?.target === "existence" && fills(x, p)) ||
             (edge &&
               (required.length === 0 ||
                 x.constant === true ||
@@ -3010,6 +3025,12 @@ class Replay {
           // candidates not taken too, for whether a day is still given.
           if (line !== undefined && by?.kind !== "resolve" && by?.kind !== "undo") {
             if (!line.own) for (const k of line.by) add(k, p);
+            // What gave it its other end is followed too where it has this day as an end of its own
+            // (03-deletion «Other»: along the dependencies, to an item with the same instant).
+            for (const other of this.rec.lines.get(key)?.values() ?? [])
+              for (const k of other.own ? [] : other.by)
+                if (this.items.some((x) => etKey(x.event, x.target) === k && endsAt(x, p)))
+                  add(k, p);
             return;
           }
           // A decision's item, or a write-back: it took the end with what it carries, or with what
@@ -3039,7 +3060,8 @@ class Replay {
             (x) =>
               by?.kind === "undo" &&
               x.op < by.op &&
-              effective(x.status) &&
+              // Who gives the state there: a write that only repeated the value gives none.
+              x.status === "applied" &&
               (target === "existence" || x.target === "existence" || x.target === target),
           );
           for (const x of own.length > 0 ? own : cutBy) add(etKey(x.event, x.target), p);
