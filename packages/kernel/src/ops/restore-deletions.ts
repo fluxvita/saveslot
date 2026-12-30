@@ -75,6 +75,7 @@ import { restoredHighWater } from "./high-water.ts";
 import { newNodeId, randomCrockford } from "./ids.ts";
 import {
   givenByNobody,
+  listedSeqs,
   placesInLog,
   placesNotInLog,
   placesWith,
@@ -1526,9 +1527,10 @@ function inOrder(rows: readonly RestoreRow[], order?: readonly DeletionId[]): Re
  * search. Where it is refused, other orders of the same steps are tried (`searchOrder`), where the
  * restore does not know the order the steps a backup lacks were made in (03-deletion «Cancelling a
  * deletion and the grace period»), each group of steps that touch no row in common alone
- * (`groupsOf`), and the orders found merged and tried whole; then the same by larger groups, where
- * every row an operation wrote joins too (`searchGroups`). When none is accepted, the refusal
- * given is that of the first group not ordered (its first refusal), or of the merged order.
+ * (`groupsOf`), and the orders found merged and tried whole; then the same by other groups, where
+ * every row an operation wrote joins too, and where the events listed on every timeline do
+ * (`searchGroups`). When none is accepted, the refusal given is that of the first group not ordered
+ * (its first refusal), or of the merged order.
  *
  * Every step is made under a savepoint of its own: a try goes back to the end of the longest
  * beginning it shares with the try before it and works out only the steps after it. A refusal is
@@ -1568,12 +1570,17 @@ export async function trialDeletions(o: {
     await tx.query("SAVEPOINT restore_deletions_trial");
     try {
       const made = await madeByThisRestore(tx, o.anchor, o.tenant);
-      const groups = await groupsOf(tx, steps, all, made);
       // Read on the log as restored, not on what a try left.
-      const wider = await groupsOf(tx, steps, all, made, true);
+      const byEvents = await listedSeqs(tx, all);
+      const rounds = [
+        await groupsOf(tx, steps, all, made),
+        await groupsOf(tx, steps, all, made, true),
+        await groupsOf(tx, steps, all, made, false, byEvents),
+        await groupsOf(tx, steps, all, made, true, byEvents),
+      ];
       if (!o.begun) await appendTrialRestored(tx, stored, o.now);
       const trial = new TrialRun(tx, o.now, entries, steps);
-      return await searchGroups(steps, entries, groups, wider, (xs) => trial.run(xs), searchOrders);
+      return await searchGroups(steps, entries, rounds, (xs) => trial.run(xs), searchOrders);
     } finally {
       await tx.query("ROLLBACK TO SAVEPOINT restore_deletions_trial");
       await tx.query("RELEASE SAVEPOINT restore_deletions_trial");
@@ -1621,8 +1628,7 @@ async function appendTrialRestored(tx: Tx, a: Anchor, now: Instant): Promise<voi
  * entries of the registry (`entries`, every one of them, with a step or not), by a row they touch
  * or by source data they delete, or a whole slot's deletion by its slot and by the deletions it
  * lists, are in one group. The rows an entry touches are those of the
- * events its positions are in (the deleted writes' rows, its items'), those another timeline's
- * confirmation listed of this log among them (`places`), read from the log's
+ * events its positions are in (the deleted writes' rows, its items'), read from the log's
  * `target_table` and `target_row` index columns, which an erasure leaves (it clears blocks, not
  * events), so a re-entry finds the same groups. Whether a step is refused is taken not to depend on
  * the steps of other groups, and the search orders each group alone (`searchOrder`). Derived values
@@ -1634,6 +1640,10 @@ async function appendTrialRestored(tx: Tx, a: Anchor, now: Instant): Promise<voi
  * operation's head is in an event of each of those rows, which is what refuses a step on one of
  * them once the deletion is carried out: the sentences of one request, each with its own row, and
  * the sentence that revoked a row, which has no position on the row itself.
+ *
+ * `listed`: for each entry, the `seq` of the events its positions are in. By default those of its
+ * list, which is the one it got last: made on another timeline, it may lack events of this log, and
+ * its numbers may be other events' here. `listedSeqs` has them by the events themselves.
  */
 export async function groupsOf(
   tx: ReadTx,
@@ -1645,6 +1655,7 @@ export async function groupsOf(
    */
   made: ReadonlySet<string> = new Set(),
   whole = false,
+  listed: readonly (readonly number[])[] = entries.map((e) => e.positions.map((p) => p.seq)),
 ): Promise<number[]> {
   const parent = entries.map((_, i) => i);
   const find = (i: number): number => {
@@ -1659,13 +1670,6 @@ export async function groupsOf(
     const y = find(b);
     if (x !== y) parent[Math.max(x, y)] = Math.min(x, y);
   };
-  // Its list is the one it got last, in a backup that may lack events of this log: with the places
-  // it was given in this one.
-  const listed: number[][] = [];
-  for (const e of entries) {
-    const here = await placesInLog(tx, e.places ?? []);
-    listed.push([...new Set([...e.positions, ...here].map((p) => p.seq as number))]);
-  }
   const seqs = [...new Set(listed.flat())];
   const rowOf = new Map<number, string>();
   if (seqs.length > 0) {
@@ -1753,27 +1757,31 @@ async function rowsOfOperations(
 }
 
 /**
- * `searchOrder` by `groups`, and where it finds no order, by the larger groups of `wider`, when they
- * differ: larger groups have more orders and may reach the bound where the smaller ones do not, so
- * they never take an order away. The refusal is then that of the second search, which goes through
- * the orders of the first and more.
+ * `searchOrder` by the first of `rounds`, the groups of each step, and where it finds no order, by the
+ * next, one that differs from those before it. Larger groups have more orders and may reach the
+ * bound where smaller ones do not, so a later round never takes an order away. The refusal is then
+ * that of the last search.
  *
- * Re-entry: a rest found by `groups` need not be the rest of the order the first run found by
- * `wider`; it is accepted whole, on the log as it is, all the same. Where `groups` finds none, `wider`
- * finds that rest (`searchOrder`).
+ * Re-entry: a rest found by a round need not be the rest of the order the first run found by a later
+ * one; it is accepted whole, on the log as it is, all the same. Where the rounds before find none,
+ * the first run's finds that rest (`searchOrder`).
  */
 export async function searchGroups<R extends { readonly at: number }>(
   steps: readonly RestoreRow[],
   entries: ReadonlyMap<string, DeletionEntry>,
-  groups: readonly number[],
-  wider: readonly number[],
+  rounds: readonly (readonly number[])[],
   trial: (order: readonly number[]) => Promise<R | undefined>,
   search = true,
 ): ReturnType<typeof searchOrder<R>> {
-  const r = await searchOrder(steps, entries, groups, trial, search);
-  if (r.order !== undefined || !search) return r;
-  if (wider.every((g, i) => g === groups[i])) return r;
-  return searchOrder(steps, entries, wider, trial, search);
+  const differ = rounds.filter(
+    (g, k) => !rounds.slice(0, k).some((h) => h.every((x, i) => x === g[i])),
+  );
+  let r = await searchOrder(steps, entries, differ[0] as readonly number[], trial, search);
+  for (const g of differ.slice(1)) {
+    if (r.order !== undefined || !search) break;
+    r = await searchOrder(steps, entries, g, trial, search);
+  }
+  return r;
 }
 
 /**

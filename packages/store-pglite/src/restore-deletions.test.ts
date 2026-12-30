@@ -3447,3 +3447,143 @@ describe("a seq given twice: the high water mark behind the log when a backup is
     );
   });
 });
+
+describe("the groups by which an order is searched, where the register's lists are of several timelines", () => {
+  const LONG = 300_000;
+  const sourceOf = (on: TenantStore, text: string) =>
+    on.read(
+      async (tx) =>
+        (
+          await tx.query<{ source_id: string }>(
+            `SELECT s.source_id FROM sources s JOIN log_content c ON c.seq = s.seq
+             WHERE c.path = 'text' AND c.body LIKE $1`,
+            [`%${text}%`],
+          )
+        ).rows[0]?.source_id as string,
+    );
+  /** The lunch `from` corrected on the live tenant; its sentence's source. */
+  const corrected = async (from: string, to: string) => {
+    const r = (await query(live.store, ctx(), { table: "lunches" })) as unknown as {
+      rows: { row: string; ver: string; values: { amount: string } }[];
+    };
+    const row = r.rows.find((x) => x.values.amount === from);
+    await write(live.store, ctx(), {
+      sv: 1,
+      evidence: [{ kind: "user_message", text: to }],
+      ops: [
+        { table: "lunches", intent: "correct", row: row?.row, ver: row?.ver, set: { amount: to } },
+      ],
+    } as never);
+    return sourceOf(live.store, to);
+  };
+  /** One sentence that writes a lunch for each of `texts`; its source. */
+  const saidAtOnce = async (on: TenantStore, sentence: string, texts: readonly string[]) => {
+    await write(on, ctx(), {
+      sv: 1,
+      evidence: [{ kind: "user_message", text: sentence }],
+      ops: texts.map((amount) => ({ table: "lunches", intent: "insert", set: { amount } })),
+    } as never);
+    return sourceOf(on, sentence);
+  };
+  const upTo = async (on: TenantStore) =>
+    anchor.advanceHighWater(TENANT, ((await on.read((tx) => readTail(tx)))?.seq ?? 0) as never);
+  const range = (n: number) => Array.from({ length: n }, (_, i) => i);
+
+  it(
+    "rows ordered each by itself stay apart, where one write a deletion lists on another timeline wrote them all",
+    async () => {
+      const before = await said("breakfast was 1");
+      const older = await backup();
+      // Nine rows need a try each: more than the bound, were they one group.
+      const texts = range(9).map((i) => `lunch was ${10 + i}`);
+      const wrote = await saidAtOnce(live.store, "the lunches of the week", texts);
+      const pairs: [string, string][] = [];
+      for (const [i, x] of texts.entries())
+        pairs.push([
+          await corrected(x, `rather ${30 + i}`),
+          await corrected(`rather ${30 + i}`, `finally ${60 + i}`),
+        ]);
+      const later: DeletionEntry[] = [];
+      for (const [a, b] of pairs) {
+        await confirmed([a]);
+        later.push(await confirmed([b]));
+      }
+      const at = await backup();
+      for (const d of later) await withdrawn(d);
+      const all = await confirmed([before, wrote]);
+      const on = await putBack(older);
+      await restore(on, anchor, NOW as never);
+      await withdrawn(all, on);
+      await upTo(on);
+      const store = await putBack(at);
+      await restore(store);
+      await quietOpen(store);
+      await replaysTheSame(store);
+    },
+    LONG,
+  );
+
+  it(
+    "a list made on another timeline joins no rows by the numbers its events have there",
+    async () => {
+      await said("breakfast was 1");
+      const older = await backup();
+      const pairs: [string, string][] = [];
+      for (const i of range(10)) {
+        const first = await said(`lunch was ${10 + i}`);
+        pairs.push([first, await corrected(`lunch was ${10 + i}`, `rather ${30 + i}`)]);
+      }
+      const end = await backup();
+      const on = await putBack(older, true);
+      await restore(on, anchor, NOW as never);
+      const many = await saidAtOnce(
+        on,
+        "a month of dinners",
+        range(80).map((i) => `dinner was ${100 + i}`),
+      );
+      const other = await confirmed([many], on);
+      // Its numbers there are those of the ten rows' events here.
+      expect(other.positions.some((p) => p.seq < end)).toBe(true);
+      await withdrawn(other, on);
+      await upTo(on);
+      const back = await putBack(end);
+      await restore(back, anchor, NOW as never);
+      const made: [DeletionEntry, DeletionEntry][] = [];
+      for (const [a, b] of pairs)
+        made.push([await confirmed([a], back), await confirmed([b], back)]);
+      const at = await backup(back);
+      for (const [, b] of made) await withdrawn(b, back);
+      for (const [a] of made)
+        await executeDeletion(back, anchor, { tenant: TENANT, id: a.deletion, now: LATER });
+      await upTo(back);
+      const store = await putBack(at);
+      await restore(store);
+      await quietOpen(store);
+      await replaysTheSame(store);
+    },
+    LONG,
+  );
+
+  it(
+    "a write and its correction, in two deletions, both carried out, one of them again on a backup without the two",
+    async () => {
+      const before = await said("breakfast was 1");
+      const older = await backup();
+      const wrote = await said("lunch was 45");
+      const second = await corrected("lunch was 45", "rather 50");
+      const at = await backup();
+      const first = await confirmed([before, wrote]);
+      await confirmed([second]);
+      const on = await putBack(older);
+      await restore(on);
+      await executeDeletion(on, anchor, { tenant: TENANT, id: first.deletion, now: LATER });
+      await upTo(on);
+      const store = await putBack(at);
+      await restore(store);
+      expect(await lunches(store)).toEqual([]);
+      await quietOpen(store);
+      await replaysTheSame(store);
+    },
+    LONG,
+  );
+});
