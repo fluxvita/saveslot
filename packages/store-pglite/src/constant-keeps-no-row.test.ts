@@ -82,6 +82,10 @@ describe.each(["none", "event", "state"] as const)("a table of kind %s", (kind) 
         expect(p.preview.rows).toMatchObject([{ result: "deleted" }]);
         const d = await confirm(p, "dc_1");
         expect(await now()).toEqual([]);
+        // While the deletion is pending, a write to the row is refused, naming the deletion.
+        await expect(
+          say("said meanwhile", { ...r.target, ver: r.ver }, { note: "n1" }, "2026-05-07"),
+        ).rejects.toMatchObject({ code: "not_found", detail: { deletions: [d.deletion.id] } });
         await finish(how, d.deletion.id, ["secret1"]);
         expect(await now()).toEqual(how === "cancelled" ? before : []);
         // The table goes on: a field added, and a write to the row where it is back.
@@ -140,6 +144,62 @@ it.each(HOW)(
     expect(await read()).toEqual([]);
     await finish(how, d.deletion.id, ["secret1"]);
     expect(await read()).toEqual(how === "cancelled" ? before : []);
+    if (how === "executed")
+      await expect(
+        write("said three", { ...r.target, ver: r.ver }, { note: "n3" }),
+      ).rejects.toMatchObject({ code: "not_found" });
   },
   T,
 );
+
+describe.each(["none", "event"] as const)("no deletion anywhere, a table of kind %s", (kind) => {
+  const on: Op = kind === "event" ? { on: "2026-05-05" } : {};
+  const read = async () =>
+    ((await query(s.store, ctx(), { table: "budget" } as never)) as Any).rows as Any[];
+  const values = async () => (await read()).map((x) => x.values);
+  const write = async (words: string, target: Op, set: Op) =>
+    await w(words, [{ table: "budget", intent: "update", ...target, set }]);
+
+  // What the row was written with is there still, though a later write cleared it.
+  it(
+    "a row whose only value a write cleared stays, is written, and the clearing is undone",
+    async () => {
+      await draft([budget([amount, note], kind)]);
+      const { target } = (
+        await write("said one", { intent: "insert" }, { amount: "first1", ...on })
+      ).ops[0];
+      await draft([budget([amount, note, filled], kind)]);
+      const ver = async () => (await read())[0].ver;
+      const cleared = await write("said two", { ...target, ver: await ver() }, { amount: null });
+      const only = [{ amount: null, note: null, owner: "unset", ...on }];
+      expect(await values()).toEqual(only);
+      await same();
+      await draft([budget([amount, note, owner, added], kind)]);
+      expect(await values()).toMatchObject(only);
+      await w("undo that", [{ table: "budget", ...target, revert: { undo: cleared.seq } }]);
+      expect(await values()).toMatchObject([{ amount: "first1", owner: "unset" }]);
+      await write("said three", { ...target, ver: await ver() }, { amount: null });
+      await write("said four", { ...target, ver: await ver() }, { note: "n4" });
+      expect(await values()).toMatchObject([{ amount: null, note: "n4", owner: "unset" }]);
+      await same();
+    },
+    T,
+  );
+
+  it(
+    "a row whose only field written was removed stays, and is written",
+    async () => {
+      await draft([budget([amount, note], kind)]);
+      const { target } = (
+        await write("said one", { intent: "insert" }, { amount: "first1", ...on })
+      ).ops[0];
+      await draft([{ ...budget([note, filled], kind), drop_fields: ["amount"] }]);
+      expect(await values()).toEqual([{ note: null, owner: "unset", ...on }]);
+      await same();
+      await write("said two", { ...target, ver: (await read())[0].ver }, { note: "n2" });
+      expect(await values()).toEqual([{ note: "n2", owner: "unset", ...on }]);
+      await same();
+    },
+    T,
+  );
+});
