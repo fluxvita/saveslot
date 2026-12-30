@@ -89,7 +89,7 @@ import { withOwnEnds } from "../judge/write.ts";
 import { readTail } from "../log/log.ts";
 import type { Visibility } from "../read/slots.ts";
 import { pendingDeletions, seesWhole } from "../read/sources.ts";
-import { type TouchedRow, touchedBy } from "../store/erased.ts";
+import { CONTRIBUTION, type TouchedRow, touchedBy } from "../store/erased.ts";
 import type { ReadTx } from "../store/ports.ts";
 import { rawContentOf } from "../store/readable-content.ts";
 import { GIVING_AGAIN, givesItemsAgain } from "../store/restating.ts";
@@ -595,8 +595,10 @@ export async function rowOfOp(tx: ReadTx, seq: Seq, i: string): Promise<string |
  * table without what the deletion cleared. That is each switch that rebuilt a table no earlier than a
  * block of an item of it that is among `cleared`:
  *
- * - a value or an interval of a write. Whatever the deletion takes has one, and an item it only gives
- *   again too;
+ * - a contribution's of a write (`CONTRIBUTION`, as the replay that finds a checksum left out reads
+ *   it, ../apply/unchecked-rebuilds.ts). Whatever the deletion takes has one, and an item it only
+ *   gives again too. A row revoked without days and an undo have none: they stand as recorded,
+ *   whoever asked for them (`takenAway`);
  * - a constant's stretch, for the switch that filled it as well;
  * - what an earlier deletion or a cancellation gave an item.
  *
@@ -612,7 +614,7 @@ async function checksumsInvalidated(
   const since = new Map<string, number>();
   const from = (table: string, seq: number) =>
     since.set(table, Math.min(seq, since.get(table) ?? seq));
-  const items = cleared.filter((p) => /^(fields|span|restated)\//.test(p.path));
+  const items = cleared.filter((p) => CONTRIBUTION.test(p.path) || p.path.startsWith("restated/"));
   for (const p of cleared)
     if (p.path.startsWith("backfill/")) from(p.path.split("/")[1] as string, p.seq);
   if (items.length > 0) {
