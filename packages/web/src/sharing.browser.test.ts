@@ -400,14 +400,18 @@ it(
     if (skipped()) return ctx.skip();
     const page = await open(HOME);
     await openSharing(page);
+    // One of its own: the tests share the mock's list.
+    await sharing(page).getByLabel(t.email).fill("noa@example.com");
+    await sharing(page).getByRole("button", { name: t.add, exact: true }).click();
+    await told(page, t.added("noa@example.com"));
     await page.route(`**${SHARES}/*`, (r) => r.fulfill({ json: { withdrawn: true, share: "x" } }));
-    await person(page, "robin@")
-      .getByRole("button", { name: t.removeWho("robin@example.com") })
+    await person(page, "noa@")
+      .getByRole("button", { name: t.removeWho("noa@example.com") })
       .click();
-    const remove = dialog(page, t.removeWho("robin@example.com"));
+    const remove = dialog(page, t.removeWho("noa@example.com"));
     await remove.getByRole("button", { name: t.remove, exact: true }).click();
-    await told(page, t.addedAgain("robin@example.com"));
-    await person(page, "robin@").waitFor();
+    await told(page, t.addedAgain("noa@example.com"));
+    await person(page, "noa@").waitFor();
     await page.context().close();
   },
   T,
