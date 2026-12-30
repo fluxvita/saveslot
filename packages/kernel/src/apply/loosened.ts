@@ -7,7 +7,7 @@
 
 import type { CompiledBaseTable, Seq } from "@fluxvita/saveslot-contract-core";
 import type { ReadTx } from "../store/ports.ts";
-import { type IntervalSet, interval, minus, unionOf, WHOLE } from "../time/index.ts";
+import { type IntervalSet, interval, meet, minus, unionOf, WHOLE } from "../time/index.ts";
 import { type Settled, type SettleItem, settle } from "./settle.ts";
 import type { SlotVersion } from "./shapes.ts";
 import { type OpenCell, settleTable } from "./write-base.ts";
@@ -112,6 +112,14 @@ function settledBy(t: CompiledBaseTable, items: readonly SettleItem[]): Settled 
   return settle({ ...shape, gone: [...new Set(gone)] }, items);
 }
 
+/** Where the cells of `field` say why the entity has no value. */
+const saying = (s: Settled, field: string): IntervalSet =>
+  unionOf(
+    ...s.cells
+      .filter((c) => c.field === field && (c.noValue === true || c.revoked === true))
+      .map((c) => (c.valid === undefined ? [WHOLE] : [c.valid])),
+  );
+
 /**
  * The same for the cells that say why an entity has no value (./settle.ts `settleState`: a
  * no-value item's on a field that decides it, a revoke's), by field: the fields that decide it are
@@ -126,12 +134,6 @@ export function gainedEmpties(
   settled: Settled,
   openCells: readonly OpenCell[],
 ): (field: string) => IntervalSet {
-  const saying = (s: Settled, field: string): IntervalSet =>
-    unionOf(
-      ...s.cells
-        .filter((c) => c.field === field && (c.noValue === true || c.revoked === true))
-        .map((c) => (c.valid === undefined ? [WHOLE] : [c.valid])),
-    );
   if (now.time.type !== "state" || !settled.cells.some((c) => c.noValue || c.revoked))
     return () => [];
   const others = askingOtherwise(before, now).map((t) => settledBy(t, items));
@@ -141,5 +143,28 @@ export function gainedEmpties(
       .map((c) => interval(c.valid_from as never, c.valid_to as never));
     const unsaid = minus(saying(settled, field), unionOf(...open));
     return unionOf(...others.map((s) => minus(unsaid, saying(s, field))));
+  };
+}
+
+/**
+ * The other way round, by field: where an open cell says why the entity has no value, an earlier
+ * definition gives such a cell and `now` none. One of several required fields made optional decides
+ * it no more, so its cells go, and those of the others stay.
+ */
+export function lostEmpties(
+  before: readonly CompiledBaseTable[],
+  now: CompiledBaseTable,
+  items: readonly SettleItem[],
+  settled: Settled,
+  openCells: readonly OpenCell[],
+): (field: string) => IntervalSet {
+  if (now.time.type !== "state" || !openCells.some((c) => c.no_value || c.revoked)) return () => [];
+  const others = askingOtherwise(before, now).map((t) => settledBy(t, items));
+  return (field) => {
+    const open = openCells
+      .filter((c) => c.field === field && (c.no_value || c.revoked))
+      .map((c) => interval(c.valid_from as never, c.valid_to as never));
+    const gone = minus(unionOf(...open), saying(settled, field));
+    return unionOf(...others.map((s) => meet(gone, saying(s, field))));
   };
 }
