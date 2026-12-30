@@ -10,11 +10,13 @@ import {
   codeFiles,
   covers,
   dependenciesOf,
+  type Graph,
   importGraph,
   isCode,
   pathIn,
   READS,
 } from "./test-reads.ts";
+import { GRAPH } from "./test-reads-global.ts";
 
 const ROOT = join(import.meta.dirname, "..");
 
@@ -100,8 +102,13 @@ describe("pathIn", () => {
 
 describe("the repository", () => {
   it("has no import the graph cannot follow, and every path of READS is there", () => {
-    const files = codeFiles(ROOT);
-    expect(importGraph(files, (f) => readFileSync(join(ROOT, f), "utf8")).unresolved).toEqual([]);
+    // In CI some of the files cannot be read by now: the graph was made before that.
+    const made = process.env[GRAPH];
+    const graph: Graph =
+      made === undefined
+        ? importGraph(codeFiles(ROOT), (f) => readFileSync(join(ROOT, f), "utf8"))
+        : JSON.parse(readFileSync(made, "utf8"));
+    expect(graph.unresolved).toEqual([]);
     const named = [...Object.keys(READS), ...Object.values(READS).flat(), ...AROUND];
     expect(named.filter((p) => !existsSync(join(ROOT, p)))).toEqual([]);
   });

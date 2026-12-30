@@ -39,6 +39,29 @@ export const READS: Readonly<Record<string, readonly string[]>> = {
   "packages/web/src/not-loaded.browser.test.ts": ["packages/server/src/web-files.ts"],
   "packages/web/src/viewer-render.test.ts": ["packages/ui/src/", "packages/web/"],
   "packages/web/src/who.test.ts": ["packages/ui/src/", "packages/web/"],
+  // Programs that a test starts by their path.
+  "evals/tools/linked-run.test.ts": ["evals/tools/fixture.ts"],
+  "packages/service/src/local-deletion-registry.test.ts": [
+    "packages/service/src/testing/cancel-killed.fixture.ts",
+    "packages/service/src/testing/confirm-killed.fixture.ts",
+  ],
+  "packages/store-pglite/src/backend.test.ts": [
+    "packages/store-pglite/src/testing/open-store.fixture.ts",
+  ],
+  "packages/store-pglite/src/host-fsync-crash.test.ts": [
+    "packages/store-pglite/src/testing/crash-writer.fixture.ts",
+  ],
+  "packages/test-backend/src/store-template.test.ts": [
+    "packages/test-backend/src/make-template.fixture.ts",
+  ],
+  // Tests that read the sources of a package or a directory.
+  "packages/kernel/src/clock-reads.test.ts": ["packages/kernel/src/"],
+  "packages/kernel/src/read-record.test.ts": ["packages/kernel/src/"],
+  "packages/kernel/src/read/params.test.ts": ["packages/kernel/src/read/"],
+  "packages/server/src/mcp/source-scan.test.ts": ["packages/server/src/mcp/"],
+  "packages/server/src/request-host.test.ts": ["packages/daemon/src/", "packages/server/src/"],
+  "packages/service/src/logged-errors.test.ts": ["packages/"],
+  "packages/store-pglite/src/positions-expire.test.ts": ["packages/kernel/src/"],
   // Checks of the whole repository.
   "packages/kernel/src/content-readers.test.ts": ["packages/"],
   "packages/kernel/src/old-log-tables.test.ts": ["packages/"],
@@ -58,6 +81,7 @@ export const READS: Readonly<Record<string, readonly string[]>> = {
   "scripts/doc-tests.test.ts": ["./"],
   "scripts/package-exports.test.ts": ["packages/"],
   "scripts/release-line.test.ts": ["packages/connector-ts/src/version.ts"],
+  "scripts/shards.test.ts": ["./"],
   "scripts/shared-sources.test.ts": ["./"],
   "scripts/smoke-install.test.ts": ["./"],
   "scripts/test-postgres.test.ts": ["./"],
