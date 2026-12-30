@@ -5,7 +5,11 @@
 import type { Page } from "playwright";
 import { expect, it } from "vitest";
 import { getStrings } from "./i18n.ts";
-import { MOCK_LEDGER_SLOT_ID, MOCK_TABLE_EXPENSES_ID } from "./mock/browsing-fixtures.ts";
+import {
+  MOCK_LEDGER_SLOT_ID,
+  MOCK_TABLE_EXPENSES_ID,
+  MOCK_TABLE_MONTHLY_SUMMARY_ID,
+} from "./mock/browsing-fixtures.ts";
 import { rowPath, tablePath } from "./routes.ts";
 import { T, viewerOnMock } from "./viewer-on-mock.fixture.ts";
 
@@ -503,6 +507,193 @@ it(
     await nav.getByRole("link", { name: s.navReads }).click({ modifiers: ["ControlOrMeta"] });
     expect(new URL((await opened).url()).pathname).toBe("/reads");
     expect(new URL(page.url()).pathname).toBe(TABLE);
+    await page.context().close();
+  },
+  T,
+);
+
+it(
+  "a record as it was says the title of that time, where it is not the present one",
+  async (ctx) => {
+    if (skipped()) return ctx.skip();
+    const page = await open(
+      rowPath(MOCK_LEDGER_SLOT_ID, MOCK_TABLE_EXPENSES_ID, `r_${"8".padStart(16, "0")}`),
+    );
+    const heading = await page.getByRole("heading", { level: 1 }).innerText();
+    const past = page.locator(".wv-record-card");
+    const term = past.locator("dt", { hasText: "Merchant" });
+    await past.waitFor();
+    // The heading says it already.
+    expect(await term.count()).toBe(0);
+
+    let merchant = "The old shop";
+    await page.route("**/web/history", async (route) => {
+      if (route.request().postDataJSON().mode !== "as_of") return route.continue();
+      const response = await route.fetch();
+      const json = await response.json();
+      const rows = json.rows.map((r: { values: object }) => ({
+        ...r,
+        values: { ...r.values, merchant },
+      }));
+      return route.fulfill({ response, json: { ...json, rows } });
+    });
+    await page.getByRole("tab", { name: s.rowTabHistory }).click();
+    await page.getByRole("tab", { name: s.rowHistoryAsOf }).click();
+    const point = page.getByPlaceholder(s.rowHistoryAsOfInputPlaceholder);
+    await point.fill("99");
+    await button(page, s.rowHistoryAsOfApply).click();
+    await past.getByText("The old shop", { exact: true }).waitFor();
+    expect(await term.count()).toBe(1);
+    expect(await page.getByRole("heading", { level: 1 }).innerText()).toBe(heading);
+
+    merchant = heading;
+    await point.fill("100");
+    await button(page, s.rowHistoryAsOfApply).click();
+    await expect.poll(() => term.count()).toBe(0);
+    await page.context().close();
+  },
+  T,
+);
+
+it(
+  "beside the list, a title that was deleted and one that is empty are told apart",
+  async (ctx) => {
+    if (skipped()) return ctx.skip();
+    const page = await open(TABLE);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await withRows(page, (all) =>
+      all.slice(0, 2).map((r, i) => {
+        const { merchant, ...rest } = r.values as Record<string, unknown>;
+        return i === 0
+          ? { ...r, values: rest, marks: { partially_deleted: true } }
+          : { ...r, values: { ...rest, merchant: null }, marks: undefined };
+      }),
+    );
+    const peek = page.locator(".wv-peek");
+    await rows(page).first().locator("td").last().click();
+    const deleted = peek.locator("dl > div", { hasText: "Merchant" });
+    await deleted.waitFor();
+    expect(await deleted.innerText()).toContain(s.valueDeleted);
+    await button(page, t.nextRecord).click();
+    await peek.getByText(/^Not filled in: .*Merchant/).waitFor();
+    expect(await deleted.count()).toBe(0);
+    await page.context().close();
+  },
+  T,
+);
+
+it(
+  "on a phone a record without a page of its own shows every field on its card",
+  async (ctx) => {
+    if (skipped()) return ctx.skip();
+    const page = await open(tablePath(MOCK_LEDGER_SLOT_ID, MOCK_TABLE_MONTHLY_SUMMARY_ID));
+    await page.setViewportSize({ width: 390, height: 844 });
+    // More fields than a card of a record with a page shows.
+    const names = ["month", "category", "total_amount", "entry_count", "average", "largest"];
+    await page.route("**/web/slots/**", async (route) => {
+      const response = await route.fetch();
+      const json = await response.json();
+      const more = ["average", "largest"].map((name) => ({ name, type: "text" }));
+      const grown = JSON.parse(JSON.stringify(json), (_, v) =>
+        v?.table_id === MOCK_TABLE_MONTHLY_SUMMARY_ID && Array.isArray(v.fields)
+          ? { ...v, fields: [...v.fields, ...more] }
+          : v,
+      );
+      await route.fulfill({ response, json: grown });
+    });
+    await withRows(page, (all) =>
+      all.slice(0, 1).map((r) => ({
+        ...r,
+        values: Object.fromEntries(names.map((n) => [n, `the ${n}`])),
+      })),
+    );
+    const card = page.locator(".wv-record-item");
+    await card.waitFor();
+    for (const n of names) expect(await card.innerText()).toContain(`the ${n}`);
+    await page.context().close();
+  },
+  T,
+);
+
+it(
+  "a refresh that fails leaves what was read on the page, under the failure",
+  async (ctx) => {
+    if (skipped()) return ctx.skip();
+    const page = await open(TABLE);
+    await total(page, 25).waitFor();
+    const fail = () =>
+      page.route(QUERY, (route) =>
+        route.fulfill({
+          status: 503,
+          json: { error: { code: "unavailable", message: "raw words", retryable: true } },
+        }),
+      );
+    await fail();
+    await button(page, s.refreshNow).click();
+    await page.getByRole("alert").waitFor();
+    expect(await rows(page).count()).toBe(20);
+    // The records of another order are not those that were asked for.
+    await button(page, "Merchant").click();
+    await expect.poll(() => rows(page).count()).toBe(0);
+    await page.unroute(QUERY);
+    await button(page, s.retry).click();
+    await total(page, 25).waitFor();
+
+    await page.setViewportSize({ width: 900, height: 800 });
+    await rows(page).first().locator("td").last().click();
+    await page.locator(".wv-reading").waitFor();
+    await fail();
+    await button(page, s.refreshNow).click();
+    await page.getByRole("alert").waitFor();
+    expect(await page.locator(".wv-reading").count()).toBe(1);
+    await page.context().close();
+  },
+  T,
+);
+
+it(
+  "what was typed into the filters is not found by another person who signs in in the same tab",
+  async (ctx) => {
+    if (skipped()) return ctx.skip();
+    const page = await open(TABLE);
+    await total(page, 25).waitFor();
+    await filterCategory(page, "Dining");
+    await total(page, 4).waitFor();
+    await page.reload();
+    await total(page, 4).waitFor();
+    await page.route("**/web/session", async (route) => {
+      const response = await route.fetch();
+      const json = JSON.parse(JSON.stringify(await response.json()), (k, v) =>
+        k === "id" && typeof v === "string" && v.startsWith("u_") ? "u_another" : v,
+      );
+      await route.fulfill({ response, json });
+    });
+    await page.reload();
+    await total(page, 25).waitFor();
+    expect(await chips(page).count()).toBe(0);
+    await page.context().close();
+  },
+  T,
+);
+
+it(
+  "in the panel the arrow keys move the text once it has the focus, and clearing filters keeps the focus",
+  async (ctx) => {
+    if (skipped()) return ctx.skip();
+    const page = await open(TABLE);
+    await page.setViewportSize({ width: 1440, height: 500 });
+    await total(page, 25).waitFor();
+    await rows(page).nth(2).locator("td").last().click();
+    const title = page.locator(".wv-peek-title");
+    const name = await title.innerText();
+    await page.locator(".wv-peek-body").focus();
+    await page.keyboard.press("ArrowDown");
+    expect(await title.innerText()).toBe(name);
+    await page.keyboard.press("Escape");
+    await filterCategory(page, "Dining");
+    await button(page, s.recordsClearFilters).click();
+    await total(page, 25).waitFor();
+    expect(await page.locator(":focus").innerText()).toBe(s.recordsAddFilter);
     await page.context().close();
   },
   T,

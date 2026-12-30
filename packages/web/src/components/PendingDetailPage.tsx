@@ -978,6 +978,7 @@ export function PendingDetailContent({
                 <p>
                   {s.pendingUserSessionOnlyDesc(
                     userOnly.map((d) => decisionLabel(s.pendingDecisionLabels, d)),
+                    sessionMode === "local",
                   )}
                 </p>
                 {sessionMode === "server" ? (

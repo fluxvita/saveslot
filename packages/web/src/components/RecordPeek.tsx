@@ -58,8 +58,8 @@ export function RecordPeek({
   }, [at]);
 
   const id = recordLinkId(row);
-  const title =
-    recordTitle(row, titleField, locale, table.timezone) ?? formatTargetLabel(row, locale);
+  const called = recordTitle(row, titleField, locale, table.timezone);
+  const title = called ?? formatTargetLabel(row, locale);
   return (
     <aside ref={ref} className="wv-peek" aria-label={title} tabIndex={-1}>
       <div className="wv-peek-bar">
@@ -102,8 +102,16 @@ export function RecordPeek({
           <CloseIcon />
         </button>
       </div>
-      <div ref={bodyRef} className="wv-peek-body">
-        <h2 className="wv-peek-title">{title}</h2>
+      <section
+        ref={bodyRef}
+        className="wv-peek-body"
+        aria-label={title}
+        // biome-ignore lint/a11y/noNoninteractiveTabindex: a box that scrolls has to take the focus for the keys to move it.
+        tabIndex={0}
+      >
+        <h2 className="wv-peek-title" aria-live="polite">
+          {title}
+        </h2>
         {table.time?.type === "state" && (
           <p className="wv-rev-meta num">{segmentText(row, locale, table.timezone)}</p>
         )}
@@ -118,7 +126,8 @@ export function RecordPeek({
           key={id ?? at}
           table={table}
           row={row}
-          titleField={titleField}
+          // Without a title to show above, the field says whether it is empty or was deleted.
+          titleField={called === undefined ? undefined : titleField}
           kinds={kinds}
           locale={locale}
           foot={
@@ -129,7 +138,7 @@ export function RecordPeek({
             )
           }
         />
-      </div>
+      </section>
     </aside>
   );
 }

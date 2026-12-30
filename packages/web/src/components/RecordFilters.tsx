@@ -157,6 +157,8 @@ export function RecordFilters({
             type="button"
             className="wv-btn wv-btn-sm wv-btn-ghost"
             onClick={() => {
+              // Before this button is gone with the filters: the focus would be lost with it.
+              addRef.current?.focus();
               setDraft(null);
               onChange([]);
             }}
@@ -304,6 +306,8 @@ function ValueInput({
               ? "datetime-local"
               : "text"
         }
+        // Seconds too: `=` finds a value only by the whole of it.
+        step={field?.type === "zoned_datetime" ? 1 : undefined}
         className={`wv-input ${cls}`}
         placeholder={draft.op === "in" ? s.recordsFilterValueListHint : s.recordsFilterValue}
         onChange={(e) => onChange({ value: e.target.value })}

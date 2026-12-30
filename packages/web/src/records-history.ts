@@ -47,7 +47,12 @@ export interface HistoryState {
   readonly ids?: readonly string[];
 }
 
-export const listKey = (slotId: string, tableId: string): string => `${slotId}/${tableId}`;
+/**
+ * Whose list of which table: another person who signs in in the same tab does not find it by going
+ * back, as filters carry what was typed.
+ */
+export const listKey = (user: string | undefined, slotId: string, tableId: string): string =>
+  `${user ?? ""}/${slotId}/${tableId}`;
 
 /** The state of the present history entry, when it is of the table `key`. */
 export function historyStateOf(key: string): HistoryState {

@@ -2164,13 +2164,17 @@ button.wv-record-title {
   overflow-wrap: anywhere;
 }
 
-.wv-peek dt {
+.wv-peek dt,
+.wv-record-item > dl dt,
+.wv-record-item > .wv-peek-foot dt {
   font-size: 12px;
   line-height: 18px;
   color: var(--ssui-ink-3);
 }
 
-.wv-peek dd {
+.wv-peek dd,
+.wv-record-item > dl dd,
+.wv-record-item > .wv-peek-foot dd {
   margin: 0;
   overflow-wrap: anywhere;
 }
@@ -2291,6 +2295,10 @@ button.wv-record-title {
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+
+.wv-record-item > dl {
+  margin: 0;
 }
 
 .wv-record-item > .wv-record-title {

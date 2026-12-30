@@ -8,11 +8,20 @@
 //   back from a record finds the list as it was left (../record-view.ts `RecordsView`).
 
 import type { QueryResult, Row } from "@fluxvita/saveslot-contract";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import type { BrowsingCatalogSlot, BrowsingCatalogTable } from "../browsing-contract.ts";
 import { type WebClient, WebError } from "../client.ts";
 import { errorText } from "../error-text.ts";
 import { useNarrow, useRoomy } from "../hooks/useNarrow.ts";
+import { Me } from "../hooks/useWho.ts";
 import { getStrings, type ViewerLocale } from "../i18n.ts";
 import { pickDisplayName, qualifiedTableName } from "../labels.ts";
 import { recordLinkId } from "../record-format.ts";
@@ -123,7 +132,10 @@ export function TableRecordsTab({
   const narrow = useNarrow();
   const roomy = useRoomy();
   const tableName = qualifiedTableName(table);
-  const key = listKey(slot.slot_id, table.table_id);
+  const me = useContext(Me);
+  const key = listKey(me, slot.slot_id, table.table_id);
+  /** Of what is kept on the device: how the table is laid out, and nothing of its records. */
+  const layoutKey = `${slot.slot_id}/${table.table_id}`;
   const filterableFields = useMemo(() => filterableFieldsForTable(table, locale), [locale, table]);
   // A linked table's rows have no page, and a derived one's are told by their key.
   const titleField = table.kind === "derived" ? undefined : titleFieldOf(table);
@@ -137,16 +149,18 @@ export function TableRecordsTab({
     ...INITIAL_RECORDS_PAGE,
     ...restored?.page,
   });
-  const [hidden, setHidden] = useState<readonly string[]>(() => hiddenColumns(key));
+  const [hidden, setHidden] = useState<readonly string[]>(() => hiddenColumns(layoutKey));
 
-  const [layout, setLayout] = useState<TableLayout>(() => savedLayout(key));
+  const [layout, setLayout] = useState<TableLayout>(() => savedLayout(layoutKey));
   const changeLayout = (next: TableLayout) => {
     setLayout(next);
-    saveLayout(key, next);
+    saveLayout(layoutKey, next);
   };
   const [open, setOpen] = useState<OpenRecord | undefined>(restored?.open);
 
   const [result, setResult] = useState<QueryResult | null>(null);
+  /** What the records on the page were asked for with. */
+  const [resultOf, setResultOf] = useState<Pick<RecordsView, "filters" | "sort" | "pageSize">>();
   const [loadedPage, setLoadedPage] = useState(1);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<unknown>(null);
@@ -246,6 +260,7 @@ export function TableRecordsTab({
         );
         if (signal.aborted) return;
         setResult(res);
+        setResultOf({ filters, sort, pageSize });
         setLoadedPage(pageState.stack.length + 1);
       } catch (err) {
         if (signal.aborted) return;
@@ -300,6 +315,12 @@ export function TableRecordsTab({
   };
 
   const rows: readonly Row[] = result?.rows ?? [];
+  // After a failure the records on the page stay, unless they are those of other filters or another order.
+  const sameList =
+    result !== null &&
+    resultOf?.filters === filters &&
+    resultOf.sort === sort &&
+    resultOf.pageSize === pageSize;
   const total = result?.total ?? rows.length;
   const pages = Math.max(1, Math.ceil(total / pageSize), loadedPage);
   const openRow = (rowId: string) => {
@@ -348,7 +369,10 @@ export function TableRecordsTab({
     // Typing, choosing, or a dialog over the page.
     if (e.target instanceof Element && e.target.closest("input, select, textarea, dialog") !== null)
       return;
+    // In the record itself the arrow keys move its text.
+    const reading = e.target instanceof Element && e.target.closest(".wv-peek-body") !== null;
     if (e.key === "Escape") closePeek();
+    else if (reading) return;
     else if (e.key === "ArrowDown") peek(openAt + 1);
     else if (e.key === "ArrowUp") peek(openAt - 1);
     else return;
@@ -451,7 +475,7 @@ export function TableRecordsTab({
               laidOut={isLaidOut(layout)}
               onReset={() => {
                 setHidden([]);
-                saveHiddenColumns(key, []);
+                saveHiddenColumns(layoutKey, []);
                 changeLayout(NO_LAYOUT);
               }}
               hidden={hidden}
@@ -459,7 +483,7 @@ export function TableRecordsTab({
               locale={locale}
               onChange={(next) => {
                 setHidden(next);
-                saveHiddenColumns(key, next);
+                saveHiddenColumns(layoutKey, next);
               }}
               onPageSize={changePageSize}
             />
@@ -491,10 +515,9 @@ export function TableRecordsTab({
         </div>
       )}
 
-      {error !== null ? (
-        // Alone: the records of an earlier read are not those of the filters above.
+      {error !== null && (
         <div className="wv-banner wv-banner-bad" role="alert">
-          <span>{errorText(error, locale, filters.length > 0)}</span>
+          <span>{errorText(error, locale, filters.length > 0 ? "filters" : undefined)}</span>
           <button
             type="button"
             className="wv-btn wv-btn-sm"
@@ -503,7 +526,9 @@ export function TableRecordsTab({
             {s.retry}
           </button>
         </div>
-      ) : result === null ? (
+      )}
+
+      {error !== null && (!sameList || rows.length === 0) ? null : result === null ? (
         <div className="ss-empty-compact" role="status">
           {t.loadingRecords}
         </div>

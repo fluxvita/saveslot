@@ -384,7 +384,7 @@ export interface ViewerStrings extends UiStrings {
   pendingSubmitting: string;
   pendingNoActionsAvailable: string;
   pendingUserSessionOnlyTitle: string;
-  pendingUserSessionOnlyDesc: (decisions: string[]) => string;
+  pendingUserSessionOnlyDesc: (decisions: string[], local: boolean) => string;
   pendingServerConfirmBtn: string;
   pendingServerConfirmUnavailable: string;
   pendingLocalCommandHint: string;
@@ -923,7 +923,7 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
       awaiting_confirmation: "确认一条内容",
       conflict: "两个说法对不上",
       flagged: "可能重复了",
-      schema_change: "调整表格的字段",
+      schema_change: "新增、修改或删除表格和字段",
       deletion: "删除内容",
     },
     pendingDecisionLabels: {
@@ -944,7 +944,7 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     pendingEmptyTitle: "没有需要你确认的事",
     pendingEmptyDesc: "有新的会显示在这里。",
     pendingOpenDetail: "查看详情",
-    pendingBadgeBlocked: "要等删除完成",
+    pendingBadgeBlocked: "受一次还没执行的删除影响",
     pendingBadgeOverdue: "已过撤回期限",
     pendingBadgeUserSessionOnly: "只能你本人确认",
     pendingBackToList: "待确认",
@@ -955,9 +955,9 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     pendingTargetLabel: "哪条记录",
     pendingUnitLabel: "涉及的字段",
     pendingBlockedBanner: (expiresAt) =>
-      `这条内容正在等待删除，现在不能处理。最晚到 ${expiresAt} 删除完。`,
+      `有一次还没执行的删除涉及这里，现在不能处理。要等那次删除执行完或被撤回，最晚的撤回期限是 ${expiresAt}。`,
     pendingSwitchBlockedBanner: (expiresAt) =>
-      `这项改动会重建一张还有内容等待删除的表，那些删除之后就不能撤回了，所以现在不能确认，但可以拒绝。等删除完成或撤回后再来确认，最晚到 ${expiresAt}。`,
+      `这项改动会重建一张表，而有一次还没执行的删除涉及这张表，重建之后那次删除就不能撤回了，所以现在不能确认，但可以拒绝。等删除执行完或被撤回后，同一份改动就能确认。最晚的撤回期限是 ${expiresAt}。`,
     pendingSourceDeletionLost: (tables) =>
       `确认之后，到那时为止在 ${tables} 里写过记录的来源就不能再删除，它在别的表里写的也一样；之后再改这些已有的记录，来源同样删不掉。要删的请先删，等删除执行完再确认。`,
     pendingResolveSourceDeletionLost: (tables) =>
@@ -1002,8 +1002,8 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     pendingSubmitting: "提交中…",
     pendingNoActionsAvailable: "现在没有可以在这一页提交的决定。",
     pendingUserSessionOnlyTitle: "要你本人确认",
-    pendingUserSessionOnlyDesc: (decisions) =>
-      `为了安全，这些决定要到确认页完成：${decisions.join("、")}。`,
+    pendingUserSessionOnlyDesc: (decisions, local) =>
+      `为了安全，这些决定${local ? "要在终端里用命令完成" : "要到确认页完成"}：${decisions.join("、")}。`,
     pendingServerConfirmBtn: "去确认页",
     pendingServerConfirmUnavailable: "暂时没有拿到确认页的地址，请刷新后再试。",
     pendingLocalCommandHint: "请复制下面的命令，在终端里执行：",
@@ -1014,7 +1014,7 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     pendingAwaitingImpactHeading: "确认后会影响",
     pendingProposalRevoke: "撤销这条记录",
     pendingProposalRevert: (seq, includeLater) =>
-      includeLater ? `退回第 ${seq} 次操作之前，连同之后相关的修改` : `退回第 ${seq} 次操作之前`,
+      includeLater ? `撤销第 ${seq} 次操作，连同之后相关的修改` : `撤销第 ${seq} 次操作`,
     pendingImpactOverwritten: "会被换掉的内容",
     pendingImpactFilledGaps: "会补上的时间段",
     pendingImpactReverted: "之后受影响的修改",
@@ -1036,7 +1036,7 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     pendingSchemaRenamedFrom: (fromName) => `原名称：${fromName}`,
     pendingSchemaDestructive: "会丢掉内容",
     pendingSchemaIncompatible: "旧的写法会失效",
-    pendingSchemaAuto: "不用确认也会生效",
+    pendingSchemaAuto: "这一项本身不需要确认",
     pendingSchemaNeverWritten: "还没有内容",
     pendingSchemaImpactHeading: "确认后会影响",
     pendingSchemaRowsAffected: (n) => `${n} 条记录`,

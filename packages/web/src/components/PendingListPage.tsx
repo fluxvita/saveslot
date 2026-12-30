@@ -338,7 +338,13 @@ export function PendingListPage({
           <p className="wv-list-count num">{s.browse.totalItems(total)}</p>
           <div className="wv-pending-list">
             {items.map((item) => (
-              <PendingListRow key={item.id} item={item} locale={locale} onOpenItem={onOpenItem} />
+              <PendingListRow
+                key={item.id}
+                item={item}
+                slots={slots}
+                locale={locale}
+                onOpenItem={onOpenItem}
+              />
             ))}
           </div>
           {nextCursor !== undefined && (

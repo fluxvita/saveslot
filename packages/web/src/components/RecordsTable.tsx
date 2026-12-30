@@ -22,6 +22,7 @@ import { rowPath } from "../routes.ts";
 import type { TableLayout } from "../table-layout.ts";
 import { MarksBadges } from "./MarksBadges.tsx";
 import { isPlainClick, PageLink } from "./PageLink.tsx";
+import { RecordReading } from "./RecordReading.tsx";
 import { RecordValue } from "./RecordValue.tsx";
 import { bizTime, DeletedValue, segmentText, valueHover } from "./Zones.tsx";
 
@@ -360,7 +361,7 @@ export function RecordsTable({
   );
 }
 
-/** How many fields a card shows; the record's page has them all. */
+/** How many fields a card shows; the record's page has them all. Without a page the card has. */
 const CARD_FIELDS = 4;
 
 export function RecordCards(list: RecordList) {
@@ -373,6 +374,7 @@ export function RecordCards(list: RecordList) {
   return (
     <ul className="wv-record-cards">
       {rows.map((row, at) => {
+        const hasPage = table.kind === "base" && recordLinkId(row) !== undefined;
         const shown = fields
           .filter((f) => row.values[f.name] !== null)
           .filter((f) => row.values[f.name] !== undefined || isDeletedValue(undefined, row.marks))
@@ -390,24 +392,38 @@ export function RecordCards(list: RecordList) {
               locale={locale}
               onOpenPendingItem={onOpenPendingItem}
             />
-            <dl className="wv-record-item-fields">
-              {shown.map((field) => (
-                <div key={field.name}>
-                  <dt>{pickDisplayName(field.label, field.name, locale)}</dt>
-                  <dd>
-                    <RecordValue
-                      value={row.values[field.name]}
-                      field={field}
-                      marks={row.marks}
-                      locale={locale}
-                      timeZone={table.timezone}
-                      tones={kinds.get(field.name)}
-                      inList
-                    />
-                  </dd>
-                </div>
-              ))}
-            </dl>
+            {hasPage ? (
+              <dl className="wv-record-item-fields">
+                {shown.map((field) => (
+                  <div key={field.name}>
+                    <dt>{pickDisplayName(field.label, field.name, locale)}</dt>
+                    <dd>
+                      <RecordValue
+                        value={row.values[field.name]}
+                        field={field}
+                        marks={row.marks}
+                        locale={locale}
+                        timeZone={table.timezone}
+                        tones={kinds.get(field.name)}
+                        inList
+                      />
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+            ) : (
+              <RecordReading
+                table={table}
+                row={row}
+                titleField={
+                  recordTitle(row, titleField, locale, table.timezone) === undefined
+                    ? undefined
+                    : titleField
+                }
+                kinds={kinds}
+                locale={locale}
+              />
+            )}
           </li>
         );
       })}

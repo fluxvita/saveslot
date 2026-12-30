@@ -117,7 +117,6 @@ function browserBootPlace() {
   };
 }
 
-/** How soon to read the session again when reading it failed (no answer, a 5xx). */
 /** How `navigate` leaves the present page. */
 interface NavigateOptions {
   /** Kept in the browser's history with the page, and never in its address. */
@@ -126,6 +125,7 @@ interface NavigateOptions {
   readonly replace?: boolean;
 }
 
+/** How soon to read the session again when reading it failed (no answer, a 5xx). */
 const SESSION_RETRY_MS = 5_000;
 
 /** The page itself; who did something is said there as `me` sees it. */

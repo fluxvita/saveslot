@@ -523,6 +523,11 @@ describe("Viewer React rendering contracts", () => {
     expect(html).toContain("Corrected");
     expect(html).toContain("Revoked");
     expect(html).toContain("Possibly affected");
+    // The operation and the reason are said when a mark is pointed at.
+    expect(html).toContain('title="#12"');
+    expect(html).toContain('title="correct"');
+    expect(html).toContain('title="update · #8"');
+    expect(html).toContain('title="#9"');
     expect(html).toContain("Partly deleted");
     expect(html).toContain("Dangling ref (budget_ref: deleted)");
     expect(html).toContain("Premise changed (ledger.monthly_budgets");

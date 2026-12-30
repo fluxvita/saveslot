@@ -13,6 +13,8 @@ export interface BrowseStrings {
   readonly errorNotFound: string;
   readonly errorScope: string;
   readonly errorQuery: string;
+  /** A past moment that was not accepted, with what the service said of it. */
+  readonly errorMoment: (said: string) => string;
   readonly errorExpired: string;
   readonly errorOther: string;
   /** The code beside the sentence, for whoever is asked for help. */
@@ -98,6 +100,7 @@ export const BROWSE_ZH: BrowseStrings = {
   errorNotFound: "没有找到要看的内容，它可能已被移除。",
   errorScope: "当前登录没有查看这项内容的权限。",
   errorQuery: "查询条件不被接受，请检查筛选的值。",
+  errorMoment: (said) => `填写的时间不被接受，请检查后再试。服务的说明：${said}`,
   errorExpired: "内容在读取期间有变化，请刷新后重试。",
   errorOther: "读取失败，请重试。",
   errorWithCode: (sentence, code) => `${sentence}（${code}）`,
@@ -213,7 +216,7 @@ export const BROWSE_ZH: BrowseStrings = {
         change_link_target: "改连到哪里",
         change_time_type: "改时间类型",
         change_entity_key: "改区分的依据",
-        change_granularity: "改汇总的粗细",
+        change_granularity: "改时间记到多细",
         change_table_kind: "改表格类型",
         change_external_key: "改外部编号",
         add_optional_field: "新增字段",
@@ -272,6 +275,8 @@ export const BROWSE_EN: BrowseStrings = {
   errorNotFound: "This was not found; it may have been removed.",
   errorScope: "This sign-in may not see this.",
   errorQuery: "The query was not accepted. Check the values of the filters.",
+  errorMoment: (said) =>
+    `This moment was not accepted. Check what you typed. The service says: ${said}`,
   errorExpired: "The data changed while it was read. Refresh and try again.",
   errorOther: "This could not be read. Try again.",
   errorWithCode: (sentence, code) => `${sentence} (${code})`,

@@ -14,12 +14,12 @@ import type {
   TimelineParams,
   TimelineResult,
 } from "@fluxvita/saveslot-contract";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { BrowsingCatalogSlot, BrowsingCatalogTable } from "../browsing-contract.ts";
 import { type OfOneTable, type WebClient, WebError } from "../client.ts";
 import { errorText } from "../error-text.ts";
 import { useActivityPoll } from "../hooks/useActivityPoll.ts";
-import { useWho } from "../hooks/useWho.ts";
+import { Me, useWho } from "../hooks/useWho.ts";
 import { formatInstantFull, formatInstantShort, getStrings, type ViewerLocale } from "../i18n.ts";
 import { fieldLabel, pickDisplayName, qualifiedTableName, shortTableName } from "../labels.ts";
 import { dispatchRecordTarget, formatRecordValue, isDeletedValue } from "../record-format.ts";
@@ -474,6 +474,9 @@ export function RowDetailPage({
   const recordKey = `${slotId}/${tableId}/${rowId}`;
   const activeKeyRef = useRef(recordKey);
   activeKeyRef.current = recordKey;
+  /** The record whose values are on the page. */
+  const loadedRef = useRef<string>(undefined);
+  const me = useContext(Me);
 
   const recordGateRef = useRef<RequestGate | null>(null);
   const timelineGateRef = useRef<RequestGate | null>(null);
@@ -535,6 +538,7 @@ export function RowDetailPage({
       setTable(detail);
       setRows(queryRes.rows);
       setRowsOf(rowId);
+      loadedRef.current = reqKey;
     } catch (err) {
       if (!req.isCurrent() || activeKeyRef.current !== reqKey) return;
       if (err instanceof WebError && err.status === 401) {
@@ -557,8 +561,11 @@ export function RowDetailPage({
         setNotFound(true);
         return;
       }
-      setRows([]);
-      setRowsOf(rowId);
+      // What is on the page already stays, with the failure above it.
+      if (loadedRef.current !== reqKey) {
+        setRows([]);
+        setRowsOf(rowId);
+      }
       setError(err);
     } finally {
       if (req.isCurrent() && activeKeyRef.current === reqKey) setLoading(false);
@@ -676,7 +683,7 @@ export function RowDetailPage({
         onUnauthorized(err.login, err.reason);
         return;
       }
-      setAsOfError(errorText(err, locale));
+      setAsOfError(errorText(err, locale, "moment"));
     } finally {
       if (req.isCurrent() && activeKeyRef.current === reqKey) setAsOfLoading(false);
     }
@@ -730,7 +737,7 @@ export function RowDetailPage({
   const rawShort = shortTableName(table.table, slot.slot);
   const tableDisplayName = pickDisplayName(table.label, rawShort, locale);
   const stale = rowsOf !== rowId;
-  const from = historyStateOf(listKey(slotId, tableId));
+  const from = historyStateOf(listKey(me, slotId, tableId));
   const ids = from.ids ?? [];
   const at = ids.indexOf(rowId);
   const step = (label: string, to: string | undefined) => (
@@ -804,7 +811,13 @@ export function RowDetailPage({
         <RecordReading
           table={table}
           row={row}
-          titleField={title === undefined ? undefined : titleField}
+          // Left out only where it says what the heading says: another stretch, or the record as it
+          // was, may have had another title.
+          titleField={
+            title !== undefined && recordTitle(row, titleField, locale, table.timezone) === title
+              ? titleField
+              : undefined
+          }
           kinds={kindTones(table.fields, rows)}
           columns
           locale={locale}

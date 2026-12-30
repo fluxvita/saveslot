@@ -101,11 +101,15 @@ describe("a value that is a web address (13-web-viewer/01-origins §4)", () => {
 describe("what a page says", () => {
   it("of a failure: what to do, and the code after it", () => {
     const s = getStrings("en").browse;
-    const say = (status: number, code: string, filtered = false) =>
-      errorText(new WebError(status, { error: { code, message: "raw" } } as never), "en", filtered);
+    const say = (status: number, code: string, typed?: "filters" | "moment") =>
+      errorText(new WebError(status, { error: { code, message: "raw" } } as never), "en", typed);
     expect(say(503, "unavailable")).toBe(`${s.errorUnavailable} (unavailable)`);
     expect(say(500, "internal")).toBe(`${s.errorOther} (internal)`);
-    expect(say(400, "invalid_argument", true)).toBe(`${s.errorQuery} (invalid_argument)`);
+    expect(say(400, "invalid_argument", "filters")).toBe(`${s.errorQuery} (invalid_argument)`);
+    // Of a moment that was typed: what the service said about it.
+    expect(say(400, "invalid_argument", "moment")).toBe(
+      `${s.errorMoment("raw")} (invalid_argument)`,
+    );
     expect(say(400, "invalid_argument")).toBe(`${s.errorOther} (invalid_argument)`);
     expect(errorText(new TypeError("Failed to fetch"), "en")).toBe(s.errorNetwork);
   });

@@ -103,7 +103,7 @@ Every page after signing in is `.wv-shell.is-data`. The viewer is there to show 
 | Address | The site only (`01-origins.md` §4). |
 | Long text | Muted, `300px`. |
 | No value | A faint dash. |
-| `≤ 640px` | Cards with the title and four fields: the required ones first, the external key last. |
+| `≤ 640px` | Cards with the title and four fields: the required ones first, the external key last. A record without a page of its own (of a derived or a linked table) has every field on its card. |
 
 #### A record beside its table
 
