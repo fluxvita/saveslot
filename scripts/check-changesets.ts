@@ -5,7 +5,8 @@
 // A changeset is needed when the title's type is fix, feat or perf, and the change touches a file
 // under src/ of a published package (packages/<dir>/ whose package.json is not private) that is not a
 // test: not *.test.*, not *.fixture.* (left out of the published files) and not under __golden__/.
-// It is given by an added .changeset/*.md, or by a line in the description that begins
+// It is given by an added .changeset/*.md or .changeset/<version>/*.md (kept back for that version),
+// or by a line in the description that begins
 // `No changeset: <reason>`. Anything else passes.
 //
 // Every changeset the pull request adds or changes must also be one `changeset version` takes: it
@@ -36,7 +37,8 @@ export const NEEDS = ["fix", "feat", "perf"] as const;
 const TYPE = /^([a-z]+)(?:\([^)]*\))?!?:/;
 const SOURCE = /^packages\/([^/]+)\/src\//;
 const TEST = /(?:\.(?:test|fixture)\.[^/]+$)|(?:\/__golden__\/)/;
-const CHANGESET = /^\.changeset\/[^/]+\.md$/;
+/** A changeset, or one kept back in the folder of the version it waits for (.changeset/0.7.1/). */
+const CHANGESET = /^\.changeset\/(?:\d+\.\d+\.\d+\/)?[^/]+\.md$/;
 /** A line of the description that says why no changeset is needed; the reason may not be empty. */
 const NO_CHANGESET = /^No changeset:[ \t]*(\S.*)$/m;
 
