@@ -30,6 +30,7 @@ It can be confirmed on the command line (§4) in both modes; server mode also ha
 | `policy.set` | Confirmed | Changing which changes take effect without confirmation is changing the confirmation rules themselves |
 | `artifact.share_invite` | Confirmed | The link it makes is the first step to letting someone else see data |
 | `artifact.share_confirm` | Confirmed | It lets another account see data ([`../12-artifacts/06-sharing.md`](../12-artifacts/06-sharing.md)) |
+| `artifact.publish` | Confirmed | It lets anyone with the link see data ([`../12-artifacts/07-public-links.md`](../12-artifacts/07-public-links.md)) |
 
 "Confirmed" means all of §3 onwards: the operation is recorded as pending, and a person confirms it outside the page. A user session signed in on the command line does these operations directly, without any of it. Which one a user session is, is told by the client its authorization is of: `saveslot-console` for a console session.
 
@@ -200,6 +201,7 @@ The state contains neither the parameters nor the result. The shapes of `params`
 | `export` | `after_seq` (when given), `include_pending_deletion` |
 | `artifact.share_invite` | `artifact` (ID and title), `slot`, `columns` (the columns the other account will see, by query), `params` (the parameters it can switch) |
 | `artifact.share_confirm` | The same, and `invitation` or `share`, `account` and `code` (the other account's name and the short code, read when shown), `changes` (when resuming a paused share), `acceptance` |
+| `artifact.publish` | `artifact` (ID and title), `slot`, `columns` (the columns visitors will see, by query), `changes` (when resuming a paused public link), `acceptance` |
 
 ## 6. Storage
 

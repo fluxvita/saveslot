@@ -23,6 +23,7 @@ Why it is designed this way, and which approaches were not chosen, is in the dec
 | Bound columns | The query result columns a block refers to, determined by a rule that can be enumerated item by item | [`02-blocks.md`](02-blocks.md) §1 |
 | Evaluation | Running all the queries for one revision and one set of parameters, and getting the results | [`03-evaluation.md`](03-evaluation.md) |
 | Share | A permission for one other account of the same deployment to see one Artifact: after signing in, that account sees its live results | [`06-sharing.md`](06-sharing.md) |
+| Public link | A permission for anyone who has the link to see one Artifact: its live results, without signing in | [`07-public-links.md`](07-public-links.md) |
 | Share hash | A hash over the queries, the parameters, the bound columns and the definitions of the referenced tables; when it does not match, the share is paused | [`06-sharing.md`](06-sharing.md) §3 |
 | Read origin | A field of the read record filled in by the server, stating which Artifact a read came from | [`03-evaluation.md`](03-evaluation.md) §6 |
 
@@ -33,6 +34,7 @@ Why it is designed this way, and which approaches were not chosen, is in the dec
 | Artifact | `ar_` | the tenant | 80 random bits, 16 characters |
 | Share | `sh_` | the deployment | as above |
 | Viewer of a share | `vw_` | the tenant | as above |
+| Public link | `pl_` | the deployment | as above |
 
 Block IDs, query names and parameter names are chosen by the author of the Spec; the rules are in [`01-spec-format.md`](01-spec-format.md) §1.
 
@@ -65,3 +67,4 @@ tenant ──< Artifact ──< revision (rev 1, 2, …, immutable)
 | [`04-lifecycle.md`](04-lifecycle.md) | Revisions, deletion, removal of the slot, privacy deletion, schema changes |
 | [`05-actions.md`](05-actions.md) | Writing data on the page: the `record` and `worklist` blocks, enabling, running, the records of actions and undo |
 | [`06-sharing.md`](06-sharing.md) | Sharing with a named account of the same deployment: the share hash, pausing and resuming, what the other account sees, withdrawal |
+| [`07-public-links.md`](07-public-links.md) | Making an Artifact public to anyone with the link: the gate, refreshing and the cache, what visitors see, limits, withdrawal |

@@ -30,6 +30,7 @@
 | `policy.set` | 确认 | 改了哪些改动不经确认就生效，相当于改确认规则本身 |
 | `artifact.share_invite` | 确认 | 发出的链接是给别人看数据的第一步 |
 | `artifact.share_confirm` | 确认 | 让另一个账户看到数据（[`../12-artifacts/06-sharing.md`](../12-artifacts/06-sharing.md)） |
+| `artifact.publish` | 确认 | 让任何拿到链接的人看到数据（[`../12-artifacts/07-public-links.md`](../12-artifacts/07-public-links.md)） |
 
 「确认」指 §3 起的整套：记下待确认的操作，由人在页面之外确认。命令行登录的用户会话做这些操作不经这一套，直接执行。一个用户会话是哪一种，按它的授权属于哪个客户端认：属于 `saveslot-console` 的是工作台会话。
 
@@ -200,6 +201,7 @@ interface WaitingConfirmation extends ConfirmationStatus {
 | `export` | `after_seq`（给了才有）、`include_pending_deletion` |
 | `artifact.share_invite` | `artifact`（ID 与标题）、`slot`、`columns`（对方会看到的列，按查询）、`params`（能切换的参数） |
 | `artifact.share_confirm` | 上面几样，加 `invitation` 或 `share`、`account` 与 `code`（对方的账户名与短码，显示时现读）、`changes`（恢复暂停的分享时）、`acceptance` |
+| `artifact.publish` | `artifact`（ID 与标题）、`slot`、`columns`（访问者会看到的列，按查询）、`changes`（恢复暂停的公开链接时）、`acceptance` |
 
 ## 6. 存储
 
