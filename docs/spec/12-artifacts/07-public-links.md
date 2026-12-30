@@ -14,7 +14,7 @@ A **public link** (`pl_…`) is the permission for anyone who holds the link to 
 ## 1. Publishing, resuming and withdrawing
 
 - **Publishing** (`artifact.publish`): names the Artifact, and sends back the `acceptance` the owner was shown. `acceptance` includes the Artifact ID and the share hash ([`06-sharing.md`](06-sharing.md) §3); when it does not match the present one, nothing is published and `confirmation_mismatch` (`changed`) is reported. What cannot be shared now ([`06-sharing.md`](06-sharing.md) §2) cannot be published either, with the same errors.
-- **The link can be looked up again**: the result gives it, and so does `artifact.shares` later, so the owner can copy it at any time. The token itself is not stored, and is computed from the public link's ID and the handle signing key (§6). When it cannot be computed (that key is no longer in the key file), the link is not given; links already sent go on working.
+- **The link can be looked up again**: the result of publishing gives it, and later the owner looks it up on a page of the service origin (§8). `artifact.shares` does not give it, so that a script injected into the viewer cannot read it. The token itself is not stored, and is computed from the public link's ID and the handle signing key (§6). When it cannot be computed (that key is no longer in the key file), the page says that it cannot be copied again; links already sent go on working.
 - **Already public**: publishing again reports `invalid_argument` (`already_public`) when the link is in force. When it is paused (§2), this **resumes** it: it records the new share hash, and the link stays the same.
 - **Withdrawing** (`artifact.unshare`, naming the `pl_` ID) runs directly, without verifying again. Withdrawing one already withdrawn returns the same result. At most one second after the withdrawal has returned, no process gives a result any more (§3). What was already seen cannot be taken back.
 - **Listing**: `artifact.shares` also gives the public link's ID, the instant it was published and its state, one of `active`, `paused`, `source_removed` and `restored` of [`06-sharing.md`](06-sharing.md) §5; a paused one comes with `changes` and `acceptance` as there. When there is no public link, only the `acceptance` to publish with is given.
@@ -77,7 +77,8 @@ The deletion of a whole slot is in the same row as a privacy deletion: it writes
 
 | Case | Answer |
 |---|---|
-| The token is wrong, the link was withdrawn or is void after a restore, the Artifact was deleted, the owner's account is disabled, the tenant is being deleted, the link is paused, or the referenced slot is gone | `not_found` (`share`); they cannot be told apart, and the page says that it does not exist or cannot be seen now |
+| The token is wrong, the link was withdrawn or is void after a restore, the Artifact was deleted, the owner's account is disabled, or the tenant is being deleted | `not_found` (`share`); they cannot be told apart |
+| The link is paused, or the referenced slot is gone | `{"available": false}`; which one is not said, and no title is given. The page says that it cannot be seen now |
 | The tenant or the control database cannot be read for the moment | `unavailable`, with `retry_after` |
 | A rate limit is exceeded | `rate_limited`, with `retry_after` |
 
@@ -135,5 +136,7 @@ The public page is on an origin of its own, different from the service origin an
 | Service | `POST /v1/artifacts/{id}/public` | `artifact.publish`: `{acceptance}` | The tenant user's own session |
 | Service | `DELETE /v1/artifacts/{id}/shares/{pl_…}` | `artifact.unshare` | The same |
 | Public | `POST /s/evaluate` | `public.evaluate`: `{token, if_none_match?}` | Anyone, without a credential |
+
+**The page to look the link up again** is on the service origin, `/public-links/{pl_…}`. It requires signing in with the owner's account: when that was within `SAVESLOT_RECENT_LOGIN_SECONDS` the link is shown at once, otherwise the person signs in again first. It only shows the link and changes nothing; it cannot be embedded, and its response has `Cache-Control: no-store`. For a link that is someone else's, was withdrawn or does not exist, the answer is 404.
 
 `/web` has the same as the first two, called by a web session. The token is in the request body and not in the address. The response has `Cache-Control: no-store`. The server's log records neither the token nor its hash.

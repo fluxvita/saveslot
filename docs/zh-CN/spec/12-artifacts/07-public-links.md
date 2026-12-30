@@ -14,7 +14,7 @@
 ## 1. 公开、恢复与撤回
 
 - **公开**（`artifact.publish`）：指明 Artifact，带回所有者看到的 `acceptance`。`acceptance` 含 Artifact ID 与共享哈希（[`06-sharing.md`](06-sharing.md) §3），与此刻的不符就不公开，报 `confirmation_mismatch`（`changed`）。此刻不能分享的（[`06-sharing.md`](06-sharing.md) §2）同样不能公开，报的错误相同。
-- **链接可以再看**：结果里给链接，之后 `artifact.shares` 也给，所有者随时能再复制。令牌不存原文，由公开链接的 ID 与句柄签名密钥算出（§6）；算不出来时（那把密钥已从密钥文件里去掉）不给链接，已发出去的照样能用。
+- **链接可以再看**：公开的结果里给链接；之后所有者在服务来源的一页上再看（§8），`artifact.shares` 不给，免得查看界面里被注入的脚本读到。令牌不存原文，由公开链接的 ID 与句柄签名密钥算出（§6）；算不出来时（那把密钥已从密钥文件里去掉）写明不能再复制，已发出去的照样能用。
 - **已经公开的**：在效的再公开一次，报 `invalid_argument`（`already_public`）；暂停的（§2），是**恢复**：改记新的共享哈希，链接不变。
 - **撤回**（`artifact.unshare`，指明 `pl_` 的 ID）：直接执行，不必重新验证。已撤回的再撤回返回同一结果。撤回返回之后至多一秒，没有进程再给出结果（§3）。已经看过的收不回来。
 - **列出**：`artifact.shares` 另给公开链接的 ID、公开的时刻与状态；状态是 [`06-sharing.md`](06-sharing.md) §5 的 `active`、`paused`、`source_removed`、`restored`，暂停的照那里给 `changes` 与 `acceptance`。没有公开过的，只给公开要带回的 `acceptance`。
@@ -77,7 +77,8 @@
 
 | 情形 | 回答 |
 |---|---|
-| 令牌不对、已撤回、因恢复而失效、Artifact 已删除、所有者的账户已停用、租户在删除中、暂停、引用的 slot 已不在 | `not_found`（`share`），彼此分不出来；页面写「这个页面不存在，或现在看不到」 |
+| 令牌不对、已撤回、因恢复而失效、Artifact 已删除、所有者的账户已停用、租户在删除中 | `not_found`（`share`），彼此分不出来 |
+| 暂停、引用的 slot 已不在 | `{"available": false}`，不说是哪一种，不给标题；页面写「现在看不了」 |
 | 租户或控制面库暂时读不了 | `unavailable`，带 `retry_after` |
 | 超出限流 | `rate_limited`，带 `retry_after` |
 
@@ -135,5 +136,7 @@
 | 服务来源 | `POST /v1/artifacts/{id}/public` | `artifact.publish`：`{acceptance}` | 租户的用户会话 |
 | 服务来源 | `DELETE /v1/artifacts/{id}/shares/{pl_…}` | `artifact.unshare` | 同上 |
 | 公开来源 | `POST /s/evaluate` | `public.evaluate`：`{token, if_none_match?}` | 任何人，不带凭证 |
+
+**再看链接的一页**在服务来源上，`/public-links/{pl_…}`：要求以所有者的账户登录，登录在 `SAVESLOT_RECENT_LOGIN_SECONDS` 之内的直接显示，否则先重新登录。它只显示链接，不改任何东西；不能被嵌入，响应带 `Cache-Control: no-store`。别人的、已撤回的、不存在的，都答 404。
 
 前两个在 `/web` 上有同样的一组，由网页会话调用。令牌放在请求体里，不放在地址里。响应带 `Cache-Control: no-store`。服务的日志不记令牌，也不记它的哈希。
