@@ -259,10 +259,11 @@ jobs:
 
   # test:unit in five shards, each on a runner of its own. The whole of it takes about 105 minutes on
   # a runner of the mean speed, and the slowest seen took 1.3 times that: of three shards, the
-  # longest took 36 minutes, and on a slow runner met the timeout of 45. Vitest splits the files by the
-  # hash of their path, the same number in each, not by their times: of five, the longest is estimated
-  # at 24 minutes, 32 on the slowest runner (of four, at 32 and 42). When one goes past 38, add a
-  # shard before raising the timeout. A shard more costs its install, about half a minute. On a pull
+  # longest took 36 minutes, and on a slow runner met the timeout of 45. The files are shared out by
+  # the time each took before (scripts/shards.ts, scripts/test-times.json): of five, the longest is
+  # estimated at 21 minutes, 32 on the slowest runner. When one goes past 30, write the table again
+  # (scripts/test-times.ts); past 38 still, add a shard before raising the timeout. A shard more
+  # costs its install, about half a minute, and waits for a runner. On a pull
   # request that changes nothing but documents and the web packages (packages/web, packages/ui), just
   # the tests that can read them run, here and in test:prop, and a shard left without any says so and
   # passes; when everything runs, the others cannot read them (scripts/doc-tests.ts).
@@ -323,8 +324,8 @@ jobs:
 
   # test:prop in three shards, each on a runner of its own, as test:unit: of two, the longer took
   # up to 24 minutes, where its properties are stopped (`PROP_TIME`, scripts/doc-tests.ts). Which
-  # shard a file is in does not change from run to run; one file can still take most of a shard, so
-  # the longest properties are in files of their own (delete-log-*.prop.test.ts). The timeout is the
+  # shard a file is in changes only with the table of times and the files; one file can still take
+  # most of a shard, so the longest properties are in files of their own (delete-log-*.prop.test.ts). The timeout is the
   # shard's wall clock, not the tests' budget.
   check-prop-shard:
     name: check-prop (Node ${{ matrix.node }}, shard ${{ matrix.shard }}/3)
@@ -417,11 +418,10 @@ jobs:
   # name `test-postgres` that passes only when all did. In three, the longest took 25 minutes, and
   # was cut at its 30 on a slow runner with more tests in it, no test failing. One runner can take
   # 1.8 times as long as another over the same files: on the slowest seen, the longest of five is
-  # estimated at 21 minutes, and the longest of four at 26. Split by Vitest's `--shard` (the files
-  # in the order of the hash of their path, cut into equal parts), so the number of files is even
-  # and the time is not. The deletion tests take the most (delete-*.test.ts,
-  # delete-log-*.prop.test.ts). When a shard goes past 25, look at how the files are spread before
-  # raising the timeout: dividing a slow file in two moves a part of it. Vitest refuses more shards
+  # estimated at 22 minutes, and the longest of four at 28. The files are shared out by the time each
+  # took before, as test:unit's. The deletion tests take the most (delete-*.test.ts,
+  # delete-log-*.prop.test.ts). When a shard goes past 25, write the table of times again before
+  # raising the timeout (scripts/test-times.ts). Vitest refuses more shards
   # than files, and the second run has five (`READS_OFF` in scripts/test-postgres.ts).
   test-postgres-shard:
     name: test-postgres (shard ${{ matrix.shard }}/5)
