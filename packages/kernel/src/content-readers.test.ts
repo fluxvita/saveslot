@@ -193,6 +193,10 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
       why: "a replay of a log with content removed: which `write.base` blocks a tombstone cleared or an import left as placeholders (addresses, `removed_by` and `placeholder_of` only), the deletion events' and derived writes' own `target` (metadata), and the current version's compiled definition, as apply/apply.ts reads it",
       readers: { clearedStretches: 2, refreshAfter: 1, refreshTable: 2 },
     },
+    "apply/unchecked-rebuilds.ts": {
+      why: "where a rebuilt table does not agree with its switch's checksum: which blocks that went into it a later deletion cleared (addresses, `removed_by` and `placeholder_of` only), and the table a deletion event's `results/<k>/target` or a `rows/<k>` names (metadata)",
+      readers: { clearedSinceSwitch: 2 },
+    },
     "apply/entity-keys.ts": {
       why: "the entity key index: an entity's key from the blocks of its creating event as the store holds them, a block a pending deletion lists included (a pending deletion is judged where the index is read, write/keys.ts); `apply` and the upgrade to format 6 set the index by it",
       readers: { storedKeys: 1 },
