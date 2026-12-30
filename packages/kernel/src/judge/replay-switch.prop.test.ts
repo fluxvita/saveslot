@@ -311,7 +311,8 @@ describe("a deletion replayed through a switch gives what the reference gives", 
  * A switch that makes `field` required and fills it with a constant, after the first `after`
  * operations. The fields that decide whether there is a value stay those of before: one a constant
  * filled is none of them (03-deletion «Existence of a row or entity»), as the product has it
- * (`tableShape`, ../write/plan.test.ts).
+ * (`tableShape`, ../write/plan.test.ts). The product also asks a write that begins a value for the
+ * filled field; these histories do not.
  */
 interface Filling {
   readonly after: number;
@@ -882,5 +883,71 @@ describe("a state table, two switches each filling a constant", () => {
     ] as unknown as Op[];
     const fill = [{ after: 2, field: F3 }];
     expect(filledThenDeleted(requiring(), all, fill, "S2")).toEqual({ filled: 1, left: 0 });
+  });
+
+  // The write of S4 begins the constant's stretch by its part from 11-01. That another part of it
+  // ends on 11-07 is the doing of S3, no source: with S5 deleted, nobody states 11-07.
+  it("a day another part of a source ends at is not stated by it", () => {
+    const next = { ...days("2026-11-03"), to: { mode: "next_change" } };
+    const all = [
+      wrote(1, days("2026-11-01"), F1, "1"),
+      wrote(2, days("2026-11-02", "2026-11-04"), F1, "2"),
+      wrote(3, days("2026-11-07", "2026-11-08"), F1, "2"),
+      {
+        ...wrote(4, days("2026-11-01"), F1, "1", 1),
+        fields: { [F1]: { value: "1", sources: ["S4"], explicit: true } },
+        acknowledge: undefined,
+      },
+      wrote(5, days("2026-11-07", "2026-11-09"), F3, "2"),
+      wrote(6, days("2026-11-01"), F2, "3"),
+      { ...wrote(7, next, F2, "9", 0), acknowledge: undefined },
+      wrote(8, days("2026-11-03"), F2, "2"),
+      { ...wrote(9, days("2026-11-07", "2026-11-09"), F2, "9", 6), acknowledge: undefined },
+      {
+        kind: "resolve",
+        op: 100,
+        event: 101,
+        decision: "take_candidate",
+        candidates: [71, 91],
+        unit: F2,
+        take: 71,
+      },
+    ] as unknown as Op[];
+    const fill = [{ after: 5, field: F3 }];
+    expect(filledThenDeleted(requiring(), all, fill, "S5")).toEqual({ filled: 2, left: 0 });
+  });
+
+  // The undo confirmed last puts the revoke of S3 back up to 11-09, where the revoke of S7 begins.
+  // The write of S2, on another field and before that revoke, ends there too and gives it no end.
+  it("a write on another field ending where a confirmed undo's write-back does is no source", () => {
+    const revoke = (n: number, valid: ReturnType<typeof days>) => ({
+      kind: "revoke",
+      op: n * 10,
+      event: n * 10 + 1,
+      seen: n * 10 - 10,
+      valid,
+      validSources: [`S${n}`],
+    });
+    const undo = (n: number, target: number) => ({
+      kind: "undo",
+      op: n * 10,
+      event: n * 10 + 1,
+      target: target * 10,
+      seen: n * 10 - 1,
+    });
+    const all = [
+      wrote(1, days("2026-11-01"), F2, "1"),
+      wrote(2, days("2026-11-03", "2026-11-09"), F1, "9"),
+      revoke(3, days("2026-11-05", "2026-11-11")),
+      undo(4, 3),
+      wrote(5, days("2026-11-05", "2026-11-07"), F2, "2"),
+      undo(6, 4),
+      revoke(7, days("2026-11-09", "2026-11-13")),
+      { kind: "confirm", op: 80, event: 81, target: 61 },
+      undo(9, 7),
+    ] as unknown as Op[];
+    const fill = [{ after: 9, field: F3 }];
+    expect(filledThenDeleted(requiring(F2), all, fill, "S2")).toEqual({ filled: 2, left: 2 });
+    expect(filledThenDeleted(requiring(F2), all, fill, "S7")).toEqual({ filled: 2, left: 1 });
   });
 });

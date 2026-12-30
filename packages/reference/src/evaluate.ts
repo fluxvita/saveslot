@@ -3076,7 +3076,10 @@ class Replay {
               x.op < by.op &&
               // Who gives the state there: a write that only repeated the value gives none.
               x.status === "applied" &&
-              (target === "existence" || x.target === "existence" || x.target === target),
+              (x.target === "existence" ||
+                // On existence a field's value ends it only where it fills the hole of a revoke
+                // before it («The authoritative definition of reverting», step 8).
+                (target === "existence" ? this.fillsHole(x) : x.target === target)),
           );
           for (const x of own.length > 0 ? own : cutBy) add(etKey(x.event, x.target), p);
         };
@@ -3091,10 +3094,18 @@ class Replay {
           );
           for (const [p, line] of ends) for (const k of line.by) add(k, p);
           // A day is stated while any source of the stretch that states it stands, also one that is
-          // a source by the other end (03-deletion «Carried values»).
+          // a source by the other end (03-deletion «Carried values»): the item with that end, not
+          // another part of the same write.
           for (const [p, line] of ends) {
             const stating = this.items
-              .filter((x) => endsAt(x, p) && sources.has(etKey(x.event, x.target)))
+              .filter(
+                (x) =>
+                  endsAt(x, p) &&
+                  [s.from, s.to].some(
+                    (q) =>
+                      q !== null && met.has(`${etKey(x.event, x.target)} ${q}`) && endsAt(x, q),
+                  ),
+              )
               .map((x) => etKey(x.event, x.target));
             lines.set(p, { ...line, by: new Set([...line.by, ...stating]) });
           }
@@ -3104,6 +3115,17 @@ class Replay {
       this.fillLines.set(etKey(o.event, f), lines);
     }
     return out;
+  }
+
+  /** Whether `x`, a field's value, fills the hole of a revoke before it. */
+  fillsHole(x: Item): boolean {
+    return this.items.some(
+      (r) =>
+        r.content.kind === "revoke" &&
+        r.op < x.op &&
+        supersedes(x, r) &&
+        !isEmpty(intersect(x.valid, r.valid)),
+    );
   }
 
   /** Whether the contribution `key`, as (event, target), is deleted. */
