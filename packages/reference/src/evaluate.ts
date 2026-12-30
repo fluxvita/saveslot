@@ -3077,9 +3077,9 @@ class Replay {
               // Who gives the state there: a write that only repeated the value gives none.
               x.status === "applied" &&
               (x.target === "existence" ||
-                // On existence a field's value ends it only where it fills the hole of a revoke
-                // before it («The authoritative definition of reverting», step 8).
-                (target === "existence" ? this.fillsHole(x) : x.target === target)),
+                (target === "existence"
+                  ? this.fillsHole(x, p, by.op, settled)
+                  : x.target === target)),
           );
           for (const x of own.length > 0 ? own : cutBy) add(etKey(x.event, x.target), p);
         };
@@ -3117,15 +3117,41 @@ class Replay {
     return out;
   }
 
-  /** Whether `x`, a field's value, fills the hole of a revoke before it. */
-  fillsHole(x: Item): boolean {
-    return this.items.some(
+  /**
+   * Whether `x`, a field's value ending at `p`, ends there what the undo at `n` of the items
+   * `settled` wrote back on existence: it fills, up to `p`, the hole of a revoke the undo took back,
+   * or of the one it put back, as of before what it undid (03-deletion «The authoritative definition
+   * of reverting», steps 3 and 8). The hole of any other revoke says nothing of this end.
+   */
+  fillsHole(x: Item, p: Point, n: OpNumber, settled: readonly string[]): boolean {
+    const undone = this.items.filter((r) => settled.includes(etKey(r.event, r.target)));
+    const before = Math.min(...undone.map((r) => r.op)) - 1;
+    const revokes = this.items.filter(
       (r) =>
-        r.content.kind === "revoke" &&
-        r.op < x.op &&
-        supersedes(x, r) &&
-        !isEmpty(intersect(x.valid, r.valid)),
+        r.content.kind === "revoke" && r.status === "applied" && r.op < x.op && supersedes(x, r),
     );
+    return this.segments()
+      .filter((s) => (s.from === p || s.to === p) && covers(x.valid, s))
+      .some((s) => {
+        if (undone.some((r) => revokes.includes(r) && covers(r.valid, s)))
+          return !this.registeredOn(x, s, n - 1);
+        const last = this.items
+          .filter(
+            (r) =>
+              r.content.kind === "revoke" &&
+              r.status === "applied" &&
+              r.op <= before &&
+              covers(r.valid, s) &&
+              !this.registeredOn(r, s, before),
+          )
+          .reduce<Item | undefined>((a, r) => (a === undefined || r.op > a.op ? r : a), undefined);
+        return (
+          last !== undefined &&
+          revokes.includes(last) &&
+          x.op <= before &&
+          !this.registeredOn(x, s, before)
+        );
+      });
   }
 
   /** Whether the contribution `key`, as (event, target), is deleted. */

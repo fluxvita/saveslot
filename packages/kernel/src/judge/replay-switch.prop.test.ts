@@ -917,8 +917,8 @@ describe("a state table, two switches each filling a constant", () => {
     expect(filledThenDeleted(requiring(), all, fill, "S5")).toEqual({ filled: 2, left: 0 });
   });
 
-  // The undo confirmed last puts the revoke of S3 back up to 11-09, where the revoke of S7 begins.
-  // The write of S2, on another field and before that revoke, ends there too and gives it no end.
+  // The undo confirmed last puts the revoke of S5 back up to 11-09, where the revoke of S9 begins.
+  // The write of S4, on another field and before that revoke, ends there too and gives it no end.
   it("a write on another field ending where a confirmed undo's write-back does is no source", () => {
     const revoke = (n: number, valid: ReturnType<typeof days>) => ({
       kind: "revoke",
@@ -935,19 +935,31 @@ describe("a state table, two switches each filling a constant", () => {
       target: target * 10,
       seen: n * 10 - 1,
     });
-    const all = [
-      wrote(1, days("2026-11-01"), F2, "1"),
-      wrote(2, days("2026-11-03", "2026-11-09"), F1, "9"),
-      revoke(3, days("2026-11-05", "2026-11-11")),
-      undo(4, 3),
-      wrote(5, days("2026-11-05", "2026-11-07"), F2, "2"),
-      undo(6, 4),
-      revoke(7, days("2026-11-09", "2026-11-13")),
-      { kind: "confirm", op: 80, event: 81, target: 61 },
-      undo(9, 7),
-    ] as unknown as Op[];
-    const fill = [{ after: 9, field: F3 }];
-    expect(filledThenDeleted(requiring(F2), all, fill, "S2")).toEqual({ filled: 2, left: 2 });
-    expect(filledThenDeleted(requiring(F2), all, fill, "S7")).toEqual({ filled: 2, left: 1 });
+    // Up to 11-09 the write covers nothing the undo puts back, also where it overlaps the hole of
+    // another revoke: one undone before it, or one filled before it.
+    const last = (first: readonly unknown[]) =>
+      [
+        wrote(1, days("2026-11-01"), F2, "1"),
+        ...first,
+        wrote(4, days("2026-11-03", "2026-11-09"), F1, "9"),
+        revoke(5, days("2026-11-05", "2026-11-11")),
+        undo(6, 5),
+        wrote(7, days("2026-11-05", "2026-11-07"), F2, "2"),
+        undo(8, 6),
+        revoke(9, days("2026-11-09", "2026-11-13")),
+        { kind: "confirm", op: 100, event: 101, target: 81 },
+        undo(11, 9),
+      ] as unknown as Op[];
+    const elsewhere = revoke(2, days("2026-11-03", "2026-11-04"));
+    for (const first of [
+      [],
+      [elsewhere, undo(3, 2)],
+      [elsewhere, wrote(3, days("2026-11-03", "2026-11-04"), F2, "5")],
+    ]) {
+      const all = last(first);
+      const fill = [{ after: all.length, field: F3 }];
+      expect(filledThenDeleted(requiring(F2), all, fill, "S4")).toEqual({ filled: 2, left: 2 });
+      expect(filledThenDeleted(requiring(F2), all, fill, "S9")).toEqual({ filled: 2, left: 1 });
+    }
   });
 });
