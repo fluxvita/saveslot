@@ -12,14 +12,10 @@ import type {
 import { type Static, TEXTS } from "../texts.ts";
 import { code, id, join, type Line, type Part, t, time, untrusted, words } from "./text.ts";
 
-const INVITATION_STATES: ReadonlySet<string> = new Set([
-  "waiting",
-  "accepted",
-  "stalled",
-  "expired",
-]);
 const SHARE_STATES: ReadonlySet<string> = new Set([
   "active",
+  "not_opened",
+  "expired",
   "paused",
   "source_removed",
   "restored",
@@ -98,24 +94,32 @@ export const accountLines = (x: { readonly account?: string; readonly code?: str
 
 const shareLine = (s: ArtifactShare): Part[] =>
   t`${id(s.share)} ${code(s.state, SHARE_STATES)}${
-    s.account !== undefined ? t` · ${untrusted(s.account)}` : []
-  }${s.confirmed_at !== undefined ? t` · ${words(TEXTS.shareConfirmedAt)} ${time(s.confirmed_at)}` : []}`;
+    s.email !== undefined ? t` · ${untrusted(s.email)}` : []
+  }${s.account !== undefined ? t` · ${untrusted(s.account)}` : []}${
+    s.added_at !== undefined ? t` · ${words(TEXTS.shareAddedAt)} ${time(s.added_at)}` : []
+  }`;
 
-const invitationLine = (i: ArtifactInvitation): Part[] =>
-  t`${id(i.id)} ${words(TEXTS.shareInvitation)} ${code(i.status, INVITATION_STATES)}${
-    i.account !== undefined ? t` · ${untrusted(i.account)}` : []
-  }${i.code !== undefined ? t` · ${words(TEXTS.shareCode)} ${untrusted(i.code)}` : []} · ${words(TEXTS.shareUntil)} ${time(i.expires_at)}`;
+const changedLines = (x: Pick<ArtifactShare, "changes" | "blocked">): Line[] => [
+  ...(x.changes !== undefined ? changesLines(x.changes) : []),
+  ...(x.blocked !== undefined ? [t`  ${words(blockedText(x.blocked))}`] : []),
+];
 
-/** `saveslot artifact shares <ar_…>`: a line each; for a paused one, what changed. */
+/** `saveslot artifact shares <ar_…>`: who can open it, then a line each; for a paused one, what changed. */
 export function sharesLines(r: ArtifactSharesResult): Line[] {
-  if (r.invitations.length === 0 && r.shares.length === 0) return [[words(TEXTS.shareNone)]];
   return [
-    ...r.invitations.map(invitationLine),
-    ...r.shares.flatMap((s) => [
-      shareLine(s),
-      ...(s.changes !== undefined ? changesLines(s.changes) : []),
-      ...(s.blocked !== undefined ? [t`  ${words(blockedText(s.blocked))}`] : []),
-    ]),
+    [words(r.access === "anyone" ? TEXTS.shareAnyone : TEXTS.shareAdded)],
+    ...(r.public !== undefined
+      ? [
+          t`${words(TEXTS.sharePublic)} ${code(r.public.state, SHARE_STATES)}${
+            r.public.published_at !== undefined
+              ? t` · ${words(TEXTS.shareSince)} ${time(r.public.published_at)}`
+              : []
+          }`,
+          ...changedLines(r.public),
+        ]
+      : []),
+    ...(r.shares.length === 0 ? [[words(TEXTS.shareNone)]] : []),
+    ...r.shares.flatMap((s) => [shareLine(s), ...changedLines(s)]),
   ];
 }
 

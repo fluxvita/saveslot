@@ -154,13 +154,7 @@ import {
   words,
 } from "./render/text.ts";
 import { writeReceipt } from "./render/writes.ts";
-import {
-  type SharingIO,
-  shareCommand,
-  shareConfirmCommand,
-  sharesCommand,
-  unshareCommand,
-} from "./sharing.ts";
+import { sharesCommand, unpublishCommand, unshareCommand } from "./sharing.ts";
 import {
   applyInstall,
   applyUninstall,
@@ -1744,13 +1738,6 @@ async function artifactDeleteCommand(
   return { json: r, lines: artifactDeleted(r) };
 }
 
-/** Where sharing asks: on a terminal only, what is shown as its stream takes it. */
-function sharingIO(o: Options, io: CliIO, env: Env): SharingIO {
-  const { ask } = io;
-  if (io.stdinIsTTY !== true || ask === undefined) return {};
-  return { ask: (lines) => ask(render(lines, boundaryFor(io.stderrIsTTY, o.tags, env))) };
-}
-
 /**
  * `saveslot verify --repair [--yes]` (06 §4.8; 04-contract §17 `values.repair`): the values that
  * are not what the log gives, each as it is and as it is put right, confirmed y/N, and put right by
@@ -1837,8 +1824,19 @@ async function openCommand(
   if (env["SAVESLOT_TOKEN"] !== undefined) throw new Failed(TEXTS.openNeedsSession, 6);
   if (o.args.length > 1) throw new UsageError(TEXTS.openArgs);
   const path = o.args[0] !== undefined ? viewerPath(o.args[0]) : undefined;
-  const r = await (await client()).web.open(path !== undefined ? { path } : {});
-  const url = viewerAddress(r.url);
+  return openViewer(o, await client(), io, path);
+}
+
+/** Opens `path` of the viewer, or with `--print` writes its address; `hash`: in server mode only. */
+async function openViewer(
+  o: Options,
+  c: Client,
+  io: CliIO,
+  path: string | undefined,
+  hash = "",
+): Promise<Output> {
+  const r = await c.web.open(path !== undefined ? { path } : {});
+  const url = `${viewerAddress(r.url)}${hash}`;
   const expires = typeof r.expires_at === "string" ? { expires_at: r.expires_at } : {};
   if (ownFlag(o, "print")) {
     await io.out(o.json ? `${jsonText({ url, ...expires })}\n` : `${url}\n`);
@@ -1850,6 +1848,28 @@ async function openCommand(
     ? { json: { opened: true, ...expires }, lines: [], errLines: [[words(TEXTS.openOpened)]] }
     : // Not opened: said, with the way that needs no browser here, never a silent end.
       { json: { opened: false }, lines: [], errLines: [[words(TEXTS.openNotOpened)]], exit: 1 };
+}
+
+/**
+ * `saveslot artifact share <ar_…> [--print]` (06 §4): opens the sharing dialog in the viewer, where a
+ * person signed in there adds people or makes it public. The command itself does neither.
+ */
+async function shareCommand(o: Options, client: () => Promise<Client>, io: CliIO): Promise<Output> {
+  const [artifact, ...extra] = o.args;
+  if (artifact === undefined || extra.length > 0) throw new UsageError(TEXTS.shareArgs);
+  const c = await client();
+  // Refused here in local mode, which has no sharing, and for an Artifact that is not there.
+  await c.artifacts.shares({ id: artifact });
+  try {
+    const r = await openViewer(o, c, io, viewerPath(`/artifacts/${artifact}`), "#share");
+    return r.raw === true
+      ? r
+      : { ...r, errLines: [...(r.errLines ?? []), [words(TEXTS.shareInViewer)]] };
+  } catch (e) {
+    if (e instanceof ContractCallError && e.code === "not_found")
+      throw new Failed(TEXTS.shareNoViewer, 4);
+    throw e;
+  }
 }
 
 /** `saveslot approve [<cf_…>]` (06 §4.4, 13-web-viewer/08-reverification): ./approve.ts. */
@@ -2889,33 +2909,13 @@ const CURRENT: ReadonlyMap<string, Command> = new Map<string, Command>([
   ["artifact update", command(["id", "base-rev", "patch", "note"], artifactUpdateCommand)],
   ["artifact restore", command(["id", "base-rev", "to"], artifactRestoreCommand)],
   ["artifact delete", command(["id", "base-rev", "yes"], artifactDeleteCommand)],
-  [
-    "artifact share",
-    userOnly(
-      command(["yes"], (o, client, io, env) =>
-        shareCommand(o.args, { yes: ownFlag(o, "yes") }, client, sharingIO(o, io, env)),
-      ),
-    ),
-  ],
+  ["artifact share", userOnly(command(["print"], shareCommand))],
   ["artifact shares", userOnly(command([], (o, client) => sharesCommand(o.args, client)))],
-  [
-    "artifact share-confirm",
-    userOnly(
-      command(["id", "acceptance", "yes"], (o, client, io, env) =>
-        shareConfirmCommand(
-          artifactIdOf(o),
-          o.args,
-          { yes: ownFlag(o, "yes"), acceptance: ownString(o, "acceptance") },
-          client,
-          sharingIO(o, io, env),
-        ),
-      ),
-    ),
-  ],
   [
     "artifact unshare",
     userOnly(command(["id"], (o, client) => unshareCommand(artifactIdOf(o), o.args, client))),
   ],
+  ["artifact unpublish", userOnly(command([], (o, client) => unpublishCommand(o.args, client)))],
   [
     "artifact health",
     command([], async (o, client) => {
@@ -3557,8 +3557,8 @@ export const NO_TOOL: ReadonlySet<string> = new Set([
   "artifact health",
   "artifact share",
   "artifact shares",
-  "artifact share-confirm",
   "artifact unshare",
+  "artifact unpublish",
 ]);
 
 /** The commands that take `--yes` (06 §4, global options): any other given it is a usage error. */
@@ -3576,8 +3576,6 @@ export const TAKES_YES: ReadonlySet<string> = new Set([
   "import",
   "approve",
   "artifact delete",
-  "artifact share",
-  "artifact share-confirm",
   "snippet",
   "skill install",
   "skill uninstall",

@@ -53,6 +53,8 @@ import type {
   ArtifactShareInviteResult,
   ArtifactSharesParams,
   ArtifactSharesResult,
+  ArtifactUnpublishParams,
+  ArtifactUnpublishResult,
   ArtifactUnshareParams,
   ArtifactUnshareResult,
   ArtifactUpdateParams,
@@ -338,6 +340,8 @@ export interface Client {
     confirmShare(p: ArtifactShareConfirmParams): Promise<ArtifactShareConfirmResult>;
     /** Withdraws a share or an invitation. */
     unshare(p: ArtifactUnshareParams): Promise<ArtifactUnshareResult>;
+    /** Its link no longer lets anyone in but the people added; the same when nothing is public. */
+    unpublish(p: ArtifactUnpublishParams): Promise<ArtifactUnpublishResult>;
   };
   /** Artifacts other accounts share with this one (12-artifacts/06-sharing): a user session only. */
   readonly shared: {
@@ -709,6 +713,11 @@ export function createClient(o: ClientOptions): Client {
           path: `/v1/artifacts/${seg(id)}/shares/${seg(given[0] as string)}`,
         }) as Promise<ArtifactUnshareResult>;
       },
+      unpublish: async ({ id }) =>
+        send({
+          method: "DELETE",
+          path: `/v1/artifacts/${seg(id)}/public`,
+        }) as Promise<ArtifactUnpublishResult>,
     },
     shared: {
       list: async (p = {}) => get("/v1/shared", p) as Promise<SharedListResult>,
