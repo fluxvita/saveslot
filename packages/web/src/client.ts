@@ -495,9 +495,10 @@ export class WebClient {
     });
   }
 
-  /** `GET …/shares/preview` (`artifact.share_preview`): what the others see when they open it. */
+  /** `POST …/shares/preview` (`artifact.share_preview`): what the others see when they open it. */
   previewShare(artifact: string, signal: AbortSignal) {
-    return this.#call<ArtifactSharePreviewResult>("GET", `${sharesPath(artifact)}/preview`, {
+    return this.#call<ArtifactSharePreviewResult>("POST", `${sharesPath(artifact)}/preview`, {
+      body: {},
       signal,
     });
   }

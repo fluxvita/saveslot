@@ -217,7 +217,7 @@ export function handleSharing(
     return { status: 200, body };
   }
   if (!mine) return errorOf(400, "invalid_argument", { reason: "share_unavailable" });
-  if (route === "GET shares/preview") {
+  if (route === "POST shares/preview") {
     if (SPENDING.evaluation === undefined) return errorOf(500, "internal");
     const { share: _s, etag: _e, ...body } = toShared("", "al***@example.com", SPENDING.evaluation);
     return { status: 200, body };
