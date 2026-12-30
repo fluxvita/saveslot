@@ -2,8 +2,9 @@
 // request that changes nothing but documents and the web packages, the tests such a change can reach.
 //
 // A document here is a Markdown, image, JSON or YAML file under docs/, a changeset (.changeset/*.md) or a Markdown file at the
-// root of the repository. A Markdown file inside a package is not one: packages publish and read
-// theirs. The web packages are WEB_PACKAGES: every file in them but package.json, which says what
+// root of the repository, and any file under examples/: they are run by hand against a published
+// version, and no test runs them. A Markdown file inside a package is not one: packages publish and
+// read theirs. The web packages are WEB_PACKAGES: every file in them but package.json, which says what
 // depends on what. Every file the pull request adds, changes, deletes or renames (both names) must be
 // one or the other; with any other file among them, or when they cannot be told, everything runs.
 //
@@ -26,7 +27,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 
-/** The tests that read a document, by path. */
+/** The tests that read a document or an example, by path. */
 export const DOC_TESTS: readonly string[] = [
   "packages/artifact/src/validate.test.ts",
   "packages/cli/src/errors.test.ts",
@@ -76,7 +77,9 @@ export type Part = "unit" | "prop";
 /** Whether `path` is a document: no test but DOC_TESTS reads it. */
 export function isDocument(path: string): boolean {
   return (
-    /^docs\/.*\.(?:md|png|svg|json|yaml)$/.test(path) || /^(?:\.changeset\/)?[^/]+\.md$/.test(path)
+    /^docs\/.*\.(?:md|png|svg|json|yaml)$/.test(path) ||
+    /^(?:\.changeset\/)?[^/]+\.md$/.test(path) ||
+    path.startsWith("examples/")
   );
 }
 
@@ -231,21 +234,24 @@ function main(root: string, part: Part, rest: readonly string[]): number {
     spawnSync("pnpm", ["exec", "vitest", ...a], { cwd: root, stdio: "inherit", env }).status ?? 1;
 
   const paths = {
-    docs: ["docs", ".changeset", ...readdirSync(root).filter((f) => f.endsWith(".md"))],
+    docs: ["docs", "examples", ".changeset", ...readdirSync(root).filter((f) => f.endsWith(".md"))],
     web: WEB_PACKAGES.flatMap((p) =>
       readdirSync(join(root, "packages", p))
         .map((f) => `packages/${p}/${f}`)
         .filter((f) => isWebFile(f) && !f.endsWith("/node_modules")),
     ),
   };
-  const names = { docs: "the documents", web: `the web packages (${WEB_PACKAGES.join(", ")})` };
+  const names = {
+    docs: "the documents and the examples",
+    web: `the web packages (${WEB_PACKAGES.join(", ")})`,
+  };
 
   const changed =
     process.env["GITHUB_EVENT_NAME"] === "pull_request" ? changedFiles(root) : undefined;
   const to = reach(changed);
   console.log(
     to === undefined
-      ? `All of test:${part} runs. A test that fails because it cannot read a document or a web package goes in DOC_TESTS or WEB_TESTS (scripts/doc-tests.ts).`
+      ? `All of test:${part} runs. A test that fails because it cannot read a document, an example or a web package goes in DOC_TESTS or WEB_TESTS (scripts/doc-tests.ts).`
       : `The pull request changes only ${[to.docs ? names.docs : [], to.web ? names.web : []].flat().join(" and ")} (${changed?.length} files): of test:${part}, only the tests that can read them run.`,
   );
   const runs = plan(root, part, changed).map(({ files, closed }) => () => {
