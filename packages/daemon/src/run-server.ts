@@ -996,6 +996,8 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
       ...(config.apiAliases !== undefined ? { apiAliases: config.apiAliases } : {}),
       ...(config.artifactUrl !== undefined ? { artifactUrl: config.artifactUrl } : {}),
       ...(config.viewerUrl !== undefined ? { viewerUrl: config.viewerUrl } : {}),
+      ...(config.trustVerifiedEmail === true ? { trustVerifiedEmail: true } : {}),
+      ...(config.verifyEmailUrl !== undefined ? { verifyEmailUrl: config.verifyEmailUrl } : {}),
       ...(config.web?.helpUrl !== undefined ? { webHelpUrl: config.web.helpUrl } : {}),
       ...(config.web?.homeUrl !== undefined ? { webHomeUrl: config.web.homeUrl } : {}),
       ...(config.hostReturnUrl !== undefined ? { hostReturnUrl: config.hostReturnUrl } : {}),

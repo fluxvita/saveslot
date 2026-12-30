@@ -111,6 +111,10 @@ export type IdentityResponse =
 export interface LoginLocked {
   readonly sid?: string;
   readonly name: string;
+  /** The verified email address the external login gave, when the deployment trusts it. */
+  readonly email?: string;
+  /** Whether the external login said when the person signed in interactively. */
+  readonly hasAuthTime?: boolean;
 }
 
 /** The person a browser's request is from. */

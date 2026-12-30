@@ -59,6 +59,8 @@ describe("the fingerprint of a process's settings", () => {
       [{ ...BASE, apiAliases: ["app.example.com"] }, "api_aliases"],
       [{ ...BASE, artifactUrl: "https://app.example.com/a/{id}" }, "artifact_url"],
       [{ ...BASE, viewerUrl: "https://app.example.com/view" }, "viewer_url"],
+      [{ ...BASE, trustVerifiedEmail: true }, "trust_verified_email"],
+      [{ ...BASE, verifyEmailUrl: "https://app.example.com/email" }, "verify_email_url"],
       [{ ...BASE, webHelpUrl: "https://help.example.com/" }, "web_help_url"],
       [{ ...BASE, webHomeUrl: "https://app.example.com/" }, "web_home_url"],
       [{ ...BASE, hostReturnUrl: "https://app.example.com/" }, "host_return_url"],
@@ -141,6 +143,14 @@ describe("the fingerprint of a process's settings", () => {
     const here = fingerprintOf(BASE);
     const { viewer_url: _v, ...older } = here.items;
     expect(parseFingerprint(JSON.stringify({ v: 1, items: older }))).toEqual(here);
+  });
+
+  it("a record made before the two settings of email addresses: read as off and not set", () => {
+    const { trust_verified_email: _t, verify_email_url: _u, ...older } = fingerprintOf(BASE).items;
+    const read = parseFingerprint(JSON.stringify({ v: 1, items: older }));
+    expect(read).toEqual(fingerprintOf({ ...BASE, trustVerifiedEmail: false }));
+    const on = fingerprintOf({ ...BASE, trustVerifiedEmail: true });
+    expect(differences(read as never, on)).toEqual([{ item: "trust_verified_email" }]);
   });
 
   it("a record made before SAVESLOT_RECENT_LOGIN_SECONDS: read as the default", () => {

@@ -225,6 +225,8 @@ export interface WebSessionRow {
    * renamed meanwhile shows its old name until the session ends.
    */
   readonly name: string;
+  /** The verified email address of its login, in the form addresses are compared in; never logged. */
+  readonly email?: string;
   readonly establishedAt: string;
   readonly expiresAt: string;
 }
@@ -368,8 +370,9 @@ export class WebSessions {
         const expiresAt = plusSeconds(o.now, WEB_SESSION_SECONDS);
         await tx.query(
           `INSERT INTO web_sessions
-             (token_hash, user_id, login, login_sid, name, code_hash, established_at, expires_at)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+             (token_hash, user_id, login, login_sid, name, code_hash, established_at, expires_at,
+              email, has_auth_time)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
           [
             tokenHash(token),
             user,
@@ -379,6 +382,8 @@ export class WebSessions {
             hash,
             o.now,
             expiresAt,
+            login.email ?? null,
+            login.hasAuthTime ?? false,
           ],
         );
         if (o.replaces !== undefined) {
@@ -391,6 +396,7 @@ export class WebSessions {
             login: row.login,
             sid: login.sid,
             name: login.name,
+            ...(login.email === undefined ? {} : { email: login.email }),
             establishedAt: o.now,
             expiresAt,
           } satisfies WebSessionRow,
@@ -434,8 +440,9 @@ export class WebSessions {
         name: string;
         established_at: string;
         expires_at: string;
+        email: string | null;
       }>(
-        `SELECT user_id, login, login_sid, name, established_at, expires_at FROM web_sessions
+        `SELECT user_id, login, login_sid, name, established_at, expires_at, email FROM web_sessions
            WHERE token_hash = $1`,
         [tokenHash(token)],
       ),
@@ -448,6 +455,7 @@ export class WebSessions {
       login: s.login,
       sid: s.login_sid ?? undefined,
       name: s.name,
+      ...(s.email === null ? {} : { email: s.email }),
       establishedAt: s.established_at,
       expiresAt: s.expires_at,
     };

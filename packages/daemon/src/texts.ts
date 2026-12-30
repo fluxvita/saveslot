@@ -101,6 +101,8 @@ const FINGERPRINT_SETTING = {
   api_aliases: "SAVESLOT_API_ALIASES",
   artifact_url: "SAVESLOT_ARTIFACT_URL",
   viewer_url: "SAVESLOT_VIEWER_URL",
+  trust_verified_email: "SAVESLOT_TRUST_VERIFIED_EMAIL",
+  verify_email_url: "SAVESLOT_VERIFY_EMAIL_URL",
   web_help_url: "SAVESLOT_WEB_HELP_URL",
   web_home_url: "SAVESLOT_WEB_HOME_URL",
   host_return_url: "SAVESLOT_HOST_RETURN_URL",

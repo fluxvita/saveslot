@@ -187,6 +187,14 @@ describe("the server mode's configuration", () => {
       "http://help.example.com/",
       "http:// is taken on a loopback host only; give https://",
     ],
+    // GOOD has the local accounts: whatever is given, "off" too.
+    [
+      "SAVESLOT_TRUST_VERIFIED_EMAIL",
+      "off",
+      "for the external login only (SAVESLOT_IDENTITY_*), which is not set",
+    ],
+    ["SAVESLOT_TRUST_VERIFIED_EMAIL", "yes", "on or off"],
+    ["SAVESLOT_VERIFY_EMAIL_URL", "http://localhost/email", "not an https:// address"],
     ["SAVESLOT_RECENT_LOGIN_SECONDS", "3601", "more than 3600"],
     ["SAVESLOT_RECENT_LOGIN_SECONDS", "10m", "not an integer of 0 or more"],
     ["SAVESLOT_OAUTH_DCR", "yes", "on or off"],
@@ -812,6 +820,18 @@ describe("the server mode's configuration", () => {
         SAVESLOT_ARTIFACT_URL: "https://app.example.com/#/artifacts/{id}",
       }).artifactUrl,
     ).toBe("https://app.example.com/#/artifacts/{id}");
+    const external = {
+      ...GOOD,
+      SAVESLOT_IDENTITY_ISSUER: "https://idp.example",
+      SAVESLOT_IDENTITY_LOGIN_URL: "https://idp.example/login",
+      SAVESLOT_IDENTITY_KEYS_FILE: "/etc/saveslot/idp.json",
+      SAVESLOT_VERIFY_EMAIL_URL: "https://idp.example/email",
+    };
+    expect(readServerConfig(external).trustVerifiedEmail).toBeUndefined();
+    expect(readServerConfig({ ...external, SAVESLOT_TRUST_VERIFIED_EMAIL: "on" })).toMatchObject({
+      trustVerifiedEmail: true,
+      verifyEmailUrl: "https://idp.example/email",
+    });
     // The base of a receipt's link, kept as written.
     expect(
       readServerConfig({ ...GOOD, SAVESLOT_VIEWER_URL: "https://app.example.com/view" }).viewerUrl,

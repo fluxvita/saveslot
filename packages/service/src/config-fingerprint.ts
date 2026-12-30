@@ -31,6 +31,8 @@ export const FINGERPRINT_ITEMS = [
   "api_aliases",
   "artifact_url",
   "viewer_url",
+  "trust_verified_email",
+  "verify_email_url",
   "web_help_url",
   "web_home_url",
   "host_return_url",
@@ -72,6 +74,10 @@ export interface FingerprintInput {
   readonly artifactUrl?: string;
   /** `SAVESLOT_VIEWER_URL`; absent: not set. */
   readonly viewerUrl?: string;
+  /** `SAVESLOT_TRUST_VERIFIED_EMAIL`; absent: off. */
+  readonly trustVerifiedEmail?: boolean;
+  /** `SAVESLOT_VERIFY_EMAIL_URL`; absent: not set. */
+  readonly verifyEmailUrl?: string;
   /** `SAVESLOT_WEB_HELP_URL`; absent: not set. */
   readonly webHelpUrl?: string;
   readonly webHomeUrl?: string;
@@ -113,6 +119,8 @@ export function fingerprintOf(c: FingerprintInput): ConfigFingerprint {
       api_aliases: sha256(set(c.apiAliases ?? [])),
       artifact_url: sha256(c.artifactUrl ?? null),
       viewer_url: sha256(c.viewerUrl ?? null),
+      trust_verified_email: sha256(c.trustVerifiedEmail ?? false),
+      verify_email_url: sha256(c.verifyEmailUrl ?? null),
       web_help_url: sha256(c.webHelpUrl ?? null),
       web_home_url: sha256(c.webHomeUrl ?? null),
       host_return_url: sha256(c.hostReturnUrl ?? null),
@@ -165,6 +173,8 @@ export function parseFingerprint(text: string): ConfigFingerprint | undefined {
   if (!("api_aliases" in it)) it = { ...it, api_aliases: sha256(set([])) };
   if (!("artifact_url" in it)) it = { ...it, artifact_url: sha256(null) };
   if (!("viewer_url" in it)) it = { ...it, viewer_url: sha256(null) };
+  if (!("trust_verified_email" in it)) it = { ...it, trust_verified_email: sha256(false) };
+  if (!("verify_email_url" in it)) it = { ...it, verify_email_url: sha256(null) };
   if (!("web_help_url" in it)) it = { ...it, web_help_url: sha256(null) };
   if (!("web_home_url" in it)) it = { ...it, web_home_url: sha256(null) };
   if (!("host_return_url" in it)) it = { ...it, host_return_url: sha256(null) };

@@ -428,6 +428,7 @@ export class ExternalIdentity implements IdentityProvider {
   readonly #keys: AssertionKeys;
   readonly #now: () => number;
   readonly #secure: boolean;
+  readonly #trustEmail: boolean;
   readonly #stateCookiePrefix: string;
   readonly #loginCookie: string;
   readonly #newUsers: Counts;
@@ -444,6 +445,11 @@ export class ExternalIdentity implements IdentityProvider {
     readonly cell: string;
     /** The cells this deployment has. */
     readonly cells: ReadonlySet<string>;
+    /**
+     * `SAVESLOT_TRUST_VERIFIED_EMAIL`: the verified email address of an assertion is kept with its
+     * login. Absent: it is not.
+     */
+    readonly trustEmail?: boolean;
     readonly now?: () => number;
     /** The service's log: a sign-out of an account it does not know, a sign-out that failed. */
     readonly log?: (event: string, fields: Readonly<Record<string, string>>) => void;
@@ -462,6 +468,7 @@ export class ExternalIdentity implements IdentityProvider {
     this.#newUsersWide = new Counts(NEW_USERS_WINDOW_MS, o.countCapForTests);
     this.#config = o.config;
     this.#keys = assertionKeys(o.config.keys);
+    this.#trustEmail = o.trustEmail ?? false;
     this.#now = o.now ?? Date.now;
     this.#log = o.log ?? (() => {});
     this.#secure = o.config.audience.startsWith("https://");
@@ -761,8 +768,13 @@ export class ExternalIdentity implements IdentityProvider {
       if (await ownerFrozen(tx, user)) {
         throw new UserSessionError("account_inactive", "the account's tenant is being deleted");
       }
-      const l = await tx.query<{ sid: string; name: string | null }>(
-        `SELECT sid, name FROM external_logins WHERE id = $1 AND user_id = $2 AND expires_at > $3
+      const l = await tx.query<{
+        sid: string;
+        name: string | null;
+        email: string | null;
+        auth_time: string | null;
+      }>(
+        `SELECT sid, name, email, auth_time FROM external_logins WHERE id = $1 AND user_id = $2 AND expires_at > $3
            FOR SHARE`,
         [login, user, now],
       );
@@ -770,7 +782,12 @@ export class ExternalIdentity implements IdentityProvider {
       if (row === undefined) throw ended;
       // The platform session, from the row locked (not null since the format that requires it);
       // the name as `currentUser` gives it: the platform's display name, else the account ID.
-      return fn(tx, { sid: row.sid, name: row.name ?? (u.rows[0]?.subject as string) });
+      return fn(tx, {
+        sid: row.sid,
+        name: row.name ?? (u.rows[0]?.subject as string),
+        ...(this.#trustEmail && row.email !== null ? { email: row.email } : {}),
+        hasAuthTime: row.auth_time !== null,
+      });
     });
   }
 
@@ -930,8 +947,8 @@ export class ExternalIdentity implements IdentityProvider {
       await tx.query("DELETE FROM external_logins WHERE expires_at <= $1", [iso(now)]);
       await tx.query(
         `INSERT INTO external_logins
-             (id, cookie_hash, user_id, sid, name, expires_at, created_at, auth_time)
-           VALUES ($1, $2, $3, $4, $5, $6, ${DATABASE_NOW}, $7)`,
+             (id, cookie_hash, user_id, sid, name, expires_at, created_at, auth_time, email)
+           VALUES ($1, $2, $3, $4, $5, $6, ${DATABASE_NOW}, $7, $8)`,
         [
           random(),
           hashOf(cookie),
@@ -940,6 +957,7 @@ export class ExternalIdentity implements IdentityProvider {
           a.name ?? null,
           iso(now + LOGIN_MS),
           a.authTime === undefined ? null : iso(a.authTime * 1000),
+          this.#trustEmail ? (a.email ?? null) : null,
         ],
       );
       return true;

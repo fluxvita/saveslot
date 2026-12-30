@@ -325,7 +325,9 @@ describe("a one-time code and its redemption", () => {
       // As an external login's provider gives it (the "inLogin" cases of ./external-identity.test.ts).
       const external: Pick<IdentityProvider, "inLogin"> = {
         inLogin: (u, l, n, fn) =>
-          identity.inLogin(u, l, n, (tx, login) => fn(tx, { ...login, sid: "sid-from-row" })),
+          identity.inLogin(u, l, n, (tx, login) =>
+            fn(tx, { ...login, sid: "sid-from-row", email: "lin@example.com", hasAuthTime: true }),
+          ),
       };
       const p = pkce();
       const code = await web.issueCode(external, {
@@ -347,6 +349,18 @@ describe("a one-time code and its redemption", () => {
       const r = await web.redeem(external, { code, verifier: p.verifier, now: NOW });
       expect(r.session.sid).toBe("sid-from-row");
       expect(await sids("web_sessions")).toEqual(["sid-from-row"]);
+      // The address and whether the login said when it was signed in come with it.
+      expect(r.session.email).toBe("lin@example.com");
+      expect((await web.sessionOf(r.token, NOW))?.email).toBe("lin@example.com");
+      const marks = async () =>
+        (
+          await db.read((tx) =>
+            tx.query("SELECT email, has_auth_time FROM web_sessions WHERE token_hash = $1", [
+              tokenHash(r.token),
+            ]),
+          )
+        ).rows;
+      expect(await marks()).toEqual([{ email: "lin@example.com", has_auth_time: true }]);
       // A login that has ended gets no code.
       await db.write((tx) => tx.query("DELETE FROM web_logins WHERE id = $1", [s.login]));
       await expect(
