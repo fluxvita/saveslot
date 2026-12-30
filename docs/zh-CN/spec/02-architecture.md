@@ -1433,6 +1433,7 @@ interface AnchorStore {
   | `deletion_overdue` | 一项已到期的删除没有执行成（租户、删除 ID、原因码；整个 slot 的立即删除因出错而推迟时，另给记下这个错误的 `internal` 那一行的事故编号）；它仍待执行，下次扫描或打开时再试（§7「物理删除按时执行」） |
   | `deletion_registry_mismatch` | 一次删除的确认或撤回被拒（`internal`），因为删除登记里有日志不可能到过的状态：租户存储被换成了旧的而没走恢复流程，要走的就是恢复流程。写着 `executed/cancelled` 的，撤回没有被拒：提交之前读不到登记；先放回一份撤回之前的备份，再走恢复流程（`tenant`、`deletions`：每次删除的 ID、登记的状态与日志的状态、种类，整个 slot 的另给 slot 的 ID；03-deletion「删除登记：恢复备份不让删除复活」） |
   | `row_not_repaired` | 打开租户时，有一行的来源表与日志给出的不同而没有修好，或旧版本留在退役表里的已删内容没有去掉（租户、行或实体 ID，查找本身失败时为空，以及错误码或 `differs`）；租户照常服务，下次打开再试（§4 `openTenant`） |
+  | `rows_settled_again` | 撤回一次删除时，有几行的版本单元格与日志给出的不同，修好后撤回才得以完成（`tenant`、`slot`、`rows`：几行；03-deletion「撤回与宽限期」）。这几行不需要再做什么；是什么弄坏的并不知道：请查一查存储。`server restore` 写到它自己的标准错误 |
   | `deletion_scan_failed` | 跨租户找已到期删除的扫描失败（错误名，不写错误信息）；下一个间隔再跑 |
   | `control_database_lost` | 控制面库的连接断了（§9「一个部署多个进程」） |
   | `control_database_reconnected` | 控制面库断开之后重新连上、取到共享的锁、代数没变，接着服务（`ms`：断开了多久，§7「控制面库断开」） |

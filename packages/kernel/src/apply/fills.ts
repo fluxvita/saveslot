@@ -109,7 +109,7 @@ export interface RowConstant {
 /**
  * Every constant the switches before event `before` gave row or entity `row`, a pending deletion's
  * taking it away or not. On an event or timeless table the source table has them all: no deletion
- * lists their blocks.
+ * lists their blocks. `fromLog`: where that table may have lost them, by the switches' blocks.
  */
 export async function rowConstants(
   tx: ReadTx,
@@ -120,6 +120,7 @@ export async function rowConstants(
   state: boolean,
   rowSeqs: readonly number[],
   before: Seq,
+  fromLog = false,
 ): Promise<RowConstant[]> {
   const out: RowConstant[] = [];
   for (const { at } of fillingSwitches(versions, table)) {
@@ -130,10 +131,14 @@ export async function rowConstants(
         ? await filledStretches(tx, event, table, row, rowSeqs)
         : (
             await tx.query<{ field_id: string }>(
-              `SELECT field_id FROM base_sources
+              fromLog
+                ? `SELECT split_part(path, '/', 3) AS field_id FROM log_content
+                   WHERE seq = $2 AND path LIKE $3 AND body::jsonb @> to_jsonb($1::text)
+                   ORDER BY split_part(path, '/', 3) COLLATE "C"`
+                : `SELECT field_id FROM base_sources
                WHERE row_id = $1 AND event_seq = $2 AND n = 0 AND source_kind = 'schema_const'
                ORDER BY field_id COLLATE "C"`,
-              [row, event],
+              fromLog ? [row, event, `backfill_rows/${table}/%`] : [row, event],
             )
           ).rows.map((x) => x.field_id as FieldId);
     for (const x of found) {

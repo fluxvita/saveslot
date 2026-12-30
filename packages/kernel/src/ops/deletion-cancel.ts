@@ -37,7 +37,8 @@ import type {
   TableId,
 } from "@fluxvita/saveslot-contract-core";
 import { deletionMetadata, deletionVersion } from "../apply/deletion-version.ts";
-import { applyEvents, eventsOf } from "../apply/index.ts";
+import { settleFromLog } from "../apply/from-log.ts";
+import { applyEvents, eventsOf, RowChangesUnlisted } from "../apply/index.ts";
 import { lastTable, slotVersions, tableNaming } from "../apply/shapes.ts";
 import { encodeCancellation } from "../delete/index.ts";
 import type { DerivedWrite } from "../derive/index.ts";
@@ -58,6 +59,7 @@ import { appendOperation, readEvents, readTail } from "../log/log.ts";
 import { type PendingDeletionRef, stillPending } from "../read/deletion-order.ts";
 import { privacyDeletionSeen } from "../read/sources.ts";
 import type { AnchorStore, TenantId } from "../store/anchor.ts";
+import { notedUntilNow } from "../store/appended.ts";
 import type { ReadTx, TenantStore, Tx } from "../store/ports.ts";
 import { READABLE_CONTENT } from "../store/readable-content.ts";
 import { restoreCount, restoreHistory } from "../store/restore-point.ts";
@@ -205,12 +207,14 @@ const refuse = (kind: string, message: string, detail: Record<string, unknown> =
   });
 
 /**
- * The refusal `e` of a cancellation on a row written or decided on since, saying that the deletion
+ * The refusal `e` of a cancellation on a row written or decided on since, or on one whose tables could
+ * not be put right (`appendCancellation`), saying that the deletion
  * stays pending and when it is carried out; any other error as it is.
  */
 function stillCarriedOut(e: unknown, dueAt: string): unknown {
   if (!(e instanceof WriteError)) return e;
-  if ((e.detail as { kind?: unknown } | undefined)?.kind !== "ops_after_deletion") return e;
+  const kind = (e.detail as { kind?: unknown } | undefined)?.kind;
+  if (kind !== "ops_after_deletion" && kind !== "row_changes_unlisted") return e;
   return new WriteError(
     e.code,
     `${e.message}. The deletion is still pending, and what it deletes is erased when its grace period ends, ${dueAt}`,
@@ -794,24 +798,81 @@ async function leftInNoItem(
 }
 
 /**
+ * Told, once a cancellation is committed, of the rows of its slot that were not what the log gives
+ * and were put right for it to go through: how many, for the host to log. What damaged them is not
+ * known, and nothing else says that they were.
+ */
+export type SettledAgainListener = (x: { readonly slot: string; readonly rows: number }) => void;
+
+/** What a cancellation is appended with. */
+interface CancellationHead {
+  readonly actor: OpsContext["actor"];
+  readonly now: OpsContext["now"];
+  readonly head?: Readonly<Record<string, JsonValue>>;
+  /**
+   * Why it is cancelled (09 §5.9 `target.origin`): `request` (the default), or the restore flow's
+   * `restore_cancel`, appended as `system` with `trigger: "restore"`.
+   */
+  readonly origin?: "request" | "restore_cancel";
+  readonly newPartitionId?: () => PartitionId;
+}
+
+/** A cancellation appended and applied. */
+interface AppendedCancellation {
+  readonly seq: Seq;
+  readonly derived: readonly DerivedWrite[];
+}
+
+/**
  * Appends the cancellation `plan` works out, as `deletion.cancelled` (09 §5.9) with its item
  * events, and applies it, with the derived writes after it. The caller holds the write lock.
+ *
+ * What it records is worked out from the log. Where applying it stops at a row that changes and is
+ * not listed, the row's tables may not be what the log gives (03-deletion «Cancelling a deletion and
+ * the grace period»): what was done is taken back, the damaged ones of all the rows it touches are
+ * put right from the log, and it is appended once more. With none damaged, or stopped again, the
+ * first error stands. `settledAgain`: how many were.
  */
 export async function appendCancellation(
   tx: Tx,
   plan: CancellationPlan,
-  d: {
-    readonly actor: OpsContext["actor"];
-    readonly now: OpsContext["now"];
-    readonly head?: Readonly<Record<string, JsonValue>>;
-    /**
-     * Why it is cancelled (09 §5.9 `target.origin`): `request` (the default), or the restore flow's
-     * `restore_cancel`, appended as `system` with `trigger: "restore"`.
-     */
-    readonly origin?: "request" | "restore_cancel";
-    readonly newPartitionId?: () => PartitionId;
-  },
-): Promise<{ readonly seq: Seq; readonly derived: readonly DerivedWrite[] }> {
+  d: CancellationHead,
+): Promise<AppendedCancellation & { readonly settledAgain: number }> {
+  const notedBefore = notedUntilNow(tx);
+  const back = async () => {
+    await tx.query("ROLLBACK TO SAVEPOINT cancellation");
+    notedBefore();
+  };
+  const done = async (x: AppendedCancellation, settledAgain: number) => {
+    await tx.query("RELEASE SAVEPOINT cancellation");
+    return { ...x, settledAgain };
+  };
+  await tx.query("SAVEPOINT cancellation");
+  try {
+    return await done(await appendOnce(tx, plan, d), 0);
+  } catch (e) {
+    if (!(e instanceof RowChangesUnlisted)) throw e;
+    await back();
+    try {
+      const settledAgain = await settleFromLog(
+        tx,
+        plan.slot,
+        plan.rows.map((r) => ({ table: r.table.id, id: r.id })),
+      );
+      if (settledAgain > 0) return await done(await appendOnce(tx, plan, d), settledAgain);
+    } catch {
+      // The first error says what stopped it.
+    }
+    await back();
+    throw e;
+  }
+}
+
+async function appendOnce(
+  tx: Tx,
+  plan: CancellationPlan,
+  d: CancellationHead,
+): Promise<AppendedCancellation> {
   const listed = plan.rows.filter((r) => r.result.result.listed);
   const restored = [...new Set(plan.rows.flatMap((r) => r.items.restored))].sort();
   const blocks = {
@@ -1119,13 +1180,19 @@ export async function cancelDeletion(
     };
     /** Told when the high water mark could not be advanced after the commit (`AfterCommit`). */
     readonly onHighWaterError?: ((error: unknown) => void) | undefined;
+    readonly onRowsSettledAgain?: SettledAgainListener | undefined;
   } & RegistryRefusal,
 ): Promise<CancelReceipt> {
   const key: RequestKey = requestKeyOf(ctx.actor, ctx.task, input.request);
-  const { receipt, cancelled, effect } = await store.write(
+  const { receipt, cancelled, effect, settledAgain } = await store.write(
     async (
       tx,
-    ): Promise<{ receipt: CancelReceipt; effect: CallEffect; cancelled?: DeletionRow }> => {
+    ): Promise<{
+      receipt: CancelReceipt;
+      effect: CallEffect;
+      cancelled?: DeletionRow;
+      settledAgain?: { slot: string; rows: number };
+    }> => {
       const d = await deletionRow(tx, input.id);
       // 1. Not there, or in a slot the caller does not see whole (a deletion is the slot's), or a
       // whole slot's, or in a slot frozen or deleted whole (`privacyDeletionSeen`).
@@ -1165,10 +1232,17 @@ export async function cancelDeletion(
       const plan = await planCancellation(tx, d).catch((e: unknown) => {
         throw stillCarriedOut(e, d.dueAt);
       });
-      const { seq, derived } = await appendCancellation(tx, plan, {
+      const { seq, derived, settledAgain } = await appendCancellation(tx, plan, {
         actor: ctx.actor,
         now: ctx.now,
         head: { ...key.block, ...(ctx.task !== null ? { task: ctx.task } : {}) },
+      }).catch((e: unknown) => {
+        if (!(e instanceof RowChangesUnlisted)) throw e;
+        const refused = refuse(
+          "row_changes_unlisted",
+          "on a row that changes otherwise than the log gives",
+        );
+        throw Object.assign(stillCarriedOut(refused, d.dueAt) as Error, { cause: e });
       });
       // The rows as its event lists them, read back as a replayed receipt reads them.
       const [own] = await readEvents(tx, seq, seq);
@@ -1199,10 +1273,12 @@ export async function cancelDeletion(
           },
         },
         cancelled: d,
+        ...(settledAgain > 0 ? { settledAgain: { slot: plan.slot, rows: settledAgain } } : {}),
         effect: { effect: "appended", seq, restores: rc },
       };
     },
   );
+  if (settledAgain !== undefined) input.onRowsSettledAgain?.(settledAgain);
   if (cancelled !== undefined) {
     await registerCancelled(anchor, ctx.tenant as TenantId, cancelled.id, ctx.now, input);
     await advanceToEnd(store, anchor, ctx.tenant as TenantId, input);

@@ -1,0 +1,69 @@
+// What a row is put back to where its tables are damaged (the kernel's `settleFromLog`) is what they
+// hold where they are not: on a sound store none of its rows is told as damaged, writing each anew
+// from the log changes nothing, and one that lost all its tables hold of it comes back the same.
+
+import { rowsFromLog, settleFromLog } from "@fluxvita/saveslot-kernel/testing";
+import { expect } from "vitest";
+import type { PgliteTenantStore } from "../backend.ts";
+
+type Tx = Parameters<Parameters<PgliteTenantStore["write"]>[0]>[0];
+
+/** An empty cell no item gives says nothing: whether there is one is not looked at. */
+const SPEAKS = "(src_event IS NOT NULL OR no_value IS TRUE OR revoked IS TRUE)";
+
+async function held(tx: Tx, tables: readonly string[], opened: boolean) {
+  const out: Record<string, string[]> = {};
+  const read = async (name: string, sql: string) => {
+    out[name] = (await tx.query<{ r: unknown }>(sql)).rows.map((x) => JSON.stringify(x.r)).sort();
+  };
+  const at = opened ? "" : " - 'rec_from' - 'intent'";
+  for (const t of tables) {
+    await read(t, `SELECT to_jsonb(x) - 'last_ver' AS r FROM "${t}" x`);
+    await read(
+      `${t}__ver`,
+      `SELECT to_jsonb(x)${at} AS r FROM "${t}__ver" x WHERE rec_to IS NULL AND ${SPEAKS}`,
+    );
+  }
+  await read("base_sources", "SELECT to_jsonb(x) AS r FROM base_sources x");
+  await read("row_origins", "SELECT to_jsonb(x) AS r FROM row_origins x");
+  return out;
+}
+
+export async function settlesFromLog(live: PgliteTenantStore): Promise<void> {
+  await live.write(async (tx) => {
+    const written = await tx.query<{ slot: string; t: string; r: string }>(
+      `SELECT DISTINCT e.slot, e.target_table AS t, e.target_row AS r FROM log_events e
+       JOIN slots s ON s.id = e.slot WHERE e.type = 'write.base' ORDER BY 1, 2, 3`,
+    );
+    const slots = new Map<string, { table: string; id: string }[]>();
+    for (const x of written.rows)
+      slots.set(x.slot, [...(slots.get(x.slot) ?? []), { table: x.t, id: x.r }]);
+    for (const [slot, rows] of slots) {
+      const found = await rowsFromLog(tx, slot, rows);
+      expect(found.filter((x) => x.damaged).map((x) => `${x.table}/${x.id}`)).toEqual([]);
+      const tables = [...new Set(found.map((x) => x.row.table.physical.table))].sort();
+      const trial = async (name: string, lose: boolean) => {
+        const before = await held(tx, tables, !lose);
+        await tx.query("SAVEPOINT from_log");
+        if (lose)
+          for (const { row } of found) {
+            const t = row.table.physical.table;
+            const id = row.table.time.type === "state" ? "entity_id" : "row_id";
+            await tx.query(`DELETE FROM "${t}" WHERE ${id} = $1`, [row.rowId]);
+            await tx.query(`DELETE FROM "${t}__ver" WHERE row_id = $1 AND rec_to IS NULL`, [
+              row.rowId,
+            ]);
+            for (const x of ["base_sources", "row_origins"])
+              await tx.query(`DELETE FROM ${x} WHERE row_id = $1`, [row.rowId]);
+          }
+        await settleFromLog(tx, slot, rows, true);
+        const after = await held(tx, tables, !lose);
+        await tx.query("ROLLBACK TO SAVEPOINT from_log");
+        await tx.query("RELEASE SAVEPOINT from_log");
+        expect({ [name]: after }).toEqual({ [name]: before });
+      };
+      await trial("settled anew from the log", false);
+      await trial("all lost, and settled from the log", true);
+    }
+  });
+}

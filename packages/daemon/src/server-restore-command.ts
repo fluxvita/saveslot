@@ -193,6 +193,8 @@ async function restoreHeld(
           deletion: d.deletion,
           positions: String(d.positions),
         }),
+      onRowsSettledAgain: (x) =>
+        warn("rows_settled_again", { tenant, slot: x.slot, rows: String(x.rows) }),
       onAppStorage: (app) => warn("app_storage_layer", layerFields(tenant, app)),
     });
     if ("user" in target) io.out(TEXTS.server.restoringAccount(target.user, tenant));
