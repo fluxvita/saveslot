@@ -206,6 +206,8 @@ SELECT pg_reload_conf();
 
 可用的连接数是 PostgreSQL 的 `max_connections` 减去 `superuser_reserved_connections`、`reserved_connections` 和你自己运维要用的。默认的 `max_connections` 是 100，按缺省值跑一个进程（50 + 10 + 10 + 3 = 73 条）够用；用户多、要调高上限时，先调高 `max_connections`。从 0.6 升上来时，每个进程会多用至多 10 条只读连接：按旧公式把 `max_connections` 算得正好的，调高它，或者把 `SAVESLOT_TENANT_READ_CONNECTIONS` 设为 0。
 
+**公开链接有几千个时，给它们的结果留出内存。** 开了网页查看界面时，每个进程会留着给「知道链接的任何人」看的结果，合计至多 64 MiB，超出时丢掉最久没有人看的（[规格 12-artifacts/07 §5](../spec/12-artifacts/07-public-links.md)「限额」）。计的是它们写成 JSON 的大小；在内存里，由日期、数字和短文字组成的表约占它的三倍，全是数字的约七倍，长文字至多两倍。这样一张 100 行的表，结果写成 JSON 约 8 KB，要有八千个左右的链接被看过才会到上限：有这么多链接的部署，每个进程在平时所需之外再留约 200 MiB；只有几百个时，它们占几 MiB。
+
 ## 3. 初始化与账户
 
 ```
