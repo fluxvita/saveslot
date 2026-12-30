@@ -1,15 +1,17 @@
 // What a failed property soak found, as issues (02-architecture §11): one issue per failing test,
 // labelled `soak`, opened the first time the test fails and commented on each time it fails again
 // while the issue is open. Each says the file, the test, the seed and path, the counterexample and
-// the run, so that it can be replayed without the run's artifact. A soak that failed without
-// leaving `failures.jsonl` (it stopped before its report, or ran out of time) gets an issue of its
-// own, kept the same way.
+// the run, so that it can be replayed without the run's artifact. Two more issues are kept the same
+// way: one for a soak, or a part of one, that left no summary (it stopped before its report, or ran
+// out of time), one for the files no run of which ended.
 //
 // An issue is found again by a marker in its body (the key's hash), not by its title: a test's name
 // can be longer than a title may be.
 //
 // Usage (the soak workflow, after a failed soak): node scripts/soak-issues.ts
 //   SOAK_DIR           the soak's output directory (default soak)
+//   SOAK_SHARDS        how many parts the soak ran in: the output of part 2 is in soak-2 there
+//                      (default: one soak, its output in the directory itself)
 //   GITHUB_TOKEN       the workflow's token, allowed to write issues
 //   GITHUB_REPOSITORY, GITHUB_SERVER_URL, GITHUB_RUN_ID, GITHUB_REF_NAME, GITHUB_SHA  as GitHub sets them
 
@@ -42,12 +44,29 @@ export interface Tracker {
   comment(issue: number, body: string): Promise<void>;
 }
 
-/** A failure of one test, or of the soak itself (`test` and `file` both undefined). */
-type Found = Partial<Omit<SoakFailure, "file">> & { readonly file: string | undefined };
+/** A failure of one test, with the artifact its output is in. */
+export type Failure = SoakFailure & { readonly artifact?: string };
+
+/** What a soak left, all its parts together. */
+export interface Reported {
+  readonly failures: readonly Failure[];
+  /** The parts that left no summary, by their artifacts' names. */
+  readonly silent: readonly string[];
+  /** The files no run of which ended. */
+  readonly unreached: readonly string[];
+}
+
+/** A failure of one test, or what is wrong with the soak itself (`file` undefined). */
+type Found =
+  | (Partial<Failure> & { readonly file: string })
+  | { readonly file: undefined; readonly silent: readonly string[] }
+  | { readonly file: undefined; readonly unreached: readonly string[] };
 
 const keyOf = (f: Found): string =>
   f.file === undefined
-    ? "the soak did not report"
+    ? "silent" in f
+      ? "the soak did not report"
+      : "the soak did not reach every file"
     : f.test === undefined
       ? `${f.file} (no failing test named)`
       : `${f.file} > ${f.test}`;
@@ -64,10 +83,18 @@ const cut = (l: string): string =>
     : `${l.slice(0, LINE_MAX)} … (cut at ${LINE_MAX} characters; the whole line is in the run's artifact)`;
 
 function occurrence(f: Found, run: SoakRun): string {
+  const at = `Run: ${run.url} (branch \`${run.branch}\`, ${run.sha.slice(0, 12)})`;
   if (f.file === undefined)
-    return `The soak failed without leaving its report (\`failures.jsonl\`): it stopped before the end, or ran out of time. Run: ${run.url} (branch \`${run.branch}\`, ${run.sha.slice(0, 12)}).\n`;
+    return "silent" in f
+      ? `The soak failed without leaving its report (\`summary.md\`): it stopped before the end, or ran out of time. Without one: ${f.silent.map((a) => `\`${a}\``).join(", ")}. ${at}.\n`
+      : [
+          `No run of these files ended within the budget, so they were not searched. ${at}.`,
+          "",
+          ...f.unreached.map((x) => `- \`${x}\``),
+          "",
+        ].join("\n");
   return [
-    `Run: ${run.url} (branch \`${run.branch}\`, ${run.sha.slice(0, 12)}), round ${f.round}, ${f.outcome}. Whole output: \`${f.log}\` in the run's \`soak\` artifact.`,
+    `${at}, round ${f.round}, ${f.outcome}. Whole output: \`${f.log}\` in the run's \`${f.artifact ?? "soak"}\` artifact.`,
     "",
     "```",
     ...(f.lines ?? []).map(cut),
@@ -77,7 +104,10 @@ function occurrence(f: Found, run: SoakRun): string {
 }
 
 function title(f: Found): string {
-  if (f.file === undefined) return "soak: the property soak did not report";
+  if (f.file === undefined)
+    return "silent" in f
+      ? "soak: the property soak did not report"
+      : "soak: the property soak did not reach every file";
   const where = f.file.split("/").slice(-1)[0] as string;
   const what = f.test === undefined ? where : `${f.test} (${where})`;
   const t = `soak: ${what}`;
@@ -95,22 +125,24 @@ function newBody(key: string, f: Found, run: SoakRun): string {
           "Replay with the seed and path below (fast-check's `seed` and `path` options on the property). Each new failure of this test while this issue is open is added as a comment.",
           "",
         ];
-  return [marker(key), "The property soak found a failure.", "", ...head, occurrence(f, run)].join(
-    "\n",
-  );
+  const what = f.file === undefined ? [] : ["The property soak found a failure.", ""];
+  return [marker(key), ...what, ...head, occurrence(f, run)].join("\n");
 }
 
 /**
- * Opens or updates one issue per failing test. `failures` empty means the soak failed without its
- * report. Returns what it did, one line per issue.
+ * Opens or updates one issue per failing test, one for the parts that left no summary and one for
+ * the files not reached. Returns what it did, one line per issue.
  */
 export async function report(
-  failures: readonly SoakFailure[],
+  { failures, silent, unreached }: Reported,
   run: SoakRun,
   tracker: Tracker,
 ): Promise<string[]> {
-  const found: readonly Found[] =
-    failures.length > 0 ? failures : [{ file: undefined, test: undefined }];
+  const found: readonly Found[] = [
+    ...failures,
+    ...(silent.length > 0 ? [{ file: undefined, silent }] : []),
+    ...(unreached.length > 0 ? [{ file: undefined, unreached }] : []),
+  ];
   // One issue a test however often it failed in this run: its occurrences go together.
   const byKey = new Map<string, Found[]>();
   for (const f of found) byKey.set(keyOf(f), [...(byKey.get(keyOf(f)) ?? []), f]);
@@ -143,6 +175,33 @@ export function readFailures(dir: string): SoakFailure[] {
     .split("\n")
     .filter((l) => l !== "")
     .map((l) => JSON.parse(l) as SoakFailure);
+}
+
+/**
+ * What a soak of `shards` parts left under `dir`, part k in `soak-<k>`; without `shards`, one soak's
+ * output in `dir` itself. A soak writes its summary once its runs are over: a part without one
+ * stopped before that, and the failures it had found by then are kept.
+ */
+export function readReported(dir: string, shards?: number): Reported {
+  if (shards !== undefined && !(Number.isInteger(shards) && shards > 0))
+    throw new Error("SOAK_SHARDS must be a whole number above 0");
+  const parts =
+    shards === undefined
+      ? [{ artifact: "soak", at: dir }]
+      : Array.from({ length: shards }, (_, i) => `soak-${i + 1}`).map((artifact) => ({
+          artifact,
+          at: join(dir, artifact),
+        }));
+  return {
+    failures: parts.flatMap(({ artifact, at }) =>
+      readFailures(at).map((f) => ({ ...f, artifact })),
+    ),
+    silent: parts.filter(({ at }) => !existsSync(join(at, "summary.md"))).map((p) => p.artifact),
+    unreached: parts.flatMap(({ at }) => {
+      const path = join(at, "unreached.json");
+      return existsSync(path) ? (JSON.parse(readFileSync(path, "utf8")) as string[]) : [];
+    }),
+  };
 }
 
 /** The tracker on GitHub's REST interface, with the workflow's token. */
@@ -224,8 +283,9 @@ async function main(): Promise<void> {
     branch: env("GITHUB_REF_NAME"),
     sha: env("GITHUB_SHA"),
   };
+  const shards = process.env["SOAK_SHARDS"];
   const done = await report(
-    readFailures(process.env["SOAK_DIR"] ?? "soak"),
+    readReported(process.env["SOAK_DIR"] ?? "soak", shards === undefined ? undefined : +shards),
     run,
     github({ token: env("GITHUB_TOKEN"), repository }),
   );

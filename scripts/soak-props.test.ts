@@ -1,7 +1,8 @@
 // The soak script: a failed property run must leave its seed, replay path and counterexample in
 // the report; a run that does not end is stopped, with whatever it started; one stopped by the
 // budget's end is not a pass, and one that had found a failure by then is a failure; what the
-// properties count is added up. The runs here are stand-ins, small scripts run by node.
+// properties count is added up; a file no run of which ended is named and fails the soak; the parts
+// soak.yml runs take every file once. The runs here are stand-ins, small scripts run by node.
 
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -15,6 +16,7 @@ import {
   type RunRecord,
   replayLines,
   type SoakFailure,
+  shardOf,
   slug,
   soak,
   testsMs,
@@ -177,6 +179,43 @@ describe("finding what a run leaves", () => {
   });
 });
 
+describe("the parts of a soak", () => {
+  const files = ["a", "b", "c", "d", "e", "f", "g"];
+
+  it("each takes every n-th file, together each file once; all of them without a part", () => {
+    expect(shardOf(files, "2/3")).toEqual(["b", "e"]);
+    for (const n of [1, 3, 4, 9])
+      expect(
+        Array.from({ length: n }, (_, k) => shardOf(files, `${k + 1}/${n}`))
+          .flat()
+          .sort(),
+      ).toEqual(files);
+    expect(shardOf(files, undefined)).toEqual(files);
+  });
+
+  it("a part that is none is refused, not taken for all the files or for no file", () => {
+    for (const s of ["0/4", "5/4", "1", "1/0", "a/b", "1/4/2"])
+      expect(() => shardOf(files, s), s).toThrow("SOAK_SHARD must be a part of a whole");
+  });
+
+  it("soak.yml runs all the parts there are, keeps an artifact of each, and reports on all", () => {
+    const text = readFileSync(join(import.meta.dirname, "../.github/workflows/soak.yml"), "utf8");
+    const job = (name: string) =>
+      text.split(/^(?= {2}[a-z][a-z-]*:\n)/m).find((t) => t.startsWith(`  ${name}:\n`)) ?? "";
+    const soaks = job("prop-soak");
+    const parts = (/^ {8}shard: \[(.*)\]$/m.exec(soaks)?.[1] ?? "").split(", ").map(Number);
+    const n = parts.length;
+    expect(n).toBeGreaterThan(1);
+    expect(parts).toEqual(parts.map((_, i) => i + 1));
+    expect(soaks).toContain(`SOAK_SHARD: \${{ matrix.shard }}/${n}\n`);
+    expect(soaks).toContain("fail-fast: false\n");
+    expect(soaks).toContain(`name: soak-\${{ matrix.shard }}\n`);
+    const report = job("report");
+    expect(report).toContain("pattern: soak-*\n");
+    expect(report).toContain(`SOAK_SHARDS: "${n}"\n`);
+  });
+});
+
 describe("the soak, with stand-in runs", () => {
   const root = mkdtempSync(join(tmpdir(), "soak-"));
   afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -297,16 +336,37 @@ describe("the soak, with stand-in runs", () => {
     expect(alive(pid)).toBe(false);
   });
 
-  it("the budget's end during a run with no failure seen: stopped at the end, not passed; exit 0", async () => {
+  it("the budget's end during a run with no failure seen: stopped at the end, not passed; its file and those after it named as not searched; exit 1", async () => {
     const slow = script("slow", "setInterval(() => {}, 1000);");
-    const r = await run([slow], { budgetMs: 1_000 });
-    expect(r.code).toBe(0);
-    expect(r.runs.map((x) => x.outcome)).toEqual(["stopped at the end"]);
-    expect(r.read("summary.md")).toContain("0 passed");
+    const quick = script("quick", "");
+    const after = script("after", "");
+    const r = await run([quick, slow, after], { budgetMs: 2_000 });
+    expect(r.code).toBe(1);
+    expect(r.runs.map((x) => x.outcome)).toEqual(["passed", "stopped at the end"]);
+    expect(r.read("summary.md")).toContain(
+      `**Not searched: 2 of 3 files, no run of which ended within the budget.**\n\n- ${slow}\n- ${after}\n\n`,
+    );
+    expect(JSON.parse(r.read("unreached.json"))).toEqual([slow, after]);
+    expect(r.read("summary.md")).toContain("1 passed");
     expect(r.read("summary.md")).toContain(
       "1 stopped at the budget's end with no failure seen (not counted as passed)",
     );
     expect(r.read("failures.jsonl")).toBe("");
+  });
+
+  it("the budget's end in a later round, every file run before: exit 0, no file named", async () => {
+    const once = join(root, "once");
+    const second = script(
+      "second",
+      `import { existsSync, writeFileSync } from "node:fs";
+      if (existsSync(${JSON.stringify(once)})) setInterval(() => {}, 1000);
+      else writeFileSync(${JSON.stringify(once)}, "");`,
+    );
+    const r = await run([second], { budgetMs: 2_000, rounds: 2 });
+    expect(r.runs.map((x) => x.outcome)).toEqual(["passed", "stopped at the end"]);
+    expect(r.code).toBe(0);
+    expect(r.read("summary.md")).not.toContain("Not searched");
+    expect(JSON.parse(r.read("unreached.json"))).toEqual([]);
   });
 
   it("the budget's end while a failure found is being shrunk: failed, with its seed and path; exit 1", async () => {

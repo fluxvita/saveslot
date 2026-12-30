@@ -130,7 +130,8 @@ build copies the viewer's files into `daemon`.
 5. Only a commit whose `ci` passed on the release branch is released: the release workflow runs after
    `ci` on the same push and stops if it failed. The property soak is not part of `ci`: it is a
    search, run nightly on `main` and by hand (`.github/workflows/soak.yml`), and what it finds is
-   opened as issues labelled `soak`. Before the version commit (step 3) the maintainer runs the soak
+   opened as issues labelled `soak`. It is green only if it ran every property test file at least
+   once; the files it did not reach are named in its summary. Before the version commit (step 3) the maintainer runs the soak
    by hand on the release branch, reads its result and the open `soak` issues, and the release notes
    list the ones still open.
 6. After the release the maintainer brings the release commit to `main` in a pull request (the

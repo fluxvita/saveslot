@@ -26,6 +26,12 @@
 // scripts/soak-issues.ts turns into issues; every run to `<dir>/runs.jsonl` and the totals to
 // `<dir>/summary.md`. Exits 1 when any run failed or stalled.
 //
+// A file no run of which ended was not searched, whatever the others found: the summary names those
+// files first, `<dir>/unreached.json` lists them, and the exit code is 1.
+//
+// The files can be shared out among several soaks, run side by side (`SOAK_SHARD`): each takes every
+// n-th file, so that together they take each file once.
+//
 // What a run leaves is found with `ps`. Before the first run the soak checks that it can find a
 // process group of its own; if not, it says why and exits 2, having run nothing. If `ps` fails
 // later, the soak stops with the error rather than report that a run left nothing.
@@ -33,6 +39,7 @@
 // Usage: node scripts/soak-props.ts
 //   SOAK_MINUTES     time budget (default 50)
 //   SOAK_DIR         output directory (default soak)
+//   SOAK_SHARD       which part of the files, as 2/4: the second of four (default all of them)
 //   SOAK_RUN_MINUTES a single run longer than this is stopped: stalled, or failed if its output
 //                    shows a failure (default 15)
 
@@ -118,6 +125,15 @@ function propFiles(): string[] {
   const r = spawnSync("git", ["ls-files", "*.prop.test.ts"], { encoding: "utf8" });
   if (r.status !== 0) throw new Error(`git ls-files failed: ${r.stderr}`);
   return r.stdout.split("\n").filter((l) => l !== "");
+}
+
+/** The files of part `shard` (`2/4`: the second of four): every n-th one. All without a shard. */
+export function shardOf(files: readonly string[], shard: string | undefined): string[] {
+  if (shard === undefined || shard === "") return [...files];
+  const [k, n] = (/^([1-9]\d*)\/([1-9]\d*)$/.exec(shard)?.slice(1) ?? []).map(Number);
+  if (k === undefined || n === undefined || k > n)
+    throw new Error(`SOAK_SHARD must be a part of a whole, as 2/4: ${shard}`);
+  return files.filter((_, i) => i % n === k - 1);
 }
 
 /** How the processes of a process group are listed. */
@@ -428,9 +444,19 @@ export async function soak(o: SoakOptions): Promise<number> {
   const outsideTotal = outside.reduce((n, x) => n + x, 0);
   const leftTotal = runs.reduce((n, r) => n + r.left, 0);
   const completed = runs.length - count(runs, "stopped at the end");
+  const ended = new Set(runs.filter((r) => r.outcome !== "stopped at the end").map((r) => r.file));
+  const unreached = o.files.filter((f) => !ended.has(f));
   const summary = [
     "# Property soak",
     "",
+    ...(unreached.length > 0
+      ? [
+          `**Not searched: ${unreached.length} of ${o.files.length} files, no run of which ended within the budget.**`,
+          "",
+          ...unreached.map((f) => `- ${f}`),
+          "",
+        ]
+      : []),
     `Budget ${o.budgetMs / 60_000} min; ${round} round(s) started; ${completed} file run(s) ended: ${count(runs, "passed")} passed, ${count(runs, "failed")} failed, ${count(runs, "stalled")} stalled. ${count(runs, "stopped at the end")} stopped at the budget's end with no failure seen (not counted as passed).`,
     "",
     `A file run is not a sample. Samples are counted where a property counts them (${countingFiles.size} of ${o.files.length} files): ${samplesOf(passed)} in the runs that passed.`,
@@ -452,13 +478,14 @@ export async function soak(o: SoakOptions): Promise<number> {
     }),
     "",
   ].join("\n");
+  writeFileSync(join(o.dir, "unreached.json"), `${JSON.stringify(unreached)}\n`);
   writeFileSync(join(o.dir, "summary.md"), summary);
   writeFileSync(
     join(o.dir, "failures.md"),
     failures.length === 0 ? "No failures.\n" : failures.join("\n"),
   );
   log(summary);
-  return failures.length === 0 ? 0 : 1;
+  return failures.length === 0 && unreached.length === 0 ? 0 : 1;
 }
 
 async function main(): Promise<number> {
@@ -467,7 +494,7 @@ async function main(): Promise<number> {
   if (!(budgetMs > 0) || !(runLimitMs > 0))
     throw new Error("SOAK_MINUTES and SOAK_RUN_MINUTES must be positive");
   return soak({
-    files: propFiles(),
+    files: shardOf(propFiles(), process.env["SOAK_SHARD"]),
     argvOf: (file) => ["pnpm", "exec", "vitest", "run", file],
     budgetMs,
     runLimitMs,

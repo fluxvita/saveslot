@@ -1,5 +1,7 @@
 # The property soak (02-architecture §11): every property test file, round after round, each run
-# with a fresh random seed, for about 50 minutes (scripts/soak-props.ts). Nightly on main, and by
+# with a fresh random seed, for about 50 minutes (scripts/soak-props.ts), the files shared out among
+# four jobs: one round of all of them takes about 90 minutes. A job that did not reach each of its
+# files says which and fails: a green soak has searched them all. Nightly on main, and by
 # hand on any branch (before a release, on the release branch: RELEASING.md).
 #
 # A soak is a search, not a gate: it is not run on a push, and it is a workflow of its own so that
@@ -27,7 +29,12 @@ jobs:
   prop-soak:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     env:
+      SOAK_SHARD: ${{ matrix.shard }}/4
       SOAK_MINUTES: "50"
       SOAK_RUN_MINUTES: "15"
     steps:
@@ -42,7 +49,7 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: soak
+          name: soak-${{ matrix.shard }}
           path: soak/
           retention-days: 30
           if-no-files-found: ignore
@@ -72,8 +79,8 @@ jobs:
           SAVESLOT_TEST_BROWSER: ${{ matrix.browser }}
           SAVESLOT_TEST_BROWSER_REQUIRED: "1"
 
-  # Only after a failed soak. Without the artifact (the soak stopped before it wrote one) the script
-  # still runs, and reports that the soak did not report.
+  # Only after a failed soak. Each job's artifact goes to a directory of its name. Without one (the
+  # job stopped before it wrote it) the script still runs, and reports that this part did not report.
   report:
     needs: prop-soak
     if: failure()
@@ -90,9 +97,10 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         continue-on-error: true
         with:
-          name: soak
+          pattern: soak-*
           path: soak
       - run: node scripts/soak-issues.ts
         env:
           GITHUB_TOKEN: ${{ github.token }}
           SOAK_DIR: soak
+          SOAK_SHARDS: "4"
