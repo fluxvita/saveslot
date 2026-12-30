@@ -541,7 +541,7 @@ describe("revoke-all and the sweep", () => {
   );
 
   it(
-    "no web tables: revoke-all and the sweep do nothing, and the store is not opened",
+    "no web tables: revoke-all stops only what is public, the sweep does nothing, and the store is not opened",
     async () => {
       const bare = await testBackend().open(
         { kind: "pglite", dir: join(root, "bare") },
@@ -555,6 +555,20 @@ describe("revoke-all and the sweep", () => {
           pending: 0,
           public: 0,
         });
+        // What is public is stopped there too: it is given without a session.
+        await bare.write(async (tx) => {
+          await tx.query(
+            "INSERT INTO tenants (id, owner, cell, database, state) VALUES ('t_1', 'u_1', 'c', 'd', 'active')",
+          );
+          await tx.query(
+            `INSERT INTO artifact_links
+               (token_hash, link, tenant, artifact, public_share, public_restore_count, created_at)
+             VALUES ('h', 'pl_1', 't_1', 'ar_1', 'sh_1', 0, $1)`,
+            [NOW],
+          );
+        });
+        expect((await revokeAllWebSessions(bare)).public).toBe(1);
+        expect((await revokeAllWebSessions(bare)).public).toBe(0);
         expect(await sweepWebSessions(bare, NOW)).toEqual({ codes: 0, sessions: 0 });
         await expect(openWebSessions(bare)).rejects.toMatchObject({ code: "web_not_initialized" });
       } finally {
