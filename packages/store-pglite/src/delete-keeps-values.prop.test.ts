@@ -69,6 +69,8 @@ const OVERWRITTEN: readonly Step[] = [
   { do: "write", by: 1, field: "note", stale: false },
   { do: "drop" },
 ];
+/** The two other sides of that conflict, of the later writes. */
+const OTHER_SIDES = [true, false, true, ...Array<boolean>(9).fill(false)];
 const history = fc.record({
   kind: fc.constantFrom("none", "event", "state"),
   steps: fc
@@ -77,9 +79,10 @@ const history = fc.record({
   /** Which of the later writes' sources are deleted. */
   gone: fc.oneof(
     fc.array(fc.boolean(), { minLength: 12, maxLength: 12 }),
-    fc.constant([true, false, true, ...Array<boolean>(9).fill(false)]),
+    fc.constant(OTHER_SIDES),
   ),
 });
+type History = typeof history extends fc.Arbitrary<infer H> ? H : never;
 
 let s: ReusableStore;
 beforeAll(async () => {
@@ -388,29 +391,36 @@ async function lost({ before, after, wrote, deleted, dropped }: Ran): Promise<st
 
 it("a deletion loses no value it was not to delete, and the preview tells of every change", async () => {
   // A hit: the conflict overwritten before the switch, with both of its other sides deleted.
-  const h = new Hits(0.1);
-  await fc.assert(
-    fc.asyncProperty(history, async (x) => {
-      const r = await run(x);
-      const built = x.steps.slice(0, 4).every((y, i) => y === OVERWRITTEN[i]);
-      h.track(() => {
-        if (built && r?.deleted.has(2) && !r.deleted.has(3) && r.deleted.has(4)) h.hit();
-      })();
-      if (r === undefined) return;
-      const [row] = r.p.preview.rows;
-      // Only of the fields there are.
-      const named = row === undefined ? [] : [row.after, ...(row.after?.spans ?? [])];
-      for (const y of named)
-        for (const f of Object.keys(y?.values ?? {}))
-          expect(["on", ...Object.keys(r.after)]).toContain(f);
-      for (const [f, v] of Object.entries(r.after))
-        expect(`${f} ${v}`).toBe(
-          `${f} ${row === undefined ? r.before[f] : told((row.after?.spans?.[0] ?? row.after)?.values?.[f])}`,
-        );
-      expect(await lost(r)).toEqual([]);
-    }),
-    { numRuns: propRuns(60), seed: SEED },
-  );
+  // The fixed histories make it every run; the share is only a guard against the generator degrading
+  // as a whole. It is drawn in half the samples, with those sources in 0.5 + 0.5 / 8 of them, so in
+  // 0.28 at most: fewer than 3 of 60 with probability 8e-7, and 5e-5 were it 0.22; fewer than 6, as
+  // a share of 0.1 asked for, with 2e-4 and 5e-3.
+  const h = new Hits(0.05);
+  const check = async (x: History) => {
+    const r = await run(x);
+    const built = x.steps.slice(0, 4).every((y, i) => y === OVERWRITTEN[i]);
+    h.track(() => {
+      if (built && r?.deleted.has(2) && !r.deleted.has(3) && r.deleted.has(4)) h.hit();
+    })();
+    if (r === undefined) return;
+    const [row] = r.p.preview.rows;
+    // Only of the fields there are.
+    const named = row === undefined ? [] : [row.after, ...(row.after?.spans ?? [])];
+    for (const y of named)
+      for (const f of Object.keys(y?.values ?? {}))
+        expect(["on", ...Object.keys(r.after)]).toContain(f);
+    for (const [f, v] of Object.entries(r.after))
+      expect(`${f} ${v}`).toBe(
+        `${f} ${row === undefined ? r.before[f] : told((row.after?.spans?.[0] ?? row.after)?.values?.[f])}`,
+      );
+    expect(await lost(r)).toEqual([]);
+  };
+  // The hit, every run, on each kind of table.
+  for (const kind of ["none", "event", "state"] as const)
+    await check({ kind, steps: [...OVERWRITTEN], gone: OTHER_SIDES });
+  expect(h.hits, "by the fixed histories").toBe(3);
+  h.samples = h.hits = 0;
+  await fc.assert(fc.asyncProperty(history, check), { numRuns: propRuns(60), seed: SEED });
   h.check();
 });
 

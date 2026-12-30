@@ -373,10 +373,18 @@ describe.each(TABLES)("writing by entity_key: $table", (t: Keyed) => {
     const vouchThenAlike: Step[] = noopThenAlike.map((x) =>
       x.kind === "pair" ? { ...x, vouch: true } : x,
     );
+    // A key written again goes to its entity, and one whose fields say another key is refused: by
+    // chance some runs would have neither (over five runs, 5 to 17 of the one in 15 samples).
+    const again: Step[] = [
+      createKey(0),
+      { kind: "key", key: 0, way: 0, amount: 1, setKey: "none" },
+      { kind: "key", key: 0, way: 0, amount: 2, setKey: "other" },
+    ];
     const examples: [Step[]][] = [
       ...(pair === undefined ? [] : [[[createKey(pair[0]), createKey(pair[1])]] as [Step[]]]),
       [noopThenAlike],
       [vouchThenAlike],
+      [again],
     ];
     const seen = { samples: 0, created: 0, located: 0, changed: 0, replayed: 0, alike: 0 };
     await fc.assert(
@@ -740,9 +748,7 @@ describe.each(TABLES)("writing by entity_key: $table", (t: Keyed) => {
         ...(process.env["PROP_PATH"] ? { path: process.env["PROP_PATH"], endOnFailure: true } : {}),
       },
     );
-    // The cases each sample must have are built in; these only guard against a generator gone
-    // degenerate as a whole.
-    // fast-check runs the fixed sample as one of the RUNS.
+    // Each of these is reached by a fixed sample, which fast-check runs as one of the RUNS.
     expect(seen.samples).toBe(RUNS);
     expect(seen.created).toBeGreaterThan(0);
     expect(seen.located).toBeGreaterThan(0);

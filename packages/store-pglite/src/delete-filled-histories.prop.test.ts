@@ -393,6 +393,34 @@ const FOUND = [
   ],
 ] as const;
 
+/** What the fixed histories reach, every run: a random run may miss any one of these. */
+const REACHED = ["second switch", "over", "gap", "loosened", "histories old", "histories new"];
+/** Histories made to reach a situation the random ones reach seldom, run every time as well. */
+const MADE = [
+  // A request over the constant: before the gap is made, the deletion carried out and cancelled;
+  // and beside a second switch, in the shape of a release before 0.7.0.
+  [{ owner: false, at: 1, split: "first" }, [], only, [0], "executed", false, 10, false],
+  [{ owner: false, at: 2, split: "any" }, [], only, [3], "cancelled", false, 10, false],
+  [
+    { owner: false, at: 0, split: "none" },
+    [],
+    [lead("over"), lead("switch"), lead("loosen")],
+    [1],
+    "executed",
+    true,
+    0,
+    false,
+  ],
+] as const;
+const FIXED = [...FOUND, ...MADE];
+/**
+ * The least of the random histories that must reach one of the first four of `REACHED`: a guard
+ * against the generator degrading as a whole, set for a false failure below 1e-4 at the default 20.
+ * Of 102 random histories 84 reached one, p = 0.82: fewer than 4 of 20 do with probability 1e-10,
+ * and 1.1e-4 were the share to fall by three tenths (0.58).
+ */
+const LEAST_REACHING = 4;
+
 const property = async () => {
   const said = new Map<
     number,
@@ -887,11 +915,20 @@ const property = async () => {
     }
     await replaysAsLive(s.store, ra, rb, { exportedAt: now() });
   };
+  const of = (k: string) => tally[k] ?? 0;
+  let histories = 0;
+  let reaching = 0;
+  let byFixed: Record<string, number> = {};
   const checked = async (...history: Parameters<typeof run>) => {
     // One that failed before this has left its findings: they are not this one's.
     await checkEndsNow().catch(() => {});
+    const reached = () => REACHED.slice(0, 4).reduce((sum, k) => sum + of(k), 0);
+    const before = reached();
     await run(...history);
     await checkEndsNow();
+    // The fixed histories come first.
+    if (++histories > FIXED.length && reached() > before) reaching++;
+    if (histories === FIXED.length) byFixed = { ...tally };
   };
   const runs = propRuns(20);
   await fc.assert(
@@ -910,12 +947,13 @@ const property = async () => {
       fc.boolean(),
       checked,
     ),
-    { numRuns: runs + FOUND.length, examples: FOUND.map((x) => [...x] as never) },
+    { numRuns: runs + FIXED.length, examples: FIXED.map((x) => [...x] as never) },
   );
-  const of = (k: string) => tally[k] ?? 0;
-  for (const k of ["second switch", "over", "gap", "loosened"])
-    expect(of(k), k).toBeGreaterThanOrEqual(runs * 0.1);
-  expect(of("histories old")).toBeGreaterThanOrEqual(runs * 0.2);
+  // One counterexample run again reaches what it reaches.
+  if (process.env["PROP_PATH"]) return;
+  for (const k of REACHED)
+    expect(byFixed[k] ?? 0, `${k}, by the fixed histories`).toBeGreaterThan(0);
+  expect(reaching, "random histories that reached one").toBeGreaterThanOrEqual(LEAST_REACHING);
   expect(of("refused")).toBeLessThanOrEqual(runs * 0.4);
 };
 it("the log replays and imports to the same, and nothing a deleted request said is left", property);
