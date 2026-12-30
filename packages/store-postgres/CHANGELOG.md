@@ -1,33 +1,5 @@
 # @fluxvita/saveslot-store-postgres
 
-## 0.7.0-rc.1
-
-### Minor Changes
-
-- c70b132: **Before you restore a dump of a user's database on another server, make the role `saveslot_sql` there** (`CREATE ROLE saveslot_sql NOLOGIN`): once this version has opened a database with the role, its dumps hold grants to it, and `pg_restore --exit-on-error` stops at them where the role is missing.
-  
-  In server mode, the queries of `sql` and `lookup` can run as that role, which reads only the business tables and the derived ones. SaveSlot makes it when its own role has `CREATEROLE` or is a superuser; otherwise make it in advance, as the self-hosting guide says. Without it, everything runs as before, and the service log says which (`restricted_sql_role`). `SAVESLOT_SQL_ROLE` gives it another name; the processes of one deployment must have the same setting.
-
-### Patch Changes
-
-- c70b132: A transaction in which a statement failed, and which then went back to a savepoint set before it, can commit. The stores refused it with `transaction_failed`, though the database had taken it on again. In server mode, users' databases first opened at the same moment could each try to make the application layer's role: those that came second did without the role until they were opened again. Now they use the one just made.
-- Updated dependencies [c70b132]
-- Updated dependencies [631b6cd]
-- Updated dependencies [4225137]
-- Updated dependencies [e3c31b6]
-- Updated dependencies [351ed97]
-- Updated dependencies [9d59be5]
-- Updated dependencies [9d59be5]
-- Updated dependencies [e3c31b6]
-- Updated dependencies [eb1c710]
-- Updated dependencies [c70b132]
-- Updated dependencies [28947e6]
-- Updated dependencies [b998f06]
-- Updated dependencies [e745430]
-- Updated dependencies [351ed97]
-- Updated dependencies [8c3db68]
-  - @fluxvita/saveslot-kernel@0.7.0-rc.1
-
 ## 0.7.0-rc.0
 
 ### Minor Changes

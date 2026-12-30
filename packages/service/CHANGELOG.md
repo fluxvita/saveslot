@@ -1,39 +1,5 @@
 # @fluxvita/saveslot-service
 
-## 0.7.0-rc.1
-
-### Minor Changes
-
-- c70b132: **Before you restore a dump of a user's database on another server, make the role `saveslot_sql` there** (`CREATE ROLE saveslot_sql NOLOGIN`): once this version has opened a database with the role, its dumps hold grants to it, and `pg_restore --exit-on-error` stops at them where the role is missing.
-  
-  In server mode, the queries of `sql` and `lookup` can run as that role, which reads only the business tables and the derived ones. SaveSlot makes it when its own role has `CREATEROLE` or is a superuser; otherwise make it in advance, as the self-hosting guide says. Without it, everything runs as before, and the service log says which (`restricted_sql_role`). `SAVESLOT_SQL_ROLE` gives it another name; the processes of one deployment must have the same setting.
-- e745430: `saveslot verify` now lists values that read as something other than what the log gives, and `saveslot verify --repair` shows each one as it is and as it should be, and puts them all right once you confirm. Two kinds are left by earlier versions: totals of a derived table imported before 0.6.2 from a log with a deletion carried out, and rows whose unit or decimal places changed while a deletion was pending that was then cancelled, on 0.6.0 or earlier (5 kg read as 5 g). If either may have happened to you, run `saveslot verify` after the upgrade, and put the values right before you change the structure of the table: such a change fails while one of its rows is wrong. A row a pending deletion touches has to wait until that deletion is cancelled or carried out. A wrong row that makes the rule of a derived table fail is put right too, and the table is worked out after; until then it is named as not checked. Reads as of a moment before the repair still give what was read then. A connection that read one of the wrong values sees `possibly_affected` on that row afterwards.
-
-### Patch Changes
-
-- e152382: An Artifact is no longer marked as needing repair because a provider of linked tables could not be reached for a moment: its health stays what it was, and the health check says to check again later. A problem of the health check now also carries `reason` and `retry_after` when a query was `unavailable`.
-- c70b132: A transaction in which a statement failed, and which then went back to a savepoint set before it, can commit. The stores refused it with `transaction_failed`, though the database had taken it on again. In server mode, users' databases first opened at the same moment could each try to make the application layer's role: those that came second did without the role until they were opened again. Now they use the one just made.
-- Updated dependencies [c70b132]
-- Updated dependencies [631b6cd]
-- Updated dependencies [4225137]
-- Updated dependencies [e3c31b6]
-- Updated dependencies [351ed97]
-- Updated dependencies [e152382]
-- Updated dependencies [9d59be5]
-- Updated dependencies [9d59be5]
-- Updated dependencies [e3c31b6]
-- Updated dependencies [eb1c710]
-- Updated dependencies [c70b132]
-- Updated dependencies [28947e6]
-- Updated dependencies [b998f06]
-- Updated dependencies [e745430]
-- Updated dependencies [351ed97]
-- Updated dependencies [8c3db68]
-  - @fluxvita/saveslot-kernel@0.7.0-rc.1
-  - @fluxvita/saveslot-contract@0.7.0-rc.1
-  - @fluxvita/saveslot-artifact@0.7.0-rc.1
-  - @fluxvita/saveslot-contract-core@0.7.0-rc.1
-
 ## 0.7.0-rc.0
 
 ### Minor Changes
