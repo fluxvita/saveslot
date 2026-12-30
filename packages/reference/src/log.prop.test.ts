@@ -2602,25 +2602,25 @@ describe.each(both)("%s table", (_, schema, state) => {
     const skeleton = fc.record({
       w: fc.tuple(fc.nat({ max: DAYS.length - 2 }), fc.nat({ max: DAYS.length - 1 })),
       x: fc.tuple(fc.nat({ max: DAYS.length - 2 }), fc.nat({ max: DAYS.length - 1 })),
-      deleteX: fc.constantFrom(
-        "none" as const,
-        "before" as const,
-        "before" as const,
-        "after" as const,
+      deleteX: fc.oneof(
+        { weight: state ? 2 : 6, arbitrary: fc.constant("before" as const) },
+        { weight: 1, arbitrary: fc.constant("none" as const) },
+        { weight: 1, arbitrary: fc.constant("after" as const) },
       ),
     });
     // An undo of a revert with no write-back is rejected, so on the event table (X covers W
-    // whole) only the skeletons deleting X before the second undo reach the check.
+    // whole) only the skeletons deleting X before the second undo reach the check: more of them
+    // there.
     // Run twice. In the first version (the default) an undo on a row a pending deletion affects
     // is refused (03-deletion «Cancelling a deletion and the grace period»), so the second undo with X's deletion pending is
     // not accepted. Under the rule the decision record grace-period-no-decisions.md sets aside
     // for later (`graceDecisions: "allowed"`) it is, which is how the undo of a revert regains
     // write-backs through a pending deletion (`undoOfRevertRegained`).
-    // Measured share of hits: first version about 0.3 (state) and 0.004 (event: there only a
+    // Measured share of hits: first version about 0.35 (state) and 0.001 (event: there only a
     // second undo with X's deletion pending reaches the check, refused now; no floor, the fixed
-    // cases of the refusal in log.test.ts hold it); allowed about 0.79 (state) and 0.45 (event).
+    // cases of the refusal in log.test.ts hold it); allowed about 0.78 (state) and 0.55 (event).
     for (const graceDecisions of ["refused", "allowed"] as const) {
-      const hits = new Hits(graceDecisions === "allowed" ? (state ? 0.6 : 0.3) : state ? 0.1 : 0);
+      const hits = new Hits(graceDecisions === "allowed" ? (state ? 0.6 : 0.4) : state ? 0.1 : 0);
       fc.assert(
         fc.property(
           steps,
