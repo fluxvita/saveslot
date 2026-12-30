@@ -25,7 +25,7 @@ import {
   localUserContext,
   openLocalTenant,
 } from "../local-tenant.ts";
-import { initControlPlane } from "../server-control-plane.ts";
+import { initControlPlane, type ServerControlPlane } from "../server-control-plane.ts";
 import { type OpenTenant, type TenantPool, TenantPoolError } from "../tenant-pool.ts";
 import { CheckIntervals } from "./interval.ts";
 import { PUBLIC_LIMITS, PublicView } from "./public-view.ts";
@@ -54,6 +54,13 @@ let uses = 0;
 /** Run within the next use of the tenant by the view, after the evaluation. */
 let during: () => Promise<unknown> = async () => {};
 let closed: Error | undefined;
+/** What a use of the tenant by the view waits for first. */
+let blocked: Promise<unknown> | undefined;
+/** Run once the gate has read, before what it read is there: a connection that stalls. */
+let stalls: () => unknown = () => {};
+let control: ServerControlPlane;
+/** The Artifact register can be read by the view: its entries can be settled. */
+let settles = true;
 
 let n = 0;
 const call = (params: Record<string, unknown> = {}): ArtifactCall => ({
@@ -151,7 +158,7 @@ beforeAll(async () => {
   t = r.tenant;
   keys = await CursorKeys.open(home, NOW);
   db = await backend.open({ kind: "pglite", dir: join(root, "control") }, { create: true });
-  await initControlPlane(db);
+  control = (await initControlPlane(db)) as ServerControlPlane;
   await initLocalAccounts(db);
   await sql(
     "INSERT INTO accounts (id, name, password_hash, state) VALUES ($1, $1, 'x', 'active')",
@@ -173,6 +180,7 @@ beforeAll(async () => {
     use: async (_, fn) => {
       if (closed !== undefined) throw closed;
       uses++;
+      await blocked;
       const out = await fn(open);
       const then = during;
       during = async () => {};
@@ -181,8 +189,21 @@ beforeAll(async () => {
     },
   };
   view = new PublicView({
-    db,
+    db: {
+      read: async (f) => {
+        const r = await db.read(f);
+        await stalls();
+        return r;
+      },
+    },
     pool,
+    register: {
+      ...control.artifactRegister,
+      read: async (tenant) => {
+        if (!settles) throw new Error("not to be read");
+        return control.artifactRegister.read(tenant);
+      },
+    },
     cursors: keys,
     role: DEFAULT_APP_ROLE,
     warn: () => {},
@@ -196,10 +217,15 @@ afterAll(async () => {
 }, T);
 beforeEach(async () => {
   closed = undefined;
+  blocked = undefined;
+  stalls = () => {};
+  settles = true;
+  open = { ...open, anchor: t.anchor };
   counts = false;
   during = async () => {};
   await registered(undefined);
   await sql("DELETE FROM anchor_artifact_deletions");
+  await sql("UPDATE anchors SET import_id = NULL");
   await sql("UPDATE tenants SET state = 'active'");
   await sql("UPDATE accounts SET state = 'active'");
   slot = `money_${++n}`;
@@ -359,6 +385,7 @@ it.each([
 ])(
   "while a deletion of %s is being confirmed, and it cannot be settled: used for a second only",
   async (_, confirming) => {
+    settles = false;
     await publish();
     await confirming();
     expect(await seen()).toEqual(["lunch"]);
@@ -390,7 +417,21 @@ it(
     expect(await generation()).toBe(was);
     await publish();
     expect(await title()).toBe("Before");
+    const other = [`pl_${"1".repeat(16)}`, "tn_other", artifact, "0".repeat(64), "sh_other"];
+    await sql(
+      `INSERT INTO tenants (id, owner, cell, database, state)
+         VALUES ('tn_other', 'u_other', 'c', 'other', 'active')`,
+    );
+    await sql(
+      `INSERT INTO artifact_links (link, tenant, artifact, token_hash, public_share,
+         public_restore_count, generation, created_at) VALUES ($1, $2, $3, $4, $5, 0, 7, '${NOW}')`,
+      other,
+    );
     await save(2, "After");
+    const { rows } = await sql("SELECT generation FROM artifact_links WHERE tenant = 'tn_other'");
+    expect(rows.map((r) => Number(r.generation))).toEqual([7]);
+    await sql("DELETE FROM artifact_links WHERE tenant = 'tn_other'");
+    await sql("DELETE FROM tenants WHERE id = 'tn_other'");
     second();
     expect(await title()).toBe("After");
     counts = false;
@@ -436,6 +477,158 @@ it.each([
     expect(said).toBe(answer);
     second();
     expect(await seen()).toEqual(shown);
+  },
+  T,
+);
+
+it(
+  "an intent left by a process that stopped, in either register: settled once, and the result kept",
+  async () => {
+    // Both registers in the control database, as a server has them.
+    open = { ...open, anchor: control.anchors };
+    await publish();
+    const states = async () => [
+      (await control.anchors.read(t.tenant)).deletions.map((d) => d.state),
+      (await control.artifactRegister.read(t.tenant)).entries.map((e) => e.state),
+    ];
+    // Neither transaction: that of the data did not commit, that of the Artifact did.
+    await control.anchors.putDeletion(t.tenant, {
+      deletion: `pi_${"1".repeat(16)}`,
+      kind: "privacy",
+      state: "intent",
+      dueAt: NOW,
+      confirmedSeq: 1000,
+      sources: [900],
+      positions: [{ seq: 901, path: "text" }],
+    } as never);
+    await control.artifactRegister.put(t.tenant, {
+      artifact: `ar_${"1".repeat(16)}`,
+      at: NOW,
+      attempt: "a1",
+      state: "intent",
+    });
+    expect(await states()).toEqual([["intent"], ["intent"]]);
+    expect(await seen()).toEqual(["lunch"]);
+    expect(await states()).toEqual([[], ["deleted"]]);
+    const before = uses;
+    second();
+    expect(await seen()).toEqual(["lunch"]);
+    expect(uses).toBe(before);
+  },
+  T,
+);
+
+it(
+  "the gate's reading stalls, and the link is stopped meanwhile: read again, and nothing given; one that always stalls: unavailable",
+  async () => {
+    await publish();
+    expect(await seen()).toEqual(["lunch"]);
+    second();
+    stalls = async () => {
+      stalls = () => {};
+      await publishing.unpublish(t.tenant, artifact);
+      second();
+    };
+    expect(await seen()).toBe("not_found");
+    second();
+    stalls = second;
+    expect(await seen()).toBe("unavailable");
+    stalls = () => {
+      throw new Error("the control database is gone");
+    };
+    second();
+    expect(await seen()).toBe("unavailable");
+  },
+  T,
+);
+
+it(
+  "being imported into, before an evaluation or by its end: unavailable",
+  async () => {
+    await publish();
+    const importing = () => sql("UPDATE anchors SET import_id = 'im_1'");
+    during = importing;
+    expect(await seen()).toBe("unavailable");
+    second();
+    const before = uses;
+    expect(await seen()).toBe("unavailable");
+    expect(uses).toBe(before);
+  },
+  T,
+);
+
+it(
+  "the time shown stays while the content does, through a deletion elsewhere and a revision that changes nothing shown",
+  async () => {
+    await publish();
+    const { etag, at } = (await view.evaluate({ token })) as Loose;
+    counts = true;
+    for (const change of [
+      () => registered("pending"),
+      () => artifactUpdate(call({ artifact, base_rev: "1.0", spec: spec() })),
+    ]) {
+      const before = uses;
+      await change();
+      second();
+      expect(await view.evaluate({ token })).toMatchObject({ etag, at });
+      expect(uses).toBeGreaterThan(before);
+    }
+    await insert("tea");
+    clock += PUBLIC_LIMITS.staleMs;
+    const then = (await view.evaluate({ token })) as Loose;
+    expect([then.etag === etag, then.at === at]).toEqual([false, false]);
+  },
+  T,
+);
+
+it(
+  "revisions saved one after another while it is evaluated: one refresh of the link at a time",
+  async () => {
+    await publish();
+    counts = true;
+    const go = Promise.withResolvers<void>();
+    blocked = go.promise;
+    const visits = [seen()];
+    await expect.poll(() => uses).toBe(1);
+    for (const rev of [1, 2, 3]) {
+      await artifactUpdate(call({ artifact, base_rev: `${rev}.0`, spec: spec() }));
+      second();
+      visits.push(seen());
+      // Time enough for one that starts another to have done so.
+      await new Promise((r) => setTimeout(r, 50));
+      expect(uses).toBe(1);
+    }
+    go.resolve();
+    for (const v of await Promise.all(visits)) expect(v).toEqual(["lunch"]);
+  },
+  T,
+);
+
+it(
+  "four refreshes at once, of all links together; the others wait their turn, and nobody longer than ten seconds",
+  async () => {
+    const tokens: string[] = [];
+    for (let i = 0; i < 5; i++) {
+      artifact = ((await artifactCreate(call({ slot, spec: spec() }))) as Loose).artifact.id;
+      tokens.push(((await publishing.link(t.tenant, artifact)) as { link: string }).link);
+      await publish();
+    }
+    const go = Promise.withResolvers<void>();
+    blocked = go.promise;
+    const from = performance.now();
+    const visits = tokens.map((x) =>
+      view.evaluate({ token: x }).then(
+        () => "given",
+        (e: ContractError) => e.code,
+      ),
+    );
+    await expect.poll(() => uses).toBe(4);
+    expect(await Promise.all(visits)).toEqual(Array(5).fill("unavailable"));
+    expect(performance.now() - from).toBeLessThan(PUBLIC_LIMITS.waitMs + 5_000);
+    expect(uses).toBe(4);
+    go.resolve();
+    second();
+    for (const x of tokens) expect(await view.evaluate({ token: x })).toHaveProperty("view");
   },
   T,
 );

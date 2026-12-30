@@ -58,6 +58,24 @@ async function bodyOf(req: IncomingMessage): Promise<Readonly<Record<string, unk
   return v as Record<string, unknown>;
 }
 
+/** The headers of every answer; a browser asking what it may send is answered whole (true). */
+function begun(req: IncomingMessage, res: ServerResponse): boolean {
+  for (const [k, v] of Object.entries(HEADERS)) res.setHeader(k, v);
+  if (req.method !== "OPTIONS") return false;
+  res.writeHead(204, {
+    "access-control-allow-methods": "POST",
+    "access-control-allow-headers": "Content-Type",
+    "access-control-max-age": "600",
+  });
+  res.end();
+  return true;
+}
+
+/** Refuses a request there while the server does not serve, as the page can read it. */
+export function refusePublic(req: IncomingMessage, res: ServerResponse, e: ContractError): void {
+  if (!begun(req, res)) sendError(req, res, e, { challenge: false });
+}
+
 /**
  * Answers a request to `PUBLIC_EVALUATE_PATH` from the source address `remote`. The request line is
  * the caller's: it has neither the token nor its hash.
@@ -68,24 +86,22 @@ export async function handlePublic(
   res: ServerResponse,
   remote: string,
 ): Promise<void> {
-  for (const [k, v] of Object.entries(HEADERS)) res.setHeader(k, v);
+  if (begun(req, res)) return;
   try {
-    if (req.method === "OPTIONS") {
-      res.writeHead(204, {
-        "access-control-allow-methods": "POST",
-        "access-control-allow-headers": "Content-Type",
-        "access-control-max-age": "600",
-      });
-      res.end();
-      return;
-    }
     if (req.method !== "POST") {
       res.writeHead(405, { allow: "OPTIONS, POST", "content-length": 0 });
       res.end();
       return;
     }
     // Before anything is read: trying tokens is limited, and does not reach the control database.
-    api.sources.take(remote);
+    try {
+      api.sources.take(remote);
+    } catch (e) {
+      // It counts tenants elsewhere, and says so.
+      throw e instanceof ContractError
+        ? new ContractError("rate_limited", "too many requests; try again", e.detail)
+        : e;
+    }
     if (req.headers.authorization !== undefined) throw malformed("authorization");
     const body = await bodyOf(req);
     for (const k of Object.keys(body))

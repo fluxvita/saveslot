@@ -67,6 +67,7 @@ import {
   PUBLIC_EVALUATE_PATH,
   type PublicApi,
   publicSources,
+  refusePublic,
   requestField,
   requestTarget,
   sendError,
@@ -1488,19 +1489,18 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
           // On /v1/ the contract's error (05-surfaces §13): starting, or stopping (closing, past
           // its drain, or the control database lost, after which the server stops); elsewhere a
           // bare 503.
+          const why = state === "starting" ? "starting" : "stopping";
+          const refused = new ContractError("unavailable", `the server is ${why}`, {
+            reason: why,
+            retry_after: 1,
+          });
           if (path.startsWith("/v1/") && side !== "viewer") {
-            sendError(
-              req,
-              res,
-              new ContractError(
-                "unavailable",
-                `the server is ${state === "starting" ? "starting" : "stopping"}`,
-                {
-                  reason: state === "starting" ? "starting" : "stopping",
-                  retry_after: 1,
-                },
-              ),
-            );
+            sendError(req, res, refused);
+            return;
+          }
+          // The sandboxed page can read only what carries these endpoints' headers.
+          if (path === PUBLIC_EVALUATE_PATH && side === "viewer") {
+            refusePublic(req, res, refused);
             return;
           }
           res.writeHead(503, { "content-length": 0, "retry-after": "1" });
@@ -1738,6 +1738,7 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
       const publicView = new PublicView({
         db,
         pool: lending,
+        register: control.artifactRegister,
         cursors,
         role: appRole,
         warn,

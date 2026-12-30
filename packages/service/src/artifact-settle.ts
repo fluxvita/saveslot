@@ -8,7 +8,7 @@
 
 import type { TenantStore } from "@fluxvita/saveslot-kernel";
 import { APP_SCHEMA, type AppTx, withAppStorage } from "./app-storage.ts";
-import type { ArtifactRegister } from "./artifact-register.ts";
+import type { ArtifactRegister, ArtifactRegisterState } from "./artifact-register.ts";
 
 const S = APP_SCHEMA;
 
@@ -121,10 +121,41 @@ export async function settleArtifactRegister(o: {
     await register.setRedeletedUpTo(tenant, o.restoreCount);
     return { kind: "redeleted", cameBack, redeleted };
   }
+  return { kind: "reconciled", deletedAgain: await reconcileArtifacts(o, state) };
+}
+
+/**
+ * Settles the entries of a tenant already open (12-artifacts/07-public-links §4), as opening it
+ * does; false when a restore's re-deletion is still to be done, which is the opening's alone.
+ */
+export async function reconcileArtifactRegister(o: {
+  readonly store: TenantStore;
+  readonly register: ArtifactRegister;
+  readonly tenant: string;
+  readonly restoreCount: number;
+  readonly role: string;
+}): Promise<boolean> {
+  const state = await o.register.read(o.tenant);
+  if (o.restoreCount > state.redeletedUpTo) return false;
+  await reconcileArtifacts(o, state);
+  return true;
+}
+
+/** The Artifacts deleted again. */
+async function reconcileArtifacts(
+  o: {
+    readonly store: TenantStore;
+    readonly register: ArtifactRegister;
+    readonly tenant: string;
+    readonly role: string;
+  },
+  state: ArtifactRegisterState,
+): Promise<string[]> {
+  const { store, register, tenant, role } = o;
   // Reconciliation: each entry judged, and the register corrected, while the lock on its
   // Artifact's row is held, which a deletion in progress holds too. A correction applies only to
   // the entry read: a deletion retried since (another process's) wrote an entry of its own.
-  const deletedAgain = await store.write((tx) =>
+  return store.write((tx) =>
     withAppStorage(tx, role, async (a) => {
       const again: string[] = [];
       for (const entry of state.entries) {
@@ -144,5 +175,4 @@ export async function settleArtifactRegister(o: {
       return again;
     }),
   );
-  return { kind: "reconciled", deletedAgain };
 }
