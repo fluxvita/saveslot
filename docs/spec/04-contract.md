@@ -1008,7 +1008,7 @@ For the fields carried, see types section 9.
 
 | `code` | When |
 |---|---|
-| `unauthenticated` | The credential is missing (`missing`), invalid (`invalid`), revoked (`revoked`), or expired (`expired`); in server mode, the tenant owner's account is deactivated (`account_disabled`) |
+| `unauthenticated` | The credential is missing (`missing`), invalid (`invalid`), revoked (`revoked`), or expired (`expired`); a view credential has expired or does not verify (`view_expired`, [`12-artifacts/07-public-links.md`](12-artifacts/07-public-links.md) §8); in server mode, the tenant owner's account is deactivated (`account_disabled`) |
 | `insufficient_scope` | The credential lacks the required scope (including a `resolve` decision the current credential cannot use); a connection calls an administrative operation that only a user session may call (`required_scope: "user_session"`); a console session approves an operation waiting for confirmation (`required_scope: "cli_session"`); a credential limited to a slot range creates a slot, or adds or re-points a linked table, or calls `channels.*` (`required_scope: "all_slots"`, see section 12 and the data model's "Changes to linked tables") |
 | `reverification_required` | A web or console session asked for an operation that needs confirmation: it is recorded and not carried out; gives its ID and when it expires ([`13-web-viewer/08-reverification.md`](13-web-viewer/08-reverification.md) §3.4) |
 | `rate_limited` | Rate limiting or quota (`quota`); a replay comparison or an import is already running for the same tenant, or, in server mode, the tenant's uses in flight in this process are at their bound ([`02-architecture.md`](02-architecture.md) §5 "Rate limiting and quotas") (`busy`; in server mode, an import running in another process included); the waiting long polls of `activity` are at one of their bounds (`busy`, surfaces section 14) |
@@ -1084,14 +1084,22 @@ Writing it (`artifact.evaluate`, `artifact.get` with `evaluate` or `check`, `art
 
 | Operation | What it does |
 |---|---|
-| `artifact.share_invite` | Makes an invitation; the link is given once, in the result. Takes no `Idempotency-Key`: when the result was not received, find that invitation in `artifact.shares`, withdraw it and make another |
-| `artifact.shares` | The invitations and shares of one Artifact: the other account's name, the state, and for a paused one what changed. Read-only |
-| `artifact.share_confirm` | Confirms an invitation that was accepted, or resumes a paused share after its changes were looked at; exactly one of the two is named. When the `acceptance` sent back does not match the present one, reports `confirmation_mismatch` (`changed`) |
-| `artifact.unshare` | Withdraws a share or an invitation; a request that starts after it has returned gets no data |
+| `artifact.shares` | The link of one Artifact and who can open it, and its shares: the address added, the other account's name, the state, and for a paused one what changed. Read-only |
+| `artifact.share` | Adds an email address, or resumes a paused share after its changes were looked at; exactly one of the two is named. Takes effect at once. When the `acceptance` sent back does not match the present one, reports `confirmation_mismatch` (`changed`). Takes no `Idempotency-Key`: when the result was not received, the same address is added again, which does not make a second one |
+| `artifact.share_preview` | What the other person sees when they open it. Read-only |
+| `artifact.link` | Gives the link of this Artifact, making one when there is none |
+| `artifact.publish` | Publishes: anyone with the link sees it without signing in; for a paused one, resumes it after its changes were looked at. Also sends back `acceptance` |
+| `artifact.reset_link` | Replaces the link; the old one stops working at once |
+| `artifact.unshare` | Removes a share; a request that starts after it has returned gets no data |
+| `artifact.unpublish` | Stops the public link, naming the Artifact; does the same when nothing is public. At most one second after it returns, no process gives the result any more |
 | `shared.list` | The Artifacts others share with the caller |
+| `shared.open` | Opens a link: checks that the caller is one of the people added, claims the share for this account at the first opening, and gives a view credential for this one share only |
 | `shared.evaluate` | Evaluates by the ID of a share: gives the bound columns only, takes declared parameters only, and does not give the SQL |
+| `public.evaluate` | Gets the result by a public link, with no credential; the rules are in [`12-artifacts/07-public-links.md`](12-artifacts/07-public-links.md) |
 
-The first four are for the tenant user's own user sessions and web sessions; the last two are for any user session or web session, and read what is shared with that account. None of the six is given to connections or is on MCP; local mode reports `not_in_this_version`.
+- **Those that give access** (`artifact.share`, `artifact.publish`, `artifact.reset_link`), and `artifact.link`, `artifact.share_preview` and `shared.open`, are for a web session only. To a user session, the first three and `artifact.link` answer `insufficient_scope` (`web_session`) with the address of the sharing dialog in the viewer (`url`; none in a deployment without the viewer); the last two have no endpoint under `/v1`. Why is in [`12-artifacts/06-sharing.md`](12-artifacts/06-sharing.md) §8.
+- `artifact.shares`, `artifact.unshare` and `artifact.unpublish` are for the tenant user's user sessions and web sessions; `shared.list` and `shared.evaluate` are for the user sessions of any account and read what is shared with that account; `shared.list` is for its web sessions too, and `shared.evaluate` also takes a view credential.
+- None is given to connections or is on MCP; local mode reports `not_in_this_version`.
 
 **Evaluation**
 

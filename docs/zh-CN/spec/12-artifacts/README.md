@@ -23,6 +23,7 @@
 | 绑定的列 | 区块引用到的查询结果列，按可逐项列举的规则得出 | [`02-blocks.md`](02-blocks.md) §1 |
 | 求值 | 按某个修订与一组参数执行全部查询、得到结果 | [`03-evaluation.md`](03-evaluation.md) |
 | 共享授权 | 一个 Artifact 对同一部署里另一个账户的许可，对方登录后看得到实时结果 | [`06-sharing.md`](06-sharing.md) |
+| 链接 | 每个 Artifact 一个；缺省只有添加的人能用它打开，公开后任何拿到的人不用登录就看得到实时结果 | [`07-public-links.md`](07-public-links.md) |
 | 共享哈希 | 盖住查询、参数、绑定的列与引用表定义的哈希；不符时分享暂停 | [`06-sharing.md`](06-sharing.md) §3 |
 | 读取来源 | 读取记录里由服务端填写的字段，标明读取来自哪个 Artifact | [`03-evaluation.md`](03-evaluation.md) §6 |
 
@@ -33,6 +34,7 @@
 | Artifact | `ar_` | 租户内 | 80 位随机数，16 个字符 |
 | 共享授权 | `sh_` | 部署内 | 同上 |
 | 查看者 | `vw_` | 租户内 | 同上 |
+| 链接 | `pl_` | 部署内 | 同上 |
 
 区块 ID、查询名、参数名由 Spec 的作者起，规则见 [`01-spec-format.md`](01-spec-format.md) §1。
 
@@ -65,3 +67,4 @@
 | [`04-lifecycle.md`](04-lifecycle.md) | 修订、删除、slot 被移除、隐私删除、schema 变化 |
 | [`05-actions.md`](05-actions.md) | 在页面上写数据：`record` 与 `worklist` 区块、启用、执行、操作记录与撤销 |
 | [`06-sharing.md`](06-sharing.md) | 分享给同一部署里的指定账户：共享哈希、暂停与恢复、对方看到什么、撤回 |
+| [`07-public-links.md`](07-public-links.md) | 公开给任何拿到链接的人：闸门、刷新与缓存、访问者看到什么、限额、撤回 |

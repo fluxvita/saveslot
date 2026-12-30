@@ -1,5 +1,5 @@
-// Sharing an Artifact, as its owner does it (12-artifacts/06-sharing «1. How a share is made»,
-// «5. Listing and withdrawing»): the invitations and the index of the control database and the
+// Sharing an Artifact, as its owner does it (12-artifacts/06-sharing «1. Adding a person, and opening the link»,
+// «5. Listing and removing»): the invitations and the index of the control database and the
 // shares of the tenant, put together. It borrows the tenant itself, more than once: none of it may
 // be called while the tenant is borrowed already.
 

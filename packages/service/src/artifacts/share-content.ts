@@ -175,7 +175,7 @@ const keysOf = (a: object, b: object): string[] => [
 
 /**
  * What changed from `before` to `after`, for the owner to see what they confirm (06-sharing
- * «5. Listing and withdrawing»).
+ * «5. Listing and removing»).
  * Never empty for two contents that differ. `nameOf`: a table's name now; none for one gone.
  */
 export function shareChanges(

@@ -9,7 +9,7 @@
 | | 查看界面的来源 | 服务来源 |
 |---|---|---|
 | 是什么 | 服务器模式：部署方另配的一个主机名（`SAVESLOT_WEB_ORIGIN`，[`../06-cli.md`](../06-cli.md) 4.1）。本机模式：单独的一个回环端口（[`03-local-access.md`](03-local-access.md)） | 现有的对外地址（服务器模式 `SAVESLOT_PUBLIC_URL`）；本机模式是 unix socket |
-| 提供 | 查看界面的静态文件、`/web/…` | `/v1/…`、`/mcp`、`/oauth/…`、登录页、授权页、设备码验证页（下面的别名主机只提供其中令牌 API 那部分） |
+| 提供 | 查看界面的静态文件、`/web/…`、沙箱页与它的两个端点（`/s/…`，§3） | `/v1/…`、`/mcp`、`/oauth/…`、登录页、授权页、设备码验证页（下面的别名主机只提供其中令牌 API 那部分） |
 | 不提供 | `/v1`、`/mcp`、`/oauth`、登录页、授权页、设备码页 | 查看界面的静态文件、`/web/…` |
 
 - 同一个服务进程按 `Host` 区分两个来源（本机按监听区分）。`Host` 照请求原样取，不读 `X-Forwarded-Host`：反向代理要原样转发 `Host`。请求目标是绝对形式（`GET https://host/… HTTP/1.1`）时，主机由目标里的 authority 指明，这时不看 `Host`（RFC 9112 §3.2.2）：下面凡是比较 `Host` 的地方都改比这个 authority，目标与 `Host` 就不会指向两个不同的来源。authority 照原样比较，同 `Host`。绝对形式的目标本服务不可能是它的来源时（协议不是 `http` 或 `https`、带用户信息（空的也算）、authority 为空、或不是合法的 URL），不论查看界面开没开都答 400，`/health`、`/ready` 也一样。打开了查看界面时，`Host` 不是这两者之一的请求拒绝（421），只有 `/health`、`/ready` 不论 `Host`（容器探针与负载均衡器常用地址访问它们）；没打开时照旧，不看 `Host`，只与下面的别名主机比较。打开了查看界面时，带不止一个 `Host` 头（头名不分大小写）的请求答 400，照 RFC 9112 §3.2 的要求，只有 `/health`、`/ready` 除外：由哪一个指明来源，不该由服务去猜，也不该让前面的代理另作判断。两个来源必须是不同的主机名（或本机的不同端口）；配置得相同时服务拒绝启动。这两处比较有意不同：启动时的检查去掉主机名末尾的点再比，因为 `saveslot.example.com.` 与 `saveslot.example.com` 在 DNS 里是同一个名字；请求的 `Host` 则经 URL 规范化后再与各来源的主机名和端口比较：大小写折叠、省去该协议的默认端口，但保留末尾的点，所以末尾带点的 `Host` 两个来源都不是（421）。探针只认 `GET`：用 `HEAD` 做健康检查的负载均衡器得到 404。不带 `Host` 的 HTTP/1.1 请求在这一切之前就由 HTTP 解析器答 400，探针也一样；不带 `Host` 的 HTTP/1.0 请求，探针照常回答，其余在查看界面打开时答 421，目标是绝对形式的除外：它的主机由 authority 指明，按 authority 判断。目标的形式在读路径之前就分清：origin 形式（`/…`）照原样取路径，所以以 `//` 开头的是一个没有路由的路径（404），不会被当成主机；绝对形式见上；星号形式（`*`）只和 `OPTIONS` 一起用；其余的目标，或别的方法带 `*`，答 400。
@@ -39,6 +39,7 @@
 - `X-Content-Type-Options: nosniff`、`Referrer-Policy: same-origin`、`Cross-Origin-Opener-Policy: same-origin`。
 - 带构建哈希的静态文件 `Cache-Control: public, max-age=31536000, immutable`；入口页 `index.html` 不带哈希，`Cache-Control: no-cache`，升级之后打开就拿到新版。哪些文件带构建哈希，以构建的清单为准（Vite 的 `.vite/manifest.json`，在隐藏名下，从不提供出去），绝不按文件名去猜：只有清单列出的文件是 `immutable`；其余文件，以及即使被列出的 `index.html`，都是 `no-cache`；没有清单或清单不成形时，所有文件都是 `no-cache`。清单只在启动时读一次：换了文件要重启；`/web/…` 的响应 `Cache-Control: no-store`、`Cross-Origin-Resource-Policy: same-origin`。
 - `style-src` 不放 `'unsafe-inline'`：组件经 DOM 的样式接口（CSSOM）设置样式不受它限制，但不能写 `style` 属性字符串或内联 `<style>`；选图表与表格组件时要核对这一点。
+- **沙箱页**（`/s/`，显示别人的 Artifact，[`../12-artifacts/07-public-links.md`](../12-artifacts/07-public-links.md) §8）的响应头与上面不同，只有它这样：内容安全策略另加 `sandbox allow-scripts allow-top-navigation-by-user-activation`，绝不加 `allow-same-origin`；各项里的 `'self'` 换成查看界面的来源，例如 `connect-src https://view.example.com`；不发 `Cross-Origin-Opener-Policy`；`Referrer-Policy: no-referrer`、`X-Robots-Tag: noindex`、`Cache-Control: no-store`。它没有来源，所以带构建哈希的静态文件与 `/s/` 的两个端点带 `Access-Control-Allow-Origin: *`，不带 `Access-Control-Allow-Credentials`，端点的错误回答也带；两个端点应答 `OPTIONS`，允许 `POST` 与 `Content-Type`；`/web/…` 与别的文件不带。
 - **滚动升级时的静态文件**：新旧两个版本的进程同时在负载均衡之后时，新版入口页引用的文件可能落到旧进程上找不到（404）。
 - **查看界面自己的文件没有加载出来，或者很久还没到时**，页面用中英文写明，并给出重新加载；它不自动重载。本机模式重载就要重新登录，正在编辑的内容也会丢。这段话写在入口页里，不靠脚本，也不靠样式表：它放在样式表之前，否则样式表卡住时它也显示不出来；样式表让它在最初几秒里不显示。重新加载保留地址里的片段，还没用掉的一次性码也就还在。之后才加载的图表文件没有加载出来时，写在那个图表自己的一格里（[`04-host-components.md`](04-host-components.md) §1）。
 
