@@ -388,6 +388,8 @@ export interface ArtifactSharesResult {
   /** What to publish with; none with `blocked`. */
   acceptance?: string;
   shares: ArtifactShare[];
+  /** Always empty: only the command line of 0.7.0 reads it. */
+  invitations: [];
   /** Whether people can be added: not where the deployment gives no verified email address. */
   can_add: boolean;
   /**

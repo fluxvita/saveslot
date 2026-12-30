@@ -343,7 +343,8 @@ describe("an Artifact shared with people by their address", () => {
         expect(await open(ANN)).toMatchObject({ is: "shared", share: share.share });
         const theirs = { ...share, state: "active", account: nameOf(ANN) };
         const gives = { columns: { rows: ["item"] }, params: [] };
-        expect(await list()).toEqual({ shares: [theirs], can_add: true, gives });
+        // The command line of 0.7.0 reads how many invitations there are.
+        expect(await list()).toEqual({ shares: [theirs], invitations: [], can_add: true, gives });
         expect(await seenBy(ANN)).toEqual([["lunch"]]);
         expect(await add("ann@example.com")).toEqual(theirs);
         expect(await shares()).toHaveLength(1);

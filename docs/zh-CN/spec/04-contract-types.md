@@ -3508,6 +3508,7 @@ interface ShareChanges {
 interface ArtifactSharesParams { id: ArtifactId }
 interface ArtifactSharesResult {
   shares: ArtifactShare[];             // 先添加的在前
+  invitations: [];                     // 恒为空：只为 0.7.0 的命令行保留，它会读这一项；以后去掉
   access: "added" | "anyone";          // 谁能用链接打开：只有添加的人，或任何拿到链接的人
   link?: string;                       // 还没有建立时、算不出来时（12-artifacts/07-public-links §6）没有
   link_lost?: true;                    // 链接在，但算不出来，要换链接才能再复制

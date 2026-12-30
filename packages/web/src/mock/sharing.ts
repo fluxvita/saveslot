@@ -34,6 +34,8 @@ export const MOCK_NOT_OPENED = `sh_${id16("6")}`;
 export interface MockSharing {
   /** Of the first Artifact, as the rest of its sharing; the others are shared with nobody. */
   shares: ArtifactShare[];
+  /** Raised when the content changes: each `acceptance` is of one. */
+  content: number;
   public?: PublicLink;
   /** How many times its link was reset; none: it has no link yet. */
   link?: number;
@@ -43,6 +45,7 @@ export interface MockSharing {
 }
 
 export const createMockSharing = (): MockSharing => ({
+  content: 1,
   shares: [
     {
       share: MOCK_PAUSED,
@@ -156,7 +159,8 @@ function toShared(
 
 /** The answer of a route of sharing; undefined when `path` is of no such route. */
 const AT = "2026-12-14T10:00:00.000Z";
-export const MOCK_ACCEPTANCE = "accept-1";
+const acceptanceOf = (content: number) => `accept-${content}`;
+export const MOCK_ACCEPTANCE = acceptanceOf(1);
 const linkOf = (n: number) => `https://viewer.example.com/s/#t=mock-${n}`;
 const TENANT = `tn_${id16("1")}`;
 const nameOf = ({ userName }: MockSharing) =>
@@ -209,9 +213,12 @@ export function handleSharing(
       ...(mine && sharing.link !== undefined ? { link: linkOf(sharing.link) } : {}),
       ...(mine && sharing.public !== undefined ? { public: sharing.public } : {}),
       shares: mine ? sharing.shares : [],
+      invitations: [],
       can_add: true,
       shown_as: "al***@example.com",
-      ...(mine ? { gives: GIVES, acceptance: MOCK_ACCEPTANCE } : { blocked: "share_unavailable" }),
+      ...(mine
+        ? { gives: GIVES, acceptance: acceptanceOf(sharing.content) }
+        : { blocked: "share_unavailable" }),
     };
     return { status: 200, body };
   }
@@ -229,7 +236,12 @@ export function handleSharing(
     sharing.link = (sharing.link ?? 0) + 1;
     return { status: 200, body: { link: linkOf(sharing.link) } };
   }
+  /** What was sent is not of the content there is. */
+  const outdated = (sent: string | undefined, now = acceptanceOf(sharing.content)) =>
+    sent === now ? undefined : errorOf(409, "confirmation_mismatch", { reason: "changed" });
   if (route === "POST public") {
+    const refused = outdated((JSON.parse(req.body) as { acceptance?: string }).acceptance);
+    if (refused !== undefined) return refused;
     sharing.public = { share: `sh_${id16("5")}`, state: "active", published_at: AT };
     return { status: 200, body: sharing.public };
   }
@@ -238,12 +250,20 @@ export function handleSharing(
     return { status: 200, body: { unpublished: true } };
   }
   if (route === "POST shares") {
-    const o = JSON.parse(req.body) as { email?: string; share?: string };
+    const o = JSON.parse(req.body) as {
+      email?: string;
+      share?: string;
+      acceptance?: string;
+    };
     const was = sharing.shares.find((x) => x.share === o.share || x.email === o.email);
     if (o.share !== undefined && was === undefined)
       return errorOf(404, "not_found", { reason: "share" });
     if (o.email !== undefined && !/^[^@\s]+@[^@\s]+$/.test(o.email))
       return errorOf(400, "invalid_argument", { reason: "malformed", param: "email" });
+    const refused = outdated(o.acceptance, o.share === undefined ? undefined : was?.acceptance);
+    if (refused !== undefined) return refused;
+    // Added again, one that is there stays as it is.
+    if (o.share === undefined && was?.state === "paused") return { status: 200, body: was };
     const made: ArtifactShare = {
       share: was?.share ?? `sh_${id16("9")}`,
       state: was?.account === undefined ? "not_opened" : "active",
