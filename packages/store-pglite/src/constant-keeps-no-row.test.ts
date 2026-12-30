@@ -1,0 +1,145 @@
+// A constant a schema switch filled keeps no row by itself (03-deletion «Existence of a row or
+// entity»): the only write of a row deleted, the row goes, also where the table has no required
+// field but those filled. On an event table the day is required, and on a state table the constant's
+// stretch goes with the days it rests on. Fictional data.
+
+import { query } from "@fluxvita/saveslot-kernel";
+import { describe, expect, it } from "vitest";
+import {
+  AMOUNT,
+  type Any,
+  budget,
+  confirm,
+  ctx,
+  draft,
+  finish,
+  HOW,
+  type Kind,
+  type Op,
+  preview,
+  rows,
+  s,
+  same,
+  T,
+  text,
+  useFilledConstants,
+  w,
+} from "./testing/filled-constants.fixture.ts";
+
+useFilledConstants();
+
+const [amount, note, added] = [text("amount"), text("note"), text("more")];
+const owner = text("owner", { required: true });
+const filled = { ...owner, backfill: { const: "unset" } };
+/** The definitions one after another: none required but the filled one, from the start or since. */
+const DEFINITIONS: Record<string, readonly (readonly Op[])[]> = {
+  "none required": [
+    [amount, note],
+    [amount, note, filled],
+  ],
+  "made optional, then filled": [
+    [AMOUNT, note],
+    [amount, note],
+    [amount, note, filled],
+  ],
+  "filled, then made optional": [
+    [AMOUNT, note],
+    [AMOUNT, note, filled],
+    [amount, note, owner],
+  ],
+};
+
+describe.each(["none", "event", "state"] as const)("a table of kind %s", (kind) => {
+  // Each request its own day: a day given again unchanged is no contribution.
+  const on = (day: string): Op => (kind === "event" ? { on: day } : {});
+  const from: Op = kind === "state" ? { valid_from: "2026-05-05" } : {};
+  const say = async (words: string, target: Op, set: Op, day: string) =>
+    (
+      await w(words, [
+        { table: "budget", intent: "update", ...target, ...from, set: { ...set, ...on(day) } },
+      ])
+    ).ops[0];
+  const read = async () =>
+    ((await query(s.store, ctx(), { table: "budget" } as never)) as Any).rows as Any[];
+  const now = async () => (await read()).map((r) => r.values);
+
+  describe.each(Object.keys(DEFINITIONS))("%s", (which) => {
+    const [first, ...since] = DEFINITIONS[which] as (typeof DEFINITIONS)[string];
+    const begun = async () => {
+      await draft([budget(first as Op[], kind as Kind)]);
+      const r = await say("said one", { intent: "insert" }, { amount: "secret1" }, "2026-05-05");
+      for (const fields of since) await draft([budget(fields, kind as Kind)]);
+      expect(await now()).toMatchObject([{ amount: "secret1", owner: "unset" }]);
+      return r;
+    };
+
+    it.each(HOW)(
+      "its only write deleted, the row goes: %s",
+      async (how) => {
+        const r = await begun();
+        const before = await now();
+        const p = await preview("said one");
+        expect(p.preview.rows).toMatchObject([{ result: "deleted" }]);
+        const d = await confirm(p, "dc_1");
+        expect(await now()).toEqual([]);
+        await finish(how, d.deletion.id, ["secret1"]);
+        expect(await now()).toEqual(how === "cancelled" ? before : []);
+        // The table goes on: a field added, and a write to the row where it is back.
+        await draft([budget([amount, note, owner, added], kind as Kind)]);
+        const [last] = await rows("SELECT type FROM log_events ORDER BY seq DESC LIMIT 1");
+        expect(last.type).toBe("schema.switched");
+        const ver = (await read())[0]?.ver ?? r.ver;
+        const again = say("said again", { ...r.target, ver }, { note: "n2" }, "2026-05-06");
+        if (how === "executed") await expect(again).rejects.toMatchObject({ code: "not_found" });
+        else {
+          await again;
+          expect(await now()).toMatchObject([{ amount: "secret1", owner: "unset", note: "n2" }]);
+        }
+        await same();
+      },
+      T,
+    );
+
+    it.each(HOW)(
+      "another write kept, the row stays with it: %s",
+      async (how) => {
+        const r = await begun();
+        await say("said two", { ...r.target, ver: r.ver }, { note: "n2" }, "2026-05-06");
+        const before = await now();
+        const d = await confirm(await preview("said one"), "dc_1");
+        // On a state table the constant's stretch rests on the day the deleted request stated.
+        const owner = kind === "state" ? null : "unset";
+        expect(await now()).toMatchObject([{ amount: null, owner, note: "n2" }]);
+        await finish(how, d.deletion.id, ["secret1"]);
+        if (how === "cancelled") expect(await now()).toEqual(before);
+        else expect(await now()).toMatchObject([{ amount: null, owner, note: "n2" }]);
+      },
+      T,
+    );
+  });
+});
+
+it.each(HOW)(
+  "a field another write only cleared keeps no row beside the constant: %s",
+  async (how) => {
+    await draft([budget([amount, note], "none")]);
+    const write = async (words: string, target: Op, set: Op) =>
+      (await w(words, [{ table: "budget", intent: "update", ...target, set }])).ops[0];
+    const r = await write("said one", { intent: "insert" }, { amount: "secret1", note: "n1" });
+    await draft([budget([amount, note, filled], "none")]);
+    await write("said two", { ...r.target, ver: r.ver }, { note: null });
+    const read = async () =>
+      ((await query(s.store, ctx(), { table: "budget" } as never)) as Any).rows.map(
+        (x: Any) => x.values,
+      );
+    const before = await read();
+    expect(before).toEqual([{ amount: "secret1", note: null, owner: "unset" }]);
+    const p = await preview("said one");
+    expect(p.preview.rows).toMatchObject([{ result: "deleted" }]);
+    const d = await confirm(p, "dc_1");
+    expect(await read()).toEqual([]);
+    await finish(how, d.deletion.id, ["secret1"]);
+    expect(await read()).toEqual(how === "cancelled" ? before : []);
+  },
+  T,
+);

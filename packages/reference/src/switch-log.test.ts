@@ -356,3 +356,32 @@ describe("a deletion by source across a schema switch", () => {
     expect(shown(evaluateLog(STATE, [...before, s]).final)).toEqual(shown(alone));
   });
 });
+
+describe.each(["event", "timeless"] as const)("a constant a switch filled, %s", (kind) => {
+  const none: TableSchema = { kind, required: [] };
+  const log: LogEntry[] = [
+    put(1, { f1: "a" }),
+    {
+      ...change(2, none, {}),
+      constraints: { f2: { required: true } },
+      backfill: { f2: "unset" },
+    },
+  ];
+
+  it("keeps no row by itself", () => {
+    expect(evaluateLog(none, log).final.fields["f2" as FieldId]?.[0]?.value).toBe("unset");
+    expect(evaluateLog(none, [...log, del(3, "S1")]).final.exists).toBe(false);
+    expect(evaluateLog(none, [...log, del(3, "S1"), cancel(4, 3)]).final.exists).toBe(true);
+  });
+
+  it("a write to the row deleted finds none, the deletion pending", () => {
+    const { steps } = evaluateLog(none, [...log, del(3, "S1"), put(4, { f1: "b" })]);
+    expect(steps.at(-1)).toMatchObject({ refused: true, notFound: ["d3"] });
+  });
+
+  it("stays with a row another value keeps", () => {
+    const after = evaluateLog(none, [...log, put(3, { f3: "x" }), del(4, "S1")]).final;
+    expect(after.exists).toBe(true);
+    expect(after.fields["f2" as FieldId]?.[0]?.value).toBe("unset");
+  });
+});

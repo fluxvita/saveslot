@@ -3171,7 +3171,9 @@ class Replay {
       const given = values.filter((x) => effective(x.status));
       return (
         this.schema.required.every((f) => given.some((x) => x.target === f)) &&
-        given.some((x) => x.content.kind === "value" && x.content.value !== null)
+        given.some(
+          (x) => x.content.kind === "value" && x.content.value !== null && x.constant !== true,
+        )
       );
     }
     return this.segments().some((seg) => {
@@ -3192,10 +3194,10 @@ class Replay {
           x.target === f &&
           effective(x.status) &&
           x.content.kind === "value" &&
-          (!nonNull || x.content.value !== null),
+          (!nonNull || (x.content.value !== null && x.constant !== true)),
       );
-    // Every required field has a contribution and some field has a non-empty one
-    // (03-deletion «Replay rules», «Existence of a row or entity»).
+    // Every required field has a contribution and some field has a non-empty one that is not a
+    // schema switch's constant (03-deletion «Replay rules», «Existence of a row or entity»).
     return (
       this.schema.required.every((f) => contributes(f, false)) &&
       this.fieldIds.some((f) => contributes(f, true))
