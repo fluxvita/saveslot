@@ -753,43 +753,6 @@ function withoutAddedFields(
 }
 
 /**
- * `changes` of a row touched and not listed, without closing an empty cell no item gives where no
- * cell opens: the one a switch left open under its constant (./rebuild.ts, `withoutEmpty`), which
- * settling anew does without. The event, as it was first applied, left such a row's cells as they
- * were (`planRows`), and so does a replay in which an earlier deletion is cleared already.
- */
-function withoutClosingEmpty(
-  changes: readonly Change[],
-  openCells: DeletionRow["openCells"],
-): readonly Change[] {
-  return changes.map((c) => {
-    if (c.kind !== "cells") return c;
-    const [field, from, to] = ["field_id", "valid_from", "valid_to"].map((x) =>
-      c.columns.indexOf(x),
-    ) as [number, number, number];
-    const at = (a: SqlValue | undefined, b: SqlValue | undefined) =>
-      [{ from: a ?? null, to: b ?? null } as Interval] as IntervalSet;
-    const stays = (x: (typeof c.close)[number]) => {
-      const cell = openCells.find(
-        (y) => y.field === x.field && y.valid_from === x.valid_from && y.rec_from === x.rec_from,
-      );
-      return (
-        cell !== undefined &&
-        cell.src === null &&
-        !cell.no_value &&
-        !cell.revoked &&
-        !c.rows.some(
-          (y) =>
-            y[field] === x.field &&
-            meet(at(y[from], y[to]), at(cell.valid_from, cell.valid_to)).length > 0,
-        )
-      );
-    };
-    return { ...c, close: c.close.filter((x) => !stays(x)) };
-  });
-}
-
-/**
  * The first piece of a field of the row, outside the stretches `listed` gives of it, that another
  * item gives once settled than its open cells say, in words; none when there is none.
  */
@@ -928,13 +891,11 @@ function planRows(
       continue;
     }
     // An earlier deletion's restatement on the row cleared ahead (`staleBefore`): the row before this
-    // event is not the one it first met, so the two checks comparing before with after are not made, here
-    // (a row touched and not listed does not change) and below (outside the stretches listed each
-    // piece keeps its giver). What the result lists, its gaps and its outcome are held as ever.
-    if (result === undefined && row.staleBefore) {
-      changes.push(...withoutClosingEmpty(settledChanges, row.openCells));
-      continue;
-    }
+    // event is not the one it first met, so the two checks comparing before with after are not made:
+    // that a row touched and not listed does not change (just below; whether it is settled anew is
+    // told as when the event was first applied), and that outside the stretches listed each piece
+    // keeps its giver (further below). What the result lists, its gaps and its outcome are held as
+    // ever.
     if (result === undefined) {
       // Touched, not listed: the row must settle to the cells it has. The one exception is an event
       // or timeless row that did not exist before and does not after (revoked, its fields' values
@@ -967,8 +928,13 @@ function planRows(
           closes.some((c) => says(c.field, c.valid_from, c.rec_from)));
       const gone = !isState && !exists && row.count === 0;
       // Only what a definition later than its cells gives it may change, and is settled now, as a
-      // replay in which the write is already cleared settles it (`staleBefore` above).
-      if (!gone && changed && (gained.length === 0 || movedOutside(row, settled, () => gained)))
+      // replay in which the write is already cleared settles it.
+      if (
+        !row.staleBefore &&
+        !gone &&
+        changed &&
+        (gained.length === 0 || movedOutside(row, settled, () => gained))
+      )
         throw inconsistent(seq, `${row.rowId} changes but the deletion does not list it`);
       if (gone || changed || opens.length > 0) changes.push(...settledChanges);
       continue;

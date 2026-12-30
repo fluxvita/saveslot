@@ -463,4 +463,47 @@ describe("a deletion pending since before the switch, in a log of an earlier rel
     },
     T,
   );
+
+  // The same switch makes `amount` optional, so the entity has a stretch the switch did not show:
+  // the second, touching the row, opens empty cells there and settles the whole row with them, the
+  // empty cells under the constant among them. A replay does as much, the first carried out or not.
+  it.each([true, false])(
+    "a second one changing nothing it lists, `amount` made optional: %s, the first carried out before it",
+    async (optional) => {
+      await draft([budget([AMOUNT, text("owner")])]);
+      await start("we said one", "2026-03-01", { amount: "1" });
+      const seen = ver;
+      await say("we said endword", {
+        valid_from: "2026-01-01",
+        valid_to: "2026-03-01",
+        set: { amount: "2" },
+      });
+      await say("we said ownerword", {
+        valid_from: "2026-01-01",
+        valid_to: "2026-02-01",
+        set: { owner: "dora" },
+      });
+      await say("we said four", { valid_from: "2026-04-01", set: { amount: "4" } });
+      await say(
+        "we said waitword",
+        { valid_from: "2026-03-15", valid_to: "2026-07-01", set: { amount: "9" } },
+        seen,
+        B,
+      );
+      const first = await drop("endword");
+      // This version refuses the switch: made as if the deletion were not there.
+      const state = (to: string) =>
+        s.store.write((tx) => tx.query("UPDATE deletions SET state = $1", [to]));
+      await state("cancelled");
+      await draft([budget([optional ? text("amount") : AMOUNT, FILLED])]);
+      await state("pending");
+      const second = await drop("waitword");
+      const after = await shown();
+      await finish("executed", first.id, ["endword"]);
+      expect(await shown()).toEqual(after);
+      await finish("executed", second.id, ["waitword"]);
+      expect(await shown()).toEqual(after);
+    },
+    T,
+  );
 });
