@@ -4,7 +4,7 @@
 // (03-deletion «First-creation mark (recomputed)»: a schema change since does not change it), the open cells
 // by that of the write which last settled the row. Fictional data.
 
-import { pending, resolve } from "@fluxvita/saveslot-kernel";
+import { history, pending, query, resolve } from "@fluxvita/saveslot-kernel";
 import { describe, expect, it } from "vitest";
 import {
   AMOUNT,
@@ -61,6 +61,23 @@ describe.each(["none", "event", "state"] as const)(
       );
       return { target, ver: `v${c.seq}.0`, id: d.id };
     };
+    /** The row as it reads now, as of the last operation, and what happened to its `note`. */
+    const read = async (target: Any) => {
+      const of = { table: "budget", ...target };
+      const [e] = await rows("SELECT max(seq) AS seq FROM log_events WHERE type = 'write.head'");
+      const asOf: Any = await history(s.store, ctx(), {
+        ...of,
+        mode: "as_of",
+        as_of: Number(e.seq),
+      } as never);
+      const line: Any = await history(s.store, ctx(), { ...of, mode: "timeline" } as never);
+      const current: Any = await query(s.store, ctx(), { table: "budget" } as never);
+      return {
+        current: current.rows.map((x: Any) => x.values),
+        asOf: asOf.rows.map((x: Any) => x.values),
+        written: line.entries.filter((x: Any) => x.seq === Number(e.seq)),
+      };
+    };
     it.each([
       ["only", [[LOOSE, NOTE]]],
       [
@@ -78,11 +95,17 @@ describe.each(["none", "event", "state"] as const)(
         const r = await w("said three", [op({ ...target, ver, intent: "update" }, "note", "n3")]);
         expect([r.ops[0].fields.note].flat()).toMatchObject([{ after: "n3", result: "applied" }]);
         await same();
+        const reads = await read(target);
+        expect(reads.current).toMatchObject([{ note: "n3" }]);
+        expect(reads.asOf).toEqual(reads.current);
+        expect(reads.written).toHaveLength(1);
+        expect(JSON.stringify(reads)).not.toContain("secret1");
         // As on any row written since a deletion touched it (07-scope-v1): refused, and changes nothing.
         await expect(end("cancelled", id)).rejects.toMatchObject({
           detail: { reason: "not_implemented", kind: "ops_after_deletion" },
         });
         await finish("executed", id, ["secret1"]);
+        expect(await read(target)).toEqual(reads);
       },
       T,
     );
