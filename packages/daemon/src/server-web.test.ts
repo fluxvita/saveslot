@@ -265,6 +265,7 @@ describe("the web viewer's routes, server mode", () => {
         homeUrl: "https://app.saveslot.example/",
       },
       apiAliases: [ALIAS, ALIAS_PORTED],
+      trustVerifiedEmail: true,
       allowedOrigins: ["https://console.saveslot.example"],
       callRecords: true,
       rateLimit: { perMinute: 600, burst: 600 },
@@ -2123,7 +2124,7 @@ describe("the web viewer's routes, server mode", () => {
     "every request of the viewer's client that is not a plain read is one the service takes: sent by the client itself, whose bodies a test that writes its own does not see",
     async () => {
       const { row } = await twoSlotsOfJars("cellarium", "loft");
-      const { client: signedInClient, web } = await viewerClient();
+      const { client: signedInClient } = await viewerClient();
       const called = new Set<string>();
       const client = new Proxy(signedInClient, {
         get: (on, name) => {
@@ -2172,8 +2173,37 @@ describe("the web viewer's routes, server mode", () => {
       await store.write((tx) =>
         tx.query("UPDATE web_sessions SET expires_at = '2099-01-01T00:00:00.000Z'"),
       );
+      // Added by an address, as whoever signed in with a verified one; seen before, and resumed after
+      // what it gives changed. An external login gives the address: here it is written.
+      await store.write((tx) => tx.query("UPDATE web_sessions SET email = 'robin@example.com'"));
+      const acceptance = async () => (await client.listShares(id)).acceptance as string;
+      const ann = await client.share(id, { email: "ann@example.com" }, await acceptance());
+      expect(ann).toMatchObject({ state: "not_opened", email: "ann@example.com" });
+      expect(await client.previewShare(id, new AbortController().signal)).toMatchObject({
+        queries: { rows: { rows: [["plum jam"]] } },
+      });
+      const narrower = "SELECT content FROM cellarium.jars WHERE content <> 'none'";
+      const saved = await v1("PATCH", `/v1/artifacts/${id}`, {
+        base_rev: await rev(),
+        patch: [{ op: "replace", path: "/queries/rows/sql", value: narrower }],
+      });
+      expect(saved.status, saved.body).toBe(200);
+      const [paused] = (await client.listShares(id)).shares;
+      expect(paused).toMatchObject({ share: ann.share, state: "paused" });
+      expect(
+        await client.share(id, { share: ann.share }, paused?.acceptance as string),
+      ).toMatchObject({ share: ann.share, state: "not_opened" });
+      // Anyone with the link, and not any more; another link.
+      expect(await client.publish(id, await acceptance())).toMatchObject({ state: "active" });
+      expect((await client.listShares(id)).access).toBe("anyone");
+      expect(await client.unpublish(id)).toEqual({ unpublished: true });
+      expect((await client.listShares(id)).access).toBe("added");
+      const first = await client.artifactLink(id);
+      const another = await client.resetLink(id);
+      const link = "link" in another ? another.link : undefined;
+      expect(link).not.toBe("link" in first ? first.link : undefined);
+      expect(await client.unshare(id, ann.share)).toMatchObject({ withdrawn: true });
       // Opened by the owner, their own; by a share or a token that names nothing, not found.
-      const { link } = (await web("POST", `/web/artifacts/${id}/link`)).body;
       const own = new URL(link as string).hash.slice("#t=".length);
       expect(await client.openShared({ token: own })).toEqual({ own: id });
       for (const x of [{ token: "none" }, { share: `sh_${"0".repeat(16)}` }])
@@ -2233,7 +2263,6 @@ describe("the web viewer's routes, server mode", () => {
         "listPending",
         "listReads",
         "listShared",
-        "listShares",
         "listSlots",
         "ownName",
         "readSession",

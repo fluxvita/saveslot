@@ -1682,7 +1682,7 @@ describe("sharing an Artifact with another account, server mode", () => {
     "every request of the client that is not a plain read is one the service takes: sent by the client itself, whose bodies a test that writes its own does not see",
     async () => {
       const called = new Set<string>();
-      /** The client, noting the operations called: `artifacts.invite`. */
+      /** The client, noting the operations called: `artifacts.create`. */
       const noting = <X extends object>(on: X, at = ""): X =>
         new Proxy(on, {
           get: (o, name) => {
@@ -1796,6 +1796,8 @@ describe("sharing an Artifact with another account, server mode", () => {
         NO_SHARE,
       );
       expect(await refusal(c.artifacts.unshare({ id, share: nobody } as never))).toEqual(NO_SHARE);
+      // Nothing is public: stopped all the same.
+      expect(await c.artifacts.unpublish({ id })).toMatchObject({ unpublished: true });
       await c.artifacts.delete({ artifact: id, base_rev: await rev() } as never);
 
       // What waits to be confirmed, the rest.
