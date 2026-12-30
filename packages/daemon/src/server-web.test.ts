@@ -112,7 +112,7 @@ function send(
   },
 ): Promise<Reply> {
   const host =
-    o.host ?? (o.path === "/web" || o.path.startsWith("/web/") ? VIEWER_HOST : SERVICE_HOST);
+    o.host ?? (o.path === "/web" || /^\/(web|s)\//.test(o.path) ? VIEWER_HOST : SERVICE_HOST);
   return new Promise((resolve, reject) => {
     const req = request(
       {
@@ -205,6 +205,7 @@ describe("the web viewer's routes, server mode", () => {
   let session = "";
   let tenantStores: Store[] = [];
   const records: Record<string, unknown>[] = [];
+  const logged: Readonly<Record<string, string | number>>[] = [];
   /** The server's waiting long polls, watched: a test acts once one waits. */
   const waits = new WatchedWaits(WAIT_LIMITS);
   /** A login of the account in the local accounts' table, by its cookie. */
@@ -295,6 +296,7 @@ describe("the web viewer's routes, server mode", () => {
         backend: t.backend as never,
         webFiles: VIEWER_FILES,
         now: () => NOW,
+        log: (line) => logged.push(line),
         callRecordSink: async (line) => {
           records.push(JSON.parse(line));
         },
@@ -2007,6 +2009,95 @@ describe("the web viewer's routes, server mode", () => {
       expect([cancelled.status, cancelled.body.error]).toEqual([200, undefined]);
       const kept = await client.queryTable({ table: "larder.jars", row });
       expect(kept.rows.map((r) => r.values["grams"])).toEqual(["340"]);
+    },
+    T,
+  );
+
+  it(
+    "a public Artifact is given to anyone with its link, no session looked at; what a privacy deletion takes is gone a second after it is confirmed",
+    async () => {
+      const { row } = await twoSlotsOfJars("jamshelf", "honeyshelf");
+      const { client, web } = await viewerClient();
+      const { v1 } = await manager();
+      const made = await v1("POST", "/v1/artifacts", {
+        slot: "jamshelf",
+        spec: {
+          spec_version: 1,
+          title: "Jars for everyone",
+          queries: { rows: { sql: "SELECT content FROM jamshelf.jars" } },
+          blocks: [{ id: "all", type: "list", query: "rows", column: "content" }],
+        },
+      });
+      expect(made.status, made.body).toBe(200);
+      const at = `/web/artifacts/${json(made).artifact.id}`;
+      const { link } = (await web("POST", `${at}/link`)).body;
+      const page = new URL(link);
+      expect([page.origin, page.pathname]).toEqual([VIEWER, "/s/"]);
+      const token = page.hash.slice("#t=".length);
+      const visit = (body: unknown, headers: Record<string, string> = {}, method = "POST") =>
+        send(s, {
+          method,
+          path: "/s/evaluate",
+          // As a page without an origin sends it, so that no preflight is asked for.
+          headers: { origin: "null", "content-type": "text/plain;charset=UTF-8", ...headers },
+          ...(method === "POST" ? { body: JSON.stringify(body) } : {}),
+        });
+      const refused = async (r: Promise<Reply>) => {
+        const { status, body } = await r;
+        return [status, JSON.parse(body).error.code];
+      };
+      expect(await refused(visit({ token }))).toEqual([404, "not_found"]);
+      const { acceptance } = (await web("GET", `${at}/shares`)).body;
+      expect((await web("POST", `${at}/public`, { acceptance })).status).toBe(200);
+
+      const rows = async () => {
+        const r = json(await visit({ token }));
+        return r.queries?.rows.rows ?? r;
+      };
+      // Few requests: one source address has 60 a minute.
+      await expect.poll(rows, { timeout: 5_000, interval: 500 }).toEqual([["plum jam"]]);
+      const shown = await visit({ token });
+      expect(shown.headers).toMatchObject({
+        "access-control-allow-origin": "*",
+        "cache-control": "no-store",
+        "x-robots-tag": "noindex",
+      });
+      expect(shown.headers).not.toHaveProperty("access-control-allow-credentials");
+      expect(shown.headers).not.toHaveProperty("set-cookie");
+      expect(json(await visit({ token, if_none_match: json(shown).etag }))).toEqual({
+        not_modified: true,
+        etag: json(shown).etag,
+      });
+      expect(await refused(visit({ token }, { authorization: "Bearer x" }))).toEqual([
+        400,
+        "invalid_argument",
+      ]);
+      expect(await refused(visit({ token, share: "sh_x" }))).toEqual([400, "invalid_argument"]);
+      expect(await refused(visit({ token: "wrong" }))).toEqual([404, "not_found"]);
+      expect((await visit({}, {}, "GET")).status).toBe(405);
+      // The service origin has no such path.
+      expect(
+        (await send(s, { method: "POST", path: "/s/evaluate", host: SERVICE_HOST })).status,
+      ).toBe(404);
+
+      const timeline = await client.history({
+        mode: "timeline",
+        table: "jamshelf.jars",
+        row,
+        expand_sources: true,
+      });
+      // The insert's: the correction after it did not touch what is shown.
+      const first = timeline.entries.reduce((a, b) => (a.seq < b.seq ? a : b));
+      const source = JSON.stringify(first).match(/s_[0-9A-Z]{16}/)?.[0];
+      const { confirm } = (
+        await web("POST", "/web/deletions/preview", { kind: "privacy", sources: [source] })
+      ).body;
+      expect((await web("POST", "/web/deletions", { confirm })).status).toBe(202);
+      // The row stands on the correction's own source; what the insert said is gone from it.
+      await expect.poll(rows, { timeout: 3_000, interval: 500 }).toEqual([[null]]);
+      const visits = logged.filter((l) => l["route"] === "public_evaluate");
+      expect(visits.length).toBeGreaterThan(0);
+      expect(JSON.stringify(logged)).not.toContain(token);
     },
     T,
   );

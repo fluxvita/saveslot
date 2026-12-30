@@ -57,12 +57,16 @@ import {
   handleApi,
   handleMcp,
   handleOAuth,
+  handlePublic,
   hashedFiles,
   keepIdleConnections,
   langOf,
   oauthTexts,
   originGuard,
   PREFLIGHT_HEADERS,
+  PUBLIC_EVALUATE_PATH,
+  type PublicApi,
+  publicSources,
   requestField,
   requestTarget,
   sendError,
@@ -121,6 +125,7 @@ import {
   openControlPlane,
   openOAuthStore,
   openWebSessions,
+  PublicView,
   RECENT_LOGIN_SECONDS,
   REQUEST_ID_HEADER,
   REQUESTS_CLEANUP_MS,
@@ -879,6 +884,7 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
     const kinds: AccessKinds = { artifact: artifactAccess({ role: appRole }) };
     let sharing: ArtifactSharing | undefined;
     let sharingOperations: SharingOperations | undefined;
+    let publicApi: PublicApi | undefined;
     const invitations = {
       service: new Invitations(db, kinds),
       kinds: {
@@ -1504,6 +1510,18 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
         // The viewer origin serves its files and `/web/…` only (01-origins §1, §3); the service
         // origin serves no `/web/…`.
         if (side === "viewer" && webRoot !== undefined) {
+          if (path === PUBLIC_EVALUATE_PATH && publicApi !== undefined) {
+            const started = Date.now();
+            await handlePublic(publicApi, req, res, remote);
+            requestLine({
+              ...requestField(req),
+              method: req.method ?? "",
+              route: "public_evaluate",
+              status: res.statusCode,
+              ms: Date.now() - started,
+            });
+            return;
+          }
           if (webPath) {
             for (const [k, v] of Object.entries({ ...VIEWER_HEADERS, ...VIEWER_API_HEADERS }))
               res.setHeader(k, v);
@@ -1716,6 +1734,21 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
       role: appRole,
       byEmail: config.trustVerifiedEmail === true,
     });
+    if (config.web !== undefined) {
+      const publicView = new PublicView({
+        db,
+        pool: lending,
+        cursors,
+        role: appRole,
+        warn,
+        monotonic: () => performance.now(),
+      });
+      publicApi = {
+        evaluate: (given) => publicView.evaluate(given),
+        sources: publicSources(() => performance.now()),
+        failed: (e) => warn("public_evaluate_failed", { error: errorKind(e) }),
+      };
+    }
     sharingOperations = new SharingOperations({
       sharing,
       publishing: new ArtifactPublishing({
