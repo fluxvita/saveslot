@@ -1442,7 +1442,7 @@ The service process's operational log for the deployer: request lines and call r
   | `call_record_failed` | Call records dropped this minute (the previous section, "Call records") |
   | `call_effect_missing` | An operation that appends events succeeded without saying whether it appended, replayed or did nothing (a defect's sign) |
   | `read_not_recorded` | A read's record could not be written, and the read gives nothing (§7 "Durability of read_log") |
-  | `shared_index_unread` | The control database could not be read for `shared.list` or `shared.evaluate` (12-artifacts/06-sharing §4), which was answered `unavailable` (`error`: the error's code or name; `sql_state`: when there is one) |
+  | `shared_index_unread` | The control database could not be read for `shared.list`, `shared.open` or `shared.evaluate` (12-artifacts/06-sharing §4), which was answered `unavailable` (`error`: the error's code or name; `sql_state`: when there is one) |
   | `public_gate_unread` | Whether a public link may be shown could not be read from the control database, or not within a second (12-artifacts/07-public-links §3); the visit was answered `unavailable` (`error`: the error's name, or `timeout`) |
   | `public_refresh_failed` | What a public link shows could not be evaluated, or an entry of a deletion register could not be settled before it (12-artifacts/07-public-links §4). A result kept from before goes on until it is too old (`tenant`, `error`) |
   | `public_evaluate_failed` | A visit to a public link ended in an unexpected error and was answered `internal` (`error`: its name). None of these events has the link, its token or its hash |

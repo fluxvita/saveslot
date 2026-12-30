@@ -1443,7 +1443,7 @@ interface AnchorStore {
   | `call_record_failed` | 这一分钟丢掉了调用记录（上一节「调用记录」） |
   | `call_effect_missing` | 一个会追加事件的操作成功了，却没给出它的结果是追加、重放还是没有（缺陷的信号） |
   | `read_not_recorded` | 一次读的读取记录没能写进去，这次读不交出内容（§7「read_log 的持久性」） |
-  | `shared_index_unread` | `shared.list` 或 `shared.evaluate`（12-artifacts/06-sharing §4）读不了控制面库，回了 `unavailable`（`error`：错误的代码或名字；`sql_state`：有的话） |
+  | `shared_index_unread` | `shared.list`、`shared.open` 或 `shared.evaluate`（12-artifacts/06-sharing §4）读不了控制面库，回了 `unavailable`（`error`：错误的代码或名字；`sql_state`：有的话） |
   | `public_gate_unread` | 公开链接能不能看，从控制面库读不出来，或一秒内没读到（12-artifacts/07-public-links §3），这次访问回了 `unavailable`（`error`：错误的名字，或 `timeout`） |
   | `public_refresh_failed` | 公开链接的内容没能求出，或求值之前没能把删除登记里的一条对账（12-artifacts/07-public-links §4）。之前留着的结果接着用，直到太旧（`tenant`、`error`） |
   | `public_evaluate_failed` | 一次公开链接的访问出了意外的错误，回了 `internal`（`error`：错误的名字）。这几个事件都不带链接、令牌和它的哈希 |
