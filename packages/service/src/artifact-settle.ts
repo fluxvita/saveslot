@@ -125,8 +125,9 @@ export async function settleArtifactRegister(o: {
 }
 
 /**
- * Settles the entries of a tenant already open (12-artifacts/07-public-links §4), as opening it
- * does; false when a restore's re-deletion is still to be done, which is the opening's alone.
+ * Settles the `intent` entries of a tenant already open (12-artifacts/07-public-links §4), as
+ * opening it does; false when a restore's re-deletion is still to be done. That, and an Artifact
+ * there although its entry is `deleted`, are the opening's alone, which logs them.
  */
 export async function reconcileArtifactRegister(o: {
   readonly store: TenantStore;
@@ -137,7 +138,8 @@ export async function reconcileArtifactRegister(o: {
 }): Promise<boolean> {
   const state = await o.register.read(o.tenant);
   if (o.restoreCount > state.redeletedUpTo) return false;
-  await reconcileArtifacts(o, state);
+  const entries = state.entries.filter((e) => e.state === "intent");
+  if (entries.length > 0) await reconcileArtifacts(o, { ...state, entries });
   return true;
 }
 

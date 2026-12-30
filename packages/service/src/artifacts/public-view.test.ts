@@ -507,9 +507,16 @@ it(
       attempt: "a1",
       state: "intent",
     });
-    expect(await states()).toEqual([["intent"], ["intent"]]);
+    // Deleted and there all the same: for the tenant's opening to delete again, not for a visit.
+    await control.artifactRegister.put(t.tenant, {
+      artifact,
+      at: NOW,
+      attempt: "a2",
+      state: "deleted",
+    });
+    expect(await states()).toEqual([["intent"], ["intent", "deleted"]]);
     expect(await seen()).toEqual(["lunch"]);
-    expect(await states()).toEqual([[], ["deleted"]]);
+    expect(await states()).toEqual([[], ["deleted", "deleted"]]);
     const before = uses;
     second();
     expect(await seen()).toEqual(["lunch"]);
