@@ -822,38 +822,51 @@ it.each(HOW)(
 // The conflicting write read a version where only the constant ends at 11-03, the first day of a
 // revoke; what was put back stops there, the constant gone. Undoing the undo that gave the stretch
 // back then judges a row whose blocks the deletion cleared: refused in this version (07-scope-v1).
+async function putBack(kept: boolean) {
+  await draft([budget([text("amount"), text("owner")])]);
+  if (kept) await start("we said kept", "2026-12-01", { amount: "7" });
+  const valid = { valid_from: "2026-10-01", ...(kept ? { valid_to: "2026-12-01" } : {}) };
+  const secret = { ...valid, set: { amount: "1" }, acknowledge: ["overwrite"] };
+  if (kept) await say("we said secretword", secret);
+  else await start("we said secretword", "2026-10-01", { amount: "1" });
+  const first = ver;
+  const op = async (more: object, seen = ver): Promise<Any> => {
+    const r: Any = await w("a change", [{ table: "budget", entity, ver: seen, ...more }]);
+    if (r.ops[0].ver !== undefined) nowSeen(r.ops[0].ver);
+    return r;
+  };
+  const current = async () => {
+    const r: Any = await query(s.store, ctx(), { table: "budget", entity } as never);
+    return r.rows[0].ver as string;
+  };
+  await op({ intent: "revoke", valid_from: "2026-11-03", valid_to: "2026-11-07" });
+  await draft([budget([text("amount"), FILLED])]);
+  nowSeen(await current());
+  const gone = await op({ intent: "revoke" });
+  const back = await op({ revert: { undo: gone.seq } });
+  await say("we said nine", { valid_from: "2026-11-01", set: { amount: "9" } }, first, B);
+  const [open] = await rows("SELECT id FROM pending_items WHERE state = 'open'");
+  const item: Any = await pending(s.store, ctx(), { id: open.id } as never);
+  await resolve(s.store, ctx(), {
+    id: open.id,
+    item_ver: item.item_ver,
+    decision: "take_previous",
+  } as never);
+  const before = await current();
+  return {
+    op,
+    current,
+    before,
+    undo: { revert: { undo: back.seq, include_later: true }, acknowledge: ["overwrite"] },
+  };
+}
+
 it.each(HOW)(
   "put back up to a day a constant and a revoke gave, then the undo before it undone, the deletion %s",
   async (how) => {
-    await draft([budget([text("amount"), text("owner")])]);
-    await start("we said secretword", "2026-10-01", { amount: "1" });
-    const first = ver;
-    const op = async (more: object, seen = ver): Promise<Any> => {
-      const r: Any = await w("a change", [{ table: "budget", entity, ver: seen, ...more }]);
-      if (r.ops[0].ver !== undefined) nowSeen(r.ops[0].ver);
-      return r;
-    };
-    const current = async () => {
-      const r: Any = await query(s.store, ctx(), { table: "budget", entity } as never);
-      return r.rows[0].ver as string;
-    };
-    await op({ intent: "revoke", valid_from: "2026-11-03", valid_to: "2026-11-07" });
-    await draft([budget([text("amount"), FILLED])]);
-    nowSeen(await current());
-    const gone = await op({ intent: "revoke" });
-    const back = await op({ revert: { undo: gone.seq } });
-    await say("we said nine", { valid_from: "2026-11-01", set: { amount: "9" } }, first, B);
-    const [open] = await rows("SELECT id FROM pending_items WHERE state = 'open'");
-    const item: Any = await pending(s.store, ctx(), { id: open.id } as never);
-    await resolve(s.store, ctx(), {
-      id: open.id,
-      item_ver: item.item_ver,
-      decision: "take_previous",
-    } as never);
-    const before = await current();
+    const { op, current, before, undo } = await putBack(false);
     const d = await drop("secretword");
     await finish(how, d.id, ["secretword", "2026-10-01"]);
-    const undo = { revert: { undo: back.seq, include_later: true }, acknowledge: ["overwrite"] };
     const shownBefore = await shown();
     if (how === "executed") {
       const count = async () => (await rows("SELECT count(*) AS n FROM log_events"))[0].n;
@@ -881,6 +894,30 @@ it.each(HOW)(
     const again = await op({ revert: { undo: c.write.seq }, acknowledge: ["overwrite"] });
     expect(again.pending).toEqual([]);
     expect(await shown()).toEqual(shownBefore);
+  },
+  T,
+);
+
+// Still in its grace period, the deletion keeps the undo from being decided, whatever version it
+// read; the row reads the same before it, after it, and once the deletion is carried out.
+it(
+  "the undo while the deletion is pending is refused, with the current ver and an earlier one",
+  async () => {
+    const { op, current, before, undo } = await putBack(true);
+    const d = await drop("secretword");
+    const count = async () => (await rows("SELECT count(*) AS n FROM log_events"))[0].n;
+    const [events, read] = [await count(), await shown()];
+    const now = await current();
+    expect(now).not.toBe(before);
+    for (const seen of [now, before])
+      await expect(op(undo, seen)).rejects.toMatchObject({
+        code: "invalid_argument",
+        detail: { reason: "pending_deletion_target", deletions: [d.id] },
+      });
+    expect(await count()).toBe(events);
+    expect(await shown()).toEqual(read);
+    await finish("executed", d.id, ["secretword", "2026-10-01"]);
+    expect(await shown()).toEqual(read);
   },
   T,
 );
