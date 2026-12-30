@@ -8,6 +8,7 @@ import type { TenantId, UserId } from "../control-plane.ts";
 import { keysOnly } from "../operations.ts";
 import type { PendingParams } from "../pending-operations.ts";
 import type { RecordedParams } from "../recorded-operations.ts";
+import type { ArtifactPublishing } from "./publishing.ts";
 import { invalid } from "./reads.ts";
 import type { SharedWithMe } from "./shared.ts";
 import type { ArtifactSharing, ShareOrInvitation } from "./sharing.ts";
@@ -18,6 +19,10 @@ const KEYS = {
   "artifact.share_invite": ["id"],
   "artifact.share_confirm": ["id", "invitation", "share", "acceptance"],
   "artifact.unshare": ["id", "invitation", "share"],
+  "artifact.link": ["id"],
+  "artifact.reset_link": ["id"],
+  "artifact.publish": ["id", "acceptance"],
+  "artifact.unpublish": ["id"],
   "shared.list": ["limit", "position"],
   "shared.evaluate": ["share", "params", "if_none_match"],
 } as const satisfies Partial<Record<Operation, readonly string[]>>;
@@ -68,15 +73,18 @@ function named(p: Readonly<Record<string, unknown>>): ShareOrInvitation {
 export class SharingOperations {
   readonly #sharing: ArtifactSharing;
   readonly #shared: SharedWithMe;
+  readonly #publishing: ArtifactPublishing;
   readonly #link: (token: string) => string;
   /** `link`: the address of the page that accepts the invitation a token is of. */
   constructor(o: {
     readonly sharing: ArtifactSharing;
     readonly shared: SharedWithMe;
+    readonly publishing: ArtifactPublishing;
     readonly link: (token: string) => string;
   }) {
     this.#sharing = o.sharing;
     this.#shared = o.shared;
+    this.#publishing = o.publishing;
     this.#link = o.link;
   }
 
@@ -85,7 +93,10 @@ export class SharingOperations {
     keysOnly(p, KEYS[o.operation]);
     switch (o.operation) {
       case "artifact.shares":
-        return this.#sharing.list(o.tenant, text(p, "id"));
+        return {
+          ...(await this.#sharing.list(o.tenant, text(p, "id"))),
+          ...(await this.#publishing.state(o.tenant, text(p, "id"))),
+        };
       case "artifact.share_invite": {
         const { invitation, token } = await this.#sharing.invite(o.tenant, o.user, text(p, "id"));
         return { ...invitation, link: this.#link(token) };
@@ -103,6 +114,15 @@ export class SharingOperations {
         );
         return { withdrawn: true, ...of };
       }
+      case "artifact.link":
+        return this.#publishing.link(o.tenant, text(p, "id"));
+      case "artifact.reset_link":
+        return this.#publishing.reset(o.tenant, text(p, "id"));
+      case "artifact.publish":
+        return this.#publishing.publish(o.tenant, text(p, "id"), text(p, "acceptance"));
+      case "artifact.unpublish":
+        await this.#publishing.unpublish(o.tenant, text(p, "id"));
+        return { unpublished: true };
       case "shared.list":
         return this.#shared.list(o.user, {
           limit: p["limit"],

@@ -261,9 +261,11 @@ export interface ErrorDetails {
   decision?: "take_candidate" | "confirm";
 
   // insufficient_scope
-  /** `user_session`: only the user's own session; `all_slots`: a credential whose range is every
-   * slot (creating a slot). */
-  required_scope?: Scope | "user_session" | "cli_session" | "all_slots";
+  /** `user_session`: only the user's own session; `web_session`: only one of the web viewer;
+   * `all_slots`: a credential whose range is every slot (creating a slot). */
+  required_scope?: Scope | "user_session" | "cli_session" | "web_session" | "all_slots";
+  /** With `web_session`: the address of the sharing dialog in the web viewer. */
+  url?: string;
 
   // handle_expired; invalid_argument (name_pending_deletion)
   /**

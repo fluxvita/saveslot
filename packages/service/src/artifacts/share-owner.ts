@@ -48,7 +48,7 @@ const refused = (
   message: string,
   more: Record<string, unknown> = {},
 ) => new ContractError("invalid_argument", message, { reason, ...more });
-const changed = () =>
+export const changed = () =>
   new ContractError("confirmation_mismatch", "what is shared has changed since it was shown", {
     reason: "changed",
   });
@@ -62,7 +62,7 @@ async function now(c: TenantCall, found: Seen): Promise<Shared | undefined> {
 }
 
 /** The same, refused when the Artifact cannot be shared now (§2). */
-async function shareable(c: TenantCall, found: Seen): Promise<Shared> {
+export async function shareable(c: TenantCall, found: Seen): Promise<Shared> {
   const shared = await now(c, found);
   if (shared === undefined)
     throw refused("share_unavailable", "its slot is gone, or a query does not bind");
@@ -235,6 +235,15 @@ export const writeShare = (
 const acceptanceOf = (share: string, hash: string): string =>
   createHash("sha256")
     .update(JSON.stringify(["share", share, hash]), "utf8")
+    .digest("base64url");
+
+/**
+ * What the owner gives back to add someone, or to publish, as they were shown it: of this Artifact
+ * and this hash.
+ */
+export const acceptanceOfArtifact = (artifact: string, hash: string): string =>
+  createHash("sha256")
+    .update(JSON.stringify(["artifact", artifact, hash]), "utf8")
     .digest("base64url");
 
 /** Resumes a paused share: confirmed again as it is now, when `acceptance` is of that. */

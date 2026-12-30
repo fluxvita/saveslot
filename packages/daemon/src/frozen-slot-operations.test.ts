@@ -611,6 +611,11 @@ const PROBES: Readonly<Record<Operation, readonly Probe[]>> = {
   "artifact.share_invite": [],
   "artifact.share_confirm": [],
   "artifact.unshare": [],
+  // In service's artifacts/publishing.test.ts.
+  "artifact.link": [],
+  "artifact.reset_link": [],
+  "artifact.publish": [],
+  "artifact.unpublish": [],
   "shared.list": [],
   "shared.evaluate": [],
   "artifact.catalog": [

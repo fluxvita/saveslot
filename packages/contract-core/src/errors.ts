@@ -103,6 +103,8 @@ export const DOMAIN_ERROR_REASONS = {
     "share_withdrawn",
     "share_unavailable",
     "share_linked_table",
+    // Publishing what is public already (12-artifacts/07-public-links «1. One link, two ways to open it»).
+    "already_public",
   ],
   unknown_table: [],
   unknown_field: [],

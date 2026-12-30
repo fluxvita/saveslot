@@ -653,8 +653,8 @@ export const TEXTS = {
       "error: this asks for a confirmation, and there is no terminal to ask on: pass --yes. Nothing was done",
     downgraded: (p: DowngradePlan) =>
       `Done: ${p.groups.map((g) => `${g.tables} is of format ${g.to}`).join(", ")}. Start SaveSlot 0.7.0 now, not this version`,
-    webRevoked: (sessions: number, codes: number, pending: number) =>
-      `Voided ${sessions} web ${sessions === 1 ? "session" : "sessions"} and ${codes} one-time ${codes === 1 ? "code" : "codes"} of the web viewer, and ${pending} ${pending === 1 ? "operation" : "operations"} waiting for confirmation`,
+    webRevoked: (r: { sessions: number; codes: number; pending: number; public: number }) =>
+      `Voided ${r.sessions} web ${r.sessions === 1 ? "session" : "sessions"} and ${r.codes} one-time ${r.codes === 1 ? "code" : "codes"} of the web viewer, and ${r.pending} ${r.pending === 1 ? "operation" : "operations"} waiting for confirmation; stopped ${r.public} public ${r.public === 1 ? "Artifact" : "Artifacts"}`,
     userUsage:
       "usage: saveslot server user add <name> [--password-file <path>] | list | disable <name> | enable <name> | passwd <name> [--password-file <path>]; with the external login: disable|enable --subject <account ID> [--issuer <issuer>]",
     userTakesName: (sub: string) => `saveslot server user ${sub} takes one account name`,

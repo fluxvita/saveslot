@@ -20,6 +20,7 @@ export * from "./artifact-register-file.ts";
 export * from "./artifact-register-server.ts";
 export * from "./artifact-requests.ts";
 export * from "./artifact-settle.ts";
+export { ArtifactPublishing } from "./artifacts/publishing.ts";
 export { artifactAccess } from "./artifacts/share-access.ts";
 export * from "./artifacts/shared.ts";
 export * from "./artifacts/sharing.ts";

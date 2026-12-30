@@ -164,6 +164,10 @@ export const httpDriver =
         method: "DELETE",
         path: `/v1/artifacts/${id}/shares/${String(rest["share"] ?? rest["invitation"])}`,
       },
+      "artifact.link": { method: "POST", path: `/v1/artifacts/${id}/link` },
+      "artifact.reset_link": { method: "POST", path: `/v1/artifacts/${id}/link/reset` },
+      "artifact.publish": { method: "POST", path: `/v1/artifacts/${id}/public`, body: true },
+      "artifact.unpublish": { method: "DELETE", path: `/v1/artifacts/${id}/public` },
       "shared.list": { method: "GET", path: "/v1/shared" },
       "shared.evaluate": {
         method: "POST",

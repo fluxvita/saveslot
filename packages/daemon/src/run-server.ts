@@ -77,6 +77,7 @@ import {
   ACTIVITY_WAIT_DEFAULTS,
   type AccessKinds,
   ActivityWaits,
+  ArtifactPublishing,
   ArtifactSharing,
   artifactAccess,
   CallRecorder,
@@ -1198,6 +1199,12 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
       get sharing() {
         return sharingOperations;
       },
+      ...(config.web !== undefined
+        ? {
+            shareDialog: (artifact: string) =>
+              `${config.web?.origin}/artifacts/${encodeURIComponent(artifact)}#share`,
+          }
+        : {}),
       recentLogin: (p) => markRecentLogin(db, { ...p, seconds: recentLoginSeconds }),
       pendingPage: (p) =>
         confirmations.issue(
@@ -1709,6 +1716,15 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
     });
     sharingOperations = new SharingOperations({
       sharing,
+      publishing: new ArtifactPublishing({
+        db,
+        pool: lending,
+        keys: cursors,
+        role: appRole,
+        ...(config.web !== undefined
+          ? { address: (token: string) => `${config.web?.origin}/s/#t=${token}` }
+          : {}),
+      }),
       shared: new SharedWithMe({
         db,
         pool: lending,

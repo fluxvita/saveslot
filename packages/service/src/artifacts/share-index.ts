@@ -4,9 +4,10 @@
 
 import { type ReadTx, restorePoint, type TenantStore, type Tx } from "@fluxvita/saveslot-kernel";
 import { withAppStorage } from "../app-storage.ts";
+import { dropLinks, linksOf } from "../artifact-links.ts";
 import type { ArtifactShareRows, TenantId, UserId } from "../control-plane.ts";
-import { inForce, readShare } from "./share-storage.ts";
-import { readArtifact } from "./storage.ts";
+import { endShare, inForce, publicSharesBefore, readShare } from "./share-storage.ts";
+import { artifactsThere, readArtifact } from "./storage.ts";
 
 /** The control database's transactions: what this needs of `ControlDb` (../server-control-plane.ts). */
 interface IndexDb {
@@ -92,11 +93,50 @@ export const artifactShareRows = (db: IndexDb): ArtifactShareRows => ({
     // The Artifact gone, no confirmation can write a share of it any more: every row is left over.
     const rows = await indexedShares(db, { tenant, artifact });
     if (rows.length > 0) await dropRows(db, rows);
+    await db.write((tx) => dropLinks(tx, tenant, [artifact]));
   },
   tidy: async (tenant, store, role) => {
     await standingOf({ db, role }, store, await indexedShares(db, { tenant }));
+    await tidyLinks(db, tenant, store, role);
   },
 });
+
+/** How long a public share no link names may be of a publishing in progress (07-public-links §6). */
+const PUBLISHING_MS = 15 * 60 * 1000;
+
+async function tidyLinks(
+  db: IndexDb,
+  tenant: TenantId,
+  store: Pick<TenantStore, "read" | "write">,
+  role: string,
+): Promise<void> {
+  // The links before the Artifacts: one made since is not judged.
+  const linked = await db.read((tx) => linksOf(tx, tenant));
+  const now = new Date();
+  const { gone, old } = await store.read((tx) =>
+    withAppStorage(tx, role, async (a) => {
+      const there = await artifactsThere(
+        a,
+        linked.map((l) => l.artifact),
+      );
+      return {
+        gone: linked.filter((l) => !there.has(l.artifact)).map((l) => l.artifact),
+        old: await publicSharesBefore(a, new Date(now.getTime() - PUBLISHING_MS).toISOString()),
+      };
+    }),
+  );
+  if (gone.length > 0) await db.write((tx) => dropLinks(tx, tenant, gone));
+  if (old.length === 0) return;
+  // The shares before the links here: a link names its share after the share is written.
+  const named = new Set((await db.read((tx) => linksOf(tx, tenant))).map((l) => l.public?.share));
+  const left = old.filter((id) => !named.has(id));
+  if (left.length === 0) return;
+  await store.write((tx) =>
+    withAppStorage(tx, role, async (a) => {
+      for (const id of left) await endShare(a, id, now.toISOString());
+    }),
+  );
+}
 
 const dropRows = (db: Pick<IndexDb, "write">, rows: readonly { readonly share: string }[]) =>
   db.write((tx) =>

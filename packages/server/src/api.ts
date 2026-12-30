@@ -68,6 +68,7 @@ import {
   type UserId,
   WEB_OPERATIONS,
   waiterOf,
+  webOnly,
 } from "@fluxvita/saveslot-service";
 import { activityParams, longPoll, waitMsOf } from "./activity-http.ts";
 import {
@@ -220,6 +221,8 @@ export interface ApiContext {
   readonly recentLogin?: RecentLogin;
   /** Sharing Artifacts between accounts (12-artifacts/06-sharing): server mode only. */
   readonly sharing?: SharingOperations | undefined;
+  /** The address of an Artifact's sharing dialog; absent when the web viewer is off. */
+  readonly shareDialog?: ((artifact: string) => string) | undefined;
   /** The address of the page that confirms one of them (server mode). */
   readonly pendingPage?: (p: PendingOperation) => Promise<string>;
 }
@@ -685,6 +688,30 @@ const ROUTES: readonly Route[] = [
     parts: ["any"],
     body: true,
     params: ([id], _, b) => withPath(b, "id", id as string),
+  }),
+  // Its link, and making it public (12-artifacts/07-public-links «8. The sandboxed page, the relay page and the endpoints»).
+  route("POST", "/v1/artifacts/{}/link", "artifact_link", {
+    operation: "artifact.link",
+    parts: ["any"],
+    noBody: true,
+    params: ([id], q) => ({ ...q, id }),
+  }),
+  route("POST", "/v1/artifacts/{}/link/reset", "artifact_reset_link", {
+    operation: "artifact.reset_link",
+    parts: ["any"],
+    noBody: true,
+    params: ([id], q) => ({ ...q, id }),
+  }),
+  route("POST", "/v1/artifacts/{}/public", "artifact_publish", {
+    operation: "artifact.publish",
+    parts: ["any"],
+    body: true,
+    params: ([id], _, b) => withPath(b, "id", id as string),
+  }),
+  route("DELETE", "/v1/artifacts/{}/public", "artifact_unpublish", {
+    operation: "artifact.unpublish",
+    parts: ["any"],
+    params: ([id], q) => ({ ...q, id }),
   }),
   // By the ID's prefix: `in_` an invitation; any other is taken for a share, and found or not.
   route("DELETE", "/v1/artifacts/{}/shares/{}", "artifact_unshare", {
@@ -1325,6 +1352,20 @@ export function handleApi(api: Api, req: IncomingMessage, res: ServerResponse): 
         (r.operation === undefined || !allowed.has(r.operation))
       ) {
         throw outsideWebSet();
+      }
+      // Giving access is the web viewer's alone; a connection is refused below, as everywhere.
+      if (
+        !web &&
+        who.kind === "user" &&
+        ctx.sharing !== undefined &&
+        r.operation !== undefined &&
+        webOnly(r.operation)
+      ) {
+        const url = ctx.shareDialog?.(parts[0] as string);
+        throw new ContractError("insufficient_scope", "only the web viewer does this", {
+          required_scope: "web_session",
+          ...(url !== undefined ? { url } : {}),
+        });
       }
       if (r.confirmations !== undefined && pending !== undefined) {
         if (who.kind !== "user") {

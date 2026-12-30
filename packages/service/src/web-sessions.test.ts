@@ -549,7 +549,12 @@ describe("revoke-all and the sweep", () => {
       );
       try {
         await initControlPlane(bare);
-        expect(await revokeAllWebSessions(bare)).toEqual({ sessions: 0, codes: 0, pending: 0 });
+        expect(await revokeAllWebSessions(bare)).toEqual({
+          sessions: 0,
+          codes: 0,
+          pending: 0,
+          public: 0,
+        });
         expect(await sweepWebSessions(bare, NOW)).toEqual({ codes: 0, sessions: 0 });
         await expect(openWebSessions(bare)).rejects.toMatchObject({ code: "web_not_initialized" });
       } finally {

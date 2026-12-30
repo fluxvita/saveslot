@@ -59,6 +59,50 @@ const COLUMNS = `id, artifact_id, kind, viewer, confirmed_by, confirmed_at, hash
 export const inForce = (s: StoredShare, restores: number): boolean =>
   s.withdrawnAt === null && s.kind === "account" && s.restores === restores;
 
+/** The viewer ID of every public share (07-public-links «6. Where it is stored»). */
+export const PUBLIC_VIEWER = "public";
+
+/** The same of a public share. */
+export const publicInForce = (s: StoredShare, restores: number): boolean =>
+  s.withdrawnAt === null && s.kind === "public" && s.restores === restores;
+
+/** The tenant's public shares not withdrawn that were last confirmed before `at`, by ID. */
+export async function publicSharesBefore(a: AppTx, at: string): Promise<string[]> {
+  const r = await a.query<{ id: string }>(
+    `SELECT id FROM ${S}.artifact_shares
+      WHERE kind = 'public' AND withdrawn_at IS NULL AND confirmed_at < $1 ORDER BY id`,
+    [at],
+  );
+  return r.rows.map((x) => x.id);
+}
+
+/** The hash of the words shown when the public share was last confirmed; none is kept of others. */
+export async function wordsOf(a: AppTx, id: string): Promise<string | undefined> {
+  const r = await a.query<{ words: string | null }>(
+    `SELECT options->>'words' AS words FROM ${S}.artifact_shares WHERE id = $1`,
+    [id],
+  );
+  return r.rows[0]?.words ?? undefined;
+}
+
+export async function putWords(a: AppTx, id: string, words: string): Promise<void> {
+  await a.query(
+    `UPDATE ${S}.artifact_shares SET options = options || jsonb_build_object('words', $2::text)
+      WHERE id = $1`,
+    [id, words],
+  );
+}
+
+/** The Artifact's public shares not withdrawn: at most one. */
+export async function publicSharesOf(a: AppTx, artifact: string): Promise<StoredShare[]> {
+  const r = await a.query<Row>(
+    `SELECT ${COLUMNS} FROM ${S}.artifact_shares
+      WHERE artifact_id = $1 AND kind = 'public' AND withdrawn_at IS NULL ORDER BY id`,
+    [artifact],
+  );
+  return r.rows.map(shareOf);
+}
+
 export async function readShare(a: AppTx, id: string): Promise<StoredShare | undefined> {
   const r = await a.query<Row>(`SELECT ${COLUMNS} FROM ${S}.artifact_shares WHERE id = $1`, [id]);
   return r.rows[0] === undefined ? undefined : shareOf(r.rows[0]);
@@ -97,12 +141,25 @@ export async function accountsSharedWith(
 export async function insertShare(
   a: AppTx,
   s: Omit<StoredShare, "kind" | "withdrawnAt">,
+  kind: "account" | "public" = "account",
+  options: Readonly<Record<string, unknown>> = {},
 ): Promise<void> {
   await a.query(
     `INSERT INTO ${S}.artifact_shares
-       (id, artifact_id, kind, viewer, confirmed_by, confirmed_at, hash, content, restore_count)
-     VALUES ($1, $2, 'account', $3, $4, $5, $6, $7, $8)`,
-    [s.id, s.artifact, s.viewer, s.confirmedBy, s.confirmedAt, s.hash, s.content, s.restores],
+       (id, artifact_id, kind, viewer, confirmed_by, confirmed_at, hash, content, restore_count, options)
+     VALUES ($1, $2, $9, $3, $4, $5, $6, $7, $8, $10::jsonb)`,
+    [
+      s.id,
+      s.artifact,
+      s.viewer,
+      s.confirmedBy,
+      s.confirmedAt,
+      s.hash,
+      s.content,
+      s.restores,
+      kind,
+      JSON.stringify({ v: 1, ...options }),
+    ],
   );
 }
 

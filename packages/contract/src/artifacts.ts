@@ -374,6 +374,16 @@ export interface ArtifactSharesParams {
   id: ArtifactId;
 }
 export interface ArtifactSharesResult {
+  /** Who can open the link: the people added, or anyone who has it. */
+  access: "added" | "anyone";
+  /** Absent while there is none yet, or when it cannot be computed (`link_lost`). */
+  link?: string;
+  /** There is a link, and it has to be reset before it can be copied again. */
+  link_lost?: true;
+  /** Given while it is public, paused, or stopped by a restore. */
+  public?: PublicLink;
+  /** What to publish with; none with `blocked`. */
+  acceptance?: string;
   invitations: ArtifactInvitation[];
   shares: ArtifactShare[];
   /**
@@ -384,6 +394,48 @@ export interface ArtifactSharesResult {
   /** Why it cannot be shared now; the answer then has no `acceptance`. */
   blocked?: "share_unavailable" | "share_linked_table";
 }
+/** An Artifact anyone with the link can see (12-artifacts/07-public-links), for its owner. */
+export interface PublicLink {
+  share: ShareId;
+  state: "active" | "paused" | "source_removed" | "restored";
+  /** None when `restored`. */
+  published_at?: Instant;
+  /** When the title or the text last changed since it was published; none when it did not. */
+  text_changed_at?: Instant;
+  /** As those of `ArtifactShare`. */
+  changes?: ShareChanges;
+  acceptance?: string;
+  blocked?: "share_unavailable" | "share_linked_table";
+}
+
+/** artifact.link, which makes the link when there is none */
+export interface ArtifactLinkParams {
+  id: ArtifactId;
+}
+/** `link_lost`: there is one, and it has to be reset before it can be copied again. */
+export type ArtifactLinkResult = { link: string } | { link_lost: true };
+
+/** artifact.reset_link */
+export interface ArtifactResetLinkParams {
+  id: ArtifactId;
+}
+export type ArtifactResetLinkResult = ArtifactLinkResult;
+
+/** artifact.publish; one paused is resumed */
+export interface ArtifactPublishParams {
+  id: ArtifactId;
+  acceptance: string;
+}
+export type ArtifactPublishResult = PublicLink;
+
+/** artifact.unpublish; the same when nothing is public */
+export interface ArtifactUnpublishParams {
+  id: ArtifactId;
+}
+export interface ArtifactUnpublishResult {
+  unpublished: true;
+}
+
 export interface ShareGives {
   /** The bound columns the share hash covers, by query; a query with none is not in it. */
   columns: Record<QueryName, string[]>;

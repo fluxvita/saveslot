@@ -14,6 +14,7 @@
 
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import type { ReadTx, Tx } from "@fluxvita/saveslot-kernel";
+import { clearAllPublic } from "./artifact-links.ts";
 import type { UserId } from "./control-plane.ts";
 import { formatState, refusalOf, type TableFormat } from "./control-tables.ts";
 import type { DerivedKeys } from "./cursor.ts";
@@ -508,12 +509,21 @@ const CHECKED = Symbol("web tables checked");
  * waiting to be confirmed voided, after the control database is restored from a backup; how many of
  * each. The last also where the web group is not there.
  */
-export async function revokeAllWebSessions(
-  db: ControlDb,
-): Promise<{ readonly sessions: number; readonly codes: number; readonly pending: number }> {
+export async function revokeAllWebSessions(db: ControlDb): Promise<{
+  readonly sessions: number;
+  readonly codes: number;
+  readonly pending: number;
+  /** Artifacts that were public. */
+  readonly public: number;
+}> {
   return db.write(async (tx) => {
     if (!(await hasWebTables(tx)))
-      return { sessions: 0, codes: 0, pending: await voidAllPending(tx) };
+      return {
+        sessions: 0,
+        codes: 0,
+        pending: await voidAllPending(tx),
+        public: await clearAllPublic(tx),
+      };
     // The codes first, as a sign-out deletes them: none is redeemed into a session after.
     const c = await tx.query<{ n: number }>(
       "WITH gone AS (DELETE FROM web_codes RETURNING 1) SELECT count(*)::int AS n FROM gone",
@@ -526,6 +536,7 @@ export async function revokeAllWebSessions(
       sessions: Number(s.rows[0]?.n ?? 0),
       // After the sessions, as a sign-out has it.
       pending: await voidAllPending(tx),
+      public: await clearAllPublic(tx),
     };
   });
 }
