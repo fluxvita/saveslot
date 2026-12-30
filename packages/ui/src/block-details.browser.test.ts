@@ -334,6 +334,43 @@ it.each([390, 360])(
   T,
 );
 
+it.each([390, 360])(
+  "a table whose labels are what is wide, %i wide: the first three columns are in sight, each label whole",
+  async (width) => {
+    if (skip) return;
+    const page = await show("table_labels", width);
+    await expect.poll(() => page.locator(".ss-tbl.is-fitted").count()).toBe(1);
+    const { room, all, columns } = await columnsOf(page);
+    expect(columns[2]?.ends).toBeLessThanOrEqual(room);
+    expect(columns.map((c) => c.label)).toEqual([true, true, true, true]);
+    expect(columns.flatMap((c) => c.cut)).toEqual([false, false, false, false]);
+    // All four fit once the labels take two lines, and they take the whole width.
+    expect(all).toBe(room);
+    expect(Math.abs((columns[3]?.ends as number) - room)).toBeLessThanOrEqual(1);
+    await page.close();
+  },
+  T,
+);
+
+it(
+  "a text opened in a table stays open where its row goes when the rows change, and opens none in its place",
+  async (ctx) => {
+    if (skip) return ctx.skip();
+    const page = await show("table", 390);
+    await page.getByRole("button", { name: /^Train tickets/ }).click();
+    const first = page.locator(".ss-tbl tbody tr").first();
+    await page.evaluate('location.hash = "#turned"');
+    await expect.poll(() => first.innerText()).toContain("Fruit and flowers");
+    // "Market" is now where the long text was: it is no button, and the long one is still open.
+    const buttons = page.locator(".ss-cell-btn");
+    await expect.poll(() => buttons.count()).toBe(1);
+    expect(await buttons.innerText()).toMatch(/^Train tickets/);
+    expect(await buttons.getAttribute("aria-expanded")).toBe("true");
+    await page.close();
+  },
+  T,
+);
+
 it(
   "a table on a phone turned to where there is room, and back; numbers too long for the screen are scrolled to, not cut",
   async (ctx) => {

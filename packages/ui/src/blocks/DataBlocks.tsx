@@ -51,20 +51,37 @@ function estimateTextWidthPx(text: string, fontPx = 10.5): number {
 const wraps = (c: ShownColumn | undefined) =>
   c === undefined || c.type === "text" || c.type === "enum" || c.type === "unknown";
 
-/** The width each column has on one line, its label on two. */
+/** The width of each column, its label on two lines and on one. */
 function columnSizes(table: HTMLTableElement, wrapping: readonly boolean[]): ColumnSize[] {
   table.classList.add("is-measured");
-  const widths = wrapping.map(() => 0);
+  const sizes = wrapping.map((w) => ({ width: 0, whole: 0, wraps: w }));
   for (const row of table.rows)
     for (const [i, cell] of [...row.cells].entries()) {
       const content = cell.lastElementChild?.getBoundingClientRect().width ?? 0;
       const { paddingLeft, paddingRight } = getComputedStyle(cell);
       const padding = Number.parseFloat(paddingLeft) + Number.parseFloat(paddingRight);
       const width = cell.tagName === "TH" ? labelWidth(content) : content;
-      widths[i] = Math.max(widths[i] ?? 0, Math.ceil(width + padding));
+      const size = sizes[i];
+      if (size === undefined) continue;
+      size.width = Math.max(size.width, Math.ceil(width + padding));
+      size.whole = Math.max(size.whole, Math.ceil(content + padding));
     }
   table.classList.remove("is-measured");
-  return widths.map((width, i) => ({ width, wraps: wrapping[i] === true }));
+  return sizes;
+}
+
+/**
+ * What names each row while the table is shown: what it holds, and which of the rows holding the same it
+ * is. The row's object will not do, as it is made anew at every render of the blocks.
+ */
+function contentKeys(rows: readonly QueryRow[]): string[] {
+  const seen = new Map<string, number>();
+  return rows.map((row) => {
+    const content = JSON.stringify(row);
+    const n = (seen.get(content) ?? 0) + 1;
+    seen.set(content, n);
+    return `${n}:${content}`;
+  });
 }
 
 export function TableBlockView({
@@ -84,9 +101,9 @@ export function TableBlockView({
   const [expanded, setExpanded] = useState(false);
   const wrapRef = useRef<HTMLDivElement>(null);
   const tableRef = useRef<HTMLTableElement>(null);
-  /** The columns' widths on a phone, where they do not all fit on one line. */
+  /** The columns' widths in a narrow block, where they do not all fit on one line. */
   const [widths, setWidths] = useState<readonly number[]>();
-  /** The cells, `<row>:<column>`, whose text is longer than its two lines, and those opened. */
+  /** The cells, `<column>:<the row's content key>`, whose text is longer than its two lines, and those opened. */
   const [cut, setCut] = useState<ReadonlySet<string>>(new Set());
   const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
   const [scrollState, setScrollState] = useState<{
@@ -97,6 +114,7 @@ export function TableBlockView({
   const defaultLimit = 10;
   const visibleRows = expanded ? rows : rows.slice(0, defaultLimit);
   const hiddenCount = Math.max(0, rows.length - visibleRows.length);
+  const keys = contentKeys(visibleRows);
 
   const syncScrollState = useCallback(() => {
     const el = wrapRef.current;
@@ -132,8 +150,8 @@ export function TableBlockView({
     for (const [r, row] of [...(tableRef.current?.tBodies[0]?.rows ?? [])].entries())
       for (const [c, cell] of [...row.cells].entries()) {
         const text = cell.querySelector(".ss-trunc");
-        const key = `${r}:${c}`;
         if (widths === undefined || wrapping[c] !== true || text === null) continue;
+        const key = `${c}:${keys[r]}`;
         if (opened.has(key) || text.scrollHeight > text.clientHeight + 1) now.add(key);
       }
     setCut((prev) => (String([...prev]) === String([...now]) ? prev : now));
@@ -260,7 +278,7 @@ export function TableBlockView({
                       ) : (
                         <span className="ss-trunc">{text}</span>
                       );
-                      const at = `${ri}:${ci}`;
+                      const at = `${ci}:${keys[ri]}`;
                       const open = opened.has(at);
                       return (
                         <td

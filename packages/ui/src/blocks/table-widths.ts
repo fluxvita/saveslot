@@ -1,8 +1,8 @@
-// How wide the columns of a table are on a phone (12-artifacts/02-blocks «Layout»): the first three stay
-// on the screen, long text gives way first, and what does not fit after that is scrolled to, with a
-// part of the next column in sight.
+// How wide the columns of a table are in a narrow block, as on a phone (12-artifacts/02-blocks «Layout»):
+// the first three stay in sight, long text gives way first, and what does not fit after that is scrolled
+// to, with a part of the next column in sight.
 
-/** A table no wider than this is laid out as on a phone. */
+/** A block no wider than this is narrow: on a phone, or beside another one in a wider window. */
 export const PHONE = 768;
 /** The columns that stay on the screen. */
 const FIRST = 3;
@@ -14,8 +14,10 @@ const SCROLLED = 160;
 const PEEK = 48;
 
 export interface ColumnSize {
-  /** On one line, with its padding. */
+  /** With its padding: what it holds on one line, its label on two. */
   readonly width: number;
+  /** The same with its label on one line too. */
+  readonly whole: number;
   /** Text, which may take two lines. A number or a date may not. */
   readonly wraps: boolean;
 }
@@ -39,9 +41,14 @@ function fit(columns: readonly ColumnSize[], room: number): number[] {
   return columns.map((c) => least(c) + (c.width - least(c)) * part);
 }
 
-/** The width of each column in `room`; undefined where every one fits on one line. */
+/** The width of each column in `room`; undefined where every one fits on one line, its label too. */
 export function phoneWidths(columns: readonly ColumnSize[], room: number): number[] | undefined {
-  if (sum(columns.map((c) => c.width)) <= room) return undefined;
+  const whole = sum(columns.map((c) => c.whole));
+  if (whole <= room) return undefined;
+  const width = sum(columns.map((c) => c.width));
+  // Only labels take two lines: what is left over goes to those that want it.
+  if (width <= room)
+    return columns.map((c) => c.width + ((c.whole - c.width) * (room - width)) / (whole - width));
   if (sum(columns.map(least)) <= room) return fit(columns, room);
   const first = columns.slice(0, FIRST);
   const rest = columns.slice(FIRST).map((c) => (c.wraps ? Math.min(c.width, SCROLLED) : c.width));

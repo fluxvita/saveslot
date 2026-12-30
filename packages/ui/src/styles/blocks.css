@@ -869,7 +869,7 @@ button.ss-mark-item-tag:hover {
     color: var(--ssui-blue);
   }
 }
-/* On a phone, where the columns do not all fit on one line (table-widths.ts gives their widths): text
+/* In a narrow block, as on a phone, where the columns do not all fit on one line (table-widths.ts gives their widths): text
  * and labels take two lines, a number or a date one. */
 .ss-tbl.is-fitted {
   table-layout: fixed;

@@ -4,8 +4,8 @@ import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { type ColumnSize, LEAST, labelWidth, phoneWidths } from "./blocks/table-widths.ts";
 
-const fixed = (width: number): ColumnSize => ({ width, wraps: false });
-const text = (width: number): ColumnSize => ({ width, wraps: true });
+const fixed = (width: number, whole = width): ColumnSize => ({ width, whole, wraps: false });
+const text = (width: number): ColumnSize => ({ width, whole: width, wraps: true });
 const total = (xs: readonly number[]) => xs.reduce((a, b) => a + b, 0);
 
 it("a label asks for one line when short, for two when longer, and never for more than 100", () => {
@@ -15,6 +15,13 @@ it("a label asks for one line when short, for two when longer, and never for mor
 describe("phoneWidths", () => {
   it("leaves alone what fits on one line", () => {
     expect(phoneWidths([fixed(80), text(120), fixed(90), text(60)], 350)).toBeUndefined();
+  });
+
+  it("fits what only its labels make too wide, and leaves no room over", () => {
+    const labels = [fixed(100, 140), fixed(90, 130), fixed(80, 120), fixed(50)];
+    expect(phoneWidths(labels, 440)).toBeUndefined();
+    expect(phoneWidths(labels, 380)).toEqual([120, 110, 100, 50]);
+    expect(phoneWidths(labels, 320)).toEqual([100, 90, 80, 50]);
   });
 
   it("takes from the text only, where that is enough", () => {
@@ -53,14 +60,20 @@ describe("phoneWidths", () => {
   });
 
   it("never cuts a number, nor text below the least, and keeps the first three in when they can be", () => {
-    const column = fc.record({ width: fc.integer({ min: 20, max: 600 }), wraps: fc.boolean() });
+    const column = fc
+      .record({
+        width: fc.integer({ min: 20, max: 600 }),
+        label: fc.integer({ min: 0, max: 200 }),
+        wraps: fc.boolean(),
+      })
+      .map(({ width, label, wraps }) => ({ width, whole: width + label, wraps }));
     fc.assert(
       fc.property(
         fc.array(column, { minLength: 1, maxLength: 8 }),
         fc.integer({ min: 280, max: 768 }),
         (columns, room) => {
           const w = phoneWidths(columns, room);
-          if (w === undefined) return total(columns.map((c) => c.width)) <= room;
+          if (w === undefined) return total(columns.map((c) => c.whole)) <= room;
           const least = columns.map((c) => (c.wraps ? Math.min(c.width, LEAST) : c.width));
           const enough = total(least.slice(0, 3)) <= room;
           return (
