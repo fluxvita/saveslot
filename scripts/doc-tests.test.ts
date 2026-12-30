@@ -29,15 +29,22 @@ afterEach(() => {
 });
 
 describe("isDocument", () => {
-  it.each(["docs/spec/06-cli.md", "docs/a.json", ".changeset/x.md", "README.md", "AGENTS.md"])(
-    "%s is one",
-    (f) => expect(isDocument(f)).toBe(true),
-  );
+  it.each([
+    "docs/spec/06-cli.md",
+    "docs/a.json",
+    ".changeset/x.md",
+    "README.md",
+    "AGENTS.md",
+    // An example, its script too: no test runs it.
+    "examples/x/README.md",
+    "examples/x/verify.mjs",
+    "examples/x/fixtures/a.json",
+  ])("%s is one", (f) => expect(isDocument(f)).toBe(true));
   // A package's own Markdown is published, and read by its tests: the skills, the UI's README.
   it.each([
     "packages/skills/skills/baby-care/SKILL.md",
     "packages/ui/README.md",
-    "examples/x/README.md",
+    "packages/x/examples/README.md",
     ".changeset/config.json",
     ".github/workflows/ci.yml",
     ".github/PULL_REQUEST_TEMPLATE.md",
