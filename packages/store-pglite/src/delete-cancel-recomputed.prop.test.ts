@@ -15,8 +15,8 @@
 //   it is, and those at a conflict's merge base, both read at the item's version.
 //
 // On a table without days, a candidate that repeats an earlier value of its field may name less in
-// `deps` when given again: written, it names the write that changed the value since, though there
-// is no interval to cut (what a later deletion of that write finds is
+// `deps` when given again: written, it names the write that changed the value since, or revoked the
+// row, though there is no interval to cut (what a later deletion of that write finds is
 // delete-cancel-sources-left-out.test.ts's). It may name nothing more, and all others name the same.
 //
 // Fictional data.
@@ -322,7 +322,8 @@ async function settle(
 
 /**
  * `items`, with the `deps` a candidate may lack (above) put back from `want`: on a table without
- * days, those on a field whose value the candidate's write repeats from an earlier one. Counted.
+ * days, those on a field whose value the candidate's write repeats from an earlier one, and with any
+ * such field those on whether the row exists. Counted.
  */
 function withDepsLeftOut(
   x: History,
@@ -333,13 +334,16 @@ function withDepsLeftOut(
 ) {
   if ((x.time ?? "state") === "state") return items;
   const names = [...(x.time === "event" ? ["date"] : []), ...x.fields];
-  const repeats = (event: number, field: string | undefined): boolean => {
+  const repeats = (event: number, dep: { field?: string; existence?: number }): boolean => {
     const i = Number(/w(\d+)$/.exec(h.said(event))?.[1]);
-    const name = names[Number(field?.slice(1)) - 1];
-    const value = name === undefined ? undefined : x.writes[i]?.set?.[name];
-    return (
-      value !== undefined && made.some((j) => j < i && x.writes[j]?.set?.[name as string] === value)
-    );
+    const on = dep.existence === undefined ? [names[Number(dep.field?.slice(1)) - 1]] : x.fields;
+    return on.some((name) => {
+      const value = name === undefined ? undefined : x.writes[i]?.set?.[name];
+      return (
+        value !== undefined &&
+        made.some((j) => j < i && x.writes[j]?.set?.[name as string] === value)
+      );
+    });
   };
   const out = structuredClone(items);
   for (const [name, entries] of Object.entries(out))
@@ -347,7 +351,7 @@ function withDepsLeftOut(
       const deps: string[] | undefined = want[name]?.[path]?.deps;
       if (!path.startsWith("candidates/") || deps === undefined) continue;
       const lacks = deps.filter((d) => !b.deps.includes(d));
-      const left = lacks.filter((d) => repeats(b.event, JSON.parse(d).field));
+      const left = lacks.filter((d) => repeats(b.event, JSON.parse(d)));
       if (left.length === 0) continue;
       counted();
       b.deps = [...b.deps, ...left].sort();
@@ -849,6 +853,28 @@ it.each<{ time: "event" | "none" }>([{ time: "event" }, { time: "none" }])(
     };
     await holds({ ...x, words: ["amount of w3"], order: [0] });
     await holds({ ...x, words: ["w2", "w1"], order: [0] });
+  },
+);
+
+// Written, the candidate names the revoke too, though nothing of it comes from there: no value, and
+// a table without days has no interval to cut (09-event-format «item.refreshed»).
+it.each<{ time: "event" | "none" }>([{ time: "event" }, { time: "none" }])(
+  "a candidate with the row's value, on a row revoked since, on a table of time $time",
+  async ({ time }) => {
+    const x: History = {
+      time,
+      fields: ["note"],
+      writes: [
+        { set: { note: "0" } },
+        { does: "revoke", seen: 0 },
+        { set: { note: "0" }, seen: 0, apart: true },
+      ],
+    };
+    const given = { ...x, words: ["note of w2"], order: [0] };
+    const r = await holds(given);
+    expect([...r.reached]).toContain("a candidate naming less than when written");
+    for (const how of ["take_candidate", "keep_effective", "take_previous"] as const)
+      await holds({ ...given, decided: { how, which: 0 } });
   },
 );
 

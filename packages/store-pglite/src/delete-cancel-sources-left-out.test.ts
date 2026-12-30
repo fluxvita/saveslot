@@ -61,4 +61,30 @@ describe.each(F.KINDS)("%s table", (kind) => {
       expect(await after(true)).toEqual(plain);
     },
   );
+
+  // Nor does it name the revoke of the row it was written after.
+  it("the revoke a candidate no longer names is deleted", async () => {
+    const after = async (first: boolean) => {
+      await F.restart();
+      const r = await F.row(kind);
+      await r.set("quince");
+      const seen = r.ver();
+      await r.step({ intent: "revoke", ...r.span, acknowledge: ["overwrite"] });
+      const revoked = F.requests();
+      await r.set("quince", { ver: seen, acknowledge: [], evidence_by_field: { word: [0] } });
+      const repeats = F.requests();
+      const written = await entries();
+      if (first) await F.cancel(await F.remove(repeats));
+      expect(await entries()).toEqual(written);
+      const id = await F.remove(revoked);
+      const pendingNow = await entries();
+      await F.carryOut(id);
+      expect(await entries()).toEqual(pendingNow);
+      await F.replaysTheSame();
+      return { written, pendingNow };
+    };
+    const plain = await after(false);
+    expect(plain.written).toHaveLength(1);
+    expect(await after(true)).toEqual(plain);
+  });
 });
