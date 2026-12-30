@@ -1,5 +1,6 @@
 import { availableParallelism } from "node:os";
 import { defineConfig } from "vitest/config";
+import { ByTime } from "./scripts/shards.ts";
 
 export default defineConfig({
   resolve: {
@@ -20,6 +21,8 @@ export default defineConfig({
     // the cases on Vitest's 5 s default; on the CI runner's 4 CPUs it stays 3. Not a percentage,
     // which would give the CI runner 2. VITEST_MAX_WORKERS still overrides it.
     maxWorkers: Math.min(5, Math.max(availableParallelism() - 1, 1)),
+    // With --shard, the files are shared out by the time they took before (scripts/shards.ts).
+    sequence: { sequencer: ByTime },
     // A case or a hook that takes longer than this fails as timed out. Vitest's defaults (5 s for
     // a case, 10 s for a hook) are a few times what many cases take on a quiet machine: a case
     // that derives an export's key with scrypt at the format's default work factor

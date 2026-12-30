@@ -120,8 +120,8 @@ export function scriptArgs(script: string): string[] {
  * install, usually under 30 s) and after. The cases that are no property are not stopped: they go on
  * after the deadline and can still meet the job's timeout, so a seed is printed as its property fails.
  *
- * When the slowest of the three shards goes past 20 minutes, look at how the files are
- * divided and at the longest ones again, before properties are stopped.
+ * When the slowest of the three shards goes past 20 minutes, write the table they are divided by
+ * again (scripts/test-times.ts) and look at the longest files, before properties are stopped.
  */
 export const PROP_TIME = 24 * 60_000;
 
