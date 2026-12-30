@@ -28,8 +28,14 @@ export const READS: Readonly<Record<string, readonly string[]>> = {
   "scripts/mark-bins.test.ts": ["packages/saveslot/src/bin.ts"],
   "scripts/test-reads-cases/starts-in.case.ts": ["scripts/test-reads-cases/"],
   "scripts/test-reads.test.ts": ["./"],
-  "scripts/test-tmp.test.ts": ["scripts/test-tmp-cases/"],
-  // Tests served by Vite, or that read the sources beside them.
+  "scripts/test-tmp.test.ts": [
+    "scripts/test-tmp-cases/",
+    "scripts/test-tmp-cases/clean.case.ts",
+    "scripts/test-tmp-cases/left-process.case.ts",
+    "scripts/test-tmp-cases/vitest.config.ts",
+  ],
+  // Tests served or built by Vite, or that read the sources beside them.
+  "packages/daemon/src/shared-page.browser.test.ts": ["packages/ui/", "packages/web/"],
   "packages/ui/src/compat.test.ts": ["packages/ui/"],
   "packages/ui/src/components.test.ts": ["packages/ui/"],
   "packages/ui/src/guarantees.browser.test.ts": ["packages/server/src/web-files.ts"],
