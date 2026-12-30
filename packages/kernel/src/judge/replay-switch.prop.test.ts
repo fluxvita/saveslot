@@ -569,4 +569,21 @@ describe("a state table, two switches each filling a constant", () => {
     const fill = [{ after: 3, to: requiring(), field: F3 }];
     expect(filledThenDeleted(requiring(), all, fill, "S3")).toEqual({ filled: 2, left: 1 });
   });
+
+  // The other direction: 11-03 is the second write's alone, and it is deleted. The constant that ended
+  // there does not state the day in its place, so what was taken runs on to 11-07.
+  it("a day a constant gave, its sources all deleted: what was taken runs on past it", () => {
+    const all = [
+      wrote(1, days("2026-11-07"), F2, "4"),
+      wrote(2, days("2026-10-15", "2026-11-03"), F2, "4"),
+      {
+        ...conflicting(3, "2026-10-20", 1),
+        fields: { [F2]: { value: "1", sources: ["S3"] } },
+      } as unknown as Op,
+      wrote(4, days("2026-11-01"), F2, "4"),
+      { ...takePrevious(5, 3, [F2]), decision: "take_candidate", take: 31 } as unknown as Op,
+    ];
+    const fill = [{ after: 2, to: requiring(), field: F3 }];
+    expect(filledThenDeleted(requiring(), all, fill, "S2")).toEqual({ filled: 2, left: 1 });
+  });
 });

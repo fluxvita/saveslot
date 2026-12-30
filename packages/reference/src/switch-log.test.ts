@@ -270,18 +270,18 @@ describe("a deletion by source across a schema switch", () => {
     });
   }
 
+  const days = (from: string, to?: string) => ({
+    from: { mode: "given", value: `2026-${from}` as BizPoint },
+    to: to === undefined ? { mode: "open" } : { mode: "given", value: `2026-${to}` as BizPoint },
+  });
+  const none: TableSchema = { kind: "state", required: [] };
+  const over = (seen: number) => ({ seen, seenCurrent: true, acknowledge: ["overwrite"] }) as const;
+
   // The third write read the first version: only the constant gives the entity a value on the days it
   // speaks of there, up to 11-03, where the second write ends too. With S3 deleted the constant's
   // stretch goes; the second write, not deleted, still states 11-03, so what was put back stops there,
   // and the value written from 10-20 on is still there after it.
   it("a day reached through a constant is stated by a source that stands, the constant gone", () => {
-    const days = (from: string, to?: string) => ({
-      from: { mode: "given", value: `2026-${from}` as BizPoint },
-      to: to === undefined ? { mode: "open" } : { mode: "given", value: `2026-${to}` as BizPoint },
-    });
-    const none: TableSchema = { kind: "state", required: [] };
-    const over = (seen: number) =>
-      ({ seen, seenCurrent: true, acknowledge: ["overwrite"] }) as const;
     const log = [
       put(1, { f1: "1" }, { valid: days("11-07") } as Partial<WriteOp>),
       put(2, { f1: "2" }, { valid: days("10-10", "11-03"), ...over(1) } as Partial<WriteOp>),
@@ -314,6 +314,35 @@ describe("a deletion by source across a schema switch", () => {
       (x) => x.value === "5",
     );
     expect(five?.valid).toEqual([{ from: "2026-11-03", to: null }]);
+  });
+
+  // Only the second write states 11-03, where the constant's first stretch ends. With S2 deleted
+  // nobody does, the constant neither: the value taken runs on to 11-07, which the first write states.
+  it("a day reached through a constant, its sources all deleted, is not stated any more", () => {
+    const log = [
+      put(1, { f1: "4" }, { valid: days("11-07") } as Partial<WriteOp>),
+      put(2, { f1: "4" }, { valid: days("10-15", "11-03"), ...over(1) } as Partial<WriteOp>),
+      {
+        ...change(3, none, {}),
+        constraints: { f2: { required: true } },
+        backfill: { f2: "unset" },
+      },
+      put(4, { f1: "1" }, { from: "10-20", seen: 1 }),
+      put(5, { f1: "4" }, { valid: days("11-01"), ...over(4) } as Partial<WriteOp>),
+      {
+        kind: "resolve",
+        op: 6,
+        event: 6,
+        decision: "take_candidate",
+        candidates: [4],
+        unit: ["f1"],
+        take: 4,
+      },
+    ] as unknown as LogEntry[];
+    const taken = (x: LogEntry[]) =>
+      evaluateLog(none, x).final.fields["f1" as FieldId]?.find((v) => v.value === "1")?.valid;
+    expect(taken(log)).toEqual([{ from: "2026-10-20", to: "2026-11-03" }]);
+    expect(taken([...log, del(7, "S2")])).toEqual([{ from: "2026-10-20", to: "2026-11-07" }]);
   });
 
   it("without a deletion, the log gives what the switch gives on its own", () => {
