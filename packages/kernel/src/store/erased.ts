@@ -44,7 +44,9 @@ export async function executedTouching(tx: ReadTx, seqs: readonly number[]): Pro
  * `write.base` on it; o is the earliest such write's operation, or earlier, the operation of a
  * deletion confirmation or cancellation E whose `restated/*` blocks it lists, when E lists the row
  * in its `results/<k>/target` or touches it by the first rule itself (a cancellation as the deletion it cancels);
- * and of a `values.resettled` whose `restated/*` it lists, when that lists the row in its `rows/<k>`.
+ * and of a `values.resettled` whose `restated/*` it lists, when that lists the row in its `rows/<k>`;
+ * and of a schema switch whose constants on the row's table (`backfill/<t>/…`) it lists, whichever
+ * row they are of: a replay finds the block cleared, and nothing else says it.
  * Only rows with `o < c`. Sorted by table, then row.
  */
 export async function touchedByDeletion(
@@ -133,6 +135,21 @@ export async function touchedBy(
         if (inResults.has(key) || itsOwn.has(key)) x.o = Math.min(x.o, Number(e.op));
       }
     }
+  }
+  // The switches whose constants it lists, by the tables those are on.
+  const filled = new Map<number, Set<string>>();
+  for (const p of listed) {
+    const table = /^backfill\/([^/]+)\//.exec(p.path)?.[1];
+    if (table !== undefined) filled.set(p.seq, (filled.get(p.seq) ?? new Set()).add(table));
+  }
+  if (filled.size > 0 && touched.size > 0) {
+    const switches = await tx.query<{ seq: unknown; op: unknown }>(
+      "SELECT seq, COALESCE(op, seq) AS op FROM log_events WHERE seq = ANY($1)",
+      [[...filled.keys()]] as never,
+    );
+    for (const e of switches.rows)
+      for (const x of touched.values())
+        if (filled.get(Number(e.seq))?.has(x.table)) x.o = Math.min(x.o, Number(e.op));
   }
   return [...touched.values()]
     .filter((x) => x.o < c)
