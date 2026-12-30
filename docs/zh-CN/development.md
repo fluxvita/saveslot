@@ -110,6 +110,8 @@ CI 跑 `pnpm check`，拆成三个作业（`check:static`、`test:unit`、`test:
 
 CI 还用 gitleaks 扫描提交里有没有密钥。改到 connector-core 或 connector-ts 的拉取请求上，CI 在 PostgreSQL 上跑 connector-core 的测试（`pnpm test:postgres:connector-core`）。合并之后，CI 另外跑 `pnpm test:postgres`；每晚与发布分支上，还在 Node 26 上再跑一遍 `pnpm check`。拉取请求只改文档（`docs/` 下的 Markdown、图片、JSON、YAML 文件，changeset，根目录的 Markdown 文件，`examples/` 下的示例）和网页包（`packages/web` 与 `packages/ui`，它们的 `package.json` 除外）时，单测与性质测试里只跑读得到改动的那些：读文档的测试、网页包自己的测试、依赖网页包的包的测试，以及别处读网页包文件的测试。第一类与最后一类的名单在 `scripts/doc-tests.ts`，读了文档或网页包却不在名单上的测试会在 CI 里失败。只要还改了别的文件，就全部都跑。
 
+CI 还查每个测试文件依赖了哪些代码：读取、列出、启动或加载了仓库里自己没有 import 的代码，这个文件就不通过，并打印出要加进 `scripts/test-reads.ts` 的 `READS` 的那一行。在本地要看，就带 `TEST_READS=1` 跑这个文件。
+
 ## 只跑一个测试
 
 测试从仓库根目录运行。Vitest 把工作区里的包解析到它们的 TypeScript 源码，所以不用先构建。
