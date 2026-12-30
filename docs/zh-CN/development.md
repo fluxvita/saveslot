@@ -261,7 +261,7 @@ PROP_SEED=<seed> PROP_PATH="<path>" pnpm vitest run <the failing *.prop.test.ts>
 PROP_RUNS=20000 pnpm vitest run packages/reference/src/log.prop.test.ts
 ```
 
-用它把样本数调高。其中很多性质还要求一个最低比例的样本走到它要查的情形，所以样本数太小时会单因这一条而失败。
+用它把样本数调高。其中很多性质还要求一个最低比例的样本走到它要查的情形，所以样本数太小时会单因这一条而失败。另一些检查只在样本数达到某个数时才成立：样本不够，运行就失败，并说出需要多少。
 
 **日志。** `saveslot setup` 启动的服务把日志写在 `~/.saveslot/run/saveslot.log`。测试里能观察到的，是测试运行和检查脚本的输出。
 

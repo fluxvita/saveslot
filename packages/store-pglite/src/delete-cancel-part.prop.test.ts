@@ -34,7 +34,7 @@ import {
   write,
 } from "@fluxvita/saveslot-kernel";
 import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
-import { propRuns } from "@fluxvita/saveslot-reference/testing";
+import { enoughSamples, propRuns } from "@fluxvita/saveslot-reference/testing";
 import fc from "fast-check";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
@@ -341,7 +341,9 @@ describe.each([
         );
     }
     // The generator still makes the shape; the fixed cases are in delete-cancel-part.test.ts.
-    if (SEED === 20261224 && RUNS >= 15)
-      expect(seen["part of a write's fields taken, given back"] ?? 0).toBeGreaterThan(1);
+    const shape = "part of a write's fields taken, given back";
+    const seed = { at: 20261224, used: SEED };
+    if (enoughSamples({ check: shape, needs: 15, runs: RUNS, seed }))
+      expect(seen[shape] ?? 0).toBeGreaterThan(1);
   });
 });

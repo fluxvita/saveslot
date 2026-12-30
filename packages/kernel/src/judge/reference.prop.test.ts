@@ -16,10 +16,12 @@
 import { evaluateLog, type Op, type TableSchema } from "@fluxvita/saveslot-reference";
 import {
   EVENT,
+  enoughSamples,
   groupInstantOps,
   Hits,
   propRuns,
   STATE,
+  soaking,
 } from "@fluxvita/saveslot-reference/testing";
 import fc from "fast-check";
 import { describe, expect, it, vi } from "vitest";
@@ -28,10 +30,16 @@ import { judgeOp, stateFromRecord, view } from "./judge.ts";
 import { type Decision, type Judged, judged, scenario } from "./scenarios.fixture.ts";
 import { EVERYTHING, type RowState, refKey } from "./state.ts";
 
-vi.setConfig({ testTimeout: 60_000 });
-fc.configureGlobal({ interruptAfterTimeLimit: 50_000, markInterruptAsFailure: true });
+// A soak run takes more samples, and as much more time: what is too rare to check at 1,500 is
+// checked there (the corroboration cut, at the end).
+const SOAK = soaking();
+const RUNS = propRuns(SOAK ? 6000 : 1500);
+vi.setConfig({ testTimeout: SOAK ? 240_000 : 60_000 });
+fc.configureGlobal({
+  interruptAfterTimeLimit: SOAK ? 200_000 : 50_000,
+  markInterruptAsFailure: true,
+});
 
-const RUNS = propRuns(1500);
 const SEED = process.env["PROP_SEED"] === undefined ? undefined : Number(process.env["PROP_SEED"]);
 /**
  * The items as the reference lists them, with their registrations. The proposal of an awaiting
@@ -278,6 +286,9 @@ const both = [
   ["state, f2 and f3 required", { ...STATE, required: ["f2", "f3"] }, true],
   ["state, no required field", { ...STATE, required: [] }, true],
 ] as const;
+
+/** The samples of the state tables that reached a corroboration cut by a change since. */
+let cutsReached = 0;
 
 describe.each(both)("%s table", (_, schema, isState) => {
   it("every step leaves the row or entity the reference evaluator gives", () => {
@@ -582,15 +593,7 @@ describe.each(both)("%s table", (_, schema, isState) => {
     });
     if (process.env["JUDGE_STATS"]) console.log(schema.kind, JSON.stringify(seen));
     hits.check();
-    // A corroboration cut by a change since (05-time «Writing with the same value») is reached, on state tables
-    // only: at the default 1,500 samples about 2.5 a run on state tables (1 to 4 over ten seeds),
-    // 0 on event tables in all ten (no default end there), so a check at the default would fail
-    // about one run in twelve with nothing wrong.
-    // It is checked from 6,000 samples on (a soak run; about 10 expected, none with odds under
-    // 1e-4); at the default the fixed cases of corroboration-orders.test.ts carry this path. The
-    // generator's weights for it are to come.
-    if (schema.kind === "state" && RUNS >= 6000)
-      expect(seen["corroborationCut"] ?? 0).toBeGreaterThan(0);
+    if (isState) cutsReached += seen["corroborationCut"] ?? 0;
     // take_candidate reaches each of these situations: guards against a generator gone
     // degenerate, not shares. At the default 1,500 samples the rarest is take_revoke on event
     // tables, about 14 a run at the least seen over 5 runs: missing it entirely has odds e^-14,
@@ -631,3 +634,16 @@ describe.each(both)("%s table", (_, schema, isState) => {
     }
   });
 });
+
+// A corroboration cut by a change since (05-time «Writing with the same value») is reached on state
+// tables only, and seldom: 6,000 samples, the soak's, reach it about 6 times a table (1 to 10 over
+// seven runs), so one table alone would miss it now and then with nothing wrong. The four are
+// counted together. At the default 1,500 samples it is not checked: the fixed cases of
+// corroboration-orders.test.ts carry this path. The generator's weights for it are to come.
+it.runIf(SOAK)(
+  "the samples of the state tables reach a corroboration cut by a change since",
+  () => {
+    const check = "a corroboration cut by a change since";
+    if (enoughSamples({ check, needs: 6000, runs: RUNS })) expect(cutsReached).toBeGreaterThan(0);
+  },
+);

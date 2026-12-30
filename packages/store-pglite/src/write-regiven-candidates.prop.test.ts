@@ -38,7 +38,7 @@ import {
 import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
 import { createSlotEvents, writeInTx } from "@fluxvita/saveslot-kernel/testing";
 import { evaluateLog, type LogEntry } from "@fluxvita/saveslot-reference";
-import { EVENT, propRuns, STATE } from "@fluxvita/saveslot-reference/testing";
+import { EVENT, enoughSamples, propRuns, STATE } from "@fluxvita/saveslot-reference/testing";
 import fc from "fast-check";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { expectAsGiven, expectNoGuard } from "./testing/as-given.fixture.ts";
@@ -568,7 +568,8 @@ describe.each([
     }
     // The generator still makes each shape, but `opens`: the default samples have none of it, and
     // what holds it is "an item the deletion itself opened" in write-regiven-candidates.test.ts.
-    if (SEED === 20261224 && RUNS >= 20)
+    const seed = { at: 20261224, used: SEED };
+    if (enoughSamples({ check: "the shapes the generator makes", needs: 20, runs: RUNS, seed }))
       for (const shape of isState ? ["several", "end"] : ["several"]) {
         const made = Object.entries(seen).filter(([k]) => k.startsWith(`${shape}, `));
         expect({ shape, made: made.reduce((sum, [, n]) => sum + n, 0) > 1 }).toEqual({
