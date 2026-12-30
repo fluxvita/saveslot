@@ -28,8 +28,8 @@
 | `connections.update`，放宽 slot 范围时 | 确认 | 能放宽范围，就能把 Agent 自己的连接实例扩到全部 slot（同上）。新范围不超出当前范围（含从「全部」改成列表）算收窄，直接执行；改名也直接执行 |
 | `export` | 确认 | 一次拿走全部数据与源数据原文 |
 | `policy.set` | 确认 | 改了哪些改动不经确认就生效，相当于改确认规则本身 |
-| `artifact.share_invite` | 确认 | 发出的链接是给别人看数据的第一步 |
-| `artifact.share_confirm` | 确认 | 让另一个账户看到数据（[`../12-artifacts/06-sharing.md`](../12-artifacts/06-sharing.md)） |
+
+**分享 Artifact 不在其中**：添加人、公开、恢复与换链接由网页会话直接执行，工作台会话不能做（[`../12-artifacts/06-sharing.md`](../12-artifacts/06-sharing.md) §8）。更早的版本记下、还没有执行的 `artifact.share_invite` 与 `artifact.share_confirm`，执行时一律拒绝，写明要到查看界面的分享弹窗里重新做。
 
 「确认」指 §3 起的整套：记下待确认的操作，由人在页面之外确认。命令行登录的用户会话做这些操作不经这一套，直接执行。一个用户会话是哪一种，按它的授权属于哪个客户端认：属于 `saveslot-console` 的是工作台会话。
 
@@ -198,8 +198,6 @@ interface WaitingConfirmation extends ConfirmationStatus {
 | `connections.update` | `id`、`name`（连接实例的名字）、`slots`（新的范围）、`from`（发起时的范围） |
 | `policy.set` | `slot`、`set`（要改的键，照请求给的）、`policy`（发起时的策略） |
 | `export` | `after_seq`（给了才有）、`include_pending_deletion` |
-| `artifact.share_invite` | `artifact`（ID 与标题）、`slot`、`columns`（对方会看到的列，按查询）、`params`（能切换的参数） |
-| `artifact.share_confirm` | 上面几样，加 `invitation` 或 `share`、`account` 与 `code`（对方的账户名与短码，显示时现读）、`changes`（恢复暂停的分享时）、`acceptance` |
 
 ## 6. 存储
 
@@ -253,7 +251,7 @@ interface WaitingConfirmation extends ConfirmationStatus {
 
 **结果**（导出除外）只在提交之后的那一页：
 
-- 新令牌只显示一次，写明没存下来就吊销这个连接再签发；分享的链接同样只显示一次，写明没抄下来就撤回这份邀请、另发一份；
+- 新令牌只显示一次，写明没存下来就吊销这个连接再签发；
 - 发起之后变了（`confirmation_mismatch`）：写明什么也没做，要重新发起；
 - 租户取不到：项回到等待（§3.3），页面签发新的链接、重新显示；
 - 不能确定是否执行过：写明可能已经执行，先看列表再决定要不要重新发起，不说「什么也没改」。

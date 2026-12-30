@@ -76,7 +76,7 @@ Agent 经 **MCP** 连 SaveSlot（第 1 章介绍过：Agent 调用外部工具�
 
 Artifact 是 Agent 为用户做的、数据始终最新的看板或报告：保存的是一份声明（查什么、用哪些区块展示），每次查看时现查现画（规格 [`../spec/12-artifacts/`](../spec/12-artifacts/README.md)）。
 
-服务器模式下，用户可以把单个 Artifact 分享给同一部署里的另一个账户：`saveslot artifact share` 给出一个邀请链接，对方接受之后，`saveslot artifact share-confirm` 显示对方是谁、会看到什么，确认后分享生效。对方看得到实时结果，看不到 SQL、slot 与用户的其他 Artifact。查询、对方看到的列、参数，或用到的表的定义变了，分享就暂停，等用户看过改动、重新确认；数据更新、标题与文字的修改直接显示给对方。`saveslot artifact unshare` 撤回。这些也能在查看界面里做，对方在那里的「分享给我的」看到它。只有用户能分享，Agent 不能（规格 [`../spec/12-artifacts/06-sharing.md`](../spec/12-artifacts/06-sharing.md)）。
+服务器模式下，用户可以把单个 Artifact 分享给别人，在查看界面的「分享」弹窗里做：填上对方的邮箱，再把链接发给 TA，对方用这个邮箱登录就看得到；也可以改成知道链接的任何人都能看，不用登录。看的人看得到实时结果，看不到 SQL、slot 与用户的其他 Artifact。查询、能看到的列、参数，或用到的表的定义变了，分享就暂停，等用户看过改动、点恢复；数据更新、标题与文字的修改直接显示出来。移除一个人、停止公开、换链接也在这个弹窗里。命令行的 `saveslot artifact share` 只打开这个弹窗，`shares` 列出、`unshare` 移除、`unpublish` 停止公开。对方打开过的，在查看界面的「分享给我的」里也找得到。只有用户能分享，Agent 不能。没开查看界面的部署不能新增分享；按邮箱添加人还要用外部登录，并打开 `SAVESLOT_TRUST_VERIFIED_EMAIL`（规格 [`../spec/12-artifacts/06-sharing.md`](../spec/12-artifacts/06-sharing.md)、[`../spec/12-artifacts/07-public-links.md`](../spec/12-artifacts/07-public-links.md)）。
 
 Agent 调用工具后收到的是一段文本。它长什么样，前面有三份实例：第 2 章第一步的写入回执、第三步"成为候选"的回执，第 6 章第 3 节的查询结果。
 
@@ -511,7 +511,7 @@ $ saveslot export --encrypt -o saveslot-2026-11.ndjson.age
 | 图形界面的 App | 命令行，或交代给 Agent |
 | 开发者 SDK（把 SaveSlot 嵌进别人的 Agent） | 只有 SaveSlot 服务这一种形态 |
 | 表级、字段级的数据权限 | 四种动作权限 × slot 范围 |
-| 多人共享的 slot | 一个租户就是一个用户。服务器模式下可以把单个 Artifact 分享给同一部署里的另一个账户：对方看得到实时结果，读不了 slot |
+| 多人共享的 slot | 一个租户就是一个用户。服务器模式下可以把单个 Artifact 分享给别人：对方看得到实时结果，读不了 slot |
 | 加密 | SaveSlot 不做应用层加密；静态加密在服务器模式下由部署方决定、在本机模式下由磁盘加密决定，服务器的运营方（包括云服务）读得到数据。删除靠物理删除。导出文件可以用口令加密（第 6 节） |
 | 弹窗确认（MCP 的 elicitation） | Agent 在对话里征得用户同意后再调用 |
 | 经接口删除整个账号 | 服务器模式由运维用 `server tenant delete` 做（第 13 章第 3 节）；本机模式删掉数据目录与配置目录（第 8 章第 8 节）。单个 slot 由用户自己整个删除（第 8 章第 12 节） |

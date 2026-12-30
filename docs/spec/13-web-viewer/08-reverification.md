@@ -28,8 +28,8 @@ It can be confirmed on the command line (§4) in both modes; server mode also ha
 | `connections.update` that widens the slot range | Confirmed | Whoever can widen a range can extend an Agent's own connection to every slot (as above). A new range that goes nowhere beyond the present one, from "all" to a list included, is narrower and is carried out directly; so is a rename |
 | `export` | Confirmed | It takes all the data and the text of the source data at once |
 | `policy.set` | Confirmed | Changing which changes take effect without confirmation is changing the confirmation rules themselves |
-| `artifact.share_invite` | Confirmed | The link it makes is the first step to letting someone else see data |
-| `artifact.share_confirm` | Confirmed | It lets another account see data ([`../12-artifacts/06-sharing.md`](../12-artifacts/06-sharing.md)) |
+
+**Sharing an Artifact is not among them**: a web session adds people, publishes, resumes and resets the link directly, and a console session cannot ([`../12-artifacts/06-sharing.md`](../12-artifacts/06-sharing.md) §8). An `artifact.share_invite` or `artifact.share_confirm` that an earlier version recorded and that was not carried out is always refused when it comes to be, saying that it has to be done again in the sharing dialog of the viewer.
 
 "Confirmed" means all of §3 onwards: the operation is recorded as pending, and a person confirms it outside the page. A user session signed in on the command line does these operations directly, without any of it. Which one a user session is, is told by the client its authorization is of: `saveslot-console` for a console session.
 
@@ -198,8 +198,6 @@ The state contains neither the parameters nor the result. The shapes of `params`
 | `connections.update` | `id`, `name` (the connection's), `slots` (the new range), `from` (the range it had) |
 | `policy.set` | `slot`, `set` (the keys to change, as the request gave them), `policy` (the policy it had) |
 | `export` | `after_seq` (when given), `include_pending_deletion` |
-| `artifact.share_invite` | `artifact` (ID and title), `slot`, `columns` (the columns the other account will see, by query), `params` (the parameters it can switch) |
-| `artifact.share_confirm` | The same, and `invitation` or `share`, `account` and `code` (the other account's name and the short code, read when shown), `changes` (when resuming a paused share), `acceptance` |
 
 ## 6. Storage
 
@@ -253,7 +251,7 @@ In server mode only. It is the kind `operation` of the confirmation page for the
 
 **The result**, but for an export, is only on the page after the submission:
 
-- a new token is shown once, saying that if it was not kept, the connection is to be revoked and another issued; the link of a share is shown once too, saying that if it was not copied, that invitation is to be withdrawn and another made;
+- a new token is shown once, saying that if it was not kept, the connection is to be revoked and another issued;
 - changed since it was asked for (`confirmation_mismatch`): the page says that nothing was done and to start again;
 - the tenant is not to be had: the operation goes back to waiting (§3.3), and the page issues a new link and shows it again;
 - when it is not known whether it was carried out: the page says it may have been, and to look at the list before starting again; it does not say that nothing changed.
