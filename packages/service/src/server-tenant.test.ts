@@ -26,10 +26,10 @@ import {
 import {
   createServerTenant,
   creatingBusy,
-  creationForTests,
   databaseOf,
   ServerTenantError,
 } from "./server-tenant.ts";
+import { creationForTests } from "./server-tenant-wait.ts";
 
 const T = 120_000;
 const NOW = "2026-11-20T10:00:00.000Z";
