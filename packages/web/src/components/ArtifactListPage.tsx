@@ -217,6 +217,9 @@ export function ArtifactListPage({
                 <div className="wv-artifact-body">
                   <div className="wv-artifact-card-top">
                     <h2 className="wv-artifact-card-title">{a.title}</h2>
+                    {a.public === true && (
+                      <span className="wv-share-mark">{s.shared.publicMark}</span>
+                    )}
                     {a.health !== "ok" && (
                       <span className={`wv-health-pill is-${a.health}`}>
                         <span className={`ss-lamp ${healthLampClass(a.health)}`} />

@@ -48,15 +48,26 @@ export function useShares(
   return { ...shares, reload };
 }
 
-/** What the owner has to see to: how many of each. */
-export function toSeeTo({ invitations, shares }: ArtifactSharesResult) {
+/** A share or a public link nobody can use any more: there is nothing to remove, only to take off. */
+export const unusable = (x: { readonly state: string }) =>
+  x.state === "restored" || x.state === "account_unknown";
+
+/** What the head of the page says: who can see it now, and what the owner has to see to. */
+export function seenBy({ shares, public: link }: ArtifactSharesResult) {
+  const all = [...shares, ...(link !== undefined ? [link] : [])];
   return {
-    paused: shares.filter((x) => x.state === "paused").length,
-    restored: shares.filter((x) => x.state === "restored").length,
-    accepted: invitations.filter((x) => x.status === "accepted" || x.status === "stalled").length,
+    anyone: link?.state === "active",
+    ...(link?.state === "active" && link.text_changed_at !== undefined
+      ? { textChangedAt: link.text_changed_at }
+      : {}),
+    people: shares.filter((x) => x.state === "active" || x.state === "not_opened").length,
+    paused: all.some((x) => x.state === "paused"),
+    restored: all.some((x) => x.state === "restored"),
   };
 }
 
-/** The accounts that see it, or would once it is resumed or its data is back. */
-export const sharedWith = ({ shares }: ArtifactSharesResult): number =>
-  shares.filter((x) => x.state !== "restored" && x.state !== "account_unknown").length;
+/** Whom the deletion of it takes it from: those who see it, or would once it is resumed. */
+export const sharedWith = ({ shares, public: link }: ArtifactSharesResult) => ({
+  people: shares.filter((x) => !unusable(x) && x.state !== "expired").length,
+  anyone: link !== undefined && link.state !== "restored",
+});

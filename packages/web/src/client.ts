@@ -17,10 +17,16 @@ import type {
   ArtifactEvaluateResult,
   ArtifactGetResult,
   ArtifactHealthResult,
+  ArtifactLinkResult,
   ArtifactListResult,
   ArtifactPatchOp,
+  ArtifactPublishResult,
+  ArtifactResetLinkResult,
+  ArtifactSharePreviewResult,
+  ArtifactShareResult,
   ArtifactSharesResult,
   ArtifactSpec,
+  ArtifactUnshareResult,
   ArtifactWriteResult,
   AsOfParams,
   AsOfResult,
@@ -85,9 +91,10 @@ export type OfOneTable<P> = P & { readonly table: QualifiedTableName };
 const withKey = (key: string | undefined) =>
   key === undefined ? {} : { headers: { "idempotency-key": key } };
 
-/** An invitation or a share, as `artifact.share_confirm` names it. */
-export type ShareNamed = { readonly invitation: string } | { readonly share: string };
-const sharesPath = (artifact: string) => `/web/artifacts/${encodeURIComponent(artifact)}/shares`;
+/** Whom `artifact.share` is about: an address to add, or a paused share to resume. */
+export type ShareWith = { readonly email: string } | { readonly share: string };
+const artifactAt = (artifact: string) => `/web/artifacts/${encodeURIComponent(artifact)}`;
+const sharesPath = (artifact: string) => `${artifactAt(artifact)}/shares`;
 
 type Query = Record<string, string | number | boolean | undefined>;
 
@@ -481,22 +488,48 @@ export class WebClient {
     });
   }
 
-  /** `POST /web/artifacts/{id}/shares` (`artifact.share_invite`): only asked for here. It takes no body. */
-  inviteToShare(artifact: string, key: string) {
-    return this.#call<unknown>("POST", sharesPath(artifact), withKey(key));
-  }
-
-  /** `POST …/shares/confirm` (`artifact.share_confirm`): only asked for here. */
-  confirmShare(artifact: string, o: ShareNamed & { acceptance: string }, key: string) {
-    return this.#call<unknown>("POST", `${sharesPath(artifact)}/confirm`, {
-      body: o,
-      ...withKey(key),
+  /** `POST /web/artifacts/{id}/shares` (`artifact.share`): takes effect at once. */
+  share(artifact: string, whom: ShareWith, acceptance: string) {
+    return this.#call<ArtifactShareResult>("POST", sharesPath(artifact), {
+      body: { ...whom, acceptance },
     });
   }
 
-  /** `DELETE …/shares/{share or invitation}` (`artifact.unshare`). */
-  unshare(artifact: string, id: string) {
-    return this.#call<unknown>("DELETE", `${sharesPath(artifact)}/${encodeURIComponent(id)}`);
+  /** `GET …/shares/preview` (`artifact.share_preview`): what the others see when they open it. */
+  previewShare(artifact: string, signal: AbortSignal) {
+    return this.#call<ArtifactSharePreviewResult>("GET", `${sharesPath(artifact)}/preview`, {
+      signal,
+    });
+  }
+
+  /** `DELETE …/shares/{share}` (`artifact.unshare`). */
+  unshare(artifact: string, share: string) {
+    return this.#call<ArtifactUnshareResult>(
+      "DELETE",
+      `${sharesPath(artifact)}/${encodeURIComponent(share)}`,
+    );
+  }
+
+  /** `POST …/link` (`artifact.link`): its link, made when there is none. */
+  artifactLink(artifact: string) {
+    return this.#call<ArtifactLinkResult>("POST", `${artifactAt(artifact)}/link`);
+  }
+
+  /** `POST …/link/reset` (`artifact.reset_link`): another link; the one before stops working. */
+  resetLink(artifact: string) {
+    return this.#call<ArtifactResetLinkResult>("POST", `${artifactAt(artifact)}/link/reset`);
+  }
+
+  /** `POST …/public` (`artifact.publish`): anyone with the link sees it; resumes a paused one. */
+  publish(artifact: string, acceptance: string) {
+    return this.#call<ArtifactPublishResult>("POST", `${artifactAt(artifact)}/public`, {
+      body: { acceptance },
+    });
+  }
+
+  /** `DELETE …/public` (`artifact.unpublish`). */
+  unpublish(artifact: string) {
+    return this.#call<unknown>("DELETE", `${artifactAt(artifact)}/public`);
   }
 
   /** `GET /web/tenants` (`tenants.list`): the name this user filled in for themselves, if any. */

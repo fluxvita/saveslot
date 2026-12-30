@@ -834,7 +834,7 @@ describe("the activity hub in a browser", () => {
         () => held,
         (h) => h,
       );
-      await page.locator(".wv-detail-actions .wv-btn-subtle").click();
+      await page.locator(".wv-detail-actions .wv-btn-subtle").last().click();
       const input = page.locator(".wv-drawer input[type=text], .wv-drawer input:not([type])");
       await input.first().fill("My name");
       release();
@@ -1223,7 +1223,7 @@ describe("the activity hub in a browser", () => {
       if (skip) return ctx.skip();
       const { context, page, name, change, end } = await replaced(`/artifacts/${ARTIFACT}`);
       await page.locator(".wv-detail-title").waitFor();
-      await page.locator(".wv-detail-actions .wv-btn-subtle").click();
+      await page.locator(".wv-detail-actions .wv-btn-subtle").last().click();
       await page.locator(".wv-drawer").waitFor();
       let release = () => {};
       const gate = new Promise<void>((r) => {

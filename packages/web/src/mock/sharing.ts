@@ -3,9 +3,9 @@
 
 import type {
   ArtifactEvaluation,
-  ArtifactInvitation,
   ArtifactShare,
   ArtifactSharesResult,
+  PublicLink,
   SharedEntry,
   SharedEvaluation,
   SharedOutcome,
@@ -27,38 +27,29 @@ export const MOCK_SHARED = {
   notAvailable: `sh_${id16("2")}`,
   unread: `sh_${id16("3")}`,
 } as const;
-export const MOCK_INVITATION = `in_${id16("1")}`;
 export const MOCK_PAUSED = `sh_${id16("7")}`;
 export const MOCK_RESTORED = `sh_${id16("8")}`;
+export const MOCK_NOT_OPENED = `sh_${id16("6")}`;
 
 export interface MockSharing {
-  /** Of the first Artifact; the others are shared with nobody. */
-  invitations: ArtifactInvitation[];
+  /** Of the first Artifact, as the rest of its sharing; the others are shared with nobody. */
   shares: ArtifactShare[];
+  public?: PublicLink;
+  /** How many times its link was reset; none: it has no link yet. */
+  link?: number;
   shared: SharedEntry[];
   /** The name this account's user filled in. */
   userName?: string;
 }
 
 export const createMockSharing = (): MockSharing => ({
-  invitations: [
-    {
-      id: MOCK_INVITATION,
-      artifact: SPENDING.summary.id,
-      status: "accepted",
-      created_at: "2026-12-13T10:00:00.000Z",
-      expires_at: "2026-12-20T10:00:00.000Z",
-      account: "Robin",
-      acceptance: "accept-1",
-      code: "K7M2QX",
-    },
-  ],
   shares: [
     {
       share: MOCK_PAUSED,
       state: "paused",
+      email: "sam@example.com",
       account: "Sam",
-      confirmed_at: "2026-12-10T10:00:00.000Z",
+      added_at: "2026-12-10T10:00:00.000Z",
       acceptance: "resume-1",
       changes: {
         queries: [
@@ -85,19 +76,31 @@ export const createMockSharing = (): MockSharing => ({
         timezone: true,
       },
     },
-    { share: MOCK_RESTORED, state: "restored", account: "Kim" },
+    {
+      share: MOCK_NOT_OPENED,
+      state: "not_opened",
+      email: "robin@example.com",
+      added_at: "2026-12-13T10:00:00.000Z",
+    },
+    {
+      share: MOCK_RESTORED,
+      state: "restored",
+      email: "kim@example.com",
+      account: "Kim",
+      added_at: "2026-12-01T10:00:00.000Z",
+    },
   ],
   shared: [
     {
       share: MOCK_SHARED.shown,
       title: SPENDING.summary.title,
-      from: "Jordan",
-      confirmed_at: "2026-12-12T10:00:00.000Z",
+      from: "jo***@example.com",
+      added_at: "2026-12-12T10:00:00.000Z",
     },
     {
       share: MOCK_SHARED.notAvailable,
-      from: "Jordan",
-      confirmed_at: "2026-12-11T10:00:00.000Z",
+      from: "jo***@example.com",
+      added_at: "2026-12-11T10:00:00.000Z",
       available: false,
     },
     { share: MOCK_SHARED.unread, unavailable: true },
@@ -152,6 +155,9 @@ function toShared(
 }
 
 /** The answer of a route of sharing; undefined when `path` is of no such route. */
+const AT = "2026-12-14T10:00:00.000Z";
+export const MOCK_ACCEPTANCE = "accept-1";
+const linkOf = (n: number) => `https://viewer.example.com/s/#t=mock-${n}`;
 const TENANT = `tn_${id16("1")}`;
 const nameOf = ({ userName }: MockSharing) =>
   userName === undefined ? {} : { user_name: userName };
@@ -164,7 +170,6 @@ export function handleSharing(
     readonly body: string;
     readonly etag: string | undefined;
   },
-  ask: (kind: string, run: () => void) => Answer,
 ): Answer | undefined {
   const { path, method } = req;
   if (path === "/web/tenants" && method === "GET")
@@ -191,62 +196,78 @@ export function handleSharing(
     };
   }
 
-  const own = /^\/web\/artifacts\/([^/]+)\/shares(?:\/([^/]+))?$/.exec(path);
+  const own = /^\/web\/artifacts\/([^/]+)\/(shares|link|public)(?:\/([^/]+))?$/.exec(path);
   if (own === null) return undefined;
-  const artifact = ARTIFACTS.find((x) => x.summary.id === own[1]);
+  const [, id, what, tail] = own;
+  const artifact = ARTIFACTS.find((x) => x.summary.id === id);
   if (artifact === undefined) return errorOf(404, "not_found", { reason: "artifact" });
   const mine = artifact === SPENDING;
-  if (own[2] === undefined && method === "GET") {
+  const route = `${method} ${what}${tail === undefined ? "" : what === "shares" && tail !== "preview" ? "/one" : `/${tail}`}`;
+  if (route === "GET shares") {
     const body: ArtifactSharesResult = {
-      access: "added",
-      can_add: true,
-      invitations: mine ? sharing.invitations : [],
+      access: mine && sharing.public !== undefined ? "anyone" : "added",
+      ...(mine && sharing.link !== undefined ? { link: linkOf(sharing.link) } : {}),
+      ...(mine && sharing.public !== undefined ? { public: sharing.public } : {}),
+      invitations: [],
       shares: mine ? sharing.shares : [],
-      ...(mine ? { gives: GIVES } : { blocked: "share_unavailable" }),
+      can_add: true,
+      shown_as: "al***@example.com",
+      ...(mine ? { gives: GIVES, acceptance: MOCK_ACCEPTANCE } : { blocked: "share_unavailable" }),
     };
     return { status: 200, body };
   }
-  // The service takes no body here, and refuses one.
-  if (own[2] === undefined && method === "POST" && req.body !== "")
-    return errorOf(400, "invalid_argument", { param: "body" });
-  if (own[2] === undefined && method === "POST")
-    return ask("artifact.share_invite", () => {
-      sharing.invitations.push({
-        id: `in_${id16("2")}`,
-        artifact: artifact.summary.id,
-        status: "waiting",
-        created_at: "2026-12-14T10:00:00.000Z",
-        expires_at: "2026-12-21T10:00:00.000Z",
-      });
-    });
-  if (own[2] === "confirm" && method === "POST") {
-    const o = JSON.parse(req.body) as { invitation?: string; share?: string };
-    return ask("artifact.share_confirm", () => {
-      const from = sharing.invitations.find((x) => x.id === o.invitation);
-      const share = o.share ?? `sh_${id16("9")}`;
-      const account = from?.account ?? sharing.shares.find((x) => x.share === share)?.account;
-      sharing.invitations = sharing.invitations.filter((x) => x !== from);
-      sharing.shares = [
-        ...sharing.shares.filter((x) => x.share !== share),
-        {
-          share,
-          state: "active",
-          ...(account !== undefined ? { account } : {}),
-          confirmed_at: "2026-12-14T10:00:00.000Z",
-        },
-      ];
-    });
+  if (!mine) return errorOf(400, "invalid_argument", { reason: "share_unavailable" });
+  if (route === "GET shares/preview") {
+    if (SPENDING.evaluation === undefined) return errorOf(500, "internal");
+    const { share: _s, etag: _e, ...body } = toShared("", "al***@example.com", SPENDING.evaluation);
+    return { status: 200, body };
   }
-  if (own[2] !== undefined && method === "DELETE") {
-    const id = own[2];
-    const there =
-      sharing.invitations.some((x) => x.id === id) || sharing.shares.some((x) => x.share === id);
-    if (!there) return errorOf(404, "not_found", { reason: "share" });
-    sharing.invitations = sharing.invitations.filter((x) => x.id !== id);
-    sharing.shares = sharing.shares.filter((x) => x.share !== id);
+  if (route === "POST link") {
+    sharing.link ??= 0;
+    return { status: 200, body: { link: linkOf(sharing.link) } };
+  }
+  if (route === "POST link/reset") {
+    sharing.link = (sharing.link ?? 0) + 1;
+    return { status: 200, body: { link: linkOf(sharing.link) } };
+  }
+  if (route === "POST public") {
+    sharing.public = { share: `sh_${id16("5")}`, state: "active", published_at: AT };
+    return { status: 200, body: sharing.public };
+  }
+  if (route === "DELETE public") {
+    delete sharing.public;
+    return { status: 200, body: { unpublished: true } };
+  }
+  if (route === "POST shares") {
+    const o = JSON.parse(req.body) as { email?: string; share?: string };
+    const was = sharing.shares.find((x) => x.share === o.share || x.email === o.email);
+    if (o.share !== undefined && was === undefined)
+      return errorOf(404, "not_found", { reason: "share" });
+    if (o.email !== undefined && !/^[^@\s]+@[^@\s]+$/.test(o.email))
+      return errorOf(400, "invalid_argument", { reason: "malformed", param: "email" });
+    const made: ArtifactShare = {
+      share: was?.share ?? `sh_${id16("9")}`,
+      state: was?.account === undefined ? "not_opened" : "active",
+      ...(o.email !== undefined || was?.email !== undefined
+        ? { email: (o.email ?? was?.email) as string }
+        : {}),
+      ...(was?.account !== undefined ? { account: was.account } : {}),
+      added_at: AT,
+    };
+    sharing.shares =
+      was === undefined
+        ? [...sharing.shares, made]
+        : sharing.shares.map((x) => (x === was ? made : x));
+    return { status: 200, body: made };
+  }
+  if (route === "DELETE shares/one") {
+    if (!sharing.shares.some((x) => x.share === tail))
+      return errorOf(404, "not_found", { reason: "share" });
+    sharing.shares = sharing.shares.filter((x) => x.share !== tail);
+    const open = sharing.public?.state === "active";
     return {
       status: 200,
-      body: { withdrawn: true, ...(id.startsWith("sh_") ? { share: id } : { invitation: id }) },
+      body: { withdrawn: true, share: tail, ...(open ? { still_public: true } : {}) },
     };
   }
   return errorOf(405, "method_not_allowed");

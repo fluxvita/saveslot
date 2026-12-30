@@ -1,5 +1,5 @@
 // What other accounts share with this one (`/shared`, docs/spec/13-web-viewer/05-browsing.md «Shared
-// with me»): who shares it by the name they gave themselves, and whether it can be seen now.
+// with me»): who shares it by their masked address, and whether it can be seen now.
 
 import type { SharedEntry, SharedListResult } from "@fluxvita/saveslot-contract";
 import { useCallback } from "react";
@@ -103,9 +103,9 @@ function SharedCard({
         </div>
         <div className="wv-artifact-card-meta">
           <span>{who}</span>
-          {x.confirmed_at !== undefined && (
-            <span className="num" title={formatInstantFull(x.confirmed_at, locale)}>
-              {t.since(formatInstantShort(x.confirmed_at, locale))}
+          {x.added_at !== undefined && (
+            <span className="num" title={formatInstantFull(x.added_at, locale)}>
+              {t.since(formatInstantShort(x.added_at, locale))}
             </span>
           )}
         </div>

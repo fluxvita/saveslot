@@ -21,23 +21,21 @@ import {
   type ThemeMode,
 } from "@fluxvita/saveslot-ui";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { flushSync } from "react-dom";
 import { activityHubFor, browserSharing } from "../activity-hub.ts";
 import { type RefreshOutcome, RefreshScheduler } from "../artifact-refresh.ts";
 import { type WebClient, WebError } from "../client.ts";
 import { EvaluationShare, paramsKey, type SharedEvaluation } from "../evaluation-share.ts";
-import { useAskedAt } from "../hooks/useAsked.ts";
-import { sharedWith, toSeeTo, useShares } from "../hooks/useShares.ts";
-import { getStrings, type ViewerLocale } from "../i18n.ts";
+import { dropShareHash, useShareHash } from "../hooks/useShareHash.ts";
+import { seenBy, sharedWith, useShares } from "../hooks/useShares.ts";
+import { formatInstantShort, getStrings, type ViewerLocale } from "../i18n.ts";
 import { useViewerTitle } from "../viewer-title.ts";
-import { AskedList } from "./AskedList.tsx";
 import { DeleteConfirmModal } from "./DeleteConfirmModal.tsx";
 import { HealthDrawer } from "./HealthDrawer.tsx";
 import { ActivityIcon, HistoryIcon, LayoutIcon, MoreIcon, ShareIcon, TrashIcon } from "./Icons.tsx";
 import { LayoutEditorDrawer } from "./LayoutEditorDrawer.tsx";
 import { NotFoundView } from "./NotFoundView.tsx";
 import { RevisionsDrawer } from "./RevisionsDrawer.tsx";
-import { ShareDrawer } from "./ShareDrawer.tsx";
+import { ShareDialog } from "./ShareDialog.tsx";
 
 export function linkedParams(spec: Record<string, unknown>, hash: string) {
   const choices = new URLSearchParams(hash.slice(1));
@@ -204,9 +202,13 @@ export function ArtifactDetailPage({
   const [drawerData, setDrawerData] = useState<ArtifactGetResult | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const shares = useShares(client, artifactId, shareable, onUnauthorized);
-  const place = `artifact:${artifactId}`;
-  const asks = useAskedAt(client, place, { onSettled: shares.reload, onUnauthorized });
-  const askedRef = useRef<HTMLHeadingElement>(null);
+  const reloadShares = shares.reload;
+  const openShare = useCallback(() => {
+    setMenuOpen(false);
+    setDrawer("share");
+    reloadShares();
+  }, [reloadShares]);
+  useShareHash(shareable && data !== null, openShare);
   const menuRef = useRef<HTMLDivElement>(null);
 
   const activeParamsRef = useRef(activeParams);
@@ -681,24 +683,16 @@ export function ArtifactDetailPage({
     setMenuOpen(false);
     setDrawerData(data);
     setDrawer(kind);
-    if (kind === "share" || kind === "delete") shares.reload();
+    if (kind === "delete") shares.reload();
   };
 
-  const seeTo = shares.value === undefined ? undefined : toSeeTo(shares.value);
-  const sharesNotice =
-    seeTo === undefined
-      ? []
-      : [
-          ...(seeTo.accepted > 0 ? [s.shared.acceptedCount(seeTo.accepted)] : []),
-          ...(seeTo.paused > 0 ? [s.shared.pausedCount(seeTo.paused)] : []),
-          ...(seeTo.restored > 0 ? [s.shared.restoredCount(seeTo.restored)] : []),
-        ];
+  const seen = shares.value === undefined ? undefined : seenBy(shares.value);
   const sharingOnDelete = (): string | undefined => {
     if (!shareable) return undefined;
     if (shares.failed !== undefined) return s.shared.deleteUnread;
     if (shares.loading || shares.value === undefined) return s.shared.deleteChecking;
-    const n = sharedWith(shares.value);
-    return n > 0 ? s.shared.deleteShared(n) : undefined;
+    const { people, anyone } = sharedWith(shares.value);
+    return people > 0 || anyone ? s.shared.deleteShared(people, anyone) : undefined;
   };
 
   const freshnessControls = (
@@ -735,6 +729,12 @@ export function ArtifactDetailPage({
 
         <div className="wv-detail-actions">
           {!hasParams && freshnessControls}
+          {shareable && (
+            <button type="button" className="wv-btn wv-btn-subtle" onClick={openShare}>
+              <ShareIcon />
+              <span>{s.shared.share}</span>
+            </button>
+          )}
           <button
             type="button"
             className="wv-btn wv-btn-subtle"
@@ -787,17 +787,6 @@ export function ArtifactDetailPage({
                   <span>{s.healthCheck}</span>
                 </button>
 
-                {shareable && (
-                  <button
-                    type="button"
-                    className="wv-menu-item"
-                    onClick={() => openDrawer("share")}
-                  >
-                    <ShareIcon />
-                    <span>{s.shared.sharing}</span>
-                  </button>
-                )}
-
                 <div className="wv-menu-sep" />
 
                 <button
@@ -814,16 +803,7 @@ export function ArtifactDetailPage({
         </div>
       </header>
 
-      {sharesNotice.length > 0 && (
-        <div className="wv-banner wv-banner-neutral" role="status">
-          <span>{sharesNotice.join(" ")}</span>
-          <button type="button" className="wv-btn wv-btn-sm" onClick={() => openDrawer("share")}>
-            {s.shared.view}
-          </button>
-        </div>
-      )}
-
-      <AskedList client={client} list={asks} firstRef={askedRef} locale={locale} />
+      {seen !== undefined && <SeenBy seen={seen} locale={locale} onOpen={openShare} />}
 
       {toast !== null && (
         <div className="wv-banner wv-banner-good">
@@ -944,20 +924,17 @@ export function ArtifactDetailPage({
       )}
 
       {drawer === "share" && (
-        <ShareDrawer
+        <ShareDialog
           client={client}
           artifactId={artifactId}
           title={displayTitle}
           blocks={rawBlocks}
           shares={shares}
-          asks={asks}
-          place={place}
+          theme={theme}
           locale={locale}
-          onReload={shares.reload}
-          onClose={() => setDrawer("none")}
-          onAsked={() => {
-            flushSync(() => setDrawer("none"));
-            askedRef.current?.focus();
+          onClose={() => {
+            setDrawer("none");
+            dropShareHash();
           }}
           onUnauthorized={onUnauthorized}
         />
@@ -984,6 +961,41 @@ export function ArtifactDetailPage({
           onUnauthorized={onUnauthorized}
         />
       )}
+    </div>
+  );
+}
+
+/** Who can see it now, without opening the dialog; nothing when nobody can and nothing is amiss. */
+function SeenBy({
+  seen,
+  locale,
+  onOpen,
+}: {
+  readonly seen: ReturnType<typeof seenBy>;
+  readonly locale: ViewerLocale;
+  readonly onOpen: () => void;
+}) {
+  const t = getStrings(locale).shared;
+  const words = [
+    ...(seen.anyone ? [t.seenByAnyone] : []),
+    ...(seen.textChangedAt !== undefined
+      ? [t.textChangedAt(formatInstantShort(seen.textChangedAt, locale))]
+      : []),
+    ...(seen.people > 0 ? [t.seenByPeople(seen.people)] : []),
+  ];
+  if (words.length === 0 && !seen.paused && !seen.restored) return null;
+  return (
+    <div className="wv-share-line" role="status">
+      {words.length > 0 && <span>{words.join(" · ")}</span>}
+      {seen.paused && (
+        <>
+          <span>{t.paused(!seen.anyone && seen.people === 0)}</span>
+          <button type="button" className="wv-btn wv-btn-sm" onClick={onOpen}>
+            {t.seeChanges}
+          </button>
+        </>
+      )}
+      {seen.restored && <span>{t.restored}</span>}
     </div>
   );
 }
