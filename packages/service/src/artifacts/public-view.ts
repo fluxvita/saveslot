@@ -17,7 +17,8 @@ import type { ControlDb } from "../server-control-plane.ts";
 import { errorKind } from "../tenant-deletion.ts";
 import type { OpenTenant, TenantPool } from "../tenant-pool.ts";
 import { ownerCall } from "./share-access.ts";
-import { BUSY_RETRY_AFTER, noShare, sharedEvaluate } from "./share-evaluate.ts";
+import { sharedEvaluate } from "./share-evaluate.ts";
+import { BUSY_RETRY_AFTER, noShare } from "./share-owner.ts";
 import { PUBLIC_VIEWER } from "./share-storage.ts";
 import { tenantUnread } from "./shared.ts";
 
