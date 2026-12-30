@@ -1605,15 +1605,14 @@ export async function loadRow(tx: Tx, given: RowContext, param: string): Promise
   // The replay's first creation and the register of first creations agree (03-deletion
   // «First-creation mark (recomputed)»: the deletion records the change, `apply` registers it, by the
   // definition of then). A write left without a required field is a first creation by a definition
-  // that asks for it no longer and is not registered: a schema change since does not change the mark.
+  // that asks for it no longer and is not registered; and a deletion since records a change by the
+  // definition of its own time, which can leave registered a write it took. A schema change does not
+  // change the mark.
   const created = replayed !== undefined && view(state).created !== undefined;
   if (
     replayed !== undefined &&
     created !== (origin === ctx.table) &&
-    !(
-      created &&
-      (await registeredByEarlierDefinition(tx, ctx.table, id, await registeredCreation(tx, id)))
-    )
+    !(await registeredByEarlierDefinition(tx, ctx.table, id, await registeredCreation(tx, id)))
   ) {
     throw new WriteError(
       "internal",

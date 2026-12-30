@@ -357,8 +357,8 @@ export async function registeredCreation(tx: ReadTx, row: string): Promise<Seq |
 /**
  * The write that first created a row or entity by what the log recorded of it, as `apply` registers
  * it: `target.created` of its writes, and `recreated/<k>` of the deletions and cancellations since,
- * one cancelled later included (09-event-format «`recreated/<k>`»). `at`: the last event to record
- * any of it, 0 when none did. All of it is metadata, which no deletion clears.
+ * one cancelled later included (09-event-format «`recreated/<k>`»). `at`: the event that
+ * made it so, 0 when none did. All of it is metadata, which no deletion clears.
  */
 export async function recordedCreation(
   tx: ReadTx,
@@ -389,11 +389,13 @@ export async function recordedCreation(
   // Of one event, what is taken back before what is given: a creation that moved is registered.
   marks.sort((a, b) => a.at - b.at || Number(a.created) - Number(b.created));
   let origin: number | undefined;
+  let at = 0;
   for (const m of marks) {
-    if (m.created) origin = m.event;
-    else if (origin === m.event) origin = undefined;
+    if (!m.created && origin !== m.event) continue;
+    origin = m.created ? m.event : undefined;
+    at = m.at;
   }
-  return { origin: origin as Seq | undefined, at: marks.at(-1)?.at ?? 0 };
+  return { origin: origin as Seq | undefined, at };
 }
 
 /** The task a head event recorded (`task`), as SQL on head event `e`: NULL when it has none. */

@@ -213,6 +213,33 @@ describe.each(["none", "event", "state"] as const)(
       T,
     );
     it(
+      "is not found once later deletions took the rest, the register left at a write of before",
+      async () => {
+        await draft([budget([AMOUNT, NOTE], kind as Kind)]);
+        const one = await w("said one", [
+          { ...op({}, "amount", "a1"), intent: "insert", evidence_by_field: undefined },
+        ]);
+        const { target, ver } = one.ops[0];
+        const two = await w("said two", [op({ ...target, ver, intent: "update" }, "note", "n2")]);
+        const at = { ...target, ver: two.ops[0].ver, intent: "update" };
+        await w("said three", [op(at, "amount", "a3")]);
+        // The first creation is the third write now; by the later definition it is the second.
+        await drop("said one");
+        await draft([budget([LOOSE, NOTE], kind as Kind)]);
+        await drop("said three");
+        await drop("said two");
+        await same();
+        const [c] = await rows(
+          "SELECT max(seq) AS seq FROM log_events WHERE type = 'deletion.confirmed'",
+        );
+        const ids = expect.any(String);
+        await expect(
+          w("said four", [op({ ...target, ver: `v${c.seq}.0`, intent: "update" }, "note", "n4")]),
+        ).rejects.toMatchObject({ code: "not_found", detail: { deletions: [ids, ids, ids] } });
+      },
+      T,
+    );
+    it(
       "is not found while the field is required still",
       async () => {
         const { target, ver } = await taken();
