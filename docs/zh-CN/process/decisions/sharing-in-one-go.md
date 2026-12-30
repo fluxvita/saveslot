@@ -1,9 +1,9 @@
 # 决定：分享用一个弹窗、一个链接，直接生效
 
 > 待审。改动面：
-> - **操作契约，不兼容**：去掉 `artifact.share_invite` 与 `artifact.share_confirm`；新增 `artifact.share`（添加人，也用来恢复暂停的）、`artifact.publish`、`artifact.reset_link`、`artifact.share_preview`、`shared.open`（认领并领一张短时凭证）、`public.evaluate`。移除与停止公开都是 `artifact.unshare`。`artifact.shares` 另给链接与谁能打开。
+> - **操作契约，不兼容**：去掉 `artifact.share_invite` 与 `artifact.share_confirm`；新增 `artifact.share`（添加人，也用来恢复暂停的）、`artifact.publish`、`artifact.link`（没有链接就建一个）、`artifact.reset_link`、`artifact.share_preview`、`shared.open`（认领并领一张短时凭证）、`public.evaluate`。移除与停止公开都是 `artifact.unshare`。`artifact.shares` 另给链接与谁能打开。
 > - **控制面库**：控制面自己的那一组、外部登录那一组、网页查看界面那一组各加一，同一次升。升级时全部进程停一次；可以原地退回一步（第 7 节）。
-> - **没开查看界面的部署（`SAVESLOT_WEB`，缺省不开）从此不能新增分享**，只能列出、移除已有的。0.7.0 里它们能从命令行分享。接不接受待项目所有者定，发布说明写明。
+> - **没开查看界面的部署（`SAVESLOT_WEB`，缺省不开）从此不能新增分享**，只能列出、移除已有的。0.7.0 里它们能从命令行分享。接受这一点：命令行这时说明要先打开查看界面，发布说明写明。
 > - **与身份提供者的约定**：身份声明可以带 `email` 与 `email_verified`。
 > - **不改**：事件格式、K1–K14、租户存储格式、应用层存储格式；成员的邀请（把整个租户给人看）仍要接受，再由所有者确认。
 >
