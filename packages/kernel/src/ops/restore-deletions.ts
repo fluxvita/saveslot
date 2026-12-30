@@ -1621,7 +1621,8 @@ async function appendTrialRestored(tx: Tx, a: Anchor, now: Instant): Promise<voi
  * entries of the registry (`entries`, every one of them, with a step or not), by a row they touch
  * or by source data they delete, or a whole slot's deletion by its slot and by the deletions it
  * lists, are in one group. The rows an entry touches are those of the
- * events its positions are in (the deleted writes' rows, its items'), read from the log's
+ * events its positions are in (the deleted writes' rows, its items'), those another timeline's
+ * confirmation listed of this log among them (`places`), read from the log's
  * `target_table` and `target_row` index columns, which an erasure leaves (it clears blocks, not
  * events), so a re-entry finds the same groups. Whether a step is refused is taken not to depend on
  * the steps of other groups, and the search orders each group alone (`searchOrder`). Derived values
@@ -1658,7 +1659,14 @@ export async function groupsOf(
     const y = find(b);
     if (x !== y) parent[Math.max(x, y)] = Math.min(x, y);
   };
-  const seqs = [...new Set(entries.flatMap((e) => e.positions.map((p) => p.seq as number)))];
+  // Its list is the one it got last, in a backup that may lack events of this log: with the places
+  // it was given in this one.
+  const listed: number[][] = [];
+  for (const e of entries) {
+    const here = await placesInLog(tx, e.places ?? []);
+    listed.push([...new Set([...e.positions, ...here].map((p) => p.seq as number))]);
+  }
+  const seqs = [...new Set(listed.flat())];
   const rowOf = new Map<number, string>();
   if (seqs.length > 0) {
     const r = await tx.query<{ seq: unknown; target_table: string; target_row: string }>(
@@ -1698,10 +1706,10 @@ export async function groupsOf(
   };
   for (const [i, e] of entries.entries()) {
     for (const s of e.sources) by(`source ${s}`, i);
-    for (const p of e.positions) {
-      const row = rowOf.get(p.seq as number);
+    for (const seq of listed[i] ?? []) {
+      const row = rowOf.get(seq);
       if (row !== undefined) by(`row ${row}`, i);
-      for (const x of written.get(p.seq as number) ?? []) by(`row ${x}`, i);
+      for (const x of written.get(seq) ?? []) by(`row ${x}`, i);
     }
     // A whole slot's deletion with the other whole-slot deletions of its slot and the deletions it
     // lists (03-deletion "Other deletions in the same slot, and the order of the backfill").

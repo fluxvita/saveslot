@@ -297,6 +297,13 @@ describe("backups of several timelines restored in turn, one deletion register",
       ],
       2,
     ],
+    [
+      "two sentences of one write in two deletions, one carried out again on a backup without the write",
+      // Backups: 0 the empty tenant, 1 said; 2 the two said there, 3 and 4 deleted, 5 of 1 restored.
+      // The deletion the restore of 1 carries out lists nothing of the write there any more.
+      [say(1), say(2), deleting(0, true), deleting(0), restored(1), restored(2)],
+      0,
+    ],
   ])("%s", async (_, steps, least) => {
     expect(await run(steps)).toBeGreaterThanOrEqual(least);
   });
