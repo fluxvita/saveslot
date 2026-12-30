@@ -864,22 +864,11 @@ async function putBack(kept: boolean) {
 it.each(HOW)(
   "put back up to a day a constant and a revoke gave, then the undo before it undone, the deletion %s",
   async (how) => {
-    const { op, current, before, undo } = await putBack(false);
+    const { op, current, undo } = await putBack(false);
     const d = await drop("secretword");
     await finish(how, d.id, ["secretword", "2026-10-01"]);
     const shownBefore = await shown();
-    if (how === "executed") {
-      const count = async () => (await rows("SELECT count(*) AS n FROM log_events"))[0].n;
-      const events = await count();
-      for (const seen of [await current(), before])
-        await expect(op(undo, seen)).rejects.toMatchObject({
-          detail: { reason: "not_implemented", kind: "executed_deletion_on_row" },
-        });
-      expect(await count()).toBe(events);
-      expect(await shown()).toEqual(shownBefore);
-      return;
-    }
-    // Cancelled: what the decision put back is a later change again, which waits for the user.
+    // What the decision put back is a later change again, which waits for the user.
     const r = await op(undo, await current());
     expect(r.ops[0].undo.reverted_later).toEqual([expect.objectContaining({ fields: ["*"] })]);
     expect(r.pending).toEqual([expect.objectContaining({ reason: "undo_includes_later" })]);

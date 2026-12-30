@@ -137,19 +137,20 @@ async function carryOut(x: Sample) {
   for (const id of Object.values(x.deletions))
     await executeDeletion(s.store, anchor, { tenant: TENANT as never, id, now: ctx().now });
 }
-async function writeTo(table: string) {
-  await write(s.store, ctx(), {
+async function writeTo(table: string, target: Record<string, unknown> = {}): Promise<Any> {
+  return write(s.store, ctx(), {
     sv: Number((await rowsOf("SELECT max(sv) AS sv FROM schema_versions"))[0].sv),
     evidence: [{ kind: "user_message", text: "a write after" }],
     idempotency_key: `after-${second}`,
     ops: [
       {
         table,
-        entity: await entity(),
-        intent: "update",
         valid_from: "2025-10-10",
         set: { x: "z" },
-        acknowledge: ["overwrite"],
+        ...(target["intent"] === "insert"
+          ? {}
+          : { entity: await entity(), intent: "update", acknowledge: ["overwrite"] }),
+        ...target,
       },
     ],
   } as never);
@@ -158,7 +159,7 @@ const sources = () => rowsOf("SELECT to_jsonb(b) AS r FROM base_sources b ORDER 
 
 describe.each(samples)("%s", (_, x) => {
   it(
-    "put right on opening: the deletions carried out after, the row takes writes",
+    "put right on opening: the deletions carried out after, the row takes writes, or one gone is recorded again",
     async () => {
       await load(x);
       expect((await mismatches()).length).toBeGreaterThan(0);
@@ -174,13 +175,36 @@ describe.each(samples)("%s", (_, x) => {
       expect(await sources()).toEqual(once);
       await carryOut(x);
       expect(await mismatches()).toEqual([]);
-      // The write that created it deleted and carried out too, none of its values left: writes to it
-      // are refused on a store built from its log alone as well (07-scope).
-      if (x.name.startsWith("nothing but the leftover"))
-        await expect(writeTo(x.table)).rejects.toMatchObject({
-          detail: { reason: "not_implemented", kind: "executed_deletion_on_row" },
-        });
-      else await writeTo(x.table);
+      if (!x.name.startsWith("nothing but the leftover")) {
+        await writeTo(x.table);
+        return;
+      }
+      // The write that created it deleted and carried out too, none of its values left: it is gone, on
+      // a store built from its log alone as well, and its ID does not bring it back. Recorded again by
+      // an insert, it is a new entity, read and written to as any (03-deletion «Writes after the
+      // deletion is carried out»).
+      const old = await entity();
+      await expect(writeTo(x.table)).rejects.toMatchObject({
+        code: "not_found",
+        detail: { reason: "entity" },
+      });
+      expect(await read(x.table)).toEqual([]);
+      const again = (await writeTo(x.table, { intent: "insert" })).ops[0];
+      expect(again.target.entity).not.toBe(old);
+      await writeTo(x.table, {
+        entity: again.target.entity,
+        ver: again.ver,
+        valid_from: "2025-11-10",
+        set: { x: "w" },
+      });
+      const now = JSON.stringify(await read(x.table));
+      expect(now).toContain(again.target.entity);
+      expect([now.includes('"z"'), now.includes('"w"'), now.includes(old)]).toEqual([
+        true,
+        true,
+        false,
+      ]);
+      expect(await mismatches()).toEqual([]);
     },
     T,
   );
