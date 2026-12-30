@@ -93,7 +93,7 @@ export const READS: Readonly<Record<string, readonly string[]>> = {
   "scripts/check-spec-refs.test.ts": ["./"],
   "scripts/checks.test.ts": ["./"],
   "scripts/doc-tests.test.ts": ["./"],
-  "scripts/package-exports.test.ts": ["packages/"],
+  "scripts/package-exports.test.ts": ["./"],
   "scripts/release-line.test.ts": ["packages/connector-ts/src/version.ts"],
   "scripts/shards.test.ts": ["./"],
   "scripts/shared-sources.test.ts": ["./"],
