@@ -1,7 +1,7 @@
 // The check of testing/delete-log-check.fixture.ts with the stated days apart (state table).
 
 import { scenario } from "@fluxvita/saveslot-kernel/testing";
-import { STATE } from "@fluxvita/saveslot-reference/testing";
+import { enoughSamples, STATE } from "@fluxvita/saveslot-reference/testing";
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import {
@@ -47,7 +47,7 @@ describe("state table", () => {
       );
       // Every position listed is one the block model has, or is left out by name (`SKIPPED`).
       expect([...unknownPaths]).toEqual([]);
-      if (RUNS >= 60)
+      if (enoughSamples({ check: "days and items checked", needs: 60, runs: RUNS }))
         expect({
           days: seen.daysChecked > 0,
           items: seen.itemDays > 0,

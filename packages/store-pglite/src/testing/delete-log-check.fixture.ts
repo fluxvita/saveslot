@@ -67,7 +67,7 @@ import {
   type Op,
   type TableSchema,
 } from "@fluxvita/saveslot-reference";
-import { DAYS, EVENT, propRuns, STATE } from "@fluxvita/saveslot-reference/testing";
+import { DAYS, EVENT, enoughSamples, propRuns, STATE } from "@fluxvita/saveslot-reference/testing";
 import fc from "fast-check";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import type { PgliteTenantStore } from "../backend.ts";
@@ -1723,14 +1723,16 @@ export function agreesThreeWays(schema: TableSchema, isState: boolean): void {
     // samples on five seeds, 7 to 18 of them with another deletion pending at the export.
     expect({
       replayed: seen.replayedAsLive >= Math.ceil(RUNS / 4),
-      withPending: RUNS < 60 || seen.replayedWithPending >= Math.ceil(RUNS / 20),
+      withPending:
+        !enoughSamples({ check: "replays with a deletion pending", needs: 60, runs: RUNS }) ||
+        seen.replayedWithPending >= Math.ceil(RUNS / 20),
       counts,
     }).toEqual({ replayed: true, withPending: true, counts });
     // The stale writes reached, by what they came to . Each guard is the least
     // count over 21 seeds (101, 202, ..., 1010, 1111, ..., 2020 and 20261127, at the default 60 runs),
     // divided by 1.5 and rounded down: state table, at least 31 stale writes, 22 with a candidate,
     // 8 applied, 13 revokes; event table, 26, 19, 6 and 11.
-    if (RUNS >= 60) {
+    if (enoughSamples({ check: "stale writes", needs: 60, runs: RUNS })) {
       const least = isState
         ? { stale: 20, staleCandidate: 14, staleApplied: 5, staleRevoke: 8 }
         : { stale: 17, staleCandidate: 12, staleApplied: 4, staleRevoke: 7 };
@@ -1755,7 +1757,14 @@ export function agreesThreeWays(schema: TableSchema, isState: boolean): void {
     // for the default (PROP_SEED) or widen the generator. Other seeds may reach none on one table
     // (2718, 101 and 909 do), so they are not held to a floor.
     const checked = asGivenSeen.replayed - replayedBefore;
-    const least = SEED === 20261127 && RUNS >= 60 ? 2 : 0;
+    const least = enoughSamples({
+      check: "rows whose replay answers",
+      needs: 60,
+      runs: RUNS,
+      seed: { at: 20261127, used: SEED },
+    })
+      ? 2
+      : 0;
     expect({ replayChecked: checked >= least, checked, least, seed: SEED, counts }).toEqual({
       replayChecked: true,
       checked,
@@ -1765,7 +1774,10 @@ export function agreesThreeWays(schema: TableSchema, isState: boolean): void {
     });
     // An interval's own source deleted, a revoke's among them (state tables have intervals): at the
     // default 60 runs about a third of the deletions, eight a revoke's.
-    if (isState && RUNS >= 60)
+    if (
+      isState &&
+      enoughSamples({ check: "intervals whose own source is deleted", needs: 60, runs: RUNS })
+    )
       expect({
         reached:
           seen.intervalSource > 0 &&
@@ -1778,7 +1790,7 @@ export function agreesThreeWays(schema: TableSchema, isState: boolean): void {
         reached: true,
         counts,
       });
-    if (!isState && RUNS >= 60)
+    if (!isState && enoughSamples({ check: "rows that are gone", needs: 60, runs: RUNS }))
       expect({ reached: seen.presenceChecked > 0, counts }).toEqual({ reached: true, counts });
   });
 }

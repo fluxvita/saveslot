@@ -261,7 +261,7 @@ A file that does not read them needs the edit: pass that object to the failing p
 PROP_RUNS=20000 pnpm vitest run packages/reference/src/log.prop.test.ts
 ```
 
-Use it to raise the count. Many of these properties also require a minimum share of samples that reach the situation it checks, so a small count can fail for that reason alone.
+Use it to raise the count. Many of these properties also require a minimum share of samples that reach the situation it checks, so a small count can fail for that reason alone. Others hold only from a certain count on: a run with fewer samples fails, and names the count it needs.
 
 **Logs.** The service that `saveslot setup` starts writes its log to `~/.saveslot/run/saveslot.log`. In the tests, what you can observe is the output of the test run and of the check scripts.
 

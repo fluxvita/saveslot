@@ -1,7 +1,8 @@
 // Long property-test runs for the scheduled pipeline: every property test file, round after round,
 // each run in a process of its own with fast-check's fresh random seed, until the time budget is
 // spent. The per-property run counts stay as written (several properties stop at about 50 s by
-// design), so the many samples come from many rounds and many seeds.
+// design; a file may take more samples in a soak, which it knows by `PROP_COVERAGE`), so the many
+// samples come from many rounds and many seeds.
 //
 // A run ends in one of four ways, and the report keeps them apart:
 // - passed: the run ended and its tests passed;
