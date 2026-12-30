@@ -945,7 +945,7 @@ describe("larger groups, where the smaller ones find no order (searchGroups)", (
   it("an order only the larger groups have is found", async () => {
     const t = needs(1, 0);
     expect((await searchOrder(steps, entries, apart, t.trial)).order).toBeUndefined();
-    const r = await searchGroups(steps, entries, apart, pair, t.trial);
+    const r = await searchGroups(steps, entries, [apart, pair], t.trial);
     expect(r.order?.slice(0, 2)).toEqual([1, 0]);
     expect(r.order).toHaveLength(12);
   });
@@ -955,22 +955,33 @@ describe("larger groups, where the smaller ones find no order (searchGroups)", (
     const t = needs(11, 0);
     const small = steps.map((_, i) => (i === 11 ? 0 : i));
     expect(await searchOrder(steps, entries, together, t.trial)).toMatchObject({ bound: true });
-    const r = await searchGroups(steps, entries, small, together, t.trial);
+    const r = await searchGroups(steps, entries, [small, together], t.trial);
     expect(r).toMatchObject({ bound: false });
     expect(r.order).toEqual([...apart.slice(1), 0]);
   });
 
-  it("the same groups are not searched again; a refusal is the second search's", async () => {
+  it("the same groups are not searched again; a refusal is the last search's", async () => {
     const t = needs(1, 0);
     const once = await searchOrder(steps, entries, apart, t.trial);
     const n = t.seen.length;
-    expect(await searchGroups(steps, entries, apart, [...apart], t.trial)).toEqual(once);
+    expect(await searchGroups(steps, entries, [apart, [...apart]], t.trial)).toEqual(once);
     expect(t.seen).toHaveLength(2 * n);
     const late = needs(11, 0);
-    expect(await searchGroups(steps, entries, apart, together, late.trial)).toMatchObject({
+    expect(await searchGroups(steps, entries, [apart, together], late.trial)).toMatchObject({
       tried: ORDERS_TRIED,
       bound: true,
     });
+  });
+
+  it("each round is tried where those before it find none, the same groups once", async () => {
+    const t = needs(11, 0);
+    const small = steps.map((_, i) => (i === 11 ? 0 : i));
+    const r = await searchGroups(steps, entries, [apart, together, [...apart], small], t.trial);
+    expect(r.order).toEqual([...apart.slice(1), 0]);
+    const n = t.seen.length;
+    const without = needs(11, 0);
+    await searchGroups(steps, entries, [apart, together, small], without.trial);
+    expect(without.seen).toHaveLength(n);
   });
 });
 
