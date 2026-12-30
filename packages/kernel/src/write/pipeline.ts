@@ -185,6 +185,8 @@ import {
   proposalPolicies,
   readSlots,
   readUnderAnotherTask,
+  recordedCreation,
+  registeredCreation,
   resettledOn,
   rowEvents,
   rowTable,
@@ -1499,21 +1501,23 @@ async function existsNow(tx: Tx, ctx: RowContext, id: string): Promise<boolean> 
 }
 
 /**
- * Whether the table required other fields at some time since the first pending deletion touching row
- * or entity `id`: what that deletion recorded of its first creation was by that definition.
+ * Whether the register of first creations holds of row or entity `id` what the log last recorded,
+ * and the table required other fields at some time since then: what was recorded is by that
+ * definition.
  */
-async function loosenedSinceDeletion(tx: Tx, table: string, id: string): Promise<boolean> {
-  const first = (await readPendingTargets(tx)).on(table, id)?.deletions[0];
-  if (first === undefined) return false;
-  const since = await tx.query<{ seq: unknown }>(
-    "SELECT confirmed_seq AS seq FROM deletions WHERE id = $1",
-    [first],
-  );
+async function registeredByEarlierDefinition(
+  tx: Tx,
+  table: string,
+  id: string,
+  registered: Seq | undefined,
+): Promise<boolean> {
+  const recorded = await recordedCreation(tx, table, id);
+  if (recorded.origin !== registered) return false;
   const versions = await versionsOfTable(tx, table);
   const last = versions.at(-1);
   const now = last?.compiled.tables.find((t) => t.id === table);
   if (last === undefined || now?.kind !== "base") return false;
-  const before = definitionsBefore(versions, table, undefined, last.sv, Number(since.rows[0]?.seq));
+  const before = definitionsBefore(versions, table, undefined, last.sv, recorded.at);
   return askingOtherwise(before, now).length > 0;
 }
 
@@ -1606,7 +1610,10 @@ export async function loadRow(tx: Tx, given: RowContext, param: string): Promise
   if (
     replayed !== undefined &&
     created !== (origin === ctx.table) &&
-    !(created && (await loosenedSinceDeletion(tx, ctx.table, id)))
+    !(
+      created &&
+      (await registeredByEarlierDefinition(tx, ctx.table, id, await registeredCreation(tx, id)))
+    )
   ) {
     throw new WriteError(
       "internal",

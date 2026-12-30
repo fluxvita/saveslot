@@ -129,6 +129,89 @@ describe.each(["none", "event", "state"] as const)(
       },
       T,
     );
+    it.each(["executed", "cancelled"] as const)(
+      "takes a write when the deletion that took it is cancelled and a later one is pending, then %s",
+      async (how) => {
+        await draft([budget([AMOUNT, NOTE], kind as Kind)]);
+        const one = await w(
+          "first",
+          [{ ...op({}, "amount", "secret1"), intent: "insert", evidence_by_field: undefined }],
+          undefined,
+          [
+            { kind: "user_message", text: "said one a" },
+            { kind: "user_message", text: "said one b" },
+          ],
+        );
+        const { target, ver } = one.ops[0];
+        await w("said two", [op({ ...target, ver, intent: "update" }, "note", "n2")]);
+        const next = async (note: string) => {
+          const now: Any = await query(s.store, ctx(), { table: "budget" } as never);
+          const at = { ...target, ver: now.rows[0].ver, intent: "update" };
+          return (await w(`said ${note}`, [op(at, "note", note)])).ops[0].fields.note;
+        };
+        const first = await drop("said one a");
+        await draft([budget([LOOSE, NOTE], kind as Kind)]);
+        const later = await drop("said one b");
+        await end("cancelled", first.id);
+        if (how === "cancelled") await end(how, later.id);
+        expect([await next("n3")].flat()).toMatchObject([{ after: "n3", result: "applied" }]);
+        await same();
+        if (how === "executed") await end(how, later.id);
+        expect([await next("n4")].flat()).toMatchObject([{ after: "n4", result: "applied" }]);
+        await same();
+      },
+      T,
+    );
+    it(
+      "stops a write where the register has lost the first creation, a field made optional since",
+      async () => {
+        await draft([budget([AMOUNT, NOTE], kind as Kind)]);
+        const one = await w("said one", [
+          { ...op({}, "amount", "a1"), intent: "insert", evidence_by_field: undefined },
+        ]);
+        const { target, ver } = one.ops[0];
+        await w("said two", [op({ ...target, ver, intent: "update" }, "note", "secret2")]);
+        await drop("said two");
+        const [c] = await rows(
+          "SELECT max(seq) AS seq FROM log_events WHERE type = 'deletion.confirmed'",
+        );
+        await draft([budget([LOOSE, NOTE], kind as Kind)]);
+        await s.store.write((tx) => tx.query("DELETE FROM row_origins"));
+        await expect(
+          w("said three", [op({ ...target, ver: `v${c.seq}.0`, intent: "update" }, "note", "n3")]),
+        ).rejects.toMatchObject({ code: "internal", detail: { reason: "inconsistent" } });
+      },
+      T,
+    );
+    it(
+      "stops a write where the log and the register have lost it, the field made optional before",
+      async () => {
+        await draft([budget([AMOUNT, NOTE], kind as Kind)]);
+        const one = await w("said one", [
+          { ...op({}, "amount", "secret1"), intent: "insert", evidence_by_field: undefined },
+        ]);
+        const { target, ver } = one.ops[0];
+        await w("said two", [op({ ...target, ver, intent: "update" }, "note", "n2")]);
+        await draft([budget([LOOSE, NOTE], kind as Kind)]);
+        await drop("said one");
+        const now: Any = await query(s.store, ctx(), { table: "budget" } as never);
+        // The deletion made the second write the first creation.
+        const lost = await s.store.write(async (tx) => {
+          await tx.query("DELETE FROM row_origins");
+          return tx.query(
+            `UPDATE log_content SET body = replace(body, '"created":true', '"created":false')
+             WHERE path LIKE 'recreated/%' AND body LIKE '%"created":true%' RETURNING 1`,
+          );
+        });
+        expect(lost.rows).toHaveLength(1);
+        await expect(
+          w("said three", [
+            op({ ...target, ver: now.rows[0].ver, intent: "update" }, "note", "n3"),
+          ]),
+        ).rejects.toMatchObject({ code: "internal", detail: { reason: "inconsistent" } });
+      },
+      T,
+    );
     it(
       "is not found while the field is required still",
       async () => {

@@ -39,6 +39,8 @@ export function definitionsBefore(
  * and in effect since the row was last settled whole: by a write to it, or by a deletion or
  * cancellation that changed it. One that touched it and changed nothing is not looked for: releases
  * before 0.7.0 left the cells of such a row as they were, and nothing recorded says which one did.
+ * Nor is one that changed only the row's sources, nor a `values.resettled`, though both settle it
+ * whole: more definitions are then allowed for than need be, and no sound row is refused by that.
  */
 export async function definitionsSettling(
   tx: ReadTx,
