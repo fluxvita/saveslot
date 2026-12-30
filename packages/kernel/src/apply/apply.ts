@@ -1114,14 +1114,17 @@ async function readDeletion(
       seqs,
       ev.seq,
     );
-    const items = new Map<string, StoredItem>();
-    for (const x of cancel === undefined ? stored.rows : []) {
+    /** As the source table has them, before this event. */
+    const held = new Map<string, StoredItem>();
+    for (const x of stored.rows) {
       if (x.source_kind === "schema_const" && !seqs.includes(Number(x.event_seq))) continue;
-      items.set(`${Number(x.event_seq)}/${x.field_id}/${x.k}`, {
+      held.set(`${Number(x.event_seq)}/${x.field_id}/${x.k}`, {
         status: x.status,
         valid: storedValid(x.valid_from, x.valid_to),
       });
     }
+    // At a cancellation: as the log gives them without the deletion it cancels (below).
+    const items = cancel === undefined ? held : new Map<string, StoredItem>();
     const last = seqs.at(-1);
     const was =
       last === undefined
@@ -1168,6 +1171,7 @@ async function readDeletion(
     const contentGiven = new Map<string, { seq: Seq; path: string; block: Obj }>();
     const lastRestated = new Map<string, { seq: Seq; path: string; block: Obj }>();
     const contentHeld = new Map<string, { seq: Seq; path: string; block: Obj }>();
+    const restatedHeld = new Map<string, { seq: Seq; path: string; block: Obj }>();
     const givers = await tx.query<{ seq: unknown; path: string; body: string }>(
       `SELECT e.seq, c.path, c.body FROM log_events e JOIN log_content c ON c.seq = e.seq
        WHERE ${givesItemsAgain("e")} AND e.slot = $1
@@ -1187,6 +1191,7 @@ async function readDeletion(
           : `${b["event"] as number}/${b["field"] as string}/${b["k"] as number}`;
       const at = { seq: Number(g.seq), path: g.path, block: b };
       const counts = Number(g.seq) !== cancel?.seq && !listed.has(`${at.seq} ${at.path}`);
+      restatedHeld.set(k, at);
       if (counts) lastRestated.set(k, at);
       if (!givesContent(b)) continue;
       contentHeld.set(k, at);
@@ -1198,6 +1203,11 @@ async function readDeletion(
       ),
     );
     const cleared = await clearedLater(tx, ev, tableId, rowId, seqs, own, cancel?.seq);
+    const filledNow = constants.filter((x) =>
+      stored.rows.some(
+        (y) => Number(y.event_seq) === x.event && y.field_id === x.field && y.k === x.k,
+      ),
+    );
     rows.push({
       table,
       rowId,
@@ -1226,13 +1236,17 @@ async function readDeletion(
       stored: items,
       // Of the filled stretches those in effect: at a confirmation, what the source table has
       // (another pending deletion may have taken one); at a cancellation, `listed` says.
-      constants: constants.filter(
-        (x) =>
-          cancel !== undefined ||
-          stored.rows.some(
-            (y) => Number(y.event_seq) === x.event && y.field_id === x.field && y.k === x.k,
-          ),
-      ),
+      constants: cancel === undefined ? filledNow : constants,
+      ...(cancel === undefined
+        ? {}
+        : {
+            met: {
+              stored: held,
+              contentGiven: contentHeld,
+              lastRestated: restatedHeld,
+              constants: filledNow,
+            },
+          }),
       openCells,
       ...(openValues === undefined ? {} : { openValues }),
       count,
