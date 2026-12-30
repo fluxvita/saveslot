@@ -11,8 +11,10 @@ import type {
   DeletionPreview as DeletionPreviewText,
   DeletionResidue as DeletionResidueText,
   DeletionStatus as DeletionStatusText,
+  DowngradePlan,
   HandleKeyFileError,
   RestoreErrorCode,
+  TableGroup,
 } from "@fluxvita/saveslot-service";
 import { BUILTIN_LOCALE } from "@fluxvita/saveslot-store-postgres/internal/locale";
 import { type ConfigEntry, type ConfigProblem, KEYS } from "./config.ts";
@@ -623,8 +625,30 @@ export const TEXTS = {
   // variable, never its value: a connection URL may hold a password.
   server: {
     usage:
-      "usage: saveslot server init [--user <name> [--password-file <path>]] | start | restore --tenant <tenant> | --user <name> | user add|list|disable|enable|passwd | web revoke-all | tenant delete",
+      "usage: saveslot server init [--user <name> [--password-file <path>]] | start | restore --tenant <tenant> | --user <name> | user add|list|disable|enable|passwd | web revoke-all | tenant delete | downgrade",
     webUsage: "usage: saveslot server web revoke-all",
+    downgradeUsage: "usage: saveslot server downgrade [--yes]",
+    downgradeNeedsAlone:
+      "error: a server runs on this control database, or an upgrade does: stop every process first. Nothing was done",
+    downgradeRefused: (tables: TableGroup) =>
+      `error: the control database's ${tables} tables are of a format this version does not take back: only the step from 0.7.0's to this version's is taken back in place. To go further back, put back the backups taken before the upgrade. Nothing was done`,
+    downgradeNothing:
+      "The control database's tables are of the formats of 0.7.0 already: nothing to do",
+    downgradePlan: (p: DowngradePlan) =>
+      [
+        "This takes the control database's tables back in place, for SaveSlot 0.7.0 to run on them:",
+        ...p.groups.map((g) => `  ${g.tables}: format ${g.from} to ${g.to}`),
+        "What is lost:",
+        `  ${p.unopenedShares} ${p.unopenedShares === 1 ? "share" : "shares"} of Artifacts the other person has not opened yet; those they have opened stay in force`,
+        `  ${p.publicArtifacts} public ${p.publicArtifacts === 1 ? "Artifact" : "Artifacts"}: the link stops working`,
+        "In 0.7.0 these are still in the owner's list, as shares with an unknown account. They give nobody access and count towards the 20 an Artifact may have; the owner can remove them.",
+        "Starting this version again upgrades the tables again, and what was lost does not come back.",
+      ].join("\n"),
+    downgradeAsk: "Take the tables back? [y/N] ",
+    downgradeNeedsYes:
+      "error: this asks for a confirmation, and there is no terminal to ask on: pass --yes. Nothing was done",
+    downgraded: (p: DowngradePlan) =>
+      `Done: ${p.groups.map((g) => `${g.tables} is of format ${g.to}`).join(", ")}. Start SaveSlot 0.7.0 now, not this version`,
     webRevoked: (sessions: number, codes: number, pending: number) =>
       `Voided ${sessions} web ${sessions === 1 ? "session" : "sessions"} and ${codes} one-time ${codes === 1 ? "code" : "codes"} of the web viewer, and ${pending} ${pending === 1 ? "operation" : "operations"} waiting for confirmation`,
     userUsage:

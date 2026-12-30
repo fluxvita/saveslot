@@ -80,7 +80,7 @@ const COMMANDS = new Set([
 
 /** Commands whose word also reads as a noun or a verb after the name: a command only with these after it. */
 const SUBCOMMANDS: Readonly<Record<string, readonly string[]>> = {
-  server: ["init", "restore", "start", "stop", "status", "tenant", "user", "web"],
+  server: ["downgrade", "init", "restore", "start", "stop", "status", "tenant", "user", "web"],
   service: ["install", "uninstall", "status", "remove"],
   connection: ["list", "rename", "revoke", "slots"],
   record: ["lookup", "read", "sql", "undo", "upsert", "write"],

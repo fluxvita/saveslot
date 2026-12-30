@@ -119,9 +119,9 @@ import { createServerTenant, creatingBusy, ServerTenantError } from "./server-te
  * `jti` with a prefix of its kind of token, and requires a login's platform session ID. 3 keeps the
  * OAuth client that started a login with its state (`external_states.client_id`). 4 records when a
  * login was established and the person's last interactive sign-in (`external_logins.created_at`,
- * `auth_time`).
+ * `auth_time`). 5 keeps the verified email address of a login (`external_logins.email`).
  */
-export const EXTERNAL_FORMAT = 4;
+export const EXTERNAL_FORMAT = 5;
 
 /** The oldest external login format this version upgrades. */
 export const OLDEST_EXTERNAL_FORMAT = 1;
@@ -148,6 +148,8 @@ const STATE_CLIENT = "ALTER TABLE external_states ADD COLUMN client_id text";
 /** What format 4 adds, the same where the tables are made and where they upgrade. */
 const LOGIN_INSTANTS =
   "ALTER TABLE external_logins ADD COLUMN created_at text, ADD COLUMN auth_time text";
+/** What format 5 adds, the same where the tables are made and where they upgrade. */
+const LOGIN_EMAIL = "ALTER TABLE external_logins ADD COLUMN email text";
 
 /** The advisory lock the external login's initializations take turns on. */
 const INIT_LOCK = 0x5ab0e7a1;
@@ -165,6 +167,8 @@ const INIT_LOCK = 0x5ab0e7a1;
  *
  * 3 → 4, one transaction: `external_logins.created_at` and `auth_time`, both empty for the logins
  * already there. No row is deleted.
+ *
+ * 4 → 5, one transaction: `external_logins.email`, empty for the logins already there.
  */
 export const EXTERNAL_UPGRADE_STEPS: readonly UpgradeStep[] = [
   {
@@ -187,6 +191,7 @@ export const EXTERNAL_UPGRADE_STEPS: readonly UpgradeStep[] = [
     },
   },
   { from: 3, run: LOGIN_INSTANTS },
+  { from: 4, run: LOGIN_EMAIL },
 ];
 
 /** The external login's tables as a group of the control database (02-architecture §8). */
@@ -267,7 +272,8 @@ ${ENDED_TABLE};
 ${ENDED_INDEX};
 ${SID_REQUIRED};
 ${STATE_CLIENT};
-${LOGIN_INSTANTS};`;
+${LOGIN_INSTANTS};
+${LOGIN_EMAIL};`;
 
 /** Why an external login operation was refused. Stable codes; messages carry no secrets. */
 export type ExternalLoginErrorCode =

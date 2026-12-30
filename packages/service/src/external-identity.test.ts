@@ -1606,7 +1606,7 @@ describe("the external login's tables upgraded from format 1", () => {
         await fresh.write((tx) =>
           tx.exec(`DROP TABLE external_ended;
             ALTER TABLE external_states DROP COLUMN client_id;
-            ALTER TABLE external_logins DROP COLUMN created_at, DROP COLUMN auth_time;
+            ALTER TABLE external_logins DROP COLUMN created_at, DROP COLUMN auth_time, DROP COLUMN email;
             ALTER TABLE external_logins ALTER COLUMN sid DROP NOT NULL;
             UPDATE control_meta SET value = '1' WHERE key = 'external_format';
             INSERT INTO external_users (issuer, subject, user_id, state)
@@ -1663,7 +1663,7 @@ describe("the external login's tables upgraded from format 2", () => {
         // As format 2 left them, with a login begun then.
         await fresh.write((tx) =>
           tx.exec(`ALTER TABLE external_states DROP COLUMN client_id;
-            ALTER TABLE external_logins DROP COLUMN created_at, DROP COLUMN auth_time;
+            ALTER TABLE external_logins DROP COLUMN created_at, DROP COLUMN auth_time, DROP COLUMN email;
             UPDATE control_meta SET value = '2' WHERE key = 'external_format';`),
         );
         await fresh.write((tx) =>

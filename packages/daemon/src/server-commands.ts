@@ -14,7 +14,7 @@
 // `start` runs the server in the foreground (run-server.ts) until SIGTERM or SIGINT, or until its
 // control database's connection goes away (and the server lock with it): then it closes and exits 7,
 // for the process manager to start it again. `restore` is in server-restore-command.ts, `user` in
-// server-user-command.ts.
+// server-user-command.ts, `downgrade` in server-downgrade-command.ts.
 //
 // Exit codes (06 §6.2): 5 for a configuration, key file, identity setting or control database
 // table refused, and for init's first account refused (its name or password, the external login);
@@ -66,6 +66,11 @@ import {
 import type { ServerCommandIO } from "./server-command-io.ts";
 import { readServerConfig, type ServerConfig, ServerConfigInvalid } from "./server-config.ts";
 import {
+  type DowngradeTarget,
+  downgradeTarget,
+  serverDowngrade,
+} from "./server-downgrade-command.ts";
+import {
   IdentityTablesRefused,
   initIdentityTables,
   readIdentity,
@@ -91,7 +96,7 @@ import {
 import { serverWeb, webTarget } from "./server-web-command.ts";
 import { TEXTS } from "./texts.ts";
 
-const SUBCOMMANDS = ["init", "start", "restore", "user", "web", "tenant"] as const;
+const SUBCOMMANDS = ["init", "start", "restore", "user", "web", "tenant", "downgrade"] as const;
 
 /** `init`'s first account: its name, and the password file if one is given. */
 interface FirstUser {
@@ -163,10 +168,15 @@ export async function serverCommand(argv: readonly string[], io: ServerRestoreIO
   let tenantDelete: TenantDeleteTarget | undefined;
   let first: FirstUser = {};
   let web: "revoke-all" | undefined;
+  let downgrade: DowngradeTarget | undefined;
   if (sub === "web") {
     const t = webTarget(rest, io);
     if (typeof t === "number") return t;
     web = t;
+  } else if (sub === "downgrade") {
+    const t = downgradeTarget(rest, io);
+    if (typeof t === "number") return t;
+    downgrade = t;
   } else if (sub === "restore") {
     const t = restoreTarget(rest, io);
     if (typeof t === "number") return t;
@@ -204,6 +214,7 @@ export async function serverCommand(argv: readonly string[], io: ServerRestoreIO
     if (target !== undefined) return await serverRestore(config, target, io);
     if (user !== undefined) return await serverUser(config, user, io);
     if (web !== undefined) return await serverWeb(config, io);
+    if (downgrade !== undefined) return await serverDowngrade(config, downgrade, io);
     if (tenantDelete !== undefined) return await serverTenant(config, tenantDelete, io);
     return sub === "start" ? await serverStart(config, io) : await serverInit(config, first, io);
   } catch (e) {
