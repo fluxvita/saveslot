@@ -750,4 +750,20 @@ describe("a state table, two switches each filling a constant", () => {
     expect(filledThenDeleted(requiring(), all, fill, "S5")).toEqual({ filled: 1, left: 1 });
     expect(filledThenDeleted(requiring(), all, fill, "S3")).toEqual({ filled: 1, left: 0 });
   });
+
+  // The second write waited for a confirmation and took effect by it from the day it states itself,
+  // where another write on another field first gave the entity a value: that one is no source (#1972).
+  it("a stretch ending where a write confirmed begins: the write's own day, not another's there", () => {
+    const all = [
+      wrote(1, days("2026-11-09"), F2, "2"),
+      { ...wrote(2, days("2026-11-07"), F2, "2"), acknowledge: undefined },
+      wrote(3, days("2026-11-07"), F3, "3"),
+      { kind: "confirm", op: 40, event: 41, target: 21 },
+      wrote(5, days("2026-11-05", "2026-11-09"), F3, "3"),
+    ] as unknown as Op[];
+    // As the product has a table: a field a constant filled does not decide whether there is a value.
+    const fill = [{ after: 5, to: requiring(), field: F2 }];
+    expect(filledThenDeleted(requiring(), all, fill, "S3")).toEqual({ filled: 1, left: 1 });
+    expect(filledThenDeleted(requiring(), all, fill, "S2")).toEqual({ filled: 1, left: 0 });
+  });
 });

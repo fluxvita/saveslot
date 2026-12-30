@@ -1622,6 +1622,13 @@ class Replay {
     const segs = this.segments();
     const has = (s: Iv | undefined) => s !== undefined && this.hasValue(s, n - 1);
     const { required } = this.schema;
+    // What puts a write itself in effect, a candidate taken or a write confirmed, goes back to no
+    // state: its ends are the write's.
+    const o = back[0] === undefined ? undefined : this.opsByEvent.get(back[0].event);
+    const putsBack = !(
+      (o?.kind === "resolve" && o.take !== undefined) ||
+      (o?.kind === "confirm" && this.opsByEvent.get(o.target)?.kind === "write")
+    );
     // A write that gave a value in the hole of a revoke running on past `p`: it, and not the revoke,
     // is what makes the hole stop there (03-deletion «The authoritative definition of reverting» step 8).
     const fills = (x: Item, p: Point) =>
@@ -1639,7 +1646,9 @@ class Replay {
       // Where the entity began or stopped having a value before it, the fields that decide that give
       // the end too, as in `linesOf`.
       const edge =
-        this.isState && has(segs.find((x) => x.to === p)) !== has(segs.find((x) => x.from === p));
+        putsBack &&
+        this.isState &&
+        has(segs.find((x) => x.to === p)) !== has(segs.find((x) => x.from === p));
       const by = this.items.filter(
         (x) =>
           x.op < n &&
@@ -1648,7 +1657,7 @@ class Replay {
           endsAt(x, p) &&
           (x.target === back[0]?.target ||
             x.target === "existence" ||
-            (back[0]?.target === "existence" && fills(x, p)) ||
+            (putsBack && back[0]?.target === "existence" && fills(x, p)) ||
             (edge &&
               (required.length === 0 ||
                 x.constant === true ||
