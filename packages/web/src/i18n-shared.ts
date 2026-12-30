@@ -256,6 +256,7 @@ export const SHARED_ZH: SharedStrings = {
     "链接被转发后，收到的人也能看。你看不到是谁看过。",
     "以后写入的数据、改动的标题和文字，会自动出现。",
     "链接还是原来那个，以前拿到它的人也能看了。",
+    "以后从页面里去掉的内容，别人最多还能看到 15 分钟。要立刻收回，请停止公开。",
   ],
   published: "已公开。知道链接的任何人都能看。",
   publishNoAnswer: "没有收到回答，可能已经公开了。请关闭后看「谁能打开」。",
@@ -427,6 +428,7 @@ export const SHARED_EN: SharedStrings = {
     "When the link is passed on, whoever gets it can see it too. You do not see who did.",
     "Data written later, and changes to the title and the text, appear by themselves.",
     "The link stays the same: whoever got it before can see it now as well.",
+    "What is taken out of it later can still be seen for up to 15 minutes. To take it back at once, stop making it public.",
   ],
   published: "It is public: anyone with the link can see it.",
   publishNoAnswer:
