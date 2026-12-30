@@ -6,7 +6,8 @@
 // this version or of one before 0.7.0. After every deletion, confirmed and then carried out or
 // cancelled: the log replays from empty and imports from its export to the same tables, and nothing
 // a request deleted said, its days included, is in any table. Every request states days of its own,
-// so each day tells whose it is. Which stretches go is delete-filled-constants.prop.test.ts's.
+// so each day tells whose it is. Two more rows the first switch fills, one in a second table, are
+// written by requests no deletion takes: none of their blocks is ever listed. Which stretches go is delete-filled-constants.prop.test.ts's.
 // Fictional data.
 
 import { mkdtempSync, rmSync } from "node:fs";
@@ -38,6 +39,7 @@ import {
   endsMayBeUnnamed,
 } from "../../test-backend/src/interval-ends-off.fixture.ts";
 import { takeFilledRows } from "./testing/filled-rows-taken.fixture.ts";
+import { listedOfOtherRows } from "./testing/listed-rows.fixture.ts";
 import { replaysAsLive } from "./testing/replays-as-live.fixture.ts";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
 
@@ -108,15 +110,18 @@ async function draft(
       slot: "home",
       timezone: "UTC",
       base_version,
-      tables: [
-        {
-          name: "budget",
-          kind: "base",
-          description: "a budget",
-          time: { type: "state", granularity: "date" },
-          fields: [text("amount", amount), text("owner", owner), text("note", note), ...more],
-        },
-      ],
+      tables: ["budget", "travel"].map((name) => ({
+        name,
+        kind: "base",
+        description: `a ${name}`,
+        time: { type: "state", granularity: "date" },
+        fields: structuredClone([
+          text("amount", amount),
+          text("owner", owner),
+          text("note", note),
+          ...more,
+        ]),
+      })),
     },
   } as never);
   if (d.outcome === "pending")
@@ -477,9 +482,9 @@ const property = async () => {
     const withPremise = picks[0] !== undefined && picks[0] % 16 === 0;
     let other: string | undefined;
     let otherVer: string | undefined;
-    const cur = async (e = entity) =>
-      ((await query(s.store, ctx(), { table: "budget", entity: e } as never)) as Any).rows[0]
-        ?.ver ?? vers.at(-1);
+    const cur = async (e = entity, table = "budget") =>
+      ((await query(s.store, ctx(), { table, entity: e } as never)) as Any).rows[0]?.ver ??
+      vers.at(-1);
     const put = async (op: Op, days: string[], actor = USER, apart = false) => {
       const words = `word${String(j).padStart(2, "0")}said`;
       const r: Any = await write(s.store, ctx(actor), {
@@ -495,6 +500,22 @@ const property = async () => {
         if (o.ver !== undefined) vers.push(o.ver);
         seqs.push(r.seq);
       }
+    };
+    // Rows no deletion takes anything from, filled by the first switch as the entity is: `owner` is
+    // given nothing on a part, and written over its end after the switch. On days no request states.
+    const bystanders: { table: string; entity: string; ver: string }[] = [];
+    const bystand = async (at: (typeof bystanders)[number] | string, op: Op) => {
+      const table = typeof at === "string" ? at : at.table;
+      const r: Any = await write(s.store, ctx(), {
+        sv,
+        evidence: [{ kind: "user_message", text: `bystander in ${table}` }],
+        ops: [
+          typeof at === "string"
+            ? { table, intent: "insert", ...op }
+            : { ...at, intent: "update", acknowledge: ["overwrite"], ...op },
+        ],
+      } as never);
+      return { table, entity: r.ops[0].target.entity, ver: r.ops[0].ver };
     };
     const skeleton = first.split !== "none";
     const zero = dayOf(skeleton ? 11 : first.at, 0, 0);
@@ -560,6 +581,7 @@ const property = async () => {
             binding,
             handle: `dm_${n}_${j}`,
           } as never);
+          expect(await s.store.read(listedOfOtherRows)).toEqual([]);
           // Not before the switch, which is refused beside a pending deletion.
           if (x.days !== undefined && sv > 1) {
             // Left in its grace period beside the last one.
@@ -792,6 +814,19 @@ const property = async () => {
       });
     }
     for (const x of before) await take(x).catch(refused);
+    for (const table of ["budget", "travel"])
+      bystanders.push(
+        await bystand(table, {
+          valid_from: "2010-01-01",
+          valid_to: "2010-03-04",
+          set: { amount: "kept", owner: "kept" },
+        }),
+      );
+    for (const [i, x] of bystanders.entries())
+      bystanders[i] = await bystand(x, {
+        valid_from: "2010-03-04",
+        set: { amount: "kept too" },
+      });
     await draft(1, { required: true, backfill: { const: "unset" } });
     sv = 2;
     if (old) {
@@ -800,6 +835,11 @@ const property = async () => {
       endsMayBeUnnamed("blocks as releases before 0.7.0 wrote them, naming the constant");
     }
     try {
+      for (const x of bystanders)
+        await bystand(
+          { ...x, ver: await cur(x.entity, x.table) },
+          { valid_from: "2010-02-02", valid_to: "2010-05-06", set: { owner: "kept again" } },
+        );
       for (const x of LEADS[skeleton ? leading : 0] as readonly Step[])
         await take(x).catch(refused);
       for (const x of after) await take(x).catch(refused);
@@ -863,6 +903,15 @@ const property = async () => {
       count("refused");
       return;
     }
+    expect(await s.store.read(listedOfOtherRows)).toEqual([]);
+    const [held] = await rows(
+      `SELECT count(DISTINCT e.target_row) AS n FROM block_deps d
+       JOIN log_events w ON w.seq = d.dep_event AND w.type = 'schema.switched'
+       JOIN log_events e ON e.seq = d.seq WHERE e.target_row = ANY($1)`,
+      [bystanders.map((x) => x.entity)],
+    );
+    // Each names its constant, so that the line above asks something.
+    expect(Number(held.n)).toBe(bystanders.length);
     await replaysAsLive(s.store, ra, rb, { exportedAt: now() });
     if (how === "cancelled") {
       try {

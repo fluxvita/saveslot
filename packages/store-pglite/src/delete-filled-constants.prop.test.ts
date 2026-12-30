@@ -35,6 +35,7 @@ import {
   endsMayBeUnnamed,
 } from "../../test-backend/src/interval-ends-off.fixture.ts";
 import { takeFilledRows } from "./testing/filled-rows-taken.fixture.ts";
+import { listedOfOtherRows } from "./testing/listed-rows.fixture.ts";
 import { replaysAsLive } from "./testing/replays-as-live.fixture.ts";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
 
@@ -208,11 +209,54 @@ const property = (ending: boolean) => async () => {
       },
       [zero],
     );
+    // Another entity, which no deletion here takes anything from: filled in three stretches, on days
+    // no other request has, and after the switch a write in each, by one who had not seen the last.
+    const beside = { entity: "", seen: "" };
+    const besides = async (words: string, op: Op) => {
+      const r: Any = await write(s.store, ctx(), {
+        sv,
+        evidence: [{ kind: "user_message", text: words }],
+        ops: [
+          {
+            table: "budget",
+            ...(beside.entity === ""
+              ? { intent: "insert" }
+              : { entity: beside.entity, ver: beside.seen, intent: "update" }),
+            ...op,
+          },
+        ],
+      } as never);
+      return r.ops[0];
+    };
+    const made = await besides("beside", {
+      valid_from: "2018-01-01",
+      set: { amount: "b", owner: "b" },
+    });
+    beside.entity = made.target.entity;
+    beside.seen = made.ver;
+    for (const month of ["03", "06", "09"])
+      beside.seen = (
+        await besides(`beside ${month}`, {
+          valid_from: `2018-${month}-02`,
+          valid_to: `2018-${month}-22`,
+          set: { owner: null },
+        })
+      ).ver;
+    const nameBeside = async () => {
+      for (const month of ["03", "06", "09"])
+        for (const from of ["12", "07"])
+          await besides(`beside ${month} ${from}`, {
+            valid_from: `2018-${month}-${from}`,
+            valid_to: from === "12" ? "next_change" : `2018-${month}-15`,
+            set: { owner: `b${from}` },
+          });
+    };
     const take = async (x: Step) => {
       j++;
       if (x.how === "take") {
         const open = await rows(
-          "SELECT id FROM pending_items WHERE state = 'open' AND type = 'conflict' ORDER BY id",
+          "SELECT id FROM pending_items WHERE state = 'open' AND type = 'conflict' AND target_row = $1 ORDER BY id",
+          [entity],
         );
         const id = open[x.at % Math.max(1, open.length)]?.id;
         if (id === undefined) return;
@@ -229,7 +273,8 @@ const property = (ending: boolean) => async () => {
         await put({ entity, revert: { undo: seqs[x.at % seqs.length] } }, []);
         // One that takes days' values away waits: confirmed.
         for (const { id } of await rows(
-          "SELECT id FROM pending_items WHERE state = 'open' AND type = 'awaiting_confirmation'",
+          "SELECT id FROM pending_items WHERE state = 'open' AND type = 'awaiting_confirmation' AND target_row = $1",
+          [entity],
         )) {
           const i: Any = await pending(s.store, ctx(), { id } as never);
           await resolve(s.store, ctx(), {
@@ -269,12 +314,15 @@ const property = (ending: boolean) => async () => {
       await rows<{ path: string; body: string }>(
         "SELECT path, body FROM log_content WHERE path LIKE 'backfill/%' ORDER BY path",
       )
-    ).map((x) => ({ path: x.path, ends: Object.values(JSON.parse(x.body).valid) as string[] }));
+    )
+      .filter((x) => JSON.parse(x.body).entity === entity)
+      .map((x) => ({ path: x.path, ends: Object.values(JSON.parse(x.body).valid) as string[] }));
     if (ending && old) {
       constantsNamedForTests(true);
       endsMayBeUnnamed("blocks as releases before 0.7.0 wrote them, naming the constant");
     }
     try {
+      await nameBeside();
       for (const x of after) await take(x).catch(refused);
       if (ending) {
         const at = picks[0] as number;
@@ -288,7 +336,9 @@ const property = (ending: boolean) => async () => {
       (
         await rows(
           `SELECT 1 FROM block_deps d JOIN log_content c ON c.seq = d.dep_event
-           WHERE c.path LIKE 'backfill/%' AND d.path LIKE 'span/%'`,
+             JOIN log_events e ON e.seq = d.seq
+           WHERE c.path LIKE 'backfill/%' AND d.path LIKE 'span/%' AND e.target_row = $1`,
+          [entity],
         )
       ).length > 0
     )
@@ -333,6 +383,7 @@ const property = (ending: boolean) => async () => {
       skipped++;
       return;
     }
+    expect(await s.store.read(listedOfOtherRows)).toEqual([]);
     const [p] = await rows<{ body: string }>(
       "SELECT c.body FROM log_content c JOIN log_events e ON e.seq = c.seq WHERE e.type = 'deletion.confirmed' AND c.path = 'positions'",
     );
