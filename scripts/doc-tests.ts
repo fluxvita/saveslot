@@ -26,6 +26,7 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { GRAPH, graphFile } from "./test-reads-global.ts";
 
 /** The tests that read a document or an example, by path. */
 export const DOC_TESTS: readonly string[] = [
@@ -226,8 +227,11 @@ export function runAll(runs: readonly (() => number)[]): number {
 function main(root: string, part: Part, rest: readonly string[]): number {
   const scripts = JSON.parse(readFileSync(join(root, "package.json"), "utf8")).scripts;
   const all = scriptArgs(scripts[`test:${part}`]);
+  // Read before the files below are made unreadable.
+  const graph = graphFile(root);
   const env = {
     ...process.env,
+    [GRAPH]: graph.path,
     ...(part === "prop" ? { PROP_DEADLINE: String(Date.now() + PROP_TIME) } : {}),
   };
   const vitest = (...a: string[]): number =>
@@ -270,7 +274,11 @@ function main(root: string, part: Part, rest: readonly string[]): number {
     if (mine.files.length === 0) return 0;
     return closing(root, shut, () => vitest("run", ...mine.files, ...mine.args));
   });
-  return runAll(runs);
+  try {
+    return runAll(runs);
+  } finally {
+    graph.remove();
+  }
 }
 
 if (import.meta.main) {
