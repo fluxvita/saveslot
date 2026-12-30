@@ -26,8 +26,8 @@ const TARGET = `tn_${"8".repeat(26)}`;
  * table. `outsideLog` are the `sources` rows (by `seq`) a fixture put into `live` by hand, which no
  * event gives: those rows alone are left out of the comparison, every other mismatch fails.
  * Every rebuilt table is held to its switch's checksum (09-event-format §5.5): a deletion of this
- * version that left one out fails here. A log an earlier release wrote so gives `unchecked`, told
- * of each table not held.
+ * version that left one out stops the replay. For a log an earlier release wrote so, `onUnchecked`
+ * is told of each table not held.
  */
 export async function replaysAsLive(
   live: PgliteTenantStore,
@@ -36,31 +36,10 @@ export async function replaysAsLive(
   o: {
     readonly outsideLog?: readonly number[];
     readonly exportedAt: string;
-    readonly unchecked?: (rebuild: UncheckedRebuild) => void;
+    readonly onUnchecked?: (rebuild: UncheckedRebuild) => void;
   },
 ): Promise<void> {
-  const left: UncheckedRebuild[] = [];
-  const onUnchecked = (x: UncheckedRebuild) => (o.unchecked ?? ((y) => left.push(y)))(x);
-  await compared(live, a, b, { ...o, onUnchecked });
-  expect(left, "a deletion lists the checksum of every rebuild it changes").toEqual([]);
-}
-
-/** For a comparison of a log this version wrote made without `replaysAsLive`. */
-export const everyRebuildChecked = (x: UncheckedRebuild): never => {
-  throw new Error(`a deletion left out the checksum of a rebuild: ${JSON.stringify(x)}`);
-};
-
-async function compared(
-  live: PgliteTenantStore,
-  a: ReusableStore,
-  b: ReusableStore,
-  o: {
-    readonly outsideLog?: readonly number[];
-    readonly exportedAt: string;
-    readonly onUnchecked: (rebuild: UncheckedRebuild) => void;
-  },
-): Promise<void> {
-  const { onUnchecked } = o;
+  const heard = o.onUnchecked === undefined ? {} : { onUnchecked: o.onUnchecked };
   const byHand = new Set(
     (o.outsideLog ?? []).flatMap((s) => [String(s), `s_${String(s).padStart(16, "0")}`]),
   );
@@ -76,7 +55,7 @@ async function compared(
     }).toEqual({ step, mismatches: [], unlisted: 0 });
   };
   await a.reset();
-  agrees("replayed from empty", await reconcileLog({ live, scratch: a.store, onUnchecked }));
+  agrees("replayed from empty", await reconcileLog({ live, scratch: a.store, ...heard }));
   // The replay taken back to format 7 and given the step's activity part: what it fills from the
   // log (table_activity, principals.scope_seq) is what apply kept live.
   // Not of a tenant with members: there were none at format 7, whose table refuses them.
@@ -92,7 +71,7 @@ async function compared(
     }),
   );
   await a.reset();
-  const staged = await importIntoStaging({ staging: a.store, body: bodyOf(lines), onUnchecked });
+  const staged = await importIntoStaging({ staging: a.store, body: bodyOf(lines), ...heard });
   if (staged.placeholders.length === 0) {
     // Nothing held: the import gives the live tables, the rows put in by hand apart.
     const strip = (r: Record<string, string[]>) => ({
@@ -116,6 +95,6 @@ async function compared(
   await b.reset();
   agrees(
     "imported, then replayed from empty",
-    await reconcileLog({ live: a.store, scratch: b.store, onUnchecked }),
+    await reconcileLog({ live: a.store, scratch: b.store, ...heard }),
   );
 }

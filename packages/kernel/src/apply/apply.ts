@@ -2853,8 +2853,9 @@ async function write(tx: Tx, seq: Seq, c: Change, opts: ApplyOptions = {}): Prom
         const got = await tableChecksum(tx, c.to);
         if (got.rows !== c.verify.rows || got.checksum !== c.verify.checksum) {
           // Not an error where a later deletion cleared what went into the table, and an earlier
-          // release did not list the checksum with it.
-          const cleared_by = await clearedSinceSwitch(tx, seq, c.to.id);
+          // release did not list the checksum with it; only for a caller that hears of it.
+          const cleared_by =
+            opts.onUnchecked === undefined ? [] : await clearedSinceSwitch(tx, seq, c.to.id);
           if (cleared_by.length === 0)
             throw new RebuildFailed(
               "verify",
@@ -3026,7 +3027,7 @@ export interface ApplyOptions {
   readonly fresh?: FreshRows;
   /**
    * Told of each rebuilt table a replay could not hold to its checksum
-   * (./unchecked-rebuilds.ts), for its result to name it.
+   * (./unchecked-rebuilds.ts). Not given: such a table stops the replay, as any other does.
    */
   readonly onUnchecked?: (rebuild: UncheckedRebuild) => void;
 }

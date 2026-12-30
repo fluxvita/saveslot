@@ -65,7 +65,7 @@ describe("a deletion of 0.7.0-rc.0 that left the checksum out", () => {
   };
   const replayed = async () => {
     const heard: UncheckedRebuild[] = [];
-    await replaysAsLive(s.store, ra, rb, { exportedAt: now(), unchecked: (x) => heard.push(x) });
+    await replaysAsLive(s.store, ra, rb, { exportedAt: now(), onUnchecked: (x) => heard.push(x) });
     return heard;
   };
   /** The last switch that rebuilt the table: its checksum is there. */
@@ -95,6 +95,22 @@ describe("a deletion of 0.7.0-rc.0 that left the checksum out", () => {
       const again = await replayed();
       expect(again.length).toBeGreaterThan(0);
       for (const x of again) expect(x).toMatchObject({ switch: at, table: "t1" });
+    },
+    T,
+  );
+
+  it(
+    "carried out there, and nobody told of what is not compared: it stops as before",
+    async () => {
+      await load("executed");
+      await ra.reset();
+      await expect(reconcileLog({ live: s.store, scratch: ra.store })).rejects.toThrow(
+        /table t1 rebuilt to/,
+      );
+      await ra.reset();
+      await expect(
+        importIntoStaging({ staging: ra.store, body: bodyOf(SAMPLE.executed) }),
+      ).rejects.toThrow("apply stopped at this event");
     },
     T,
   );
@@ -139,9 +155,11 @@ describe("a table that does not agree for another reason stops the replay", () =
   };
   const stops = async (seq: number) => {
     await ra.reset();
-    await expect(reconcileLog({ live: s.store, scratch: ra.store })).rejects.toThrow(
-      new RegExp(`stopped at seq ${seq}: table t1 rebuilt to`),
-    );
+    const heard: UncheckedRebuild[] = [];
+    await expect(
+      reconcileLog({ live: s.store, scratch: ra.store, onUnchecked: (x) => heard.push(x) }),
+    ).rejects.toThrow(new RegExp(`stopped at seq ${seq}: table t1 rebuilt to`));
+    expect(heard).toEqual([]);
   };
   const MORE = text("more");
   const OWNER = text("owner", { required: true });

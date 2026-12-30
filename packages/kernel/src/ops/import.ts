@@ -95,7 +95,10 @@ export async function importIntoStaging(o: {
   readonly body: AsyncIterable<Uint8Array>;
   /** Events per write transaction. */
   readonly batch?: number;
-  /** Told of each rebuilt table the replay could not hold to its switch's checksum. */
+  /**
+   * Told of each rebuilt table the replay could not hold to its switch's checksum, as releases up to
+   * 0.7.0-rc.0 could leave a log. Not given: such a log is not imported.
+   */
   readonly onUnchecked?: (rebuild: UncheckedRebuild) => void;
 }): Promise<StagedImport> {
   // Carrying out a deletion again, or replaying, refreshes derived tables: their rules are
@@ -185,7 +188,7 @@ async function replay(
           await applyEvents(tx, [e], {
             deletedSlots,
             clearedStretches: cleared,
-            onUnchecked: (x) => found.push(x),
+            ...(onUnchecked === undefined ? {} : { onUnchecked: (x) => found.push(x) }),
           });
         return events.map((e) => e.header["actor"]);
       }),

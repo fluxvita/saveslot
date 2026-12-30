@@ -12,7 +12,8 @@ import { givesItemsAgain } from "../store/restating.ts";
 
 /**
  * A rebuilt table a replay did not compare with the checksum its switch records: for the host's log,
- * no content. A log this version wrote gives none (the tests hold every replay to that).
+ * no content. A log this version wrote gives none. A replay whose caller does not ask to be told of
+ * them stops at such a table, as at any other that differs: so do the tests on this version's logs.
  */
 export interface UncheckedRebuild {
   /** The `seq` of the switch. */

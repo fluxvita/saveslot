@@ -89,7 +89,10 @@ export interface ReconcileOptions {
   readonly batch?: number;
   /** Told where it is: replaying, catching up (writes wait on PGlite from here), comparing. */
   readonly onPhase?: (phase: "replay" | "catch_up" | "compare", seq: Seq) => void;
-  /** Told of each rebuilt table the replay could not hold to its switch's checksum. */
+  /**
+   * Told of each rebuilt table the replay could not hold to its switch's checksum, as releases up to
+   * 0.7.0-rc.0 could leave a log. Not given: such a table stops the replay.
+   */
   readonly onUnchecked?: (rebuild: UncheckedRebuild) => void;
   /** Rows a page takes on each side when tables are compared. */
   readonly page?: number;
@@ -252,7 +255,7 @@ async function copy(
       await applyEvents(tx, await readEvents(tx, first, b.to), {
         deletedSlots: deleted,
         clearedStretches: cleared,
-        onUnchecked: (x) => found.push(x),
+        ...(onUnchecked === undefined ? {} : { onUnchecked: (x) => found.push(x) }),
       });
   });
   for (const x of found) onUnchecked?.(x);
