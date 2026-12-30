@@ -307,10 +307,14 @@ describe("a deletion replayed through a switch gives what the reference gives", 
       });
 });
 
-/** A switch to `to` filling `field` with a constant, after the first `after` operations. */
+/**
+ * A switch that makes `field` required and fills it with a constant, after the first `after`
+ * operations. The fields that decide whether there is a value stay those of before: one a constant
+ * filled is none of them (03-deletion «Existence of a row or entity»), as the product has it
+ * (`tableShape`, ../write/plan.test.ts).
+ */
 interface Filling {
   readonly after: number;
-  readonly to: TableSchema;
   readonly field: FieldId;
 }
 
@@ -324,20 +328,20 @@ function filledHistory(was: TableSchema, all: readonly Op[], switches: readonly 
     fields: ["f1", "f2", "f3"] as FieldId[],
     referable: true,
   });
-  let from = was;
+  const table = cells(was);
   let records: OpRecord[] = [];
-  let state = emptyState(cells(was));
+  let state = emptyState(table);
   const log: LogEntry[] = [];
   const kept: Op[] = [];
   let filled = 0;
-  const cross = ({ to, field }: Filling, n: number) => {
+  const cross = ({ field }: Filling, n: number) => {
     const last = Math.max(0, ...log.map((o) => ("op" in o ? o.op : 0)));
     const at = last + 1 / 4;
     const s: SwitchOp = {
       kind: "switch",
       op: at,
       event: at,
-      schema: to,
+      schema: was,
       constraints: { [field]: { required: true } },
       backfill: { [field]: "constant" },
     };
@@ -348,8 +352,8 @@ function filledHistory(was: TableSchema, all: readonly Op[], switches: readonly 
         {
           op: at,
           event: at,
-          from: cells(from),
-          to: cells(to),
+          from: table,
+          to: table,
           convert: (_: Target, c: ItemContent) => c,
           closes: new Set<FieldId>(),
           fills: given.map((x) => ({
@@ -365,8 +369,7 @@ function filledHistory(was: TableSchema, all: readonly Op[], switches: readonly 
       ],
       records,
     );
-    from = to;
-    state = new RowState(cells(to), records);
+    state = new RowState(table, records);
     log.push(s);
   };
   for (let i = 0; i <= all.length; i++) {
@@ -464,8 +467,8 @@ describe("a state table, two switches each filling a constant", () => {
             requiring(),
             all,
             [
-              { after: first, to: requiring(F3), field: F3 },
-              { after: second, to: requiring(F2, F3), field: F2 },
+              { after: first, field: F3 },
+              { after: second, field: F2 },
             ],
             pick,
           );
@@ -498,8 +501,8 @@ describe("a state table, two switches each filling a constant", () => {
           const first = 1 + (where % (all.length - 1));
           const second = first + (between % (all.length - first + 1));
           const { state, records, kept } = filledHistory(requiring(), all, [
-            { after: first, to: requiring(F3), field: F3 },
-            { after: second, to: requiring(F2, F3), field: F2 },
+            { after: first, field: F3 },
+            { after: second, field: F2 },
           ]);
           const ends = (xs: RowState["items"]) =>
             new Set(
@@ -531,6 +534,70 @@ describe("a state table, two switches each filling a constant", () => {
     h.check();
   });
 
+  // The other direction, again whatever the two sides agree on: a source takes no stretch with it
+  // where neither what cites it, nor what carries that, has one of the stretch's days anywhere.
+  it("a source that has neither day of a constant's stretch does not take it away", () => {
+    const h = new Hits(0.2);
+    fc.assert(
+      fc.property(
+        scenario(true),
+        fc.nat(),
+        fc.nat(),
+        h.track(({ ops, decisions }, where, between) => {
+          const all = judged(requiring(), ops, decisions).steps.map((x) => x.op);
+          fc.pre(all.length > 1);
+          const first = 1 + (where % (all.length - 1));
+          const second = first + (between % (all.length - first + 1));
+          const { state, records, log, kept } = filledHistory(requiring(), all, [
+            { after: first, field: F3 },
+            { after: second, field: F2 },
+          ]);
+          const filled = state.items.filter((x) => x.schemaConst !== undefined);
+          const key = (x: { event: number; target: string; valid: unknown }) =>
+            `${x.event}/${x.target} ${JSON.stringify(x.valid)}`;
+          const op = Math.ceil(Math.max(...log.map((o) => ("event" in o ? o.event : 0)))) + 1;
+          for (const source of new Set(kept.flatMap(sourcesOf))) {
+            const by = new Set<number>(
+              kept.filter((o) => sourcesOf(o).includes(source)).map((o) => o.event),
+            );
+            for (let n = -1; n !== by.size; ) {
+              n = by.size;
+              for (const x of state.items)
+                if ((x.carried ?? []).some((c) => by.has(c.event))) by.add(x.event);
+            }
+            const said = JSON.stringify(
+              [kept, records, state.items].map((xs) =>
+                (xs as readonly { event: number }[]).filter((x) => by.has(x.event)),
+              ),
+            );
+            const others = filled.filter((x) =>
+              x.valid.every((v) => [v.from, v.to].every((d) => d === null || !said.includes(d))),
+            );
+            if (others.length === 0) continue;
+            let mine: ReturnType<typeof replayDeletion>;
+            try {
+              mine = replayDeletion(
+                state.table,
+                records,
+                deletedContributions(kept, new Set([source]), true),
+              );
+            } catch (e) {
+              if (e instanceof JudgeError && e.reason === "not_implemented") continue;
+              throw e;
+            }
+            const deletion = { kind: "deletion", op, id: "d", sources: [source] } as const;
+            const ref = evaluateLog(requiring(), [...log, deletion]).final;
+            expect(mine.state.items.map(key)).toEqual(expect.arrayContaining(others.map(key)));
+            expect(ref.items.map(key)).toEqual(expect.arrayContaining(others.map(key)));
+            h.hit();
+          }
+        }),
+      ),
+      { numRuns: propRuns(300) },
+    );
+    h.check();
+  });
+
   // The write taken gives the stretch its first day; the one decided against says nothing of it.
   it("a candidate not taken is no source of a stretch beginning with the one taken", () => {
     const both = days("2026-11-01", "2026-11-07");
@@ -549,7 +616,7 @@ describe("a state table, two switches each filling a constant", () => {
         take: 41,
       } as unknown as Op,
     ];
-    const fill = [{ after: 5, to: requiring(F3), field: F3 }];
+    const fill = [{ after: 5, field: F3 }];
     expect(filledThenDeleted(requiring(), all, fill, "S3")).toEqual({ filled: 1, left: 1 });
     expect(filledThenDeleted(requiring(), all, fill, "S4")).toEqual({ filled: 1, left: 0 });
   });
@@ -572,8 +639,8 @@ describe("a state table, two switches each filling a constant", () => {
       wrote(4, days("2026-11-10", "2026-11-20"), F3, "x"),
     ];
     const fill = [
-      { after: 2, to: requiring(F2), field: F3 },
-      { after: 4, to: requiring(F2), field: F1 },
+      { after: 2, field: F3 },
+      { after: 4, field: F1 },
     ];
     expect(filledThenDeleted(requiring(F2), all, fill, "S4")).toEqual({ filled: 2, left: 1 });
   });
@@ -611,7 +678,7 @@ describe("a state table, two switches each filling a constant", () => {
       conflicting(5, "2026-11-01", 1),
       takePrevious(6, 5, "existence"),
     ];
-    const fill = [{ after: 2, to: requiring(F3), field: F3 }];
+    const fill = [{ after: 2, field: F3 }];
     expect(filledThenDeleted(requiring(), all, fill, "S1")).toEqual({ filled: 2, left: 1 });
   });
 
@@ -628,8 +695,7 @@ describe("a state table, two switches each filling a constant", () => {
       conflicting(6, "2026-10-15", 1),
       takePrevious(7, 6, [F2]),
     ];
-    // As the product has a table: a field a constant filled does not decide whether there is a value.
-    const fill = [{ after: 3, to: requiring(), field: F3 }];
+    const fill = [{ after: 3, field: F3 }];
     expect(filledThenDeleted(requiring(), all, fill, "S3")).toEqual({ filled: 2, left: 1 });
   });
 
@@ -646,7 +712,7 @@ describe("a state table, two switches each filling a constant", () => {
       wrote(4, days("2026-11-01"), F2, "4"),
       { ...takePrevious(5, 3, [F2]), decision: "take_candidate", take: 31 } as unknown as Op,
     ];
-    const fill = [{ after: 2, to: requiring(), field: F3 }];
+    const fill = [{ after: 2, field: F3 }];
     expect(filledThenDeleted(requiring(), all, fill, "S2")).toEqual({ filled: 2, left: 1 });
   });
 
@@ -675,7 +741,7 @@ describe("a state table, two switches each filling a constant", () => {
         wrote(4, other, F2, "1"),
         takePrevious(5, 3, "existence"),
       ] as unknown as Op[];
-      const fill = [{ after: 5, to: requiring(F3), field: F3 }];
+      const fill = [{ after: 5, field: F3 }];
       expect(filledThenDeleted(requiring(), all, fill, "S4")).toEqual({ filled: 1, left: 0 });
     },
   );
@@ -691,7 +757,7 @@ describe("a state table, two switches each filling a constant", () => {
       on(4, from("2026-11-05"), F3, 0),
       on(5, from("2026-11-05"), F2, 3),
     ];
-    const fill = [{ after: 3, to: requiring(F2), field: F2 }];
+    const fill = [{ after: 3, field: F2 }];
     expect(filledThenDeleted(requiring(), all, fill, "S4")).toEqual({ filled: 1, left: 0 });
   });
 
@@ -713,7 +779,7 @@ describe("a state table, two switches each filling a constant", () => {
       wrote(5, days("2026-11-07", "2026-11-09"), F2, "9"),
       takePrevious(6, 3, "existence"),
     ] as unknown as Op[];
-    const fill = [{ after: 6, to: requiring(F3), field: F3 }];
+    const fill = [{ after: 6, field: F3 }];
     expect(filledThenDeleted(requiring(), all, fill, "S5")).toEqual({ filled: 1, left: 0 });
   });
 
@@ -746,7 +812,7 @@ describe("a state table, two switches each filling a constant", () => {
         acknowledge: ["overwrite"],
       },
     ] as unknown as Op[];
-    const fill = [{ after: 5, to: requiring(F2), field: F2 }];
+    const fill = [{ after: 5, field: F2 }];
     expect(filledThenDeleted(requiring(), all, fill, "S5")).toEqual({ filled: 1, left: 1 });
     expect(filledThenDeleted(requiring(), all, fill, "S3")).toEqual({ filled: 1, left: 0 });
   });
@@ -761,8 +827,7 @@ describe("a state table, two switches each filling a constant", () => {
       { kind: "confirm", op: 40, event: 41, target: 21 },
       wrote(5, days("2026-11-05", "2026-11-09"), F3, "3"),
     ] as unknown as Op[];
-    // As the product has a table: a field a constant filled does not decide whether there is a value.
-    const fill = [{ after: 5, to: requiring(), field: F2 }];
+    const fill = [{ after: 5, field: F2 }];
     expect(filledThenDeleted(requiring(), all, fill, "S3")).toEqual({ filled: 1, left: 1 });
     expect(filledThenDeleted(requiring(), all, fill, "S2")).toEqual({ filled: 1, left: 0 });
   });
@@ -785,7 +850,7 @@ describe("a state table, two switches each filling a constant", () => {
       { kind: "undo", op: 53, event: 54, target: 20, includeLater: true, seen: 52 },
       { kind: "confirm", op: 55, event: 56, target: 54 },
     ] as unknown as Op[];
-    const fill = [{ after: 6, to: requiring(), field: F3 }];
+    const fill = [{ after: 6, field: F3 }];
     expect(filledThenDeleted(requiring(), all, fill, "S5")).toEqual({ filled: 1, left: 0 });
   });
 
@@ -815,7 +880,7 @@ describe("a state table, two switches each filling a constant", () => {
         take: 51,
       },
     ] as unknown as Op[];
-    const fill = [{ after: 2, to: requiring(), field: F3 }];
+    const fill = [{ after: 2, field: F3 }];
     expect(filledThenDeleted(requiring(), all, fill, "S2")).toEqual({ filled: 1, left: 0 });
   });
 });
