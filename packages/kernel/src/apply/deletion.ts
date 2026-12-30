@@ -898,13 +898,11 @@ function planRows(
       continue;
     }
     // An earlier deletion's restatement on the row cleared ahead (`staleBefore`): the row before this
-    // event is not the one it first met, so the two checks comparing before with after are not made, here
-    // (a row touched and not listed does not change) and below (outside the stretches listed each
-    // piece keeps its giver). What the result lists, its gaps and its outcome are held as ever.
-    if (result === undefined && row.staleBefore) {
-      changes.push(...settledChanges);
-      continue;
-    }
+    // event is not the one it first met, so the two checks comparing before with after are not made:
+    // that a row touched and not listed does not change (just below; whether it is settled anew is
+    // told as when the event was first applied), and that outside the stretches listed each piece
+    // keeps its giver (further below). What the result lists, its gaps and its outcome are held as
+    // ever.
     if (result === undefined) {
       // Touched, not listed: the row must settle to the cells it has. The one exception is an event
       // or timeless row that did not exist before and does not after (revoked, its fields' values
@@ -937,8 +935,13 @@ function planRows(
           closes.some((c) => says(c.field, c.valid_from, c.rec_from)));
       const gone = !isState && !exists && row.count === 0;
       // Only what a definition later than its cells gives it may change, and is settled now, as a
-      // replay in which the write is already cleared settles it (`staleBefore` above).
-      if (!gone && changed && (gained.length === 0 || movedOutside(row, settled, () => gained)))
+      // replay in which the write is already cleared settles it.
+      if (
+        !row.staleBefore &&
+        !gone &&
+        changed &&
+        (gained.length === 0 || movedOutside(row, settled, () => gained))
+      )
         throw inconsistent(seq, `${row.rowId} changes but the deletion does not list it`);
       if (gone || changed || opens.length > 0) changes.push(...settledChanges);
       continue;
