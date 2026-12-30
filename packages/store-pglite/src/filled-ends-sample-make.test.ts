@@ -8,6 +8,8 @@
 //
 //   SAVESLOT_FILLED_ENDS_OUT=<file> pnpm exec vitest run packages/store-pglite/src/filled-ends-sample-make.test.ts
 //
+// With SAVESLOT_FILLED_ENDS_CASE=over, the one case of delete-rebuilt-checksum.test.ts instead: a write
+// over a constant, which up to 0.7.0-rc.0 did not say where its stretch comes to an end.
 // It writes, gzipped, by case: the export, and the days each request stated. Fictional data.
 
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -21,6 +23,7 @@ import {
   executeDeletion,
   pending,
   previewDeletion,
+  query,
   resolve,
   schemaDraft,
   write,
@@ -59,6 +62,25 @@ const undone = async (s: Slot) => {
   await s.say("said-undo", { revert: { undo: two } });
   await s.fill("owner");
 };
+const OVER = {
+  "written over a constant": async (s: Slot) => {
+    await s.say("said-one", { intent: "insert", valid_from: "2026-09-16", set: { amount: "a1" } });
+    const two = await s.say("said-two", { valid_from: "2026-01-03", set: { amount: "a2" } });
+    await s.say("said-three", {
+      valid_from: "2026-05-13",
+      valid_to: "2026-07-12",
+      set: { owner: "o3" },
+    });
+    await s.fill("owner");
+    await s.say("said-undo", { revert: { undo: two } });
+    // Stops where "three" begins, the constant showing up to there.
+    await s.say("said-four", {
+      valid_from: "2026-04-08",
+      acknowledge: ["overwrite"],
+      set: { owner: "o4", place: "p4" },
+    });
+  },
+};
 const CASES: Record<string, (s: Slot) => Promise<void>> = {
   "an end of a write undone": undone,
   "taken back to the constant": async (s) => {
@@ -94,7 +116,9 @@ it.runIf(OUT !== undefined)(
   "writes the samples",
   async () => {
     const out: Record<string, { log: string[]; days: Record<string, string[]> }> = {};
-    for (const [name, run] of Object.entries(CASES)) {
+    for (const [name, run] of Object.entries(
+      process.env["SAVESLOT_FILLED_ENDS_CASE"] === "over" ? OVER : CASES,
+    )) {
       const root = mkdtempSync(join(tmpdir(), "saveslot-filled-ends-make-"));
       const store = await new PgliteBackend().open(
         { kind: "pglite", dir: join(root, "tenant") },
@@ -162,6 +186,10 @@ it.runIf(OUT !== undefined)(
         await draft(null, []);
         await run({
           say: async (words, op) => {
+            // An acknowledgement is of the version now.
+            if (op["acknowledge"] !== undefined)
+              ver = ((await query(store, ctx(), { table: "budget", entity } as never)) as Any)
+                .rows[0]?.ver;
             const r: Any = await write(store, ctx(), {
               sv: await sv(),
               evidence: [{ kind: "user_message", text: words }],

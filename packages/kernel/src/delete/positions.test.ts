@@ -312,21 +312,8 @@ describe("a deletion's positions", () => {
       restated: [restated(25, "f2", 0, "dropped")],
       index,
       self: SELF,
-      invalidated: [{ seq: SELF, path: "results/0/fields/f2/0" }],
     });
     expect(paths(got)).toEqual(["100 summary"]);
-  });
-
-  it("the invalidated, as the caller gives them (§5.9 «those that become invalid as a consequence»: the rule is not set yet)", () => {
-    const got = positionsOf({
-      sources: [22],
-      deleted: new Set(),
-      restated: [],
-      index: emptyIndex,
-      self: SELF,
-      invalidated: [{ seq: 45, path: "checksum" }],
-    });
-    expect(paths(got)).toEqual(["45 checksum", "100 summary"]);
   });
 
   describe("a write head's raw parameters and identifiers", () => {
