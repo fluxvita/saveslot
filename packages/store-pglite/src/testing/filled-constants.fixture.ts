@@ -23,6 +23,7 @@ import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
 import { constantsNamedForTests, registerActors } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, afterEach, beforeAll, beforeEach, expect } from "vitest";
 import { takeFilledRows } from "./filled-rows-taken.fixture.ts";
+import { listedOfOtherRows } from "./listed-rows.fixture.ts";
 import { replaysAsLive } from "./replays-as-live.fixture.ts";
 import { openReusable, type ReusableStore } from "./reusable-store.fixture.ts";
 
@@ -232,9 +233,13 @@ export let ver = "";
 export const nowSeen = (v: string): void => {
   ver = v;
 };
-/** After a log was loaded: goes on from its version, on its one entity as it is now. */
-export const goOn = async (): Promise<void> => {
+/** After a log was loaded: goes on from its version. */
+export const goOnFromVersion = async (): Promise<void> => {
   sv = Number((await rows("SELECT current_sv FROM slots"))[0]?.current_sv);
+};
+/** The same, on its one entity as it is now. */
+export const goOn = async (): Promise<void> => {
+  await goOnFromVersion();
   entity = (
     await rows("SELECT DISTINCT target_row AS id FROM log_events WHERE type = 'write.base'")
   ).map((x) => x.id)[0];
@@ -271,9 +276,10 @@ export const fills = () =>
   rows<{ path: string; body: string }>(
     "SELECT path, body FROM log_content WHERE path LIKE 'backfill/%' AND body IS NOT NULL ORDER BY seq, path",
   );
-/** Deletes what `words` said; what it lists of the filled stretches. */
+/** Deletes what `words` said, no block listed of a row it takes nothing from; what it lists of the filled stretches. */
 export const drop = async (...words: string[]) => {
   const d = await confirm(await preview(...words), `dc_${++n}`);
+  expect(await s.store.read(listedOfOtherRows)).toEqual([]);
   const [p] = await rows(
     "SELECT c.body FROM log_content c JOIN log_events e ON e.seq = c.seq WHERE e.type = 'deletion.confirmed' AND c.path = 'positions' ORDER BY c.seq DESC LIMIT 1",
   );
