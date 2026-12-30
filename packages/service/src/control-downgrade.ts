@@ -6,7 +6,8 @@
 // It runs in a process that holds the server lock alone (the caller's to see to), in one
 // transaction for every group, so that it is never half done. What an older version cannot hold is
 // lost, and `downgradePlan` says how much of it there is: the shares nobody has opened yet (an
-// index row there needs an account) and what is public (there are no links there). The tenants'
+// index row there needs an account), the addresses of the others, and every link, with what is
+// public by one (there are no links there). The tenants'
 // databases are not touched: the shares left in them without an index row give nobody access, and
 // are ended by the clean-up once this version runs again.
 
@@ -19,7 +20,7 @@ import {
   type TableGroup,
   unknownGroupRefusal,
 } from "./control-tables.ts";
-import type { ControlDb } from "./server-control-plane.ts";
+import { type ControlDb, ControlPlaneError } from "./server-control-plane.ts";
 
 /** What takes a group from this version's format to the one before: the reverse of its last step. */
 const STEPS_BACK: Partial<Record<TableGroup, { readonly from: number; readonly run: string }>> = {
@@ -52,14 +53,17 @@ export interface DowngradePlan {
   }[];
   /** Shares given to an address nobody has opened yet. */
   readonly unopenedShares: number;
-  /** Artifacts anyone with the link can open. */
+  /** Every link given out, whoever can open it: none of them works any more. */
+  readonly links: number;
+  /** Artifacts anyone with the link can open; not those a restore has ended. */
   readonly publicArtifacts: number;
 }
 
 /**
  * What going back would do, read in `tx`. A group not made is left out; one of the format before
  * is back already. Any other format than those two refuses all (`<group>_format_mismatch`), as a
- * group this version does not know does. `formats`: every group's.
+ * group this version does not know does; and so does a database without the control plane's own
+ * tables (`control_not_initialized`), which is not this deployment's. `formats`: every group's.
  */
 export async function downgradePlan(
   tx: ReadTx,
@@ -70,7 +74,14 @@ export async function downgradePlan(
   const groups: { tables: TableGroup; from: number; to: number }[] = [];
   for (const t of formats) {
     const s = await formatState(tx, t);
-    if (s.state === "absent") continue;
+    if (s.state === "absent") {
+      if (t.tables === "control")
+        throw new ControlPlaneError(
+          "control_not_initialized",
+          "the control database has no tables of the control plane",
+        );
+      continue;
+    }
     const back = STEPS_BACK[t.tables];
     if (s.state === "current") {
       if (back === undefined) continue;
@@ -83,15 +94,19 @@ export async function downgradePlan(
     }
   }
   if (!groups.some((g) => g.tables === "control")) {
-    return { groups, unopenedShares: 0, publicArtifacts: 0 };
+    return { groups, unopenedShares: 0, links: 0, publicArtifacts: 0 };
   }
-  const n = await tx.query<{ unopened: unknown; public: unknown }>(
+  const n = await tx.query<{ unopened: unknown; links: unknown; public: unknown }>(
     `SELECT (SELECT count(*) FROM artifact_share_index WHERE user_id IS NULL) AS unopened,
-            (SELECT count(*) FROM artifact_links WHERE public_share IS NOT NULL) AS public`,
+            (SELECT count(*) FROM artifact_links) AS links,
+            (SELECT count(*) FROM artifact_links l
+               WHERE l.public_share IS NOT NULL AND l.public_restore_count = COALESCE(
+                 (SELECT a.restore_count FROM anchors a WHERE a.tenant = l.tenant), 0)) AS public`,
   );
   return {
     groups,
     unopenedShares: Number(n.rows[0]?.unopened),
+    links: Number(n.rows[0]?.links),
     publicArtifacts: Number(n.rows[0]?.public),
   };
 }

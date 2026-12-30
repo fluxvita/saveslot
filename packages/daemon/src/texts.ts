@@ -632,6 +632,8 @@ export const TEXTS = {
       "error: a server runs on this control database, or an upgrade does: stop every process first. Nothing was done",
     downgradeRefused: (tables: TableGroup) =>
       `error: the control database's ${tables} tables are of a format this version does not take back: only the step from 0.7.0's to this version's is taken back in place. To go further back, put back the backups taken before the upgrade. Nothing was done`,
+    downgradeNoTables:
+      "error: this database has none of SaveSlot's tables: is SAVESLOT_CONTROL_DATABASE_URL the right one? Nothing was done",
     downgradeNothing:
       "The control database's tables are of the formats of 0.7.0 already: nothing to do",
     downgradePlan: (p: DowngradePlan) =>
@@ -639,10 +641,12 @@ export const TEXTS = {
         "This takes the control database's tables back in place, for SaveSlot 0.7.0 to run on them:",
         ...p.groups.map((g) => `  ${g.tables}: format ${g.from} to ${g.to}`),
         "What is lost:",
-        `  ${p.unopenedShares} ${p.unopenedShares === 1 ? "share" : "shares"} of Artifacts the other person has not opened yet; those they have opened stay in force`,
-        `  ${p.publicArtifacts} public ${p.publicArtifacts === 1 ? "Artifact" : "Artifacts"}: the link stops working`,
-        "In 0.7.0 these are still in the owner's list, as shares with an unknown account. They give nobody access and count towards the 20 an Artifact may have; the owner can remove them.",
-        "Starting this version again upgrades the tables again, and what was lost does not come back.",
+        `  ${p.links} ${p.links === 1 ? "link" : "links"} to Artifacts: every one of them stops working for good, also for people who have opened it. After an upgrade, send the new link`,
+        `  ${p.publicArtifacts} public ${p.publicArtifacts === 1 ? "Artifact" : "Artifacts"}: no longer public. 0.7.0 does not list them, and they do not count towards the 20 shares an Artifact may have`,
+        `  ${p.unopenedShares} ${p.unopenedShares === 1 ? "share" : "shares"} the other person has not opened yet. In 0.7.0 each is in the owner's list as a share with an unknown account: it gives nobody access, and counts towards the 20 until the owner removes it`,
+        "  the email addresses of the people Artifacts are shared with, and the owner's address as they see it",
+        "Shares people have opened stay in force: in 0.7.0 they find them in the list of what is shared with them.",
+        "Starting this version again upgrades the tables again; what was lost does not come back.",
       ].join("\n"),
     downgradeAsk: "Take the tables back? [y/N] ",
     downgradeNeedsYes:

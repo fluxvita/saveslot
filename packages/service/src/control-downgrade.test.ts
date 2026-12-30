@@ -63,7 +63,7 @@ const formats = async (db: TenantStore) =>
     ).map((r) => [r["key"], r["value"]]),
   );
 
-/** A share somebody opened, two nobody has, a public Artifact and one that is not. */
+/** A share somebody opened, two nobody has, a public Artifact, one that is not, and one a restore ended. */
 const fill = (db: TenantStore) =>
   db.write((tx) =>
     tx.exec(`
@@ -74,7 +74,8 @@ const fill = (db: TenantStore) =>
         ('sh_other', NULL, NULL, 'wei@example.com', NULL, '${TENANT}', 'ar_2', 'vw_2', 0, 'a');
       INSERT INTO artifact_links
           (token_hash, link, tenant, artifact, public_share, public_restore_count, created_at) VALUES
-        ('h1', 'l1', '${TENANT}', 'ar_1', 'sh_public', 0, 'a'), ('h2', 'l2', '${TENANT}', 'ar_2', NULL, NULL, 'a');
+        ('h1', 'l1', '${TENANT}', 'ar_1', 'sh_public', 2, 'a'), ('h2', 'l2', '${TENANT}', 'ar_2', NULL, NULL, 'a'),
+        ('h3', 'l3', '${TENANT}', 'ar_3', 'sh_restored', 1, 'a');
       INSERT INTO anchors (tenant, high_water, restore_count, deletion_count) VALUES ('${TENANT}', 7, 2, 3)`),
   );
 
@@ -92,6 +93,7 @@ describe("the control database's tables taken one step back", () => {
           { tables: "web", from: 2, to: 1 },
         ],
         unopenedShares: 2,
+        links: 3,
         publicArtifacts: 1,
       };
       expect(await db.read((tx) => downgradePlan(tx, FORMATS))).toEqual(plan);
@@ -118,6 +120,7 @@ describe("the control database's tables taken one step back", () => {
       expect(await downgradeTables(db, FORMATS)).toEqual({
         groups: [],
         unopenedShares: 0,
+        links: 0,
         publicArtifacts: 0,
       });
       await upgradeTables(db, FORMATS);
@@ -192,6 +195,21 @@ describe("the control database's tables taken one step back", () => {
   );
 
   it(
+    "refuses a database without the control plane's tables: it is not a deployment's",
+    async () => {
+      const db = await testBackend().open(
+        { kind: "pglite", dir: join(root, String(n++)) },
+        { create: true },
+      );
+      open.push(db);
+      await expect(downgradeTables(db, FORMATS)).rejects.toMatchObject({
+        code: "control_not_initialized",
+      });
+    },
+    T,
+  );
+
+  it(
     "in one transaction: a group that cannot be taken back leaves the ones before it as they were",
     async () => {
       const db = await database({ external: true });
@@ -200,7 +218,7 @@ describe("the control database's tables taken one step back", () => {
       await db.write((tx) => tx.exec("ALTER TABLE web_sessions DROP COLUMN email"));
       await expect(downgradeTables(db, FORMATS)).rejects.toThrow();
       expect(await formats(db)).toEqual(before);
-      expect(await rows(db, "SELECT count(*)::int AS n FROM artifact_links")).toEqual([{ n: 2 }]);
+      expect(await rows(db, "SELECT count(*)::int AS n FROM artifact_links")).toEqual([{ n: 3 }]);
       expect(await rows(db, "SELECT count(*)::int AS n FROM artifact_share_index")).toEqual([
         { n: 3 },
       ]);

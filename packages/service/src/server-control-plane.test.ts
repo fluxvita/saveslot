@@ -1223,13 +1223,19 @@ describe("the control database's formats 7 and 8: the names, the invitations, th
       const { db } = await database();
       await initControlPlane(db);
       await addTenant(db);
-      const share = (id: string, user: string | null, email: string | null, artifact = "ar_1") =>
+      const share = (
+        id: string,
+        user: string | null,
+        email: string | null,
+        artifact = "ar_1",
+        name: string | null = user === null ? null : "lin",
+      ) =>
         db.write((tx) =>
           tx.query(
             `INSERT INTO artifact_share_index
-               (share, user_id, email, tenant, artifact, viewer, restore_count, created_at)
-               VALUES ($1, $2, $3, $4, $5, 'vw', 0, 'a')`,
-            [id, user, email, TENANT, artifact],
+               (share, user_id, account_name, email, tenant, artifact, viewer, restore_count, created_at)
+               VALUES ($1, $2, $6, $3, $4, $5, 'vw', 0, 'a')`,
+            [id, user, email, TENANT, artifact, name],
           ),
         );
       await share("sh_1", null, "lin@example.com");
@@ -1238,6 +1244,14 @@ describe("the control database's formats 7 and 8: the names, the invitations, th
       await share("sh_4", "u_2", null);
       await share("sh_5", "u_3", null);
       await expect(share("sh_6", null, null)).rejects.toThrow(/artifact_share_index_whose/);
+      // An account and its name together: a row of one alone could not be taken back to format 7.
+      for (const [user, name] of [
+        ["u_4", null],
+        [null, "yan"],
+      ] as const)
+        await expect(share("sh_6", user, "yan@example.com", "ar_1", name)).rejects.toThrow(
+          /artifact_share_index_whose/,
+        );
       await expect(share("sh_6", null, "lin@example.com")).rejects.toThrow(
         /artifact_share_index_email/,
       );
@@ -1296,6 +1310,16 @@ describe("the control database's formats 7 and 8: the names, the invitations, th
       expect(await count()).toBe(4);
       await artifactRegister.correct(TENANT, { ...e, state: "intent" }, "deleted");
       expect(await count()).toBe(5);
+      // What changes no entry is no change, and makes no anchor of a tenant that has none.
+      const nobody = `tn_${"5".repeat(26)}` as const;
+      await artifactRegister.put(TENANT, { ...e, state: "intent" });
+      for (const t of [TENANT, nobody]) {
+        await artifactRegister.correct(t, { ...e, state: "intent" }, undefined);
+        await artifactRegister.remove(t, "not_there");
+      }
+      expect([await count(), await count(nobody)]).toEqual([5, undefined]);
+      await artifactRegister.remove(TENANT, "ar_1");
+      expect(await count()).toBe(6);
       // A tenant whose anchor has no row yet; and what the count's row makes is an empty anchor.
       const other = `tn_${"7".repeat(26)}` as const;
       const empty = await anchors.read(other);

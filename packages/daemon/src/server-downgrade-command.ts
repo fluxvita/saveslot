@@ -1,11 +1,12 @@
 // `saveslot server downgrade [--yes]` (06-cli §4.1; 02-architecture §8 «The control database's
 // upgrade»): the control database's tables taken one step back in place, to the formats of 0.7.0,
 // with no server running. What is lost is said first, and asked about on the terminal unless
-// `--yes`. Exit codes: 5 for a format it does not take back; 7 when the control database cannot be
+// `--yes`. Exit codes: 5 for a format it does not take back, or no tables at all; 7 when the control database cannot be
 // reached or a server runs on it; 8 not confirmed; 130 at Ctrl-C at the question.
 
 import { parseArgs } from "node:util";
 import {
+  ControlPlaneError,
   type DowngradePlan,
   downgradePlan,
   downgradeTables,
@@ -87,6 +88,10 @@ export async function serverDowngrade(
       if (e instanceof TableFormatError) {
         if (e.code === "unknown_table_group") return sayFormatRefused(e, io);
         io.err(TEXTS.server.downgradeRefused(e.tables));
+        return 5;
+      }
+      if (e instanceof ControlPlaneError && e.code === "control_not_initialized") {
+        io.err(TEXTS.server.downgradeNoTables);
         return 5;
       }
       throw e;

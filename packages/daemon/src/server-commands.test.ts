@@ -344,7 +344,8 @@ describe("saveslot server downgrade (06-cli §4.1)", () => {
       expect(none.code).toBe(8);
       expect(none.err).toContain("pass --yes");
       expect(none.out).toContain(`control: format ${CONTROL_FORMAT} to ${CONTROL_FORMAT - 1}`);
-      expect(none.out).toContain("0 shares of Artifacts the other person has not opened yet");
+      expect(none.out).toContain("0 shares the other person has not opened yet");
+      expect(none.out).toContain("0 links to Artifacts: every one of them stops working for good");
       const no = asking("n");
       expect((await server(["downgrade"], { ...o, terminal: no.terminal })).code).toBe(8);
       expect(no.asked).toHaveLength(1);
@@ -367,7 +368,7 @@ describe("saveslot server downgrade (06-cli §4.1)", () => {
   );
 
   it(
-    "refuses a format it does not take back (5), and arguments it does not know (2)",
+    "refuses a format it does not take back and a database without tables (5), and arguments it does not know (2)",
     async () => {
       const db = await controlDb();
       const o = { env: env(join(keyDir(), "handle-key")), openControl: db.open };
@@ -377,6 +378,10 @@ describe("saveslot server downgrade (06-cli §4.1)", () => {
       expect(r.code).toBe(5);
       expect(r.err).toContain("control tables are of a format this version does not take back");
       expect((await formatsOf(db.store))[0]).toBe("1");
+      const empty = await controlDb();
+      const none = await server(["downgrade", "--yes"], { ...o, openControl: empty.open });
+      expect([none.code, none.out]).toEqual([5, ""]);
+      expect(none.err).toContain("none of SaveSlot's tables");
       const usage = await server(["downgrade", "--now"], o);
       expect(usage).toMatchObject({ code: 2, opened: 0 });
     },

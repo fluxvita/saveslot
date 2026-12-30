@@ -28,7 +28,7 @@ CREATE UNIQUE INDEX artifact_share_index_tenant ON artifact_share_index (tenant,
  * What format 8 adds to it: a share is given to an email address, and the account is empty until
  * the person first opens it (12-artifacts/06-sharing §1). The address is
  * in the form used for comparing; `from_name` is what that person sees of the owner, masked
- * already. The same statements where the tables are made and where they upgrade: no table is
+ * already. An account and its name are there together, or neither. The same statements where the tables are made and where they upgrade: no table is
  * rewritten.
  */
 export const SHARES_BY_EMAIL = `ALTER TABLE artifact_share_index
@@ -36,7 +36,8 @@ export const SHARES_BY_EMAIL = `ALTER TABLE artifact_share_index
   ADD COLUMN from_name text,
   ALTER COLUMN user_id DROP NOT NULL,
   ALTER COLUMN account_name DROP NOT NULL,
-  ADD CONSTRAINT artifact_share_index_whose CHECK (user_id IS NOT NULL OR email IS NOT NULL);
+  ADD CONSTRAINT artifact_share_index_whose CHECK (
+    (user_id IS NOT NULL OR email IS NOT NULL) AND (user_id IS NULL) = (account_name IS NULL));
 CREATE UNIQUE INDEX artifact_share_index_email ON artifact_share_index (tenant, artifact, email) WHERE email IS NOT NULL`;
 
 /**
