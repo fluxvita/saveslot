@@ -90,8 +90,8 @@ const BY_FIELD: Allowed = {
   "kernel/src/ops/slot-deletion.ts": [1, "`isUser`: a whole slot's deletion is the user's only"],
   "daemon/src/run-server.ts": [1, "the import is the user session's; any other is refused"],
   "server/src/api.ts": [
-    4,
-    "the import, opening the viewer, moving the clock and confirming what waits are the user session's; any other is refused",
+    5,
+    "the import, opening the viewer, moving the clock and confirming what waits are the user session's; any other is refused; the user alone is told where the viewer shares, any other refused by the operation itself",
   ],
   "service/src/calls.ts": [1, "an operation of the user session only; any other is refused"],
   "service/src/auth.ts": [
@@ -110,7 +110,10 @@ const BY_FIELD: Allowed = {
   // Whoever is not the user held to the connection's side.
   "kernel/src/ops/schema-linked.ts": [1, "`callerOf`: whoever is not the user is a connection"],
   "service/src/operations.ts": [1, "an Artifact's caller: whoever is not the user is a connection"],
-  "service/src/artifacts/reads.ts": [10, TWO],
+  "service/src/artifacts/reads.ts": [
+    11,
+    `which Artifacts are public is told to the user only; ${TWO}`,
+  ],
   "service/src/artifacts/writes.ts": [1, TWO],
   "service/src/activity-waits.ts": [5, `whom a commit wakes, and the shares of the waits; ${TWO}`],
   "connector-core/src/linked.ts": [
