@@ -7,6 +7,7 @@
 The viewer uses a single fixed aesthetic—**Frameless Live Document + Dawn Warm Mist**—in Light and Dark modes. Specs are unaware of themes or colors, and there is no style switcher or per-Artifact theme override.
 
 - **Frameless sections**: data blocks sit directly on the page canvas separated by `1px` top hairlines (`--ssui-line-1`) and generous spacing (`row-gap: 32px; column-gap: 44px`), rather than heavy nested box shadows.
+- **Pages of data are plain** (§3.4); what follows is the look of Artifacts and of signing in.
 - **Dawn Warm Mist canvas**: a pure-CSS dual-radial atmospheric wash over `#FAF8F5` (Light) or `#121214` (Dark). No remote images, icons, or web fonts are loaded.
 - **Single frosted highlight surface**: the frosted vellum card (`.ss-insight-card`) is reserved for `insight` blocks so agent prose reads as visually distinct from raw queried data.
 - **Quiet top chrome**: a sticky single-row header (`min-height: 52px`, frosted `--ssui-chrome` backdrop blur) with breadcrumb (`saveslot / <Artifact title>`), language toggle, Light/Dark toggle, and a `···` overflow menu for secondary actions (revisions, health, layout, delete).
@@ -75,6 +76,38 @@ Source: `packages/ui/src/styles/tokens.css`, `packages/ui/src/blocks/chart-theme
 - **Tabular figures**: all numbers apply `.num` (`font-variant-numeric: tabular-nums`) so columns, KPIs, totals, and durations align vertically.
 
 ---
+
+### 3.4 Pages of Data
+
+Every page after signing in is `.wv-shell.is-data`. The viewer is there to show Artifacts: they come first, and what stands behind them (the data, what waits for the person, the connections, the read audit) after them, in words a person uses. IDs, versions and scopes are folded under "Technical details".
+
+- **One width, one left edge**: from `901px` a rail of `232px` has the navigation (the Artifacts by title, the data, pending items; at its foot connections, the read audit and the person). Every page stands beside it, with the same edges (`40px`, at most `1440px` in all). No page sets a width of its own; a page read in one column keeps the left edge. Up to `900px` the rail is a bar at the top.
+
+- **Canvas**: `#fafafa` in Light, `--ssui-bg` in Dark, with nothing behind the data: no mist, no pattern, no drafting rails. Boxes are `--ssui-card` with a `1px` hairline and no shadow; only what lies over the page (menus) has one.
+- **Ink**: `#191c21` / `#3f4650` / `#58616b` / `#6b7280`. The main button is ink with light text. Amber marks the open record, and nothing that is pressed.
+- **Type**: `12` (labels, headings of columns), `13` (values, controls), `14` (texts to read, `24px` lines), `16` and `22px` (the name of a page, a table or a record).
+- **Corners**: `10px` (`--wv-r`) for boxes and controls, `6px` (`--wv-r-s`) inside them, and fully round.
+- **Spacing**: multiples of `4px`; `2px` between what belongs together.
+
+#### A table of records
+
+| Part | Look |
+|---|---|
+| Above it | Two lines. The path, the name, "About this table" (kind, size, description) and the tabs; then the filters, the number of records, the pages and "Display" (records a page, columns). |
+| Box | As wide as every page, and as high as it has left (`≥ 641px`): the box scrolls, the page does not. A side with columns out of sight fades. |
+| Row | One line, `34px`; what does not fit ends in an ellipsis. Only a row with marks is higher, since every mark is shown. Heading and first column stay in place. |
+| By mouse | The edge of a column's heading sets its width (`64` to `960px`; a double click fits it to its content), and from then on all widths stay fixed. A heading dragged further than `5px` takes its column to where the line stands; Escape gives up. The first column stays first. By keyboard on a heading: Shift with an arrow moves it, with Alt too it sets the width. Kept on this device; "Display" puts it back. |
+| Title | First, `600`. The fields of the external key are last. |
+| Kind (`.wv-kind`) | An `enum`, or a short text with a few values that repeat: a round tag with a dot, one of six colors, none of them red, orange or amber, which would read as something wrong. What starts with a digit is an amount or a date and not a kind. The words say it; a color only finds the same one again and has no meaning of its own. |
+| Number | Right-aligned, tabular, the unit in `12px` muted. |
+| Address | The site only (`01-origins.md` §4). |
+| Long text | Muted, `300px`. |
+| No value | A faint dash. |
+| `≤ 640px` | Cards with the title and four fields: the required ones first, the external key last. |
+
+#### A record beside its table
+
+From `1024px` on a click on a row opens it beside the table (`clamp(400px, 36vw, 560px)`), in `200ms`, or at once where the person asked for less motion. The table keeps its columns, and the row a tint and an amber edge. Up and Down go to the next record, Escape closes it and gives the focus back to its row. From the top: the name, the marks, the short values two to a line, the long texts one under another (folded after 8 lines when long), then the external key, the ID and the names of the empty fields. Below `1024px` a click opens the record's page.
 
 ## 4. Shared Six-State Presentation Rules
 

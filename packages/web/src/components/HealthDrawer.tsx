@@ -3,6 +3,7 @@
 import type { ArtifactHealthResult } from "@fluxvita/saveslot-contract";
 import { useCallback, useEffect, useState } from "react";
 import { type WebClient, WebError } from "../client.ts";
+import { errorText } from "../error-text.ts";
 import { healthSummary, onlyMomentary } from "../health-text.ts";
 import { getStrings, type ViewerLocale } from "../i18n.ts";
 import { Overlay } from "./Overlay.tsx";
@@ -23,7 +24,7 @@ export function HealthDrawer({
   const s = getStrings(locale);
   const [result, setResult] = useState<ArtifactHealthResult | null>(null);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<unknown>(null);
 
   const runCheck = useCallback(async () => {
     setLoading(true);
@@ -36,7 +37,7 @@ export function HealthDrawer({
         onUnauthorized(err.login, err.reason);
         return;
       }
-      setError(err instanceof WebError ? `${err.message} (${err.code})` : String(err));
+      setError(err);
     } finally {
       setLoading(false);
     }
@@ -62,7 +63,7 @@ export function HealthDrawer({
         <div className="wv-drawer-body">
           {error !== null && (
             <div className="wv-banner wv-banner-bad" role="alert">
-              <span>{error}</span>
+              <span>{errorText(error, locale)}</span>
             </div>
           )}
 

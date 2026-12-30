@@ -36,7 +36,7 @@ export function ReadRow({
     <div className="wv-pending-row">
       <div className="wv-pending-row-main">
         <div className="wv-pending-row-head">
-          <span className="wv-pending-summary">{who(read.actor)}</span>
+          <span className="wv-pending-title">{who(read.actor)}</span>
           {kind !== undefined && <span className="wv-meta-chip">{kind}</span>}
           {read.actor.state !== undefined && (
             <span className="wv-mark-chip is-neutral">{s.connectionStates[read.actor.state]}</span>
@@ -226,10 +226,9 @@ export function ReadsPage({
         emptyDesc={s.readsEmptyDesc}
         locale={locale}
       >
-        <div className="wv-section-head">
-          <h2>{s.readsHeading}</h2>
-          <span className="wv-section-count num">{first?.total}</span>
-        </div>
+        {first !== undefined && (
+          <p className="wv-list-count num">{s.browse.totalItems(first.total)}</p>
+        )}
         <div className="wv-pending-list">
           {reads.map((r) => (
             <ReadRow key={r.read} read={r} locale={locale} />

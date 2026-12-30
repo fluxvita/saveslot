@@ -5,6 +5,7 @@
 import type { ArtifactRevisionEntry } from "@fluxvita/saveslot-contract";
 import { useState } from "react";
 import { type WebClient, WebError } from "../client.ts";
+import { errorText } from "../error-text.ts";
 import { useWho } from "../hooks/useWho.ts";
 import { formatInstantFull, formatInstantShort, getStrings, type ViewerLocale } from "../i18n.ts";
 import { Overlay } from "./Overlay.tsx";
@@ -57,7 +58,7 @@ export function RevisionsDrawer({
         onUnauthorized(err.login, err.reason);
         return;
       }
-      setError(err instanceof WebError ? `${err.message} (${err.code})` : String(err));
+      setError(errorText(err, locale));
     } finally {
       setLoadingMore(false);
     }

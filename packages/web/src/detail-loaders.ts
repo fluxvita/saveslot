@@ -8,10 +8,6 @@ import { fetchFullSlot } from "./catalog-paging.ts";
 import { type WebClient, WebError } from "./client.ts";
 import type { RequestGate } from "./request-gate.ts";
 
-function formatError(err: unknown): string {
-  return err instanceof WebError ? `${err.message} (${err.code})` : String(err);
-}
-
 /** Appends incoming Artifact summaries without duplicating existing IDs across cursor pages. */
 export function mergeArtifactSummaries(
   existing: readonly ArtifactSummary[],
@@ -33,7 +29,8 @@ export interface SlotDetailLoadHandlers {
   readonly onSuccess: (slot: BrowsingCatalogSlot) => void;
   readonly onNotFound: () => void;
   readonly onUnauthorized: (login: string | undefined, reason: string | undefined) => void;
-  readonly onError: (message: string) => void;
+  /** What the read failed with: ./error-text.ts says it. */
+  readonly onError: (err: unknown) => void;
   readonly onFinally: () => void;
 }
 
@@ -64,7 +61,7 @@ export async function runSlotDetailLoad(
       handlers.onNotFound();
       return;
     }
-    handlers.onError(formatError(err));
+    handlers.onError(err);
   } finally {
     if (req.isCurrent()) {
       handlers.onFinally();
@@ -82,7 +79,8 @@ export interface SlotArtifactsLoadHandlers {
   }) => void;
   readonly onEmpty: () => void;
   readonly onUnauthorized: (login: string | undefined, reason: string | undefined) => void;
-  readonly onError: (message: string) => void;
+  /** What the read failed with: ./error-text.ts says it. */
+  readonly onError: (err: unknown) => void;
   readonly onFinally: (append: boolean) => void;
 }
 
@@ -120,7 +118,7 @@ export async function runSlotArtifactsLoad(
       handlers.onEmpty();
       return;
     }
-    handlers.onError(formatError(err));
+    handlers.onError(err);
   } finally {
     if (req.isCurrent()) {
       handlers.onFinally(append);
@@ -136,7 +134,8 @@ export interface TableDetailLoadHandlers {
   }) => void;
   readonly onNotFound: () => void;
   readonly onUnauthorized: (login: string | undefined, reason: string | undefined) => void;
-  readonly onError: (message: string) => void;
+  /** What the read failed with: ./error-text.ts says it. */
+  readonly onError: (err: unknown) => void;
   readonly onFinally: () => void;
 }
 
@@ -172,7 +171,7 @@ export async function runTableDetailLoad(
       handlers.onNotFound();
       return;
     }
-    handlers.onError(formatError(err));
+    handlers.onError(err);
   } finally {
     if (req.isCurrent()) {
       handlers.onFinally();

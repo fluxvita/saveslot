@@ -37,20 +37,18 @@ export function ConnectionRow({
     <div className="wv-pending-row">
       <div className="wv-pending-row-main">
         <div className="wv-pending-row-head">
-          <span className="wv-pending-summary">{c.name}</span>
+          <span className="wv-pending-title">{c.name}</span>
           {c.state !== undefined && (
             <span className="wv-mark-chip is-neutral">{s.connectionStates[c.state]}</span>
           )}
-          <span className="wv-meta-chip">{s.connectionVia[c.via]}</span>
-          <span className="wv-mono-sub num">{c.id}</span>
         </div>
         {/* Nobody was asked again: told, so that one the person did not connect is noticed. */}
         {c.issued_via === "recent_login" && (
           <p className="wv-connection-note">{s.connectionRecentLogin(c.state === undefined)}</p>
         )}
-        <dl className="wv-kv-table">
+        <dl className="wv-kv-table wv-connection-facts">
           <dt>{s.connectionScopes}</dt>
-          <dd className="wv-mono-text">{c.scopes.join(", ")}</dd>
+          <dd>{c.scopes.map((x) => s.asked.scopes[x] ?? x).join(s.browse.comma)}</dd>
           <dt>{s.connectionSlots}</dt>
           <dd>
             {c.slots === undefined
@@ -78,6 +76,13 @@ export function ConnectionRow({
             </>
           )}
         </dl>
+        <details className="wv-technical">
+          <summary>{s.browse.technical}</summary>
+          <p>
+            {s.browse.connectionId} <span className="wv-mono-id num">{c.id}</span> ·{" "}
+            {s.connectionVia[c.via]}
+          </p>
+        </details>
         {/* A revoked or disabled one gives no access: nothing to manage here. */}
         {c.state === undefined && (
           <div className="wv-row-actions">
@@ -220,10 +225,6 @@ export function ConnectionsPage({
         emptyDesc={s.connectionsEmptyDesc}
         locale={locale}
       >
-        <div className="wv-section-head">
-          <h2>{s.connectionsHeading}</h2>
-          <span className="wv-section-count num">{list.pages[0]?.total}</span>
-        </div>
         <div className="wv-pending-list">
           {connections.map((c) => (
             <ConnectionRow

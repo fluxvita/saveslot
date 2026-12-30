@@ -11,16 +11,20 @@ import {
   runSlotArtifactsLoad,
   runSlotDetailLoad,
 } from "../detail-loaders.ts";
+import { errorText } from "../error-text.ts";
 import { useActivityPoll } from "../hooks/useActivityPoll.ts";
 import { useWho } from "../hooks/useWho.ts";
 import { formatInstantFull, formatInstantShort, getStrings, type ViewerLocale } from "../i18n.ts";
-import { pickDisplayName, shortTableName } from "../labels.ts";
+import { pickDisplayName, shortTableName, slotRowsText } from "../labels.ts";
 import { RequestGate } from "../request-gate.ts";
+import { artifactPath, slotsPath, tablePath } from "../routes.ts";
 import { useViewerTitle } from "../viewer-title.ts";
 import { ActionDialog } from "./ActionDialog.tsx";
 import { ActivityBanner } from "./ActivityBanner.tsx";
+import { Breadcrumb } from "./Breadcrumb.tsx";
 import { ChevronRightIcon, PageDocIcon, RefreshIcon, TableIcon } from "./Icons.tsx";
 import { NotFoundView } from "./NotFoundView.tsx";
+import { PageLink } from "./PageLink.tsx";
 import { PolicySection } from "./PolicySection.tsx";
 import { ZoneNote } from "./Zones.tsx";
 
@@ -74,11 +78,11 @@ export function SlotDetailPage({
   const [artifactsTotal, setArtifactsTotal] = useState<number | undefined>(undefined);
   const [artifactsLoading, setArtifactsLoading] = useState(true);
   const [artifactsLoadingMore, setArtifactsLoadingMore] = useState(false);
-  const [artifactsError, setArtifactsError] = useState<string | null>(null);
+  const [artifactsError, setArtifactsError] = useState<unknown>(null);
   const [loading, setLoading] = useState(true);
   const [notFound, setNotFound] = useState(false);
   const [removing, setRemoving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<unknown>(null);
 
   const slotGateRef = useRef<RequestGate | null>(null);
   const artifactsGateRef = useRef<RequestGate | null>(null);
@@ -195,7 +199,7 @@ export function SlotDetailPage({
   if (slot === null) {
     return (
       <div className="wv-banner wv-banner-bad" role="alert">
-        <span>{error ?? s.genericErrorTitle}</span>
+        <span>{error === null ? s.genericErrorTitle : errorText(error, locale)}</span>
         <button type="button" className="wv-btn wv-btn-sm" onClick={() => void loadSlot()}>
           {s.retry}
         </button>
@@ -204,25 +208,19 @@ export function SlotDetailPage({
   }
 
   const pendingCount = slot.counts?.pending ?? 0;
+  const rowsText = slotRowsText(slot, locale);
 
   return (
     <div className="wv-browsing-page">
-      <nav className="wv-breadcrumb" aria-label="Breadcrumb">
-        <button type="button" className="wv-crumb-link" onClick={onGoSlots}>
-          {s.navSlots}
-        </button>
-        <span className="wv-crumb-sep" aria-hidden="true">
-          /
-        </span>
-        <span className="wv-crumb-current">{slot.slot}</span>
-      </nav>
+      <Breadcrumb
+        above={[{ label: s.navSlots, href: slotsPath(), onOpen: onGoSlots }]}
+        locale={locale}
+      />
 
       <header className="wv-detail-head">
         <div className="wv-detail-title-col">
           <div className="wv-detail-title-row">
             <h1 className="wv-detail-title">{slot.slot}</h1>
-            <span className="wv-mono-id num">{slot.slot_id}</span>
-            <span className="wv-meta-chip">{s.slotReadOnlyBadge}</span>
           </div>
           {slot.description !== undefined && slot.description !== "" && (
             <p className="wv-browsing-desc">{slot.description}</p>
@@ -262,14 +260,8 @@ export function SlotDetailPage({
 
       <ZoneNote timeZone={slot.timezone} locale={locale} />
 
-      <div className="wv-slot-meta-row wv-slot-meta-bar">
-        <span className="wv-meta-chip num">{s.slotTablesCount(slot.tables.length)}</span>
-        {slot.counts !== undefined && (
-          <span className="wv-meta-chip num">{s.slotRowsCount(slot.counts.rows)}</span>
-        )}
-        <span className="wv-meta-chip num">{s.slotSchemaVer(slot.sv)}</span>
-        <span className="wv-meta-chip">{slot.timezone}</span>
-        {pendingCount > 0 && (
+      {pendingCount > 0 && (
+        <div className="wv-slot-meta-row">
           <button
             type="button"
             className="wv-health-pill is-broken wv-health-btn num"
@@ -278,12 +270,12 @@ export function SlotDetailPage({
             <span className="ss-lamp warn" />
             <span>{s.slotPendingCount(pendingCount)}</span>
           </button>
-        )}
-      </div>
+        </div>
+      )}
 
       {error !== null && (
         <div className="wv-banner wv-banner-bad" role="alert">
-          <span>{error}</span>
+          <span>{errorText(error, locale)}</span>
           <button type="button" className="wv-btn wv-btn-sm" onClick={() => void loadSlot()}>
             {s.retry}
           </button>
@@ -303,13 +295,12 @@ export function SlotDetailPage({
             {slot.tables.map((t) => {
               const rawShort = shortTableName(t.table, slot.slot);
               const display = pickDisplayName(t.label, rawShort, locale);
-              const showTechName = display !== rawShort;
               return (
-                <button
+                <PageLink
                   key={t.table_id}
-                  type="button"
                   className="wv-artifact-card"
-                  onClick={() => onOpenTable(slot.slot_id, t.table_id)}
+                  href={tablePath(slot.slot_id, t.table_id)}
+                  onOpen={() => onOpenTable(slot.slot_id, t.table_id)}
                 >
                   <span className="wv-artifact-icon" aria-hidden="true">
                     <TableIcon />
@@ -317,10 +308,11 @@ export function SlotDetailPage({
                   <div className="wv-artifact-body">
                     <div className="wv-artifact-card-top">
                       <h3 className="wv-artifact-card-title">{display}</h3>
-                      {showTechName && <span className="wv-mono-id">{rawShort}</span>}
-                      <span className={`wv-kind-pill is-${t.kind}`}>
-                        {tableKindLabel(t.kind, locale)}
-                      </span>
+                      {t.kind !== "base" && (
+                        <span className={`wv-kind-pill is-${t.kind}`}>
+                          {tableKindLabel(t.kind, locale)}
+                        </span>
+                      )}
                     </div>
                     <div className="wv-artifact-card-meta">
                       {t.description !== "" && <span>{t.description}</span>}
@@ -329,11 +321,10 @@ export function SlotDetailPage({
                           {s.slotRowsCount(t.profile.rows)}
                         </span>
                       )}
-                      <span className="wv-mono-id num">{t.table_id}</span>
                     </div>
                   </div>
                   <ChevronRightIcon className="wv-artifact-arrow" />
-                </button>
+                </PageLink>
               );
             })}
           </div>
@@ -350,7 +341,7 @@ export function SlotDetailPage({
 
         {artifactsError !== null && (
           <div className="wv-banner wv-banner-bad" role="alert">
-            <span>{artifactsError}</span>
+            <span>{errorText(artifactsError, locale)}</span>
             <button
               type="button"
               className="wv-btn wv-btn-sm"
@@ -371,11 +362,11 @@ export function SlotDetailPage({
           <>
             <div className="wv-artifact-grid">
               {artifacts.map((a) => (
-                <button
+                <PageLink
                   key={a.id}
-                  type="button"
                   className={`wv-artifact-card is-health-${a.health}`}
-                  onClick={() => onOpenArtifact(a.id)}
+                  href={artifactPath(a.id)}
+                  onOpen={() => onOpenArtifact(a.id)}
                 >
                   <span className="wv-artifact-icon" aria-hidden="true">
                     <PageDocIcon />
@@ -394,11 +385,10 @@ export function SlotDetailPage({
                       <span title={formatInstantFull(a.updated_at, locale)}>
                         {s.updatedByAt(who(a.updated_by), formatInstantShort(a.updated_at, locale))}
                       </span>
-                      <span className="wv-artifact-rev num">{s.revBadge(a.rev)}</span>
                     </div>
                   </div>
                   <ChevronRightIcon className="wv-artifact-arrow" />
-                </button>
+                </PageLink>
               ))}
             </div>
 
@@ -425,6 +415,24 @@ export function SlotDetailPage({
         locale={locale}
         onUnauthorized={onUnauthorized}
       />
+
+      <details className="wv-technical">
+        <summary>{s.browse.technical}</summary>
+        <dl className="wv-kv-table">
+          <dt>{s.browse.slotId}</dt>
+          <dd className="wv-mono-text num">{slot.slot_id}</dd>
+          <dt>{s.browse.tableVersion}</dt>
+          <dd className="num">{slot.sv}</dd>
+          <dt>{s.browse.tableZone}</dt>
+          <dd>{slot.timezone}</dd>
+          {rowsText !== undefined && (
+            <>
+              <dt>{s.browse.amount}</dt>
+              <dd className="num">{rowsText}</dd>
+            </>
+          )}
+        </dl>
+      </details>
 
       {removing && (
         <ActionDialog

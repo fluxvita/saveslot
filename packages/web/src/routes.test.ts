@@ -20,7 +20,7 @@ import {
 
 describe("parseRoute (ID-only addresses)", () => {
   it("resolves top-level index paths", () => {
-    expect(parseRoute("/")).toEqual({ kind: "slots" });
+    expect(parseRoute("/")).toEqual({ kind: "artifacts" });
     expect(parseRoute("/slots")).toEqual({ kind: "slots" });
     expect(parseRoute("/slots/")).toEqual({ kind: "slots" });
     expect(parseRoute("/pending")).toEqual({ kind: "pending_list" });

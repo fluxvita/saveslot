@@ -136,7 +136,7 @@ it("states in both languages that the viewer's own views are not listed", () => 
   expect(getStrings("en").readsSelfNotice).toBe(
     "Does not include your own views in the web viewer.",
   );
-  expect(getStrings("zh-CN").readsSelfNotice).toBe("这里不含你自己在查看器里的查看。");
+  expect(getStrings("zh-CN").readsSelfNotice).toBe("你自己在这里的查看不会记下来。");
 });
 
 it("asks for the reads and the connections with the filters given", async () => {

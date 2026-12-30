@@ -39,11 +39,12 @@ function decodeSegment(raw: string): string | undefined {
 /** Parses a viewer `pathname` into a typed route. Unknown or malformed paths yield `not_found`. */
 export function parseRoute(pathname: string): ViewerRoute {
   const normalized = pathname.length > 1 ? pathname.replace(/\/+$/, "") : pathname;
-  if (normalized === "" || normalized === "/" || normalized === "/slots") {
-    return { kind: "slots" };
+  // What the viewer is for comes first: the Artifacts (05-browsing §8).
+  if (normalized === "" || normalized === "/" || normalized === "/artifacts") {
+    return { kind: "artifacts" };
   }
   if (normalized === "/pending") return { kind: "pending_list" };
-  if (normalized === "/artifacts") return { kind: "artifacts" };
+  if (normalized === "/slots") return { kind: "slots" };
   if (normalized === "/shared") return { kind: "shared_list" };
   if (normalized === "/reads") return { kind: "reads" };
   if (normalized === "/connections") return { kind: "connections" };
@@ -116,7 +117,7 @@ export function routeSection(route: ViewerRoute): NavSection {
   }
 }
 
-export const slotsPath = (): string => "/";
+export const slotsPath = (): string => "/slots";
 export const slotPath = (slotId: string): string => `/slots/${encodeURIComponent(slotId)}`;
 export const tablePath = (slotId: string, tableId: string): string =>
   `/slots/${encodeURIComponent(slotId)}/tables/${encodeURIComponent(tableId)}`;
@@ -124,7 +125,7 @@ export const rowPath = (slotId: string, tableId: string, rowId: string): string 
   `/slots/${encodeURIComponent(slotId)}/tables/${encodeURIComponent(tableId)}/rows/${encodeURIComponent(rowId)}`;
 export const pendingListPath = (): string => "/pending";
 export const pendingItemPath = (itemId: string): string => `/pending/${encodeURIComponent(itemId)}`;
-export const artifactsPath = (): string => "/artifacts";
+export const artifactsPath = (): string => "/";
 export const artifactPath = (artifactId: string): string =>
   `/artifacts/${encodeURIComponent(artifactId)}`;
 export const sharedListPath = (): string => "/shared";

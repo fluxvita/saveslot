@@ -1,17 +1,17 @@
-// Artifact list page (`/`) — calm editorial index (Editorial) or soft consumer cards (Copilot).
+// The first page (`/`): the Artifacts, which is what the viewer is for.
 
 import type { ArtifactHealth, ArtifactSummary } from "@fluxvita/saveslot-contract";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { type WebClient, WebError } from "../client.ts";
+import { errorText } from "../error-text.ts";
 import { useWho } from "../hooks/useWho.ts";
 import { formatInstantFull, formatInstantShort, getStrings, type ViewerLocale } from "../i18n.ts";
-import {
-  ChevronDownIcon,
-  ChevronRightIcon,
-  PageDocIcon,
-  RefreshIcon,
-  SearchIcon,
-} from "./Icons.tsx";
+import { artifactPath } from "../routes.ts";
+import { ChevronDownIcon, PageDocIcon, RefreshIcon, SearchIcon } from "./Icons.tsx";
+import { PageLink } from "./PageLink.tsx";
+
+/** So few are seen at once: no search. */
+const FEW = 6;
 
 function healthLabel(health: ArtifactHealth, locale: ViewerLocale): string {
   const s = getStrings(locale);
@@ -52,7 +52,7 @@ export function ArtifactListPage({
   const [nextCursor, setNextCursor] = useState<string | undefined>(undefined);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<unknown>(null);
   const [search, setSearch] = useState("");
   const [selectedSlot, setSelectedSlot] = useState<string>("all");
   const [knownSlots, setKnownSlots] = useState<Array<{ id: string; name?: string }>>([]);
@@ -95,7 +95,7 @@ export function ArtifactListPage({
           onUnauthorized(err.login, err.reason);
           return;
         }
-        setError(err instanceof WebError ? `${err.message} (${err.code})` : String(err));
+        setError(err);
       } finally {
         setLoading(false);
         setLoadingMore(false);
@@ -107,8 +107,6 @@ export function ArtifactListPage({
   useEffect(() => {
     void loadList({ slot: selectedSlot });
   }, [loadList, selectedSlot]);
-
-  const slots = knownSlots;
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -146,14 +144,14 @@ export function ArtifactListPage({
 
       {error !== null && (
         <div className="wv-banner wv-banner-bad" role="alert">
-          <span>{error}</span>
+          <span>{errorText(error, locale)}</span>
           <button type="button" className="wv-btn wv-btn-sm" onClick={() => void loadList()}>
             {s.retry}
           </button>
         </div>
       )}
 
-      {!loading && (artifacts.length > 0 || selectedSlot !== "all") && (
+      {!loading && (artifacts.length > FEW || selectedSlot !== "all") && (
         <div className="wv-filter-bar">
           <div className="wv-search-wrap">
             <SearchIcon className="wv-search-icon" />
@@ -167,7 +165,7 @@ export function ArtifactListPage({
             />
           </div>
 
-          {slots.length > 1 && (
+          {knownSlots.length > 1 && (
             <div className="wv-select-wrap">
               <select
                 className="wv-select wv-slot-select"
@@ -176,7 +174,7 @@ export function ArtifactListPage({
                 onChange={(e) => setSelectedSlot(e.target.value)}
               >
                 <option value="all">{s.allSlots}</option>
-                {slots.map((slot, idx) => (
+                {knownSlots.map((slot, idx) => (
                   <option key={slot.id} value={slot.id} title={slot.id}>
                     {slot.name ?? formatSlotShort(slot.id, idx, locale)}
                   </option>
@@ -202,41 +200,32 @@ export function ArtifactListPage({
         </section>
       ) : (
         <>
-          <div className="wv-artifact-grid">
+          <div className="wv-page-cards">
             {filtered.map((a) => (
-              <button
+              <PageLink
                 key={a.id}
-                type="button"
-                className={`wv-artifact-card is-health-${a.health}`}
-                onClick={() => onOpenArtifact(a.id)}
+                className="wv-page-card"
+                href={artifactPath(a.id)}
+                onOpen={() => onOpenArtifact(a.id)}
               >
                 <span className="wv-artifact-icon" aria-hidden="true">
                   <PageDocIcon />
                 </span>
-
-                <div className="wv-artifact-body">
-                  <div className="wv-artifact-card-top">
-                    <h2 className="wv-artifact-card-title">{a.title}</h2>
-                    {a.public === true && (
-                      <span className="wv-share-mark">{s.shared.publicMark}</span>
-                    )}
-                    {a.health !== "ok" && (
-                      <span className={`wv-health-pill is-${a.health}`}>
-                        <span className={`ss-lamp ${healthLampClass(a.health)}`} />
-                        <span>{healthLabel(a.health, locale)}</span>
-                      </span>
-                    )}
-                  </div>
-                  <div className="wv-artifact-card-meta">
-                    <span title={formatInstantFull(a.updated_at, locale)}>
-                      {s.updatedByAt(who(a.updated_by), formatInstantShort(a.updated_at, locale))}
-                    </span>
-                    <span className="wv-artifact-rev num">{s.revBadge(a.rev)}</span>
-                  </div>
-                </div>
-
-                <ChevronRightIcon className="wv-artifact-arrow" />
-              </button>
+                <h2 className="wv-artifact-card-title">{a.title}</h2>
+                {a.public === true && <span className="wv-share-mark">{s.shared.publicMark}</span>}
+                {a.health !== "ok" && (
+                  <span className={`wv-health-pill is-${a.health}`}>
+                    <span className={`ss-lamp ${healthLampClass(a.health)}`} />
+                    <span>{healthLabel(a.health, locale)}</span>
+                  </span>
+                )}
+                <p className="wv-page-card-meta" title={formatInstantFull(a.updated_at, locale)}>
+                  {a.slot_name !== undefined && <span>{a.slot_name}</span>}
+                  <span>
+                    {s.updatedByAt(who(a.updated_by), formatInstantShort(a.updated_at, locale))}
+                  </span>
+                </p>
+              </PageLink>
             ))}
           </div>
 

@@ -25,7 +25,7 @@ it(
   "a detail page is titled by its name or its kind; one that is not found, as not found",
   async (ctx) => {
     if (skipped()) return ctx.skip();
-    const page = await open("/");
+    const page = await open("/slots");
     const go = (path: string) => page.goto(new URL(path, page.url()).href);
     await titled(page, s.slotsHeading);
     for (const [path, name] of [
@@ -50,7 +50,7 @@ it(
       await titled(page, s.notFoundTitle);
     }
     // Back to a page that is there, without loading the viewer again.
-    await page.getByRole("button", { name: s.navPending }).first().click();
+    await page.getByRole("link", { name: new RegExp(`^${s.navPending}`) }).click();
     await titled(page, s.pendingHeading);
     await page.context().close();
   },

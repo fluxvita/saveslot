@@ -83,7 +83,7 @@ export function computeGraceCountdown(
 export function formatGraceCountdown(countdown: GraceCountdown, locale: ViewerLocale): string {
   if (!countdown.valid) return "—";
   if (countdown.expired) {
-    return locale === "zh-CN" ? "宽限期已过" : "Grace period ended";
+    return locale === "zh-CN" ? "已过撤回期限" : "Grace period ended";
   }
   const pad = (n: number) => String(n).padStart(2, "0");
   if (locale === "zh-CN") {
@@ -364,7 +364,7 @@ export interface PendingListLoadHandlers {
     readonly append: boolean;
   }) => void;
   readonly onUnauthorized: (login: string | undefined, reason: string | undefined) => void;
-  readonly onError: (message: string) => void;
+  readonly onError: (err: unknown) => void;
   readonly onFinally: (append: boolean) => void;
 }
 
@@ -411,7 +411,7 @@ export async function runPendingListLoad(
       handlers.onUnauthorized(err.login, err.reason);
       return;
     }
-    handlers.onError(formatError(err));
+    handlers.onError(err);
   } finally {
     if (req.isCurrent()) {
       handlers.onFinally(append);
@@ -424,7 +424,7 @@ export interface PendingDetailLoadHandlers {
   readonly onSuccess: (detail: PendingDetailResult) => void;
   readonly onNotFound: () => void;
   readonly onUnauthorized: (login: string | undefined, reason: string | undefined) => void;
-  readonly onError: (message: string) => void;
+  readonly onError: (err: unknown) => void;
   readonly onFinally: () => void;
 }
 
@@ -459,7 +459,7 @@ export async function runPendingDetailLoad(
       handlers.onNotFound();
       return;
     }
-    handlers.onError(formatError(err));
+    handlers.onError(err);
   } finally {
     if (req.isCurrent()) {
       handlers.onFinally();

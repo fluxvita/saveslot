@@ -17,26 +17,27 @@ import type {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { BrowsingCatalogSlot, BrowsingCatalogTable } from "../browsing-contract.ts";
 import { type OfOneTable, type WebClient, WebError } from "../client.ts";
+import { errorText } from "../error-text.ts";
 import { useActivityPoll } from "../hooks/useActivityPoll.ts";
 import { useWho } from "../hooks/useWho.ts";
 import { formatInstantFull, formatInstantShort, getStrings, type ViewerLocale } from "../i18n.ts";
-import { pickDisplayName, qualifiedTableName, shortTableName } from "../labels.ts";
+import { fieldLabel, pickDisplayName, qualifiedTableName, shortTableName } from "../labels.ts";
 import { dispatchRecordTarget, formatRecordValue, isDeletedValue } from "../record-format.ts";
+import { isNumberField, kindTones, recordTitle, titleFieldOf } from "../record-view.ts";
+import { type HistoryState, historyStateOf, listKey } from "../records-history.ts";
 import { RequestGate } from "../request-gate.ts";
+import { slotPath, slotsPath, tablePath } from "../routes.ts";
 import { useViewerTitle } from "../viewer-title.ts";
 import { ActivityBanner } from "./ActivityBanner.tsx";
+import { Breadcrumb } from "./Breadcrumb.tsx";
 import { RefreshIcon } from "./Icons.tsx";
 import { MarksBadges } from "./MarksBadges.tsx";
 import { NotFoundView } from "./NotFoundView.tsx";
+import { RecordReading } from "./RecordReading.tsx";
+import { RecordValue } from "./RecordValue.tsx";
 import { SourceDrawer } from "./SourceDrawer.tsx";
-import { DeletedValue, InstantText, segmentText, valueHover, ZoneNote } from "./Zones.tsx";
-
-function tableKindLabel(kind: "base" | "derived" | "linked", locale: ViewerLocale): string {
-  const s = getStrings(locale);
-  if (kind === "derived") return s.tableKindDerived;
-  if (kind === "linked") return s.tableKindLinked;
-  return s.tableKindBase;
-}
+import { Tabs } from "./Tabs.tsx";
+import { InstantText, segmentText, valueHover, ZoneNote } from "./Zones.tsx";
 
 function parseAsOfInput(raw: string): number | string | undefined {
   const trimmed = raw.trim();
@@ -86,7 +87,7 @@ function SourceLinks({
           onClick={() => onOpenSource(src.id)}
         >
           <span className="wv-mono-text num">{src.id}</span>
-          <span className="wv-source-chip-kind">{src.kind}</span>
+          <span className="wv-source-chip-kind">{s.browse.sourceKind(src.kind)}</span>
           {src.correction === true && <span>· {s.sourceCorrectionBadge}</span>}
           {src.removed === true && <span>· {s.rowHistoryRemoved}</span>}
         </button>
@@ -95,9 +96,50 @@ function SourceLinks({
   );
 }
 
+/** How many fields of a write are shown at first. */
+const MANY_FIELDS = 8;
+
+/** The sources of one change, each once. */
+function sourcesOf(item: TimelineField): readonly SourceRef[] {
+  const all = [...(item.sources?.value ?? []), ...(item.sources?.operation ?? [])];
+  return all.filter((src, at) => all.findIndex((x) => x.id === src.id) === at);
+}
+
+/** What a change is besides its value. */
+function TimelineItemChips({
+  item,
+  locale,
+}: {
+  readonly item: TimelineField;
+  readonly locale: ViewerLocale;
+}) {
+  const s = getStrings(locale);
+  // In effect goes without saying where there is a value, or an existence, that shows it.
+  const plain =
+    item.result === "applied" &&
+    (item.before !== undefined || item.after !== undefined || item.exists !== undefined);
+  const chips = [
+    ...(plain || item.removed === true ? [] : [s.browse.result(item.result)]),
+    ...(item.no_value === true ? [s.rowHistoryNoValue] : []),
+    ...(item.uncovered === true ? [s.rowHistoryUncovered] : []),
+  ];
+  if (chips.length === 0 && item.removed !== true) return null;
+  return (
+    <div className="wv-field-meta-cell">
+      {chips.map((c) => (
+        <span key={c} className="wv-meta-chip">
+          {c}
+        </span>
+      ))}
+      {item.removed === true && <span className="wv-mark-chip is-bad">{s.rowHistoryRemoved}</span>}
+    </div>
+  );
+}
+
 /** Pure presentational card for one `history.timeline` entry, using localized field labels and typed value formatting. */
 export function TimelineEntryCard({
   entry,
+  first = false,
   fieldMap,
   timeZone,
   locale,
@@ -105,6 +147,8 @@ export function TimelineEntryCard({
   onOpenSource,
 }: {
   readonly entry: TimelineEntry;
+  /** The record began with it: a write by a key is an update also where it made the record. */
+  readonly first?: boolean;
   readonly fieldMap: ReadonlyMap<string, BrowsingCatalogTable["fields"][number]>;
   readonly timeZone: string;
   readonly locale: ViewerLocale;
@@ -114,13 +158,24 @@ export function TimelineEntryCard({
   const s = getStrings(locale);
   const who = useWho(locale);
   const viaText = viaLabel(entry.via, locale);
+  const [all, setAll] = useState(false);
+  const items = Object.entries(entry.fields).flatMap(([fieldName, change]) =>
+    flattenTimelineField(change).map((item) => ({ fieldName, item, sources: sourcesOf(item) })),
+  );
+  // One write mostly has one source for all it says: named once, and at a field only where it differs.
+  const common = (items[0]?.sources ?? []).filter((src) =>
+    items.every((i) => i.sources.some((x) => x.id === src.id)),
+  );
+  const shown = all || items.length <= MANY_FIELDS + 1 ? items : items.slice(0, MANY_FIELDS);
 
   return (
     <article className="wv-rev-item">
       <div className="wv-rev-top">
         <div className="wv-rev-title num">
           <span>#{entry.seq}</span>
-          <span className="wv-meta-chip">{entry.intent}</span>
+          <span className="wv-meta-chip">
+            {s.browse.intent(first && entry.intent === "update" ? "insert" : entry.intent)}
+          </span>
           {viaText !== undefined && <span className="wv-meta-chip">{viaText}</span>}
         </div>
         <div className="wv-timeline-actions">
@@ -146,8 +201,15 @@ export function TimelineEntryCard({
         <div className="wv-hint-text">{s.rowHistoryDroppedFields}</div>
       )}
 
+      {common.length > 0 && (
+        <div className="wv-tl-sources">
+          <span className="wv-meta-k">{s.browse.writeSources}: </span>
+          <SourceLinks sources={common} locale={locale} onOpenSource={onOpenSource} />
+        </div>
+      )}
+
       <div className="wv-timeline-fields">
-        {Object.entries(entry.fields).map(([fieldName, rawChange]) => {
+        {shown.map(({ fieldName, item, sources }) => {
           const fieldMeta = fieldMap.get(fieldName);
           const displayName =
             fieldMeta !== undefined
@@ -158,72 +220,67 @@ export function TimelineEntryCard({
             ...(fieldMeta?.unit !== undefined ? { unit: fieldMeta.unit } : {}),
             timeZone,
           };
-          const items = flattenTimelineField(rawChange);
-          return items.map((item) => {
-            // Existence is no field: said as what the item did, in the words of `history_changes`.
-            const existence =
-              fieldName !== "*"
-                ? undefined
-                : item.exists === undefined
-                  ? s.rowHistoryExistence
-                  : item.exists
-                    ? s.rowHistoryRecordRestored
-                    : s.rowHistoryRecordRevoked;
-            const allSources = [...(item.sources?.value ?? []), ...(item.sources?.operation ?? [])];
-            return (
-              <div
-                key={`${entry.seq}-${fieldName}-${item.result}-${item.valid?.valid_from ?? ""}-${item.valid?.valid_to ?? ""}`}
-                className="wv-tl-field"
+          // Existence is no field: said as what the item did, in the words of `history_changes`.
+          const existence =
+            fieldName !== "*"
+              ? undefined
+              : item.exists === undefined
+                ? s.rowHistoryExistence
+                : item.exists
+                  ? s.rowHistoryRecordRestored
+                  : s.rowHistoryRecordRevoked;
+          const own = sources.filter((src) => !common.some((c) => c.id === src.id));
+          return (
+            <div
+              key={`${entry.seq}-${fieldName}-${item.result}-${item.valid?.valid_from ?? ""}-${item.valid?.valid_to ?? ""}`}
+              className="wv-tl-field"
+            >
+              <span
+                className="wv-field-display"
+                title={existence === undefined ? fieldName : undefined}
               >
-                <div className="wv-tl-field-top">
-                  <span
-                    className={
-                      existence === undefined && displayName === fieldName
-                        ? "wv-mono-text wv-field-display"
-                        : "wv-field-display"
-                    }
-                  >
-                    {existence ?? displayName}
-                  </span>
-                  {displayName !== fieldName && <span className="wv-mono-sub">{fieldName}</span>}
-                  <span className="wv-meta-chip">{item.result}</span>
-                  {item.no_value === true && (
-                    <span className="wv-meta-chip">{s.rowHistoryNoValue}</span>
-                  )}
-                  {item.uncovered === true && (
-                    <span className="wv-meta-chip">{s.rowHistoryUncovered}</span>
-                  )}
-                  {item.removed === true && (
-                    <span className="wv-mark-chip is-bad">{s.rowHistoryRemoved}</span>
-                  )}
-                </div>
-                {(item.before !== undefined || item.after !== undefined) && (
+                {existence ?? displayName}
+              </span>
+              <div className="wv-tl-field-body">
+                {item.before !== undefined && item.after !== undefined ? (
                   <div className="wv-tl-diff num">
-                    {item.before !== undefined && (
-                      <span>
-                        {s.rowHistoryBefore}: {formatRecordValue(item.before, locale, formatOpts)}
-                      </span>
-                    )}
-                    {item.before !== undefined && item.after !== undefined && (
-                      <span aria-hidden="true"> → </span>
-                    )}
-                    {item.after !== undefined && (
-                      <span>
-                        {s.rowHistoryAfter}: {formatRecordValue(item.after, locale, formatOpts)}
-                      </span>
-                    )}
+                    <span>
+                      {s.rowHistoryBefore}: {formatRecordValue(item.before, locale, formatOpts)}
+                    </span>
+                    <span aria-hidden="true"> → </span>
+                    <span>
+                      {s.rowHistoryAfter}: {formatRecordValue(item.after, locale, formatOpts)}
+                    </span>
                   </div>
-                )}
-                {allSources.length > 0 && (
+                ) : item.before !== undefined ? (
+                  <div className="wv-tl-diff num">
+                    {s.rowHistoryBefore}: {formatRecordValue(item.before, locale, formatOpts)}
+                  </div>
+                ) : item.after !== undefined ? (
+                  <div className="wv-tl-diff num">
+                    {formatRecordValue(item.after, locale, formatOpts)}
+                  </div>
+                ) : null}
+                <TimelineItemChips item={item} locale={locale} />
+                {own.length > 0 && (
                   <div className="wv-tl-sources">
                     <span className="wv-meta-k">{s.rowHistorySources}: </span>
-                    <SourceLinks sources={allSources} locale={locale} onOpenSource={onOpenSource} />
+                    <SourceLinks sources={own} locale={locale} onOpenSource={onOpenSource} />
                   </div>
                 )}
               </div>
-            );
-          });
+            </div>
+          );
         })}
+        {shown.length < items.length && (
+          <button
+            type="button"
+            className="wv-btn wv-btn-sm wv-btn-ghost wv-tl-more"
+            onClick={() => setAll(true)}
+          >
+            {s.browse.moreFields(items.length - shown.length)}
+          </button>
+        )}
       </div>
 
       {entry.premises !== undefined && entry.premises.length > 0 && (
@@ -249,6 +306,114 @@ export function TimelineEntryCard({
   );
 }
 
+/** The ID of the record, for whoever asks an Agent about it. */
+function RecordId({ id, locale }: { readonly id: string; readonly locale: ViewerLocale }) {
+  const t = getStrings(locale).browse;
+  const [copied, setCopied] = useState(false);
+  return (
+    <p className="wv-record-id">
+      <span>{t.recordId}</span>
+      <span className="wv-mono-id num">{id}</span>
+      <button
+        type="button"
+        className="wv-btn wv-btn-sm wv-btn-ghost"
+        onClick={() => {
+          // Refused by the browser: the ID is on the page to select.
+          navigator.clipboard?.writeText(id).then(
+            () => setCopied(true),
+            () => {},
+          );
+        }}
+      >
+        <span aria-live="polite">{copied ? t.copied : t.copyId}</span>
+      </button>
+    </p>
+  );
+}
+
+/** Without a value, and not because a deletion took it. */
+const isEmptyField = (row: Row, field: string): boolean =>
+  (row.values[field] ?? null) === null && !isDeletedValue(row.values[field], row.marks);
+
+/** The fields of a record: the empty ones, and what a value rests on, only when asked for. */
+function RecordFields({
+  row,
+  table,
+  locale,
+  evidence,
+  empties,
+  wasThere,
+}: {
+  readonly row: Row;
+  readonly table: BrowsingCatalogTable;
+  readonly locale: ViewerLocale;
+  readonly evidence: boolean;
+  readonly empties: boolean;
+  readonly wasThere: (field: string) => boolean;
+}) {
+  const s = getStrings(locale);
+  const fields = table.fields.filter((f) => empties || !isEmptyField(row, f.name));
+  return (
+    <div className="wv-table-scroll">
+      <table className="wv-schema-table wv-record-table">
+        <thead>
+          <tr>
+            <th scope="col">{s.fieldColName}</th>
+            <th scope="col">{s.rowFieldColValue}</th>
+            {evidence && <th scope="col">{s.rowFieldColMeta}</th>}
+          </tr>
+        </thead>
+        <tbody>
+          {fields.map((field) => {
+            const meta = row.detail?.fields[field.name];
+            const value = row.values[field.name];
+            return (
+              <tr key={field.name}>
+                <th scope="row" title={field.name}>
+                  {pickDisplayName(field.label, field.name, locale)}
+                </th>
+                <td
+                  className={isNumberField(field) ? "num" : undefined}
+                  title={valueHover(value, field.type, locale, table.timezone)}
+                >
+                  <RecordValue
+                    value={value}
+                    field={field}
+                    marks={row.marks}
+                    locale={locale}
+                    timeZone={table.timezone}
+                    mayBeAbsent={!wasThere(field.name)}
+                  />
+                  {meta?.ref !== undefined && (
+                    <div className="wv-field-sub">
+                      <span className="wv-meta-k">{s.rowRefSummaryLabel}: </span>
+                      {Object.entries(meta.ref.values)
+                        .map(([k, v]) => `${k}=${formatRecordValue(v, locale)}`)
+                        .join(", ")}
+                    </div>
+                  )}
+                </td>
+                {evidence && (
+                  <td>
+                    <div className="wv-field-meta-cell">
+                      {meta?.level !== undefined && (
+                        <span className="wv-meta-chip">{s.browse.level(meta.level)}</span>
+                      )}
+                      {meta?.literal !== undefined && (
+                        <span className="wv-meta-chip">{s.browse.literal(meta.literal)}</span>
+                      )}
+                    </div>
+                  </td>
+                )}
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 export function RowDetailPage({
   client,
   slotId,
@@ -258,6 +423,7 @@ export function RowDetailPage({
   onGoSlots,
   onOpenSlot,
   onOpenTable,
+  onStepRow,
   onOpenPendingItem,
   onPendingMutated,
   onUnauthorized,
@@ -269,7 +435,9 @@ export function RowDetailPage({
   readonly locale: ViewerLocale;
   readonly onGoSlots: () => void;
   readonly onOpenSlot: (slotId: string) => void;
-  readonly onOpenTable: (slotId: string, tableId: string) => void;
+  readonly onOpenTable: (slotId: string, tableId: string, state?: HistoryState) => void;
+  /** Goes to another record of the table in this one's place. */
+  readonly onStepRow: (rowId: string, state: HistoryState) => void;
   readonly onOpenPendingItem: (itemId: string) => void;
   readonly onPendingMutated?: (() => void) | undefined;
   readonly onUnauthorized: (login: string | undefined, reason: string | undefined) => void;
@@ -280,9 +448,13 @@ export function RowDetailPage({
   const [slot, setSlot] = useState<BrowsingCatalogSlot | null>(null);
   const [table, setTable] = useState<BrowsingCatalogTable | null>(null);
   const [rows, setRows] = useState<Row[]>([]);
+  /** The record `rows` are of: another one's are shown, dimmed, until this one's are read. */
+  const [rowsOf, setRowsOf] = useState(rowId);
   const [loading, setLoading] = useState(true);
   const [notFound, setNotFound] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<unknown>(null);
+  const [evidence, setEvidence] = useState(false);
+  const [empties, setEmpties] = useState(false);
 
   const [activeTab, setActiveTab] = useState<"values" | "history">("values");
   const [historyMode, setHistoryMode] = useState<"timeline" | "as_of">("timeline");
@@ -362,6 +534,7 @@ export function RowDetailPage({
       setSlot(resolved.slot);
       setTable(detail);
       setRows(queryRes.rows);
+      setRowsOf(rowId);
     } catch (err) {
       if (!req.isCurrent() || activeKeyRef.current !== reqKey) return;
       if (err instanceof WebError && err.status === 401) {
@@ -384,7 +557,9 @@ export function RowDetailPage({
         setNotFound(true);
         return;
       }
-      setError(err instanceof WebError ? `${err.message} (${err.code})` : String(err));
+      setRows([]);
+      setRowsOf(rowId);
+      setError(err);
     } finally {
       if (req.isCurrent() && activeKeyRef.current === reqKey) setLoading(false);
     }
@@ -393,10 +568,6 @@ export function RowDetailPage({
   useEffect(() => {
     timelineGateRef.current?.setScope(recordKey);
     asOfGateRef.current?.setScope(recordKey);
-    setSlot(null);
-    setTable(null);
-    setRows([]);
-    setActiveTab("values");
     setHistoryMode("timeline");
     setTimeline(null);
     setTimelineLoading(false);
@@ -447,12 +618,12 @@ export function RowDetailPage({
           onUnauthorized(err.login, err.reason);
           return;
         }
-        setTimelineError(err instanceof WebError ? `${err.message} (${err.code})` : String(err));
+        setTimelineError(errorText(err, locale));
       } finally {
         if (req.isCurrent() && activeKeyRef.current === reqKey) setTimelineLoading(false);
       }
     },
-    [client, onUnauthorized, rowId, table],
+    [client, locale, onUnauthorized, rowId, table],
   );
 
   useEffect(() => {
@@ -505,7 +676,7 @@ export function RowDetailPage({
         onUnauthorized(err.login, err.reason);
         return;
       }
-      setAsOfError(err instanceof WebError ? `${err.message} (${err.code})` : String(err));
+      setAsOfError(errorText(err, locale));
     } finally {
       if (req.isCurrent() && activeKeyRef.current === reqKey) setAsOfLoading(false);
     }
@@ -528,6 +699,14 @@ export function RowDetailPage({
     }
   };
 
+  const titleField = table === null ? undefined : titleFieldOf(table);
+  const title =
+    table === null || rowsOf !== rowId
+      ? undefined
+      : rows
+          .map((r) => recordTitle(r, titleField, locale, table.timezone))
+          .find((x) => x !== undefined);
+  // Not by the record's title: the browser keeps a page's title, and it is a value of the user's.
   useViewerTitle(locale, notFound ? s.notFoundTitle : s.rowDetailHeading);
   if (loading && table === null) {
     return <div className="ss-empty-compact">{s.loading}</div>;
@@ -540,7 +719,7 @@ export function RowDetailPage({
   if (table === null || slot === null) {
     return (
       <div className="wv-banner wv-banner-bad" role="alert">
-        <span>{error ?? s.genericErrorTitle}</span>
+        <span>{error === null ? s.genericErrorTitle : errorText(error, locale)}</span>
         <button type="button" className="wv-btn wv-btn-sm" onClick={() => void loadRecord()}>
           {s.retry}
         </button>
@@ -550,7 +729,20 @@ export function RowDetailPage({
 
   const rawShort = shortTableName(table.table, slot.slot);
   const tableDisplayName = pickDisplayName(table.label, rawShort, locale);
-  const firstRow = rows[0];
+  const stale = rowsOf !== rowId;
+  const from = historyStateOf(listKey(slotId, tableId));
+  const ids = from.ids ?? [];
+  const at = ids.indexOf(rowId);
+  const step = (label: string, to: string | undefined) => (
+    <button
+      type="button"
+      className="wv-btn wv-btn-sm"
+      disabled={to === undefined}
+      onClick={() => to !== undefined && onStepRow(to, from)}
+    >
+      {label}
+    </button>
+  );
   const isState = table.time?.type === "state";
 
   // A record as it was is in the schema version of its time: a field added since is not in it, and
@@ -560,6 +752,9 @@ export function RowDetailPage({
     asOfResult === null ||
     asOfResult.sv === table.sv ||
     asOfResult.rows.some((r) => r.values[field] !== undefined);
+
+  // Of every stretch of the record: one switch shows them all.
+  const emptyFields = table.fields.filter((f) => rows.some((r) => isEmptyField(r, f.name))).length;
 
   const renderRowValuesBlock = (row: Row, historical: boolean) => (
     <section
@@ -572,87 +767,51 @@ export function RowDetailPage({
             <h2 className="wv-record-seg-title num">{segmentText(row, locale, table.timezone)}</h2>
           )}
           {historical && <span className="wv-meta-chip">{s.rowHistoricalBadge}</span>}
-          {row.ver !== undefined && (
-            <span className="wv-mono-id num">{s.recordsVerLabel(row.ver)}</span>
-          )}
           {row.changed_by !== undefined && (
             <span className="wv-rev-meta">{s.recordsChangedBy(who(row.changed_by, "within"))}</span>
           )}
+          {evidence && row.ver !== undefined && (
+            <span className="wv-mono-id num">{s.recordsVerLabel(row.ver)}</span>
+          )}
+          <button
+            type="button"
+            className="wv-btn wv-btn-sm wv-btn-ghost wv-record-toggle"
+            aria-pressed={evidence}
+            onClick={() => setEvidence((v) => !v)}
+          >
+            {evidence ? s.browse.hideEvidence : s.browse.showEvidence}
+          </button>
         </div>
         <MarksBadges
           marks={row.marks}
+          fieldLabel={(f) => fieldLabel(table, f, locale)}
           inputMarks={row.input_marks}
           locale={locale}
           onOpenPendingItem={onOpenPendingItem}
         />
       </div>
 
-      <div className="wv-table-scroll">
-        <table className="wv-schema-table">
-          <thead>
-            <tr>
-              <th>{s.fieldColName}</th>
-              <th>{s.rowFieldColValue}</th>
-              <th>{s.rowFieldColMeta}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {table.fields.map((field) => {
-              const display = pickDisplayName(field.label, field.name, locale);
-              const meta = row.detail?.fields[field.name];
-              return (
-                <tr key={field.name}>
-                  <td>
-                    <div className="wv-field-display">{display}</div>
-                    {display !== field.name && <div className="wv-mono-sub">{field.name}</div>}
-                  </td>
-                  <td
-                    className={
-                      field.type === "integer" ||
-                      field.type === "decimal" ||
-                      field.type === "quantity"
-                        ? "num"
-                        : undefined
-                    }
-                    title={valueHover(row.values[field.name], field.type, locale, table.timezone)}
-                  >
-                    {isDeletedValue(row.values[field.name], row.marks) &&
-                    wasThere(field.name, historical) ? (
-                      <DeletedValue locale={locale} />
-                    ) : (
-                      formatRecordValue(row.values[field.name], locale, {
-                        fieldType: field.type,
-                        ...(field.unit !== undefined ? { unit: field.unit } : {}),
-                        timeZone: table.timezone,
-                      })
-                    )}
-                  </td>
-                  <td>
-                    <div className="wv-field-meta-cell">
-                      {meta?.level !== undefined && (
-                        <span className="wv-meta-chip">{s.rowLevelLabel(meta.level)}</span>
-                      )}
-                      {meta?.literal !== undefined && (
-                        <span className="wv-meta-chip">{s.rowLiteralLabel(meta.literal)}</span>
-                      )}
-                      {meta?.ref !== undefined && (
-                        <div className="wv-field-sub">
-                          <span className="wv-meta-k">{s.rowRefSummaryLabel}: </span>
-                          <span className="wv-mono-text">
-                            {Object.entries(meta.ref.values)
-                              .map(([k, v]) => `${k}=${formatRecordValue(v, locale)}`)
-                              .join(", ")}
-                          </span>
-                        </div>
-                      )}
-                    </div>
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
+      {evidence || empties ? (
+        <RecordFields
+          row={row}
+          table={table}
+          locale={locale}
+          evidence={evidence}
+          empties={empties}
+          wasThere={(field) => wasThere(field, historical)}
+        />
+      ) : (
+        <RecordReading
+          table={table}
+          row={row}
+          titleField={title === undefined ? undefined : titleField}
+          kinds={kindTones(table.fields, rows)}
+          columns
+          locale={locale}
+          wasThere={(field) => wasThere(field, historical)}
+          foot={<RecordId key={rowId} id={rowId} locale={locale} />}
+        />
+      )}
 
       {row.detail?.premises !== undefined && row.detail.premises.length > 0 && (
         <div className="wv-premises-box">
@@ -681,48 +840,46 @@ export function RowDetailPage({
 
   return (
     <div className="wv-browsing-page">
-      <nav className="wv-breadcrumb" aria-label="Breadcrumb">
-        <button type="button" className="wv-crumb-link" onClick={onGoSlots}>
-          {s.navSlots}
-        </button>
-        <span className="wv-crumb-sep" aria-hidden="true">
-          /
-        </span>
-        <button type="button" className="wv-crumb-link" onClick={() => onOpenSlot(slot.slot_id)}>
-          {slot.slot}
-        </button>
-        <span className="wv-crumb-sep" aria-hidden="true">
-          /
-        </span>
-        <button
-          type="button"
-          className="wv-crumb-link"
-          onClick={() => onOpenTable(slot.slot_id, table.table_id)}
-        >
-          {tableDisplayName}
-        </button>
-        <span className="wv-crumb-sep" aria-hidden="true">
-          /
-        </span>
-        <span className="wv-crumb-current wv-mono-text num">{rowId}</span>
-      </nav>
+      <Breadcrumb
+        above={[
+          { label: s.navSlots, href: slotsPath(), onOpen: onGoSlots },
+          {
+            label: slot.slot,
+            href: slotPath(slot.slot_id),
+            onOpen: () => onOpenSlot(slot.slot_id),
+          },
+          {
+            label: tableDisplayName,
+            href: tablePath(slot.slot_id, table.table_id),
+            onOpen: () =>
+              onOpenTable(
+                slot.slot_id,
+                table.table_id,
+                from.records === undefined ? undefined : { records: from.records },
+              ),
+          },
+        ]}
+        locale={locale}
+      />
 
       <header className="wv-detail-head">
         <div className="wv-detail-title-col">
           <div className="wv-detail-title-row">
-            <h1 className="wv-detail-title wv-mono-text num">{rowId}</h1>
-            <span className={`wv-kind-pill is-${table.kind}`}>
-              {tableKindLabel(table.kind, locale)}
-            </span>
-            {firstRow?.ver !== undefined && (
-              <span className="wv-mono-id num">{s.recordsVerLabel(firstRow.ver)}</span>
-            )}
+            <h1 className={`wv-detail-title ${title === undefined ? "wv-mono-text num" : ""}`}>
+              {title ?? rowId}
+            </h1>
           </div>
-          <p className="wv-browsing-desc">
-            {tableDisplayName} · {qualifiedTableName(table)}
-          </p>
         </div>
         <div className="wv-detail-actions">
+          {ids.length > 1 && at >= 0 && (
+            <>
+              {step(s.browse.prevRecord, ids[at - 1])}
+              <span className="wv-pager-info num">
+                {s.browse.recordPosition(at + 1, ids.length)}
+              </span>
+              {step(s.browse.nextRecord, ids[at + 1])}
+            </>
+          )}
           <button
             type="button"
             className="wv-icon-btn"
@@ -749,227 +906,224 @@ export function RowDetailPage({
 
       {error !== null && (
         <div className="wv-banner wv-banner-bad" role="alert">
-          <span>{error}</span>
+          <span>{errorText(error, locale)}</span>
           <button type="button" className="wv-btn wv-btn-sm" onClick={() => void loadRecord()}>
             {s.retry}
           </button>
         </div>
       )}
 
-      <div className="wv-subtabs" role="tablist" aria-label={rowId}>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === "values"}
-          className={`wv-subtab ${activeTab === "values" ? "is-active" : ""}`}
-          onClick={() => setActiveTab("values")}
-        >
-          <span>{s.rowTabValues}</span>
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === "history"}
-          className={`wv-subtab ${activeTab === "history" ? "is-active" : ""}`}
-          onClick={() => setActiveTab("history")}
-        >
-          <span>{s.rowTabHistory}</span>
-        </button>
-      </div>
-
-      {activeTab === "values" ? (
-        <div className="wv-records-stack">
-          {rows.map((row) => renderRowValuesBlock(row, row.historical === true))}
-        </div>
-      ) : table.kind === "linked" ? (
-        <section className="wv-center-stage">
-          <p>{s.rowLinkedNoHistory}</p>
-        </section>
-      ) : (
-        <div className="wv-records-stack">
-          <div className="wv-mode-pills" role="tablist" aria-label={s.rowTabHistory}>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={historyMode === "timeline"}
-              className={`wv-btn wv-btn-sm ${historyMode === "timeline" ? "wv-btn-primary" : ""}`}
-              onClick={() => setHistoryMode("timeline")}
-            >
-              {s.rowHistoryTimeline}
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={historyMode === "as_of"}
-              className={`wv-btn wv-btn-sm ${historyMode === "as_of" ? "wv-btn-primary" : ""}`}
-              onClick={() => setHistoryMode("as_of")}
-            >
-              {s.rowHistoryAsOf}
-            </button>
+      <Tabs
+        label={title ?? rowId}
+        items={[
+          { key: "values", label: s.rowTabValues },
+          { key: "history", label: s.rowTabHistory },
+        ]}
+        active={activeTab}
+        onChange={setActiveTab}
+      >
+        {activeTab === "values" ? (
+          <div className={`wv-records-stack ${stale ? "is-busy" : ""}`} aria-busy={stale}>
+            {rows.map((row) => renderRowValuesBlock(row, row.historical === true))}
+            {emptyFields > 0 && (evidence || empties) && (
+              <button
+                type="button"
+                className="wv-btn wv-btn-sm wv-btn-ghost wv-record-more"
+                aria-expanded={empties}
+                onClick={() => setEmpties((v) => !v)}
+              >
+                {empties ? s.browse.hideEmpty : s.browse.showEmpty(emptyFields)}
+              </button>
+            )}
           </div>
+        ) : table.kind === "linked" ? (
+          <section className="wv-center-stage">
+            <p>{s.rowLinkedNoHistory}</p>
+          </section>
+        ) : (
+          <div className="wv-records-stack">
+            <Tabs
+              label={s.rowTabHistory}
+              look="pills"
+              items={[
+                { key: "timeline", label: s.rowHistoryTimeline },
+                { key: "as_of", label: s.rowHistoryAsOf },
+              ]}
+              active={historyMode}
+              onChange={setHistoryMode}
+            >
+              {historyMode === "timeline" ? (
+                <div className="wv-records-stack">
+                  {timeline?.partially_deleted === true && (
+                    <div className="wv-banner wv-banner-warn" role="status">
+                      <span>{s.rowHistoryPartialDeleted}</span>
+                    </div>
+                  )}
 
-          {historyMode === "timeline" ? (
-            <div className="wv-records-stack">
-              {timeline?.partially_deleted === true && (
-                <div className="wv-banner wv-banner-warn" role="status">
-                  <span>{s.rowHistoryPartialDeleted}</span>
-                </div>
-              )}
-
-              {timelineError !== null && (
-                <div className="wv-banner wv-banner-bad" role="alert">
-                  <span>{timelineError}</span>
-                  <button
-                    type="button"
-                    className="wv-btn wv-btn-sm"
-                    onClick={() => void loadTimeline()}
-                  >
-                    {s.retry}
-                  </button>
-                </div>
-              )}
-
-              {timelineLoading && timeline === null ? (
-                <div className="ss-empty-compact">{s.loading}</div>
-              ) : timeline === null || timeline.entries.length === 0 ? (
-                <div className="ss-empty-compact">{s.rowNoHistory}</div>
-              ) : (
-                <>
-                  <div className="wv-timeline-list">
-                    {timeline.entries.map((entry) => (
-                      <TimelineEntryCard
-                        key={entry.seq}
-                        entry={entry}
-                        fieldMap={tableFieldMap}
-                        timeZone={timeline.timezone}
-                        locale={locale}
-                        onInspectSeq={(seq) => void runAsOf(seq)}
-                        onOpenSource={setOpenSourceId}
-                      />
-                    ))}
-                  </div>
-
-                  {timeline.next_cursor !== undefined && (
-                    <div className="wv-load-more">
+                  {timelineError !== null && (
+                    <div className="wv-banner wv-banner-bad" role="alert">
+                      <span>{timelineError}</span>
                       <button
                         type="button"
-                        className="wv-btn"
-                        disabled={timelineLoading}
-                        onClick={() => void loadTimeline(timeline.next_cursor)}
+                        className="wv-btn wv-btn-sm"
+                        onClick={() => void loadTimeline()}
                       >
-                        {timelineLoading ? s.loading : s.loadMore}
+                        {s.retry}
                       </button>
                     </div>
                   )}
 
-                  {timeline.reads !== undefined && timeline.reads.length > 0 && (
-                    <section className="wv-section-block">
-                      <div className="wv-section-head">
-                        <h3>{s.rowHistoryReadsHeading}</h3>
-                        <span className="wv-section-count num">{timeline.reads.length}</span>
-                      </div>
-                      <div className="wv-produced-list">
-                        {timeline.reads.map((r) => (
-                          <div key={r.read} className="wv-rev-meta num">
-                            {who(r.actor)} · #{r.seq} ·{" "}
-                            <InstantText at={r.at} timeZone={timeline.timezone} locale={locale} />
-                            {r.task !== undefined ? ` · ${r.task}` : ""}
-                          </div>
+                  {timelineLoading && timeline === null ? (
+                    <div className="ss-empty-compact">{s.loading}</div>
+                  ) : timeline === null || timeline.entries.length === 0 ? (
+                    <div className="ss-empty-compact">{s.rowNoHistory}</div>
+                  ) : (
+                    <>
+                      <div className="wv-timeline-list">
+                        {timeline.entries.map((entry, i) => (
+                          <TimelineEntryCard
+                            key={entry.seq}
+                            entry={entry}
+                            first={
+                              timeline.next_cursor === undefined &&
+                              i === timeline.entries.length - 1
+                            }
+                            fieldMap={tableFieldMap}
+                            timeZone={timeline.timezone}
+                            locale={locale}
+                            onInspectSeq={(seq) => void runAsOf(seq)}
+                            onOpenSource={setOpenSourceId}
+                          />
                         ))}
                       </div>
-                    </section>
-                  )}
-                </>
-              )}
-            </div>
-          ) : (
-            <div className="wv-records-stack">
-              <form
-                className="wv-filter-panel"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  void runAsOf();
-                }}
-              >
-                <div className="wv-filter-row">
-                  <label className="wv-field">
-                    <span>{s.rowHistoryAsOfInputLabel}</span>
-                    <input
-                      type="text"
-                      className="wv-input"
-                      placeholder={s.rowHistoryAsOfInputPlaceholder}
-                      value={asOfInput}
-                      onChange={(e) => setAsOfInput(e.target.value)}
-                    />
-                  </label>
-                  {isState && (
-                    <label className="wv-field">
-                      <span>{s.rowHistoryAsOfValidAtLabel}</span>
-                      <input
-                        type="text"
-                        className="wv-input"
-                        placeholder="2026-12-01"
-                        value={asOfValidAt}
-                        onChange={(e) => setAsOfValidAt(e.target.value)}
-                      />
-                    </label>
-                  )}
-                  <button
-                    type="submit"
-                    className="wv-btn wv-btn-sm wv-btn-primary wv-asof-submit"
-                    disabled={asOfLoading}
-                  >
-                    {asOfLoading ? s.loading : s.rowHistoryAsOfApply}
-                  </button>
-                </div>
-              </form>
 
-              {asOfError !== null && (
-                <div className="wv-banner wv-banner-bad" role="alert">
-                  <span>{asOfError}</span>
-                </div>
-              )}
+                      {timeline.next_cursor !== undefined && (
+                        <div className="wv-load-more">
+                          <button
+                            type="button"
+                            className="wv-btn"
+                            disabled={timelineLoading}
+                            onClick={() => void loadTimeline(timeline.next_cursor)}
+                          >
+                            {timelineLoading ? s.loading : s.loadMore}
+                          </button>
+                        </div>
+                      )}
 
-              {asOfResult !== null && (
+                      {timeline.reads !== undefined && timeline.reads.length > 0 && (
+                        <details className="wv-row-reads">
+                          <summary>
+                            {s.rowHistoryReadsHeading}{" "}
+                            <span className="wv-section-count num">{timeline.reads.length}</span>
+                          </summary>
+                          <div className="wv-produced-list">
+                            {timeline.reads.map((r) => (
+                              <div key={r.read} className="wv-rev-meta num">
+                                {who(r.actor)} · #{r.seq} ·{" "}
+                                <InstantText
+                                  at={r.at}
+                                  timeZone={timeline.timezone}
+                                  locale={locale}
+                                />
+                                {r.task !== undefined ? ` · ${r.task}` : ""}
+                              </div>
+                            ))}
+                          </div>
+                        </details>
+                      )}
+                    </>
+                  )}
+                </div>
+              ) : (
                 <div className="wv-records-stack">
-                  <div
-                    className="wv-meta-chip num"
-                    title={
-                      asOfResult.as_of.recorded_at !== undefined
-                        ? formatInstantFull(
-                            asOfResult.as_of.recorded_at,
-                            locale,
-                            asOfResult.timezone,
-                          )
-                        : undefined
-                    }
+                  <form
+                    className="wv-filter-panel"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      void runAsOf();
+                    }}
                   >
-                    {s.rowHistoryAsOfMeta(
-                      asOfResult.as_of.seq,
-                      asOfResult.as_of.recorded_at !== undefined
-                        ? formatInstantShort(asOfResult.as_of.recorded_at, locale, {
-                            includeYear: true,
-                            timeZone: asOfResult.timezone,
-                          })
-                        : undefined,
-                    )}
-                  </div>
-                  {asOfResult.partially_deleted === true && (
-                    <div className="wv-banner wv-banner-warn" role="status">
-                      <span>{s.recordsPartialDeletedNotice}</span>
+                    <div className="wv-filter-row">
+                      <label className="wv-field">
+                        <span>{s.rowHistoryAsOfInputLabel}</span>
+                        <input
+                          type="text"
+                          className="wv-input"
+                          placeholder={s.rowHistoryAsOfInputPlaceholder}
+                          value={asOfInput}
+                          onChange={(e) => setAsOfInput(e.target.value)}
+                        />
+                      </label>
+                      {isState && (
+                        <label className="wv-field">
+                          <span>{s.rowHistoryAsOfValidAtLabel}</span>
+                          <input
+                            type="text"
+                            className="wv-input"
+                            placeholder="2026-12-01"
+                            value={asOfValidAt}
+                            onChange={(e) => setAsOfValidAt(e.target.value)}
+                          />
+                        </label>
+                      )}
+                      <button
+                        type="submit"
+                        className="wv-btn wv-btn-sm wv-btn-primary wv-asof-submit"
+                        disabled={asOfLoading}
+                      >
+                        {asOfLoading ? s.loading : s.rowHistoryAsOfApply}
+                      </button>
+                    </div>
+                  </form>
+
+                  {asOfError !== null && (
+                    <div className="wv-banner wv-banner-bad" role="alert">
+                      <span>{asOfError}</span>
                     </div>
                   )}
-                  {asOfResult.rows.length === 0 ? (
-                    <div className="ss-empty-compact">{s.rowHistoryAsOfEmpty}</div>
-                  ) : (
-                    asOfResult.rows.map((r) => renderRowValuesBlock(r, true))
+
+                  {asOfResult !== null && (
+                    <div className="wv-records-stack">
+                      <div
+                        className="wv-meta-chip num"
+                        title={
+                          asOfResult.as_of.recorded_at !== undefined
+                            ? formatInstantFull(
+                                asOfResult.as_of.recorded_at,
+                                locale,
+                                asOfResult.timezone,
+                              )
+                            : undefined
+                        }
+                      >
+                        {s.rowHistoryAsOfMeta(
+                          asOfResult.as_of.seq,
+                          asOfResult.as_of.recorded_at !== undefined
+                            ? formatInstantShort(asOfResult.as_of.recorded_at, locale, {
+                                includeYear: true,
+                                timeZone: asOfResult.timezone,
+                              })
+                            : undefined,
+                        )}
+                      </div>
+                      {asOfResult.partially_deleted === true && (
+                        <div className="wv-banner wv-banner-warn" role="status">
+                          <span>{s.recordsPartialDeletedNotice}</span>
+                        </div>
+                      )}
+                      {asOfResult.rows.length === 0 ? (
+                        <div className="ss-empty-compact">{s.rowHistoryAsOfEmpty}</div>
+                      ) : (
+                        asOfResult.rows.map((r) => renderRowValuesBlock(r, true))
+                      )}
+                    </div>
                   )}
                 </div>
               )}
-            </div>
-          )}
-        </div>
-      )}
+            </Tabs>
+          </div>
+        )}
+      </Tabs>
 
       {openSourceId !== null && (
         <SourceDrawer

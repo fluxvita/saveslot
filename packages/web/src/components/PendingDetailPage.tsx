@@ -35,9 +35,11 @@ import {
   useState,
 } from "react";
 import { type WebClient, WebError } from "../client.ts";
+import { errorText } from "../error-text.ts";
 import { useActivityPoll } from "../hooks/useActivityPoll.ts";
 import { useWho } from "../hooks/useWho.ts";
 import { formatInstantShort, getStrings, type ViewerLocale } from "../i18n.ts";
+import { pickDisplayName, shortTableName } from "../labels.ts";
 import {
   buildLocalResolveCommand,
   computeGraceCountdown,
@@ -55,8 +57,9 @@ import { pendingItemPath, pendingListPath } from "../routes.ts";
 import type { WebSession } from "../session.ts";
 import { useViewerTitle } from "../viewer-title.ts";
 import { ActivityBanner } from "./ActivityBanner.tsx";
+import { Breadcrumb } from "./Breadcrumb.tsx";
 import { DeletionOrderNote } from "./DeletionOrderNote.tsx";
-import { ArrowLeftIcon, RefreshIcon } from "./Icons.tsx";
+import { RefreshIcon } from "./Icons.tsx";
 import { NotFoundView } from "./NotFoundView.tsx";
 import { deadlineText, InstantText, segmentText, valueHover, ZoneNote } from "./Zones.tsx";
 
@@ -64,9 +67,16 @@ import { deadlineText, InstantText, segmentText, valueHover, ZoneNote } from "./
 export interface DataShape {
   readonly timeZone?: string;
   readonly fields?: ReadonlyMap<string, FieldType>;
+  /** The names a reader knows the table and its fields by. */
+  readonly labels?: ReadonlyMap<string, string>;
+  readonly table?: string;
 }
 /** Until the table is read, and when it cannot be, a value is shown as the service gives it. */
 const Shape = createContext<DataShape>({});
+
+const nameOf = (shape: DataShape, field: string) => shape.labels?.get(field) ?? field;
+const namesOf = (shape: DataShape, fields: readonly string[], locale: ViewerLocale) =>
+  fields.map((f) => nameOf(shape, f)).join(getStrings(locale).browse.comma);
 
 const shown = (shape: DataShape, field: string, value: Value | undefined, locale: ViewerLocale) => {
   const fieldType = shape.fields?.get(field);
@@ -94,7 +104,9 @@ function ValuesKeyValueList({
   return (
     <dl className="wv-kv-table">
       {entries.flatMap(([field, val]) => [
-        <dt key={`${field}-k`}>{field}</dt>,
+        <dt key={`${field}-k`} title={field}>
+          {nameOf(shape, field)}
+        </dt>,
         <dd key={`${field}-v`} className="num" title={hover(shape, field, val, locale)}>
           {shown(shape, field, val, locale)}
         </dd>,
@@ -123,9 +135,8 @@ function SpansList({
           <div className="wv-rev-top">
             <span className="wv-mono-text num">{segmentText(sp, locale, shape.timeZone)}</span>
             {sp.seq !== undefined && (
-              <span className="wv-meta-chip num">
-                #{sp.seq}
-                {sp.actor !== undefined ? ` · ${who(sp.actor)}` : ""}
+              <span className="wv-by" title={`#${sp.seq}`}>
+                {sp.actor !== undefined ? who(sp.actor) : `#${sp.seq}`}
               </span>
             )}
           </div>
@@ -168,8 +179,8 @@ function ImpactDetails({
                 key={`${ov.field}-${ov.seq}-${ov.valid?.valid_from ?? "open"}-${ov.valid?.valid_to ?? "open"}`}
                 className="wv-rev-meta num"
               >
-                <span className="wv-mono-text">{ov.field}</span> ={" "}
-                {shown(shape, ov.field, ov.value, locale)} (#{ov.seq} · {who(ov.actor)})
+                <span title={`#${ov.seq}`}>{nameOf(shape, ov.field)}</span>{" "}
+                <b>{shown(shape, ov.field, ov.value, locale)}</b> · {who(ov.actor)}
               </div>
             ))}
           </div>
@@ -184,11 +195,11 @@ function ImpactDetails({
                 key={`${g.field ?? "*"}-${g.valid?.valid_from ?? "open"}-${g.valid?.valid_to ?? "open"}-${g.revoked_by ?? "none"}`}
                 className="wv-rev-meta num"
               >
-                {g.field !== undefined ? <span className="wv-mono-text">{g.field} · </span> : null}
+                {g.field !== undefined ? <span>{nameOf(shape, g.field)} · </span> : null}
                 {g.valid !== undefined
                   ? segmentText(g.valid, locale, shape.timeZone)
                   : s.pendingSummaryWholeRow}
-                {g.revoked_by !== undefined ? ` (revoked #${g.revoked_by})` : ""}
+                {g.revoked_by !== undefined ? ` · ${s.markRevoked}` : ""}
               </div>
             ))}
           </div>
@@ -199,9 +210,12 @@ function ImpactDetails({
           <div className="wv-field-display">{s.pendingImpactReverted}</div>
           <div className="wv-produced-list">
             {impact.reverted.map((rv) => (
-              <div key={`${rv.seq}-${rv.fields.join(",")}`} className="wv-rev-meta num">
-                #{rv.seq} · {who(rv.actor)} ·{" "}
-                <span className="wv-mono-text">{rv.fields.join(", ")}</span>
+              <div
+                key={`${rv.seq}-${rv.fields.join(",")}`}
+                className="wv-rev-meta"
+                title={`#${rv.seq}`}
+              >
+                {who(rv.actor)} · {namesOf(shape, rv.fields, locale)}
               </div>
             ))}
           </div>
@@ -225,6 +239,10 @@ function ImpactDetails({
     </div>
   );
 }
+
+/** A letter: the number in a command counts from zero, and would be read as another one. */
+const candidateName = (index: number): string =>
+  index < 26 ? String.fromCharCode(65 + index) : String(index);
 
 function formatSchemaTarget(target: SchemaChange["target"]): string {
   if ("slot" in target) return `slot:${target.name}`;
@@ -272,8 +290,8 @@ function AwaitingSection({
       <section className="wv-pending-card">
         <div className="wv-pending-card-head">
           <h2>{s.pendingAwaitingProposalHeading}</h2>
-          <span className="wv-meta-chip num">
-            #{detail.proposal.seq} · {detail.proposal.intent} · {who(detail.proposal.actor)}
+          <span className="wv-by" title={`#${detail.proposal.seq}`}>
+            {who(detail.proposal.actor)} · {s.browse.intent(detail.proposal.intent)}
           </span>
         </div>
         {detail.proposal.valid !== undefined && (
@@ -299,7 +317,7 @@ function AwaitingSection({
         )}
         {detail.proposal.revert?.dropped_fields !== undefined && (
           <p className="wv-hint-text">
-            {s.pendingDroppedFields(detail.proposal.revert?.dropped_fields.join(", "))}
+            {s.pendingDroppedFields(namesOf(shape, detail.proposal.revert.dropped_fields, locale))}
           </p>
         )}
       </section>
@@ -352,9 +370,10 @@ function ConflictSection({
         <div className="wv-pending-card-head">
           <h2>{s.pendingConflictEffectiveHeading}</h2>
           {detail.effective.seq !== undefined && (
-            <span className="wv-meta-chip num">
-              #{detail.effective.seq}
-              {detail.effective.actor !== undefined ? ` · ${who(detail.effective.actor)}` : ""}
+            <span className="wv-by" title={`#${detail.effective.seq}`}>
+              {detail.effective.actor !== undefined
+                ? who(detail.effective.actor)
+                : `#${detail.effective.seq}`}
             </span>
           )}
         </div>
@@ -387,15 +406,18 @@ function ConflictSection({
                 className={`wv-candidate-card ${isSelected ? "is-selected" : ""}`}
               >
                 <div className="wv-rev-top">
-                  <div className="wv-rev-title num">
-                    <span>{s.pendingConflictCandidateHeader(cand.index, cand.seq)}</span>
-                    <span className="wv-meta-chip">{cand.intent}</span>
-                    <span className="wv-meta-chip">{cand.ver}</span>
-                    <span className="wv-meta-chip">{cand.cause}</span>
-                    {cand.level !== undefined && <span className="wv-meta-chip">{cand.level}</span>}
-                    {cand.literal !== undefined && (
-                      <span className="wv-meta-chip">{s.rowLiteralLabel(cand.literal)}</span>
-                    )}
+                  <div className="wv-rev-title">
+                    <span title={`#${cand.seq} · ${cand.ver} · ${cand.cause}`}>
+                      {s.pendingConflictCandidateHeader(candidateName(cand.index))}
+                    </span>
+                    <span className="wv-by">
+                      {[
+                        who(cand.actor),
+                        s.browse.intent(cand.intent),
+                        ...(cand.level !== undefined ? [s.browse.level(cand.level)] : []),
+                        ...(cand.literal !== undefined ? [s.browse.literal(cand.literal)] : []),
+                      ].join(" · ")}
+                    </span>
                   </div>
                   {allowCandidateSelect && (
                     <button
@@ -406,11 +428,10 @@ function ConflictSection({
                     >
                       {isSelected
                         ? s.pendingConflictCandidateSelected
-                        : s.pendingConflictSelectCandidate(cand.index)}
+                        : s.pendingConflictSelectCandidate(candidateName(cand.index))}
                     </button>
                   )}
                 </div>
-                <div className="wv-rev-meta">{who(cand.actor)}</div>
                 {cand.valid !== undefined && (
                   <div className="wv-rev-meta num">
                     {segmentText(cand.valid, locale, shape.timeZone)}
@@ -431,7 +452,6 @@ function ConflictSection({
       <section className="wv-pending-card">
         <div className="wv-pending-card-head">
           <h2>{s.pendingConflictPreviousHeading}</h2>
-          <span className="wv-meta-chip num">#{detail.previous.seq}</span>
         </div>
         {detail.previous.partially_deleted === true && (
           <div className="wv-banner wv-banner-warn" role="note">
@@ -446,16 +466,21 @@ function ConflictSection({
           <ValuesKeyValueList values={detail.previous.values} locale={locale} />
         )}
         {detail.dropped_fields !== undefined && (
-          <p className="wv-hint-text">{s.pendingDroppedFields(detail.dropped_fields.join(", "))}</p>
+          <p className="wv-hint-text">
+            {s.pendingDroppedFields(namesOf(shape, detail.dropped_fields, locale))}
+          </p>
         )}
         {detail.reverted_by_previous.length > 0 && (
           <div className="wv-rev-item">
             <div className="wv-field-display">{s.pendingConflictRevertedByPrevious}</div>
             <div className="wv-produced-list">
               {detail.reverted_by_previous.map((rv) => (
-                <div key={`${rv.seq}-${rv.fields.join(",")}`} className="wv-rev-meta num">
-                  #{rv.seq} · {who(rv.actor)} ·{" "}
-                  <span className="wv-mono-text">{rv.fields.join(", ")}</span>
+                <div
+                  key={`${rv.seq}-${rv.fields.join(",")}`}
+                  className="wv-rev-meta"
+                  title={`#${rv.seq}`}
+                >
+                  {who(rv.actor)} · {namesOf(shape, rv.fields, locale)}
                 </div>
               ))}
             </div>
@@ -473,13 +498,14 @@ function FlaggedSection({
   readonly detail: FlaggedDetail;
   readonly locale: ViewerLocale;
 }) {
+  const shape = useContext(Shape);
   const s = getStrings(locale);
   return (
     <>
       <section className="wv-pending-card">
         <div className="wv-pending-card-head">
           <h2>{s.pendingFlaggedKeysHeading}</h2>
-          <span className="wv-mono-sub">{detail.keys.join(", ")}</span>
+          <span className="wv-by">{namesOf(shape, detail.keys, locale)}</span>
         </div>
         {detail.partially_deleted === true && (
           <div className="wv-banner wv-banner-warn" role="note">
@@ -522,12 +548,6 @@ function SchemaChangeSection({
       <section className="wv-pending-card">
         <div className="wv-pending-card-head">
           <h2>{s.pendingSchemaChangesHeading}</h2>
-          <span className="wv-meta-chip num">
-            {s.pendingSchemaTargetSv(detail.sv, detail.target_sv)}
-          </span>
-        </div>
-        <div className="wv-rev-meta num">
-          {s.pendingSchemaDraftLabel}: <span className="wv-mono-text">{detail.draft}</span>
         </div>
         <div className="wv-produced-list">
           {detail.changes.map((chg) => (
@@ -536,9 +556,8 @@ function SchemaChangeSection({
               className="wv-schema-change-item"
             >
               <div className="wv-pending-row-head">
-                <span className="wv-type-pill">{chg.change}</span>
-                <span className="wv-meta-chip">{chg.class}</span>
-                <span className="wv-mono-text">{formatSchemaTarget(chg.target)}</span>
+                <b title={`${chg.change} · ${chg.class}`}>{s.browse.schemaChange(chg.change)}</b>
+                <span>{formatSchemaTarget(chg.target)}</span>
                 {chg.destructive && (
                   <span className="wv-mark-chip is-bad">{s.pendingSchemaDestructive}</span>
                 )}
@@ -596,7 +615,7 @@ function SchemaChangeSection({
           <div className="wv-rev-item">
             <div className="wv-field-display">{s.pendingSchemaMigrationHeading}</div>
             <div className="wv-rev-meta num">
-              v{detail.migration.target_sv} · {detail.migration.state}
+              {s.pendingMigrationState(detail.migration.state)}
               {detail.migration.progress !== undefined
                 ? ` (${detail.migration.progress.done}/${detail.migration.progress.total})`
                 : ""}
@@ -672,25 +691,6 @@ function DeletionSection({
 
       <section className="wv-pending-card">
         <div className="wv-pending-card-head">
-          <h2>{s.pendingDeletionSourcesHeading}</h2>
-          <span className="wv-section-count num">{detail.totals.sources}</span>
-        </div>
-        {detail.totals.sources > sources.length && (
-          <div className="wv-banner wv-banner-neutral" role="status">
-            <span>{s.pendingDeletionTruncated(sources.length, detail.totals.sources)}</span>
-          </div>
-        )}
-        <div className="wv-inline-links">
-          {sources.map((srcId) => (
-            <span key={srcId} className="wv-type-pill num">
-              {srcId}
-            </span>
-          ))}
-        </div>
-      </section>
-
-      <section className="wv-pending-card">
-        <div className="wv-pending-card-head">
           <h2>{s.pendingDeletionRowsHeading}</h2>
           <span className="wv-section-count num">{detail.totals.rows}</span>
         </div>
@@ -720,9 +720,9 @@ function DeletionSection({
             {detail.states.map((st) => (
               <div key={`${st.place}-${st.state}-${st.since}`} className="wv-rev-item">
                 <div className="wv-pending-row-head">
-                  <span className="wv-type-pill">{st.place}</span>
+                  <b>{s.browse.deletionPlace(st.place)}</b>
                   <span className={`wv-mark-chip ${st.overdue === true ? "is-bad" : "is-neutral"}`}>
-                    {st.state}
+                    {s.browse.deletionState(st.state)}
                   </span>
                   {st.managed === false && (
                     <span className="wv-meta-chip">{s.pendingDeletionUnmanagedBackup}</span>
@@ -743,6 +743,25 @@ function DeletionSection({
           </div>
         </section>
       )}
+
+      <details className="wv-pending-card">
+        <summary className="wv-pending-card-head">
+          <h2>{s.pendingDeletionSourcesHeading}</h2>
+          <span className="wv-section-count num">{detail.totals.sources}</span>
+        </summary>
+        {detail.totals.sources > sources.length && (
+          <div className="wv-banner wv-banner-neutral" role="status">
+            <span>{s.pendingDeletionTruncated(sources.length, detail.totals.sources)}</span>
+          </div>
+        )}
+        <div className="wv-inline-links">
+          {sources.map((srcId) => (
+            <span key={srcId} className="wv-type-pill num">
+              {srcId}
+            </span>
+          ))}
+        </div>
+      </details>
     </>
   );
 }
@@ -814,19 +833,22 @@ export function PendingDetailContent({
     onOpenPendingItem(targetItemId);
   };
 
-  const localCommands: string[] = [];
+  const localCommands: { readonly cmd: string; readonly what?: string }[] = [];
   if (sessionMode === "local" && userOnly.length > 0) {
     for (const dec of userOnly) {
       if (dec === "take_candidate" && detail.type === "conflict") {
         if (detail.candidates.length === 0) {
-          localCommands.push(buildLocalResolveCommand(detail.id, dec));
+          localCommands.push({ cmd: buildLocalResolveCommand(detail.id, dec) });
         } else {
           for (const cand of detail.candidates) {
-            localCommands.push(buildLocalResolveCommand(detail.id, dec, cand.index));
+            localCommands.push({
+              cmd: buildLocalResolveCommand(detail.id, dec, cand.index),
+              what: s.pendingConflictCandidateHeader(candidateName(cand.index)),
+            });
           }
         }
       } else {
-        localCommands.push(buildLocalResolveCommand(detail.id, dec));
+        localCommands.push({ cmd: buildLocalResolveCommand(detail.id, dec) });
       }
     }
   }
@@ -834,47 +856,22 @@ export function PendingDetailContent({
   return (
     <Shape.Provider value={shape}>
       <div className="wv-pending-stack">
-        <ZoneNote timeZone={shape.timeZone} locale={locale} />
-        <div className="wv-schema-meta-grid">
-          <div className="wv-meta-kv">
-            <span className="wv-meta-k">{s.pendingItemVerLabel}</span>
-            <span className="wv-meta-v wv-mono-text num">{detail.item_ver}</span>
-          </div>
-          <div className="wv-meta-kv">
-            <span className="wv-meta-k">{s.pendingSlotFilterLabel}</span>
-            <span className="wv-meta-v wv-mono-text">{detail.slot}</span>
-          </div>
-          <div className="wv-meta-kv">
-            <span className="wv-meta-k">{s.pendingReasonLabel}</span>
-            <span className="wv-meta-v wv-mono-text">{detail.reason}</span>
-          </div>
-          <div className="wv-meta-kv">
-            <span className="wv-meta-k">{s.pendingOpenedByLabel}</span>
-            <span className="wv-meta-v">{who(detail.opened_by)}</span>
-          </div>
-          <div className="wv-meta-kv">
-            <span className="wv-meta-k">{s.pendingOpenedAtLabel}</span>
-            <span className="wv-meta-v num">
-              <InstantText at={detail.opened_at} locale={locale} />
-            </span>
-          </div>
-          {"target" in detail && (
-            <div className="wv-meta-kv">
-              <span className="wv-meta-k">{s.pendingTargetLabel}</span>
-              <span className="wv-meta-v wv-mono-text num">
-                {detail.target.table} · {formatTargetLabel(detail.target, locale)}
-              </span>
-            </div>
-          )}
-          {"target" in detail &&
+        <p className="wv-pending-about">
+          {[
+            s.browse.pendingBy(who(detail.opened_by)),
+            formatInstantShort(detail.opened_at, locale, { includeYear: true }),
+            "target" in detail
+              ? `${detail.slot} / ${shape.table ?? shortTableName(detail.target.table)}`
+              : detail.slot,
+            ...("target" in detail &&
             detail.target.unit !== undefined &&
-            detail.target.unit.length > 0 && (
-              <div className="wv-meta-kv">
-                <span className="wv-meta-k">{s.pendingUnitLabel}</span>
-                <span className="wv-meta-v wv-mono-text">{detail.target.unit.join(", ")}</span>
-              </div>
-            )}
-        </div>
+            detail.target.unit.length > 0 &&
+            detail.target.unit[0] !== "*"
+              ? [namesOf(shape, detail.target.unit, locale)]
+              : []),
+          ].join(" · ")}
+        </p>
+        <ZoneNote timeZone={shape.timeZone} locale={locale} />
 
         {detail.blocked !== undefined && (
           <div className="wv-banner wv-banner-warn" role="status">
@@ -888,14 +885,15 @@ export function PendingDetailContent({
               </span>
               <div className="wv-inline-links">
                 <span className="wv-meta-k">{s.pendingBlockedDeletionsLabel}:</span>
-                {detail.blocked.deletions.map((delId) => (
+                {detail.blocked.deletions.map((delId, i) => (
                   <a
                     key={delId}
                     href={pendingItemPath(delId)}
-                    className="wv-mark-chip is-warn num"
+                    className="wv-mark-chip is-warn is-link"
+                    title={delId}
                     onClick={(e) => handlePendingLink(e, delId)}
                   >
-                    {delId}
+                    {s.pendingBlockedOpen(i + 1)}
                   </a>
                 ))}
               </div>
@@ -1001,8 +999,9 @@ export function PendingDetailContent({
                   <>
                     <p>{s.pendingLocalCommandHint}</p>
                     <div className="wv-cmd-list">
-                      {localCommands.map((cmd) => (
+                      {localCommands.map(({ cmd, what }) => (
                         <div key={cmd} className="wv-cmd-row">
+                          {what !== undefined && <span className="wv-by">{what}</span>}
                           <code className="wv-cmd-code">{cmd}</code>
                           <button
                             type="button"
@@ -1088,6 +1087,34 @@ export function PendingDetailContent({
             )}
           </section>
         )}
+
+        <details className="wv-technical">
+          <summary>{s.browse.technical}</summary>
+          <dl className="wv-kv-table">
+            <dt>{s.browse.connectionId}</dt>
+            <dd className="num">{detail.id}</dd>
+            <dt>{s.pendingItemVerLabel}</dt>
+            <dd className="num">{detail.item_ver}</dd>
+            <dt>{s.pendingReasonLabel}</dt>
+            <dd>{detail.reason}</dd>
+            {"target" in detail && (
+              <>
+                <dt>{s.pendingTargetLabel}</dt>
+                <dd className="num">
+                  {detail.target.table} · {formatTargetLabel(detail.target, locale)}
+                </dd>
+              </>
+            )}
+            {detail.type === "schema_change" && (
+              <>
+                <dt>{s.pendingSchemaDraftLabel}</dt>
+                <dd className="num">
+                  {detail.draft} · {s.pendingSchemaTargetSv(detail.sv, detail.target_sv)}
+                </dd>
+              </>
+            )}
+          </dl>
+        </details>
       </div>
     </Shape.Provider>
   );
@@ -1116,7 +1143,7 @@ export function PendingDetailPage({
   const [detail, setDetail] = useState<PendingDetailResult | null>(null);
   const [loading, setLoading] = useState(true);
   const [notFound, setNotFound] = useState(false);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<unknown>(null);
   const [selectedCandidate, setSelectedCandidate] = useState<number | undefined>(undefined);
   const [note, setNote] = useState("");
   const [shape, setShape] = useState<DataShape>({});
@@ -1163,7 +1190,7 @@ export function PendingDetailPage({
       },
       onNotFound: () => setNotFound(true),
       onUnauthorized,
-      onError: (msg) => setLoadError(msg),
+      onError: setLoadError,
       onFinally: () => setLoading(false),
     });
   }, [applyDetail, client, itemId, onUnauthorized]);
@@ -1223,13 +1250,15 @@ export function PendingDetailPage({
         setShape({
           timeZone: t.timezone,
           fields: new Map(t.fields.map((f) => [f.name, f.type])),
+          labels: new Map(t.fields.map((f) => [f.name, pickDisplayName(f.label, f.name, locale)])),
+          table: pickDisplayName(t.label, t.table, locale),
         });
       },
       // It cannot be read: the values stay as the service gives them, and a deadline names its zone.
       () => {},
     );
     return () => gone.abort();
-  }, [client, slot, table]);
+  }, [client, slot, table, locale]);
 
   const activity = useActivityPoll({
     client,
@@ -1377,12 +1406,6 @@ export function PendingDetailPage({
     }
   };
 
-  const handleBackClick = (e: MouseEvent<HTMLAnchorElement>) => {
-    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
-    e.preventDefault();
-    onGoPendingList();
-  };
-
   useViewerTitle(locale, notFound ? s.notFoundTitle : s.pendingHeading);
   if (notFound) {
     return <NotFoundView locale={locale} onGoHome={onGoPendingList} />;
@@ -1390,22 +1413,10 @@ export function PendingDetailPage({
 
   return (
     <div className="wv-list-page">
-      <div className="wv-detail-topbar">
-        <a className="wv-btn wv-btn-sm" href={pendingListPath()} onClick={handleBackClick}>
-          <ArrowLeftIcon />
-          <span>{s.pendingBackToList}</span>
-        </a>
-        <button
-          type="button"
-          className="wv-btn wv-btn-sm"
-          disabled={loading}
-          onClick={handleManualRefresh}
-        >
-          <RefreshIcon />
-          <span>{s.activityRefreshBtn}</span>
-        </button>
-      </div>
-
+      <Breadcrumb
+        above={[{ label: s.pendingBackToList, href: pendingListPath(), onOpen: onGoPendingList }]}
+        locale={locale}
+      />
       <ActivityBanner
         hasUpdates={activity.hasUpdates}
         restored={activity.restored}
@@ -1415,31 +1426,37 @@ export function PendingDetailPage({
       />
 
       <div className="wv-list-head">
-        <div>
-          <h1 className="wv-break-anywhere num">{detail?.id ?? itemId}</h1>
+        <div className="wv-title-row">
+          <h1>{detail === null ? s.pendingHeading : s.pendingTypeLabels[detail.type]}</h1>
           {detail !== null && (
-            <div className="wv-pending-row-head">
-              <span className="wv-meta-chip">{s.pendingTypeLabels[detail.type]}</span>
-              <span
-                className={`wv-mark-chip ${
-                  detail.status === "open"
-                    ? "is-warn"
-                    : detail.status === "resolved"
-                      ? "is-good"
-                      : "is-neutral"
-                }`}
-              >
-                {s.pendingStatusLabels[detail.status]}
-              </span>
-              <span className="wv-meta-chip num">{s.slotSchemaVer(detail.sv)}</span>
-            </div>
+            <span
+              className={`wv-mark-chip ${
+                detail.status === "open"
+                  ? "is-warn"
+                  : detail.status === "resolved"
+                    ? "is-good"
+                    : "is-neutral"
+              }`}
+            >
+              {s.pendingStatusLabels[detail.status]}
+            </span>
           )}
         </div>
+        <button
+          type="button"
+          className="wv-btn wv-btn-sm wv-btn-ghost"
+          aria-label={s.activityRefreshBtn}
+          title={s.activityRefreshBtn}
+          disabled={loading}
+          onClick={handleManualRefresh}
+        >
+          <RefreshIcon />
+        </button>
       </div>
 
       {loadError !== null && (
         <div className="wv-banner wv-banner-bad" role="alert">
-          <span>{loadError}</span>
+          <span>{errorText(loadError, locale)}</span>
           <button type="button" className="wv-btn wv-btn-sm" onClick={() => void loadDetail()}>
             {s.retry}
           </button>

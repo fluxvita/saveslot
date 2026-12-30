@@ -1,27 +1,38 @@
 // Read-only Table Records tab (#639):
-// - Per-field filter builder using valid `WhereOp`s for each declared field type, ANDed in
-//   `POST /web/query` (pseudo-fields `valid_from`/`valid_to` require `valid_during` per
-//   04-contract §4 and are not offered in this filter builder; state tables still show their
-//   validity columns in the table).
+// - Filters by field with the valid `WhereOp`s of its type, ANDed in `POST /web/query`
+//   (pseudo-fields `valid_from`/`valid_to` require `valid_during` per 04-contract §4 and are not
+//   offered; state tables still show their validity columns).
 // - No cross-field search and no mark filtering (out of scope by spec).
-// - Column sorting (`order`) and cursor pagination with a frontend `cursorStack`.
-// - Full `Marks` & `InputMarks` rendering with `/pending/{item_id}` links.
+// - Sorting (`order`) and cursor pagination with a frontend `cursorStack`.
+// - Filters, order, page and scroll position are in the browser's history entry, so that coming
+//   back from a record finds the list as it was left (../record-view.ts `RecordsView`).
 
-import type { FieldType, QueryResult, Row, WhereOp } from "@fluxvita/saveslot-contract";
-import { type MouseEvent, useEffect, useMemo, useState } from "react";
+import type { QueryResult, Row } from "@fluxvita/saveslot-contract";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { BrowsingCatalogSlot, BrowsingCatalogTable } from "../browsing-contract.ts";
 import { type WebClient, WebError } from "../client.ts";
+import { errorText } from "../error-text.ts";
+import { useNarrow, useRoomy } from "../hooks/useNarrow.ts";
 import { getStrings, type ViewerLocale } from "../i18n.ts";
 import { pickDisplayName, qualifiedTableName } from "../labels.ts";
+import { recordLinkId } from "../record-format.ts";
 import {
-  type AppliedFilterClause,
-  formatRecordValue,
-  formatTargetLabel,
-  isDeletedValue,
-  recordLinkId,
-  validateFilterDrafts,
-  validWhereOpsForType,
-} from "../record-format.ts";
+  fieldsInOrder,
+  hiddenColumns,
+  kindTones,
+  saveHiddenColumns,
+  titleFieldOf,
+} from "../record-view.ts";
+import {
+  type HistoryState,
+  historyStateOf,
+  listKey,
+  type OpenRecord,
+  type RecordFilter,
+  type RecordsView,
+  type SortState,
+  saveRecordsView,
+} from "../records-history.ts";
 import {
   INITIAL_RECORDS_PAGE,
   type RecordsPageState,
@@ -30,25 +41,21 @@ import {
   recordsPageReset,
   shouldRestartOnHandleExpired,
 } from "../records-paging.ts";
-import { rowPath } from "../routes.ts";
-import { MarksBadges } from "./MarksBadges.tsx";
-import { bizTime, DeletedValue, valueHover } from "./Zones.tsx";
+import {
+  inOrder,
+  isLaidOut,
+  NO_LAYOUT,
+  savedLayout,
+  saveLayout,
+  type TableLayout,
+} from "../table-layout.ts";
+import { ColumnMenu, PageSize } from "./ColumnMenu.tsx";
+import { ChevronRightIcon } from "./Icons.tsx";
+import { type FilterableField, RecordFilters } from "./RecordFilters.tsx";
+import { RecordPeek } from "./RecordPeek.tsx";
+import { RecordCards, RecordsTable } from "./RecordsTable.tsx";
 
-interface FilterDraft {
-  readonly id: number;
-  readonly field: string;
-  readonly op: WhereOp;
-  readonly value: string;
-  readonly unit: string;
-}
-
-export interface FilterableField {
-  readonly name: string;
-  readonly label: string;
-  readonly type: FieldType;
-  readonly unit?: string | undefined;
-  readonly enumValues?: readonly string[] | undefined;
-}
+export type { FilterableField };
 
 /**
  * Builds the filterable field list for `TableRecordsTab`'s `where` builder.
@@ -59,7 +66,8 @@ export function filterableFieldsForTable(
   table: BrowsingCatalogTable,
   locale: ViewerLocale,
 ): readonly FilterableField[] {
-  return table.fields.map((f) => ({
+  const title = titleFieldOf(table);
+  return [...(title === undefined ? [] : [title]), ...fieldsInOrder(table, title)].map((f) => ({
     name: f.name,
     label: pickDisplayName(f.label, f.name, locale),
     type: f.type,
@@ -68,12 +76,23 @@ export function filterableFieldsForTable(
   }));
 }
 
-interface SortState {
-  readonly field: string;
-  readonly dir: "asc" | "desc";
+/** The list as it was left, without what the table no longer has a field for. */
+function restoredView(key: string, table: BrowsingCatalogTable): RecordsView | undefined {
+  const view = historyStateOf(key).records;
+  if (view === undefined) return undefined;
+  const has = (name: string) => table.fields.some((f) => f.name === name);
+  if (view.filters.every((f) => has(f.field)) && (view.sort === null || has(view.sort.field))) {
+    return view;
+  }
+  // The cursor is of the read it came from: another read starts at the first page.
+  return {
+    ...view,
+    filters: view.filters.filter((f) => has(f.field)),
+    sort: view.sort !== null && has(view.sort.field) ? view.sort : null,
+    page: INITIAL_RECORDS_PAGE,
+    open: undefined,
+  };
 }
-
-const PAGE_SIZE_OPTIONS = [20, 50, 100] as const;
 
 export function TableRecordsTab({
   client,
@@ -90,57 +109,120 @@ export function TableRecordsTab({
   readonly table: BrowsingCatalogTable;
   readonly locale: ViewerLocale;
   readonly refreshToken: number;
-  readonly onOpenRow: (slotId: string, tableId: string, rowId: string) => void;
+  readonly onOpenRow: (
+    slotId: string,
+    tableId: string,
+    rowId: string,
+    state?: HistoryState,
+  ) => void;
   readonly onOpenPendingItem: (itemId: string) => void;
   readonly onUnauthorized: (login: string | undefined, reason: string | undefined) => void;
 }) {
   const s = getStrings(locale);
-  const isState = table.time?.type === "state";
+  const t = s.browse;
+  const narrow = useNarrow();
+  const roomy = useRoomy();
   const tableName = qualifiedTableName(table);
+  const key = listKey(slot.slot_id, table.table_id);
+  const filterableFields = useMemo(() => filterableFieldsForTable(table, locale), [locale, table]);
+  // A linked table's rows have no page, and a derived one's are told by their key.
+  const titleField = table.kind === "derived" ? undefined : titleFieldOf(table);
 
-  const filterableFields = useMemo<readonly FilterableField[]>(
-    () => filterableFieldsForTable(table, locale),
-    [locale, table],
-  );
-
-  const fieldMap = useMemo(() => {
-    const map = new Map<string, FilterableField>();
-    for (const f of filterableFields) map.set(f.name, f);
-    return map;
-  }, [filterableFields]);
-
-  const [handledTableId, setHandledTableId] = useState(table.table_id);
+  const [restored] = useState(() => restoredView(key, table));
   const [handledRefreshToken, setHandledRefreshToken] = useState(refreshToken);
-  const [nextDraftId, setNextDraftId] = useState(1);
-  const [drafts, setDrafts] = useState<FilterDraft[]>([]);
-  const [invalidDraftIds, setInvalidDraftIds] = useState<ReadonlySet<number>>(() => new Set());
-  const [appliedFilters, setAppliedFilters] = useState<readonly AppliedFilterClause[]>([]);
-  const [sort, setSort] = useState<SortState | null>(null);
-  const [pageSize, setPageSize] = useState<number>(20);
-  const [pageState, setPageState] = useState<RecordsPageState>(INITIAL_RECORDS_PAGE);
+  const [filters, setFilters] = useState<readonly RecordFilter[]>(restored?.filters ?? []);
+  const [sort, setSort] = useState<SortState | null>(restored?.sort ?? null);
+  const [pageSize, setPageSize] = useState<number>(restored?.pageSize ?? 20);
+  const [pageState, setPageState] = useState<RecordsPageState>({
+    ...INITIAL_RECORDS_PAGE,
+    ...restored?.page,
+  });
+  const [hidden, setHidden] = useState<readonly string[]>(() => hiddenColumns(key));
+
+  const [layout, setLayout] = useState<TableLayout>(() => savedLayout(key));
+  const changeLayout = (next: TableLayout) => {
+    setLayout(next);
+    saveLayout(key, next);
+  };
+  const [open, setOpen] = useState<OpenRecord | undefined>(restored?.open);
 
   const [result, setResult] = useState<QueryResult | null>(null);
   const [loadedPage, setLoadedPage] = useState(1);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<unknown>(null);
 
-  // Atomically reset pagination/filters before effects run on table switch or manual refresh
-  // so page 2+ never fires a stale cursor read against the previous snapshot.
-  if (table.table_id !== handledTableId) {
-    setHandledTableId(table.table_id);
-    setHandledRefreshToken(refreshToken);
-    setDrafts([]);
-    setInvalidDraftIds(new Set());
-    setAppliedFilters([]);
-    setSort(null);
-    setPageState(INITIAL_RECORDS_PAGE);
-    setResult(null);
-    setLoadedPage(1);
-    setError(null);
-  } else if (refreshToken !== handledRefreshToken) {
+  const stackRef = useRef<HTMLDivElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  /** Where the next records go: a place to come back to, or their start. */
+  const scrollTo = useRef<RecordsView["scroll"] | "start" | undefined>(restored?.scroll);
+
+  // Atomically reset pagination before effects run on manual refresh so page 2+ never fires a
+  // stale cursor read against the previous snapshot.
+  if (refreshToken !== handledRefreshToken) {
     setHandledRefreshToken(refreshToken);
     setPageState(recordsPageReset(pageState, false));
   }
+
+  const view = useCallback(
+    (): RecordsView => ({
+      key,
+      filters,
+      sort,
+      pageSize,
+      page: { cursor: pageState.cursor, stack: pageState.stack },
+      open,
+      scroll: {
+        page: window.scrollY,
+        top: scrollRef.current?.scrollTop ?? 0,
+        left: scrollRef.current?.scrollLeft ?? 0,
+      },
+    }),
+    [filters, key, open, pageSize, pageState.cursor, pageState.stack, sort],
+  );
+
+  // Kept as it changes and not as the page is left: by then the entry is of the next page.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: hiding a column changes how wide the table is.
+  useEffect(() => {
+    if (result === null) return;
+    saveRecordsView(view());
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const mark = () => {
+      const box = scrollRef.current;
+      // Some systems hide the scroll bar: the edge says that there are more columns.
+      if (box === null) return;
+      box.parentElement?.style.setProperty("--bar", `${box.offsetWidth - box.clientWidth}px`);
+      box.dataset["more"] = String(box.scrollLeft + box.clientWidth < box.scrollWidth - 1);
+    };
+    mark();
+    const later = () => {
+      mark();
+      clearTimeout(timer);
+      timer = setTimeout(() => saveRecordsView(view()), 150);
+    };
+    // Captured: the scroll of the table's own box does not bubble.
+    window.addEventListener("scroll", later, true);
+    window.addEventListener("resize", mark);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener("scroll", later, true);
+      window.removeEventListener("resize", mark);
+    };
+  }, [hidden, layout, result, view]);
+
+  useLayoutEffect(() => {
+    if (result === null) return;
+    const to = scrollTo.current;
+    scrollTo.current = undefined;
+    if (to === undefined) return;
+    if (to === "start") {
+      scrollRef.current?.scrollTo({ top: 0 });
+      const top = stackRef.current?.getBoundingClientRect().top ?? 0;
+      if (top < 0) stackRef.current?.scrollIntoView({ block: "start" });
+      return;
+    }
+    scrollRef.current?.scrollTo({ top: to.top, left: to.left });
+    window.scrollTo({ top: to.page });
+  }, [result]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: pageState.nonce intentionally forces a fresh read on refresh, retry, or handle_expired restart.
   useEffect(() => {
@@ -157,15 +239,7 @@ export function TableRecordsTab({
             table: tableName,
             limit: pageSize,
             ...(pageState.cursor !== undefined ? { cursor: pageState.cursor } : {}),
-            ...(appliedFilters.length > 0
-              ? {
-                  where: appliedFilters.map((f) => ({
-                    field: f.field,
-                    op: f.op,
-                    value: f.value,
-                  })),
-                }
-              : {}),
+            ...(filters.length > 0 ? { where: filters.map((f) => ({ ...f.clause })) } : {}),
             ...(sort !== null ? { order: [{ field: sort.field, dir: sort.dir }] } : {}),
           },
           signal,
@@ -181,11 +255,11 @@ export function TableRecordsTab({
         }
         if (err instanceof WebError && shouldRestartOnHandleExpired(pageState.cursor, err.code)) {
           restarting = true;
-          setError(null);
+          scrollTo.current = "start";
           setPageState((prev) => recordsPageReset(prev, true));
           return;
         }
-        setError(err instanceof WebError ? `${err.message} (${err.code})` : String(err));
+        setError(err);
       } finally {
         if (!signal.aborted && !restarting) setLoading(false);
       }
@@ -194,8 +268,8 @@ export function TableRecordsTab({
     void run();
     return () => controller.abort();
   }, [
-    appliedFilters,
     client,
+    filters,
     onUnauthorized,
     pageSize,
     pageState.cursor,
@@ -205,308 +279,193 @@ export function TableRecordsTab({
     tableName,
   ]);
 
-  const clearInvalidDraft = (id: number) => {
-    setInvalidDraftIds((prev) => {
-      if (!prev.has(id)) return prev;
-      const next = new Set(prev);
-      next.delete(id);
-      return next;
-    });
+  const goTo = (next: (prev: RecordsPageState) => RecordsPageState) => {
+    scrollTo.current = "start";
+    // The records of another read are not those it was one of.
+    setOpen(undefined);
+    setPageState(next);
+  };
+  const changeFilters = (next: readonly RecordFilter[]) => {
+    setFilters(next);
+    goTo(recordsPageReset);
+  };
+  const changeSort = (next: SortState | null) => {
+    setSort(next);
+    goTo(recordsPageReset);
   };
 
-  const addDraft = () => {
-    const first = filterableFields[0];
-    if (first === undefined) return;
-    const ops = validWhereOpsForType(first.type);
-    const defaultOp: WhereOp = ops[0] ?? "=";
-    setDrafts((prev) => [
-      ...prev,
-      {
-        id: nextDraftId,
-        field: first.name,
-        op: defaultOp,
-        value: "",
-        unit: first.type === "quantity" ? (first.unit ?? "") : "",
-      },
-    ]);
-    setNextDraftId((n) => n + 1);
-  };
-
-  const updateDraftField = (id: number, fieldName: string) => {
-    const meta = fieldMap.get(fieldName);
-    const ops = meta !== undefined ? validWhereOpsForType(meta.type) : ["=" as const];
-    clearInvalidDraft(id);
-    setDrafts((prev) =>
-      prev.map((d) =>
-        d.id === id
-          ? {
-              ...d,
-              field: fieldName,
-              op: ops.includes(d.op) ? d.op : (ops[0] ?? "="),
-              value: "",
-              unit: meta?.type === "quantity" ? (meta.unit ?? "") : "",
-            }
-          : d,
-      ),
-    );
-  };
-
-  const updateDraftOp = (id: number, op: WhereOp) => {
-    clearInvalidDraft(id);
-    setDrafts((prev) =>
-      prev.map((d) =>
-        d.id === id
-          ? {
-              ...d,
-              op,
-              value: op === "is_null" ? "true" : d.op === "is_null" ? "" : d.value,
-            }
-          : d,
-      ),
-    );
-  };
-
-  const updateDraftValue = (id: number, value: string) => {
-    clearInvalidDraft(id);
-    setDrafts((prev) => prev.map((d) => (d.id === id ? { ...d, value } : d)));
-  };
-
-  const updateDraftUnit = (id: number, unit: string) => {
-    clearInvalidDraft(id);
-    setDrafts((prev) => prev.map((d) => (d.id === id ? { ...d, unit } : d)));
-  };
-
-  const removeDraft = (id: number) => {
-    clearInvalidDraft(id);
-    setDrafts((prev) => prev.filter((d) => d.id !== id));
-  };
-
-  const applyFilters = () => {
-    const checked = validateFilterDrafts(drafts, fieldMap);
-    if (!checked.ok) {
-      setInvalidDraftIds(new Set(checked.invalidIds));
-      return;
-    }
-    setInvalidDraftIds(new Set());
-    setPageState((prev) => recordsPageReset(prev, false));
-    setAppliedFilters(checked.filters);
-  };
-
-  const clearFilters = () => {
-    setDrafts([]);
-    setInvalidDraftIds(new Set());
-    setAppliedFilters([]);
-    setPageState((prev) => recordsPageReset(prev, false));
-  };
-
-  const toggleSort = (fieldName: string) => {
-    setPageState((prev) => recordsPageReset(prev, false));
-    setSort((prev) => {
-      if (prev === null || prev.field !== fieldName) {
-        return { field: fieldName, dir: "asc" };
-      }
-      if (prev.dir === "asc") {
-        return { field: fieldName, dir: "desc" };
-      }
-      return null;
-    });
-  };
-
-  const handleNextPage = () => {
-    if (result?.next_cursor === undefined) return;
-    const nextCursor = result.next_cursor;
-    setPageState((prev) => recordsPageNext(prev, nextCursor));
-  };
-
-  const handlePrevPage = () => {
-    setPageState((prev) => recordsPagePrev(prev));
-  };
-
-  const handlePageSizeChange = (nextSize: number) => {
-    setPageSize(nextSize);
-    setPageState((prev) => recordsPageReset(prev, false));
-  };
-
-  const retryLoad = () => {
-    setPageState((prev) => ({ ...prev, nonce: prev.nonce + 1 }));
-  };
-
-  const onRowAnchorClick = (e: MouseEvent<HTMLAnchorElement>, rowId: string) => {
-    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
-    e.preventDefault();
-    onOpenRow(slot.slot_id, table.table_id, rowId);
+  const changePageSize = (next: number) => {
+    setPageSize(next);
+    goTo(recordsPageReset);
   };
 
   const rows: readonly Row[] = result?.rows ?? [];
-  const totalCount = result?.total ?? rows.length;
-  const canLinkRows = table.kind === "base";
+  const total = result?.total ?? rows.length;
+  const pages = Math.max(1, Math.ceil(total / pageSize), loadedPage);
+  const openRow = (rowId: string) => {
+    const records = view();
+    saveRecordsView(records);
+    const ids = rows.flatMap((r) => recordLinkId(r) ?? []);
+    onOpenRow(slot.slot_id, table.table_id, rowId, { records, ids: [...new Set(ids)] });
+  };
+  const kinds = useMemo(
+    () =>
+      kindTones(
+        table.fields.filter((f) => f !== titleField),
+        result?.rows ?? [],
+      ),
+    [result, table, titleField],
+  );
+  // By its ID where it has one: after a refresh it may stand elsewhere on the page.
+  const openAt = (() => {
+    if (open === undefined || !roomy) return -1;
+    const idAt = (at: number) => {
+      const row = rows[at];
+      return row === undefined ? undefined : recordLinkId(row);
+    };
+    if (rows[open.at] !== undefined && idAt(open.at) === open.id) return open.at;
+    return open.id === undefined ? -1 : rows.findIndex((r) => recordLinkId(r) === open.id);
+  })();
+  const openRowData = rows[openAt];
+  const openRowId =
+    openRowData === undefined || table.kind !== "base" ? undefined : recordLinkId(openRowData);
+  const peek = (at: number) => {
+    const row = rows[at];
+    if (row === undefined) return;
+    setOpen({ at, id: recordLinkId(row) });
+    requestAnimationFrame(() =>
+      scrollRef.current?.querySelector("tr.is-open")?.scrollIntoView({ block: "nearest" }),
+    );
+  };
+  const closePeek = () => {
+    // Before it is gone from the page: the focus would be lost with it.
+    scrollRef.current?.querySelector<HTMLElement>("tr.is-open .wv-row-link")?.focus();
+    setOpen(undefined);
+  };
+  const keys = useRef<(e: KeyboardEvent) => void>(() => {});
+  keys.current = (e) => {
+    if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
+    // Typing, choosing, or a dialog over the page.
+    if (e.target instanceof Element && e.target.closest("input, select, textarea, dialog") !== null)
+      return;
+    if (e.key === "Escape") closePeek();
+    else if (e.key === "ArrowDown") peek(openAt + 1);
+    else if (e.key === "ArrowUp") peek(openAt - 1);
+    else return;
+    e.preventDefault();
+  };
+  const peeking = openRowData !== undefined;
+  useEffect(() => {
+    if (!peeking) return;
+    const onKey = (e: KeyboardEvent) => keys.current(e);
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [peeking]);
+  const list = {
+    slotId: slot.slot_id,
+    table,
+    rows,
+    titleField,
+    kinds,
+    locale,
+    onOpenRow: openRow,
+    onPeek: roomy ? peek : undefined,
+    onOpenPendingItem,
+  };
+  const otherFields = fieldsInOrder(table, titleField);
+  const orderedFields = inOrder(otherFields, layout.order);
 
   return (
-    <div className="wv-records-stack">
-      <section className="wv-filter-panel" aria-label={s.recordsFilterHeading}>
-        <div className="wv-filter-panel-head">
-          <span className="wv-filter-panel-title">{s.recordsFilterHeading}</span>
-          <div className="wv-filter-panel-actions">
-            {filterableFields.length > 0 && (
-              <button type="button" className="wv-btn wv-btn-sm" onClick={addDraft}>
-                {s.recordsAddFilter}
-              </button>
-            )}
-            {(drafts.length > 0 || appliedFilters.length > 0) && (
+    <div className="wv-records-stack" ref={stackRef}>
+      <div className="wv-records-tools">
+        <RecordFilters
+          fields={filterableFields}
+          filters={filters}
+          locale={locale}
+          onChange={changeFilters}
+        />
+        <div className="wv-pager">
+          {result !== null && error === null && (
+            <span className="wv-pager-info num" role="status">
+              {loading ? t.loadingRecords : t.totalRecords(total)}
+            </span>
+          )}
+          {result !== null && error === null && pages > 1 && (
+            <div className="wv-pager-controls">
               <button
                 type="button"
-                className="wv-btn wv-btn-sm wv-btn-ghost"
-                onClick={clearFilters}
+                className="wv-icon-btn wv-pager-prev"
+                aria-label={s.recordsPrevPage}
+                title={s.recordsPrevPage}
+                disabled={pageState.stack.length === 0 || loading}
+                onClick={() => goTo(recordsPagePrev)}
               >
-                {s.recordsClearFilters}
+                <ChevronRightIcon />
               </button>
-            )}
-            {drafts.length > 0 && (
+              <span className="wv-pager-info num">{t.pageOf(loadedPage, pages)}</span>
               <button
                 type="button"
-                className="wv-btn wv-btn-sm wv-btn-primary"
-                onClick={applyFilters}
+                className="wv-icon-btn"
+                aria-label={s.recordsNextPage}
+                title={s.recordsNextPage}
+                disabled={result.next_cursor === undefined || loading}
+                onClick={() => {
+                  const next = result.next_cursor;
+                  if (next !== undefined) goTo((prev) => recordsPageNext(prev, next));
+                }}
               >
-                {s.recordsApplyFilters}
+                <ChevronRightIcon />
               </button>
-            )}
-          </div>
+            </div>
+          )}
+          {narrow ? (
+            <>
+              <PageSize size={pageSize} locale={locale} onChange={changePageSize} />
+              <label className="wv-pager-size">
+                <span>{t.sortBy}</span>
+                <select
+                  className="wv-select wv-pager-select"
+                  value={sort === null ? "" : `${sort.dir}:${sort.field}`}
+                  onChange={(e) => {
+                    const [dir, ...name] = e.target.value.split(":");
+                    changeSort(
+                      dir === "asc" || dir === "desc" ? { dir, field: name.join(":") } : null,
+                    );
+                  }}
+                >
+                  <option value="">{t.sortNone}</option>
+                  {filterableFields.map((f) => [
+                    <option key={`asc:${f.name}`} value={`asc:${f.name}`}>
+                      {t.sortAsc(f.label)}
+                    </option>,
+                    <option key={`desc:${f.name}`} value={`desc:${f.name}`}>
+                      {t.sortDesc(f.label)}
+                    </option>,
+                  ])}
+                </select>
+              </label>
+            </>
+          ) : (
+            <ColumnMenu
+              fields={orderedFields}
+              laidOut={isLaidOut(layout)}
+              onReset={() => {
+                setHidden([]);
+                saveHiddenColumns(key, []);
+                changeLayout(NO_LAYOUT);
+              }}
+              hidden={hidden}
+              pageSize={pageSize}
+              locale={locale}
+              onChange={(next) => {
+                setHidden(next);
+                saveHiddenColumns(key, next);
+              }}
+              onPageSize={changePageSize}
+            />
+          )}
         </div>
-
-        {drafts.length > 0 && (
-          <div className="wv-filter-rows">
-            {drafts.map((draft) => {
-              const meta = fieldMap.get(draft.field);
-              const ops = meta !== undefined ? validWhereOpsForType(meta.type) : (["="] as const);
-              const isNullOp = draft.op === "is_null";
-              const isQuantity = meta?.type === "quantity" && !isNullOp;
-              const isInvalid = invalidDraftIds.has(draft.id);
-              const invalidCls = isInvalid ? " is-invalid" : "";
-              const isEnumSingle =
-                meta?.type === "enum" &&
-                meta.enumValues !== undefined &&
-                meta.enumValues.length > 0 &&
-                (draft.op === "=" || draft.op === "!=");
-              const isBoolSingle = meta?.type === "boolean" && !isNullOp;
-              const isDateSingle = meta?.type === "date" && !isNullOp;
-
-              return (
-                <div key={draft.id} className="wv-filter-row">
-                  <select
-                    className="wv-select wv-filter-field"
-                    aria-label={s.recordsFilterField}
-                    value={draft.field}
-                    onChange={(e) => updateDraftField(draft.id, e.target.value)}
-                  >
-                    {filterableFields.map((f) => (
-                      <option key={f.name} value={f.name}>
-                        {f.label}
-                      </option>
-                    ))}
-                  </select>
-
-                  <select
-                    className="wv-select wv-filter-op"
-                    aria-label={s.recordsFilterOp}
-                    value={draft.op}
-                    onChange={(e) => updateDraftOp(draft.id, e.target.value as WhereOp)}
-                  >
-                    {ops.map((op) => (
-                      <option key={op} value={op}>
-                        {s.recordsWhereOpLabels[op]}
-                      </option>
-                    ))}
-                  </select>
-
-                  {isNullOp ? (
-                    <select
-                      className="wv-select wv-filter-val"
-                      aria-label={s.recordsFilterValue}
-                      value={draft.value === "false" ? "false" : "true"}
-                      onChange={(e) => updateDraftValue(draft.id, e.target.value)}
-                    >
-                      <option value="true">{s.recordsFilterNullTrue}</option>
-                      <option value="false">{s.recordsFilterNullFalse}</option>
-                    </select>
-                  ) : isEnumSingle ? (
-                    <select
-                      className={`wv-select wv-filter-val${invalidCls}`}
-                      aria-label={s.recordsFilterValue}
-                      aria-invalid={isInvalid || undefined}
-                      value={draft.value}
-                      onChange={(e) => updateDraftValue(draft.id, e.target.value)}
-                    >
-                      <option value="">—</option>
-                      {meta?.enumValues?.map((ev) => (
-                        <option key={ev} value={ev}>
-                          {ev}
-                        </option>
-                      ))}
-                    </select>
-                  ) : isBoolSingle ? (
-                    <select
-                      className={`wv-select wv-filter-val${invalidCls}`}
-                      aria-label={s.recordsFilterValue}
-                      aria-invalid={isInvalid || undefined}
-                      value={draft.value}
-                      onChange={(e) => updateDraftValue(draft.id, e.target.value)}
-                    >
-                      <option value="">—</option>
-                      <option value="true">{s.yes}</option>
-                      <option value="false">{s.no}</option>
-                    </select>
-                  ) : (
-                    <>
-                      <input
-                        type={isDateSingle ? "date" : "text"}
-                        className={`wv-input wv-filter-val${invalidCls}`}
-                        aria-label={s.recordsFilterValue}
-                        aria-invalid={isInvalid || undefined}
-                        placeholder={
-                          draft.op === "in" ? s.recordsFilterValueListHint : s.recordsFilterValue
-                        }
-                        value={draft.value}
-                        onChange={(e) => updateDraftValue(draft.id, e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter") applyFilters();
-                        }}
-                      />
-                      {isQuantity && (
-                        <input
-                          type="text"
-                          className={`wv-input wv-filter-unit${isInvalid && draft.unit.trim() === "" ? " is-invalid" : ""}`}
-                          aria-label={s.recordsFilterUnit}
-                          aria-invalid={(isInvalid && draft.unit.trim() === "") || undefined}
-                          placeholder={meta?.unit ?? s.recordsFilterUnit}
-                          value={draft.unit}
-                          onChange={(e) => updateDraftUnit(draft.id, e.target.value)}
-                          onKeyDown={(e) => {
-                            if (e.key === "Enter") applyFilters();
-                          }}
-                        />
-                      )}
-                    </>
-                  )}
-
-                  <button
-                    type="button"
-                    className="wv-btn wv-btn-sm wv-btn-ghost"
-                    onClick={() => removeDraft(draft.id)}
-                  >
-                    {s.recordsRemoveFilter}
-                  </button>
-                </div>
-              );
-            })}
-          </div>
-        )}
-
-        {invalidDraftIds.size > 0 && (
-          <p className="wv-filter-error" role="alert">
-            {s.recordsFilterInvalid}
-          </p>
-        )}
-      </section>
+      </div>
 
       {pageState.expiredReset && (
         <div className="wv-banner wv-banner-warn" role="status">
@@ -532,208 +491,86 @@ export function TableRecordsTab({
         </div>
       )}
 
-      {error !== null && (
+      {error !== null ? (
+        // Alone: the records of an earlier read are not those of the filters above.
         <div className="wv-banner wv-banner-bad" role="alert">
-          <span>{error}</span>
-          <button type="button" className="wv-btn wv-btn-sm" onClick={retryLoad}>
+          <span>{errorText(error, locale, filters.length > 0)}</span>
+          <button
+            type="button"
+            className="wv-btn wv-btn-sm"
+            onClick={() => setPageState((prev) => ({ ...prev, nonce: prev.nonce + 1 }))}
+          >
             {s.retry}
           </button>
         </div>
-      )}
-
-      {loading && result === null ? (
-        <div className="ss-empty-compact">{s.loading}</div>
+      ) : result === null ? (
+        <div className="ss-empty-compact" role="status">
+          {t.loadingRecords}
+        </div>
       ) : rows.length === 0 ? (
-        <section className="wv-center-stage">
-          <h2>{s.recordsEmptyTitle}</h2>
-          <p>{s.recordsEmptyDesc}</p>
+        <section className={`wv-center-stage ${loading ? "is-busy" : ""}`} aria-busy={loading}>
+          <h2>{filters.length > 0 ? s.recordsEmptyTitle : t.noRecordsTitle}</h2>
+          <p>{filters.length > 0 ? t.noMatchDesc : t.noRecordsDesc}</p>
         </section>
+      ) : narrow ? (
+        <div className={loading ? "is-busy" : undefined} aria-busy={loading}>
+          <RecordCards {...list} />
+        </div>
       ) : (
-        <>
-          <div className="wv-table-scroll">
-            <table className="wv-records-table">
-              <thead>
-                <tr>
-                  <th>{s.recordsColId}</th>
-                  {isState && (
-                    <>
-                      <th>{s.recordsColValidFrom}</th>
-                      <th>{s.recordsColValidTo}</th>
-                    </>
-                  )}
-                  {table.fields.map((field) => {
-                    const label = pickDisplayName(field.label, field.name, locale);
-                    const isSorted = sort?.field === field.name;
-                    const arrow = isSorted ? (sort.dir === "asc" ? " ↑" : " ↓") : "";
-                    const ariaSort = isSorted
-                      ? sort.dir === "asc"
-                        ? "ascending"
-                        : "descending"
-                      : "none";
-                    return (
-                      <th key={field.name} aria-sort={ariaSort}>
-                        <button
-                          type="button"
-                          className={`wv-sort-btn ${isSorted ? "is-active" : ""}`}
-                          onClick={() => toggleSort(field.name)}
-                        >
-                          <span>{label}</span>
-                          {arrow !== "" && <span className="wv-sort-arrow">{arrow}</span>}
-                        </button>
-                      </th>
-                    );
-                  })}
-                  <th>{s.recordsColMarks}</th>
-                  {canLinkRows && <th>{s.recordsColAction}</th>}
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((row, idx) => {
-                  const linkId = canLinkRows ? recordLinkId(row) : undefined;
-                  const targetLabel =
-                    table.kind === "linked" ? "—" : formatTargetLabel(row, locale);
-                  const rowKey = `${linkId ?? targetLabel}-${row.valid_from ?? ""}-${idx}`;
-                  return (
-                    <tr key={rowKey}>
-                      <td className="wv-mono-cell num">
-                        {linkId !== undefined ? (
-                          <a
-                            className="wv-row-link"
-                            href={rowPath(slot.slot_id, table.table_id, linkId)}
-                            onClick={(e) => onRowAnchorClick(e, linkId)}
-                          >
-                            {linkId}
-                          </a>
-                        ) : (
-                          <span>{targetLabel}</span>
-                        )}
-                      </td>
-                      {isState && (
-                        <>
-                          <td className="wv-mono-cell num">
-                            {isDeletedValue(row.valid_from, row.marks) ? (
-                              <DeletedValue locale={locale} />
-                            ) : typeof row.valid_from === "string" ? (
-                              bizTime(row.valid_from, locale, table.timezone)
-                            ) : (
-                              "—"
-                            )}
-                          </td>
-                          <td className="wv-mono-cell num">
-                            {isDeletedValue(row.valid_to, row.marks) ? (
-                              <DeletedValue locale={locale} />
-                            ) : row.valid_to === null || row.valid_to === undefined ? (
-                              s.spansOngoing
-                            ) : (
-                              (row.valid_to_inclusive ??
-                              bizTime(row.valid_to, locale, table.timezone))
-                            )}
-                          </td>
-                        </>
-                      )}
-                      {table.fields.map((field) => {
-                        const rawVal = row.values[field.name];
-                        const isNum =
-                          field.type === "integer" ||
-                          field.type === "decimal" ||
-                          field.type === "quantity";
-                        const isNowrap =
-                          isNum ||
-                          field.type === "date" ||
-                          field.type === "zoned_datetime" ||
-                          field.type === "enum" ||
-                          field.type === "boolean";
-                        const cellClass = isNum
-                          ? "num wv-nowrap-cell"
-                          : isNowrap
-                            ? "wv-nowrap-cell"
-                            : undefined;
-                        return (
-                          <td
-                            key={field.name}
-                            className={cellClass}
-                            title={valueHover(rawVal, field.type, locale, table.timezone)}
-                          >
-                            {isDeletedValue(rawVal, row.marks) ? (
-                              <DeletedValue locale={locale} />
-                            ) : (
-                              formatRecordValue(rawVal, locale, {
-                                fieldType: field.type,
-                                ...(field.unit !== undefined ? { unit: field.unit } : {}),
-                                timeZone: table.timezone,
-                              })
-                            )}
-                          </td>
-                        );
-                      })}
-                      <td className="wv-marks-cell">
-                        <MarksBadges
-                          marks={row.marks}
-                          inputMarks={row.input_marks}
-                          locale={locale}
-                          onOpenPendingItem={onOpenPendingItem}
-                        />
-                      </td>
-                      {canLinkRows && (
-                        <td>
-                          {linkId !== undefined ? (
-                            <a
-                              className="wv-btn wv-btn-sm"
-                              href={rowPath(slot.slot_id, table.table_id, linkId)}
-                              onClick={(e) => onRowAnchorClick(e, linkId)}
-                            >
-                              {s.recordsOpenRow}
-                            </a>
-                          ) : (
-                            <span className="wv-mono-sub">{s.recordsDerivedNoRowLink}</span>
-                          )}
-                        </td>
-                      )}
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+        <div className={`wv-split ${peeking ? "is-open" : ""}`}>
+          <div className="wv-records-frame">
+            <section
+              ref={scrollRef}
+              className={`wv-table-scroll wv-records-scroll ${loading ? "is-busy" : ""}`}
+              aria-busy={loading}
+              aria-label={t.tableArea(pickDisplayName(table.label, table.table, locale))}
+              // biome-ignore lint/a11y/noNoninteractiveTabindex: a box that scrolls has to take the focus for the arrow keys to move it.
+              tabIndex={0}
+            >
+              <RecordsTable
+                {...list}
+                fields={orderedFields.filter((f) => !hidden.includes(f.name))}
+                layout={layout}
+                onLayout={(next) =>
+                  changeLayout({
+                    ...next,
+                    // A hidden column keeps its place among the others.
+                    order:
+                      next.order === layout.order
+                        ? next.order
+                        : inOrder(orderedFields, next.order).map((f) => f.name),
+                  })
+                }
+                sort={sort}
+                open={openAt}
+                onSort={(field) =>
+                  changeSort(
+                    sort?.field !== field
+                      ? { field, dir: "asc" }
+                      : sort.dir === "asc"
+                        ? { field, dir: "desc" }
+                        : null,
+                  )
+                }
+              />
+            </section>
           </div>
-
-          <div className="wv-pager">
-            <span className="wv-pager-info num">
-              {s.recordsPageSummary(loadedPage, totalCount)}
-            </span>
-            <div className="wv-pager-controls">
-              <label className="wv-pager-size">
-                <span>{s.recordsPageSize}</span>
-                <select
-                  className="wv-select wv-pager-select"
-                  value={pageSize}
-                  onChange={(e) => handlePageSizeChange(Number(e.target.value))}
-                >
-                  {PAGE_SIZE_OPTIONS.map((sz) => (
-                    <option key={sz} value={sz}>
-                      {sz}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <button
-                type="button"
-                className="wv-btn wv-btn-sm"
-                disabled={pageState.stack.length === 0 || loading}
-                onClick={handlePrevPage}
-              >
-                {s.recordsPrevPage}
-              </button>
-              <button
-                type="button"
-                className="wv-btn wv-btn-sm"
-                disabled={result?.next_cursor === undefined || loading}
-                onClick={handleNextPage}
-              >
-                {s.recordsNextPage}
-              </button>
-            </div>
-          </div>
-        </>
+          {openRowData !== undefined && (
+            <RecordPeek
+              table={table}
+              row={openRowData}
+              titleField={titleField}
+              kinds={kinds}
+              at={openAt}
+              of={rows.length}
+              locale={locale}
+              onStep={peek}
+              onOpenPage={openRowId === undefined ? undefined : () => openRow(openRowId)}
+              onClose={closePeek}
+              onOpenPendingItem={onOpenPendingItem}
+            />
+          )}
+        </div>
       )}
     </div>
   );
