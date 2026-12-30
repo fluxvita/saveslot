@@ -10,6 +10,7 @@ import {
   reconcileLog,
   type UncheckedRebuild,
 } from "@fluxvita/saveslot-kernel";
+import { clearedSinceSwitch } from "@fluxvita/saveslot-kernel/testing";
 import { describe, expect, it } from "vitest";
 import { endsMayBeUnnamed } from "../../test-backend/src/interval-ends-off.fixture.ts";
 import { bodyOf } from "./testing/export-file.fixture.ts";
@@ -139,20 +140,108 @@ describe("a deletion of 0.7.0-rc.0 that left the checksum out", () => {
   );
 });
 
+/** The checksum of the last switch, changed in the log's content. */
+const spoil = async () => {
+  const [x] = await rows(
+    "SELECT max(seq) AS seq FROM log_content WHERE path = 'tables/t1' AND body IS NOT NULL",
+  );
+  await s.store.write((tx) =>
+    tx.query(
+      `UPDATE log_content SET body = jsonb_set(body::jsonb, '{rows}', '99')::text WHERE seq = $1 AND path = 'tables/t1'`,
+      [x.seq],
+    ),
+  );
+  return Number(x.seq);
+};
+
+/** The tombstone of the last deletion carried out. */
+const tombstone = async () =>
+  Number(
+    (await rows("SELECT max(seq) AS seq FROM log_events WHERE type = 'deletion.executed'"))[0].seq,
+  );
+
+describe("what counts as cleared since the switch, besides a write on the table", () => {
+  it(
+    "a stretch the switch filled with a constant",
+    async () => {
+      await draft([budget([AMOUNT, text("owner")])]);
+      await start("said one", "2026-03-04", { amount: "a1" });
+      await say("said two", { valid_from: "2026-05-06", set: { owner: "o2" } });
+      await draft([budget([AMOUNT, FILLED])]);
+      const [x] = await rows(
+        "SELECT max(seq) AS seq FROM log_events WHERE type = 'schema.switched'",
+      );
+      const at = Number(x.seq);
+      const d = await drop("said two");
+      expect(d.fills).toBeGreaterThan(0);
+      await end("executed", d.id);
+      // As if the write's own blocks had been cleared before the switch: only the stretch is left.
+      await s.store.write((tx) =>
+        tx.query(
+          `UPDATE log_content SET removed_by = $1 WHERE removed_by IS NOT NULL AND seq IN
+             (SELECT seq FROM log_events WHERE type = 'write.base')`,
+          [at],
+        ),
+      );
+      const cleared = (table: string) =>
+        s.store.read((tx) => clearedSinceSwitch(tx, at as never, table));
+      expect(await cleared("t1")).toEqual([await tombstone()]);
+      expect(await cleared("t2")).toEqual([]);
+    },
+    T,
+  );
+
+  // The item cleared is the other table's. Its block does not say so any longer, and the event that
+  // gave it again has a row on each table: it counts for both (09-event-format §5.5).
+  it(
+    "an item an earlier deletion gave again, of an event with rows on both tables",
+    async () => {
+      const other = { ...budget([AMOUNT]), name: "other" };
+      await draft([budget([AMOUNT]), other]);
+      const made = await w("said one", [
+        { table: "budget", intent: "insert", valid_from: "2026-03-04", set: { amount: "a1" } },
+        { table: "other", intent: "insert", valid_from: "2026-03-04", set: { amount: "b1" } },
+      ]);
+      const on = made.ops.map((x: { target: { entity: string }; ver: string }, i: number) => ({
+        table: i === 0 ? "budget" : "other",
+        entity: x.target.entity,
+        ver: x.ver,
+        intent: "update",
+      }));
+      const three = await w(
+        "said three",
+        on.map((x: object) => ({ ...x, valid_from: "2026-07-08", set: { amount: "c3" } })),
+      );
+      // Each ends where "said three" begins, and is given again without it.
+      for (const [i, words] of ["said two", "said else"].entries())
+        await w(words, [
+          {
+            ...on[i],
+            ver: three.ops[i].ver,
+            valid_from: "2026-05-06",
+            valid_to: "next_change",
+            set: { amount: `d${i}` },
+          },
+        ]);
+      await end("cancelled", (await drop("said three")).id);
+      await draft([budget([AMOUNT, text("more")]), other]);
+      const at = await spoil();
+      await end("executed", (await drop("said else")).id);
+      const [kept] = await rows(
+        "SELECT body FROM log_content WHERE seq = $1 AND path = 'tables/t1'",
+        [at],
+      );
+      expect(kept.body).not.toBeNull();
+      const heard: UncheckedRebuild[] = [];
+      await ra.reset();
+      await reconcileLog({ live: s.store, scratch: ra.store, onUnchecked: (x) => heard.push(x) });
+      expect(heard).toEqual([{ switch: at, table: "t1", cleared_by: [await tombstone()] }]);
+    },
+    T,
+  );
+});
+
 describe("a table that does not agree for another reason stops the replay", () => {
-  /** The checksum of the last switch, changed in the log's content. */
-  const spoil = async () => {
-    const [x] = await rows(
-      "SELECT max(seq) AS seq FROM log_content WHERE path = 'tables/t1' AND body IS NOT NULL",
-    );
-    await s.store.write((tx) =>
-      tx.query(
-        `UPDATE log_content SET body = jsonb_set(body::jsonb, '{rows}', '99')::text WHERE seq = $1 AND path = 'tables/t1'`,
-        [x.seq],
-      ),
-    );
-    return Number(x.seq);
-  };
   const stops = async (seq: number) => {
     await ra.reset();
     const heard: UncheckedRebuild[] = [];
@@ -204,16 +293,29 @@ describe("a table that does not agree for another reason stops the replay", () =
   );
 
   it(
-    "a deletion on another table",
+    "a deletion carried out before the switch",
+    async () => {
+      await draft([budget([AMOUNT, text("owner")])]);
+      await start("said one", "2026-03-04", { amount: "a1" });
+      await say("said two", { valid_from: "2026-05-06", set: { owner: "o2" } });
+      await end("executed", (await drop("said two")).id);
+      await draft([budget([AMOUNT, text("owner"), MORE])]);
+      await stops(await spoil());
+    },
+    T,
+  );
+
+  it(
+    "a deletion of what was written on another table before the switch",
     async () => {
       const other = { ...budget([AMOUNT]), name: "other" };
       await draft([budget([AMOUNT, OWNER]), other]);
       await start("said one", "2026-03-04", { amount: "a1", owner: "o1" });
-      await draft([budget([AMOUNT, OWNER, MORE]), other]);
-      const at = await spoil();
       await w("said else", [
         { table: "other", intent: "insert", valid_from: "2026-03-04", set: { amount: "b1" } },
       ]);
+      await draft([budget([AMOUNT, OWNER, MORE]), other]);
+      const at = await spoil();
       await end("executed", (await drop("said else")).id);
       await stops(at);
     },

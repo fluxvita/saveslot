@@ -26,6 +26,9 @@ export {
   takeRecomputed,
 } from "./apply/recomputed.ts";
 export * from "./apply/slot.fixture.ts";
+// What a replay takes for cleared since a switch, asked of a log directly (store-pglite
+// delete-omitted-checksum.test).
+export { clearedSinceSwitch } from "./apply/unchecked-rebuilds.ts";
 // The states of a target at a version position, and their comparison.
 // The block model of a row's deletions: each one's list of positions by 09 §3.5 rule 1, apart from
 // the delete operation's code (store-pglite testing/delete-log-check.fixture.ts).
