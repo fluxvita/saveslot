@@ -1009,7 +1009,7 @@ interface DeletionPreviewResult extends CommonResult, PageResult {   // 分页�
   /** 本身没被删的值（before，由写入 seq 给出），删除之后才被某次冲突处理（by：那次 resolve）选定的值盖住：每个字段的每一段一条，after 是删后的值（null：无值）。
    *  现算，不进删除事件。没有时不给；没有上限，所以不另给总数。 */
   now_overridden?: Array<{ by: Seq; decision: "take_candidate" | "take_previous"; seq: Seq; target: TargetRef; field: FieldName; valid?: Interval; before: Value | null; after: Value | null }>;
-  /** 删除执行时会失去一段历史的行与实体（data-model「删除执行时的版本表」）：从 from（那里定义的起点 o，一个操作号：通常是最早一次被删的写入，也可以是更早的一次删除确认或撤回）起，到确认这次删除为止，当时是什么样读不到了，没被删的字段也一样。
+  /** 删除执行时会失去一段历史的行与实体（data-model「删除执行时的版本表」）：从 from（那里定义的起点 o，一个操作号：通常是最早一次被删的写入，也可以是更早的一次删除确认或撤回，或常量随之清掉的那次模式切换）起，到确认这次删除为止，当时是什么样读不到了，没被删的字段也一样。
    *  values_unchanged：这一行存在，且现在的值不变，只是历史没了；删除前后都不存在（已撤销）的行不带，留在行上的值可能变。
    *  没有时不给；最多 50 条，另给总数。先列逐行结果里没有的行和结论为 sources_changed 的行，再列其余；各自按表 ID、行 ID 排。history_erased_tables 按表给行数（全部），已去掉的表带 dropped_table。现算，不在删除事件里；整个 slot 的删除不给。 */
   history_erased?: Array<{ target: TargetRef; from: Seq; values_unchanged?: true }>;
