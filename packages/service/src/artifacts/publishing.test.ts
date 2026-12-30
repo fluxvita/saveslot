@@ -9,7 +9,14 @@ import { type StorageBackend, schemaDraft, type TenantStore } from "@fluxvita/sa
 import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
 import { testBackend } from "../../../test-backend/src/index.fixture.ts";
 import { APP_SCHEMA, DEFAULT_APP_ROLE, withAppStorage } from "../app-storage.ts";
-import { LINK_PURPOSE, linkRow, linkTokenHash, tokenOf } from "../artifact-links.ts";
+import {
+  clearAllPublic,
+  LINK_PURPOSE,
+  linkRow,
+  linkTokenHash,
+  tokenOf,
+} from "../artifact-links.ts";
+import { artifactRegisterFile, FileArtifactRegister } from "../artifact-register-file.ts";
 import { ContractError } from "../contract-error.ts";
 import { CursorKeys } from "../cursor.ts";
 import { type HomeLock, initLocalHome } from "../local-init.ts";
@@ -24,7 +31,8 @@ import type { OpenTenant, TenantPool } from "../tenant-pool.ts";
 import { CheckIntervals } from "./interval.ts";
 import { ArtifactPublishing } from "./publishing.ts";
 import type { ArtifactCall } from "./reads.ts";
-import { artifactCreate, artifactUpdate } from "./writes.ts";
+import { artifactShareRows } from "./share-index.ts";
+import { artifactCreate, artifactDelete, artifactUpdate } from "./writes.ts";
 
 type Loose = ReturnType<typeof JSON.parse>;
 
@@ -39,6 +47,7 @@ const noLock: HomeLock = { acquire: async () => ({ release: async () => {} }) };
 let db: TenantStore;
 let t: LocalTenant;
 let keys: CursorKeys;
+let register: FileArtifactRegister;
 let pool: Pick<TenantPool, "use">;
 let publishing: ArtifactPublishing;
 /** Run before the use of the tenant of this number, from the next publishing on. */
@@ -52,7 +61,12 @@ const call = (params: Record<string, unknown> = {}): ArtifactCall => ({
     store: t.store,
     anchor: t.anchor,
     connections: {} as never,
-    artifacts: { mode: "server", role: DEFAULT_APP_ROLE, intervals: new CheckIntervals() },
+    artifacts: {
+      mode: "server",
+      role: DEFAULT_APP_ROLE,
+      intervals: new CheckIntervals(),
+      register,
+    },
   },
   ctx: { ...localUserContext(t, { now: NOW }), task: `task-${++n}` },
   principal: "user",
@@ -67,6 +81,9 @@ const spec = (sql = ORDERED, title = "Spending", more: object = {}) => ({
   blocks: [{ id: "all", type: "list", query: "rows", column: "item", ...more }],
 });
 let artifact: string;
+let slot: string;
+const create = async (): Promise<string> =>
+  ((await artifactCreate(call({ slot, spec: spec() }))) as Loose).artifact.id;
 const update = (base: number, s: ReturnType<typeof spec>) =>
   artifactUpdate(call({ artifact, base_rev: `${base}.0`, spec: s }));
 
@@ -118,8 +135,17 @@ beforeAll(async () => {
   if (!r.ok) throw new Error(r.failure);
   t = r.tenant;
   keys = await CursorKeys.open(home, NOW);
+  register = new FileArtifactRegister(artifactRegisterFile(join(home, "control")));
   db = await backend.open({ kind: "pglite", dir: join(root, "control") }, { create: true });
   await initControlPlane(db);
+  // TEMP-TABLE
+  await db.write((tx) =>
+    tx.query(`CREATE TABLE artifact_links (token_hash text PRIMARY KEY, link text NOT NULL UNIQUE,
+      tenant text NOT NULL REFERENCES tenants (id), artifact text NOT NULL, public_share text,
+      public_restore_count bigint, generation bigint NOT NULL DEFAULT 0, created_at text NOT NULL,
+      UNIQUE (tenant, artifact),
+      CHECK ((public_share IS NULL) = (public_restore_count IS NULL)))`),
+  );
   await db.write((tx) =>
     tx.query(
       "INSERT INTO tenants (id, owner, cell, database, state) VALUES ($1, $2, 'c', 'd', 'active')",
@@ -151,7 +177,7 @@ afterAll(async () => {
 }, T);
 beforeEach(async () => {
   at = {};
-  const slot = `money_${++n}`;
+  slot = `money_${++n}`;
   await schemaDraft(t.store, call().ctx, {
     document: {
       slot,
@@ -171,7 +197,7 @@ beforeEach(async () => {
       ],
     },
   } as never);
-  artifact = ((await artifactCreate(call({ slot, spec: spec() }))) as Loose).artifact.id;
+  artifact = await create();
 }, T);
 
 it(
@@ -301,7 +327,10 @@ it(
   async () => {
     const { share } = await publish();
     await db.write((tx) =>
-      tx.query("UPDATE artifact_links SET public_share = NULL, public_restore_count = NULL"),
+      tx.query(
+        "UPDATE artifact_links SET public_share = NULL, public_restore_count = NULL WHERE artifact = $1",
+        [artifact],
+      ),
     );
     expect((await state()).access).toBe("added");
     const again = await publish();
@@ -316,7 +345,11 @@ it(
   async () => {
     const { share } = await publish();
     const { link } = await state();
-    await db.write((tx) => tx.query("UPDATE artifact_links SET public_restore_count = -1"));
+    await db.write((tx) =>
+      tx.query("UPDATE artifact_links SET public_restore_count = -1 WHERE artifact = $1", [
+        artifact,
+      ]),
+    );
     await t.store.write((tx) =>
       withAppStorage(tx, DEFAULT_APP_ROLE, (a) => a.query(`DELETE FROM ${S}.artifact_shares`)),
     );
@@ -352,6 +385,77 @@ it(
     const [k2] = [Buffer.alloc(32, 7)];
     const both = { current: "k1", byId: new Map([...held.byId, ["k2", k2]]) };
     expect(tokenOf(both, await row())).toBeDefined();
+  },
+  T,
+);
+
+it(
+  "deleted: its link goes, one missed goes with the next cleanup, and other links stay",
+  async () => {
+    const rows = artifactShareRows(db);
+    await publish();
+    const [kept, { link }] = [artifact, await row()];
+    for (const clean of [
+      (id: string) => rows.dropArtifact(t.tenant, id),
+      () => rows.tidy(t.tenant, t.store, DEFAULT_APP_ROLE),
+    ]) {
+      artifact = await create();
+      await publish();
+      await artifactDelete(call({ artifact, base_rev: "1.0" }));
+      await clean(artifact);
+      expect(await db.read((tx) => linkRow(tx, { tenant: t.tenant, artifact }))).toBeUndefined();
+    }
+    artifact = kept;
+    expect((await row()).link).toBe(link);
+    expect((await state()).public?.state).toBe("active");
+  },
+  T,
+);
+
+it(
+  "the cleanup ends a public share no link names once it is 15 minutes old, and no other",
+  async () => {
+    const tidy = () => artifactShareRows(db).tidy(t.tenant, t.store, DEFAULT_APP_ROLE);
+    const written = (at: string) =>
+      t.store.write((tx) =>
+        withAppStorage(tx, DEFAULT_APP_ROLE, (a) =>
+          a.query(`UPDATE ${S}.artifact_shares SET confirmed_at = $2 WHERE artifact_id = $1`, [
+            artifact,
+            at,
+          ]),
+        ),
+      );
+    const { share } = await publish();
+    await written("2020-01-01T00:00:00.000Z");
+    await tidy();
+    expect(await inForce()).toEqual([share]);
+    await db.write((tx) =>
+      tx.query(
+        "UPDATE artifact_links SET public_share = NULL, public_restore_count = NULL WHERE artifact = $1",
+        [artifact],
+      ),
+    );
+    await written(new Date().toISOString());
+    await tidy();
+    expect(await inForce()).toEqual([share]);
+    await written(new Date(Date.now() - 16 * 60 * 1000).toISOString());
+    await tidy();
+    expect(await inForce()).toEqual([]);
+  },
+  T,
+);
+
+it(
+  "everything stopped at once: how many were public, and a publishing in progress is voided",
+  async () => {
+    await db.write(clearAllPublic);
+    await publish();
+    expect(await db.write(clearAllPublic)).toBe(1);
+    expect(await state()).toMatchObject({ access: "added" });
+    expect(await publishWith(NAMED, () => db.write(clearAllPublic))).toBe("changed");
+    // The share left in the tenant gives nothing: no link names it, and the cleanup ends it.
+    expect((await row()).public).toBeUndefined();
+    expect((await state()).access).toBe("added");
   },
   T,
 );

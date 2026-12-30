@@ -1989,4 +1989,51 @@ describe("sharing an Artifact with another account, server mode", () => {
     },
     T,
   );
+
+  it(
+    "public by the owner's web session at once, stopped by either; every other session is told where to go",
+    async () => {
+      const at = `artifacts/${artifact}`;
+      const { access, acceptance, link } = await listed();
+      expect([access, link]).toEqual(["added", undefined]);
+      const body = { acceptance };
+      const c = (await d.v1("POST", "/v1/connections", { body: { name: "an agent" } })).json;
+      for (const [path, sent] of [
+        ["public", { body }],
+        ["link", {}],
+        ["link/reset", {}],
+      ] as const) {
+        const r = await d.v1("POST", `/v1/${at}/${path}`, sent);
+        expect(r.status, r.text).toBe(403);
+        expect(r.json.error).toMatchObject({
+          code: "insufficient_scope",
+          required_scope: "web_session",
+          url: expect.stringMatching(new RegExp(`^https?://[^/]+/artifacts/${artifact}#share$`)),
+        });
+        const agent = await d.v1("POST", `/v1/${at}/${path}`, { ...sent, token: c.token });
+        expect(agent.json.error.required_scope).toBe("user_session");
+        expect(agent.json.error).not.toHaveProperty("url");
+      }
+      expect(await listed()).toMatchObject({ access: "added", acceptance });
+      expect(await listed()).not.toHaveProperty("link");
+
+      const published = await web("POST", `/web/${at}/public`, { body });
+      expect(published.status, published.text).toBe(200);
+      expect(published.json).toMatchObject({ state: "active" });
+      const made = (await web("POST", `/web/${at}/link`)).json.link;
+      expect(made).toMatch(/^https?:\/\/[^/]+\/s\/#t=[A-Za-z0-9_-]{43}$/);
+      expect((await d.v1("GET", `/v1/${shares}`)).json).toMatchObject({
+        access: "anyone",
+        link: made,
+        public: published.json,
+      });
+      expect((await d.v1("DELETE", `/v1/${at}/public`)).json).toEqual({ unpublished: true });
+      expect((await web("DELETE", `/web/${at}/public`)).json).toEqual({ unpublished: true });
+      const reset = (await web("POST", `/web/${at}/link/reset`)).json.link;
+      expect(reset).not.toBe(made);
+      expect(await listed()).toMatchObject({ access: "added", link: reset });
+      expect(d.log.join("\n")).not.toContain(new URL(made).hash.slice(3));
+    },
+    T,
+  );
 });
