@@ -35,12 +35,19 @@ export default defineConfig({
     setupFiles: [
       // In CI, a property's time limit is held to what is left of the job.
       "scripts/prop-deadline.ts",
+      // In CI, that a test file depends on no code but what it imports or says it reads.
+      "scripts/test-reads-setup.ts",
       // The check, in store-pglite's tests, that every block keeping days names their sources.
       "packages/test-backend/src/interval-ends-setup.fixture.ts",
     ],
     // A temporary directory of the run's own, cleared when the run ends (scripts/test-tmp.ts).
     // Then, for a run with a PostgreSQL server: its test databases dropped when it ends.
-    globalSetup: ["scripts/test-tmp.ts", "packages/test-backend/src/databases.fixture.ts"],
+    // Last, the import graph for scripts/test-reads-setup.ts.
+    globalSetup: [
+      "scripts/test-tmp.ts",
+      "packages/test-backend/src/databases.fixture.ts",
+      "scripts/test-reads-global.ts",
+    ],
     // The run's end drops every test database of a run on PostgreSQL, a checkpoint for each group
     // of drops: on a server that syncs to disk that can take more than the 10 s Vitest gives by
     // default, after which it would exit and leave the rest for the next run without a word.
