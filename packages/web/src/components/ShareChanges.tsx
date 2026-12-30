@@ -10,14 +10,19 @@ export function Gives({
   gives,
   blocks,
   t,
+  open = false,
 }: {
-  readonly gives: ShareGives;
+  /** Without the parameters: nobody it is shown to switches any. */
+  readonly gives: Pick<ShareGives, "columns"> & {
+    readonly params: ShareGives["params"] | undefined;
+  };
   readonly blocks: readonly unknown[];
   readonly t: SharedStrings;
+  readonly open?: boolean;
 }) {
   const queries = Object.entries(gives.columns);
   return (
-    <details className="wv-share-fold">
+    <details className="wv-share-fold" open={open || undefined}>
       <summary>{t.gives}</summary>
       <p className="wv-hint-text">{t.givesNames}</p>
       <dl className="wv-share-facts">
@@ -30,8 +35,12 @@ export function Gives({
             </dd>
           );
         })}
-        <dt>{t.params}</dt>
-        <dd>{gives.params.length === 0 ? t.none : gives.params.join(", ")}</dd>
+        {gives.params !== undefined && (
+          <>
+            <dt>{t.params}</dt>
+            <dd>{gives.params.length === 0 ? t.none : gives.params.join(", ")}</dd>
+          </>
+        )}
       </dl>
     </details>
   );

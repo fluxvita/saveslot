@@ -14,7 +14,7 @@ import {
 } from "./mock/sharing.ts";
 import { T, viewerOnMock } from "./viewer-on-mock.fixture.ts";
 
-const { open, skipped } = viewerOnMock();
+const { open, skipped, store } = viewerOnMock();
 const s = getStrings("en");
 const t = s.shared;
 const [SPENDING, BROKEN] = ARTIFACTS.map((x) => x.summary) as [
@@ -137,6 +137,8 @@ it(
     await ask.getByText(t.gives).click();
     // By the title of the block that shows it, and the real names of the columns.
     await ask.getByText("By category: category, total").waitFor();
+    // Whoever has the link switches no parameter.
+    expect(await ask.getByText(t.params).count()).toBe(0);
     await ask.getByRole("button", { name: s.cancel }).click();
     // Chosen in the dialog only once it is done.
     expect(await only.isChecked()).toBe(true);
@@ -216,6 +218,137 @@ it(
       `POST /shares {"share":"${MOCK_PAUSED}","acceptance":"resume-1"}`,
       `DELETE /shares/${MOCK_RESTORED}`,
     ]);
+    await page.context().close();
+  },
+  T,
+);
+
+it(
+  "changed after it was looked at: said with what it gives before anything is sent, and after a refusal; then what was shown is sent",
+  async (ctx) => {
+    if (skipped()) return ctx.skip();
+    const mock = store().sharing;
+    const page = await open(HOME);
+    const sent = sentBy(page);
+    const posts = () => sent.filter((x) => x.startsWith("POST /shares "));
+    await openSharing(page);
+    const d = sharing(page);
+    const notice = d.getByRole("alert").getByText(t.changedSince(t.preview));
+    const add = d.getByRole("button", { name: t.add, exact: true });
+    for (const words of t.sharedWhat) await d.getByText(words).waitFor();
+    expect(await notice.count()).toBe(0);
+    await d.getByRole("button", { name: s.close }).click();
+
+    // By somebody else, while the page is open: seen on opening the dialog again.
+    mock.content = 2;
+    await openSharing(page);
+    await notice.waitFor();
+    await d.getByText("By category: category, total").waitFor();
+    // And once more, after that was read: refused, and what there is now is shown.
+    mock.content = 3;
+    await d.getByLabel(t.email).fill("ivy@example.com");
+    const reread = page.waitForResponse(
+      (r) => r.url().endsWith("/shares") && r.request().method() === "GET",
+    );
+    await add.click();
+    await d.getByText(t.changedNow).waitFor();
+    await reread;
+    await notice.waitFor();
+    await d.getByRole("button", { name: t.add, exact: true, disabled: false }).click();
+    await told(page, t.added("ivy@example.com"));
+    // Shown, and agreed to: not said again.
+    await expect.poll(() => notice.count()).toBe(0);
+    expect(posts()).toEqual(
+      [2, 3].map((n) => `POST /shares {"email":"ivy@example.com","acceptance":"accept-${n}"}`),
+    );
+    mock.content = 1;
+    await page.context().close();
+  },
+  T,
+);
+
+it(
+  "nothing is sent while it is being read again, and the page is read with it",
+  async (ctx) => {
+    if (skipped()) return ctx.skip();
+    const page = await open(HOME);
+    await openSharing(page);
+    const d = sharing(page);
+    await d.getByRole("button", { name: s.close }).click();
+    let go = () => {};
+    const held = new Promise<void>((r) => {
+      go = r;
+    });
+    await page.route(`**${SHARES}`, async (r) => {
+      await held;
+      await r.fallback();
+    });
+    await button(page, t.share).click();
+    await d.getByLabel(t.email).fill("ivy@example.com");
+    const add = d.getByRole("button", { name: t.add, exact: true });
+    expect(await add.isDisabled()).toBe(true);
+    const artifact = page.waitForRequest((r) => new URL(r.url()).pathname === `/web${HOME}`);
+    go();
+    await artifact;
+    await expect.poll(() => add.isDisabled()).toBe(false);
+    await page.context().close();
+  },
+  T,
+);
+
+it(
+  "added again: who is paused is said not to see it, who can see it is; no answer is not said to be a failure",
+  async (ctx) => {
+    if (skipped()) return ctx.skip();
+    const mock = store().sharing;
+    const were = mock.shares;
+    const share = { added_at: "2026-12-10T10:00:00.000Z" };
+    mock.shares = [
+      { ...share, share: "sh_1", state: "paused", email: "ada@example.com", acceptance: "a1" },
+      { ...share, share: "sh_2", state: "active", email: "max@example.com", account: "Max" },
+    ];
+    const page = await open(HOME);
+    await openSharing(page);
+    const d = sharing(page);
+    const add = async (email: string) => {
+      await d.getByLabel(t.email).fill(email);
+      await d.getByRole("button", { name: t.add, exact: true }).click();
+    };
+    await add("ada@example.com");
+    await told(page, t.addedNotSeen("ada@example.com", t.shareStates.paused, true));
+    await add("max@example.com");
+    await told(page, t.addedBefore("max@example.com"));
+
+    await page.route(`**${SHARES}`, (r) =>
+      r.request().method() === "POST" ? r.abort() : r.fallback(),
+    );
+    await add("ivy@example.com");
+    await d.getByText(t.addNoAnswer).waitFor();
+    mock.shares = were;
+    await page.context().close();
+  },
+  T,
+);
+
+it(
+  "removed, and the list not read again: that is said, and not that they see nothing",
+  async (ctx) => {
+    if (skipped()) return ctx.skip();
+    const mock = store().sharing;
+    const were = mock.shares;
+    mock.shares = [{ share: "sh_1", state: "active", email: "max@example.com", account: "Max" }];
+    const page = await open(HOME);
+    await openSharing(page);
+    await person(page, "max@")
+      .getByRole("button", { name: t.removeWho("max@example.com") })
+      .click();
+    let reads = 0;
+    await page.route(`**${SHARES}`, (r) => (reads++ === 0 ? r.abort() : r.fallback()));
+    await dialog(page, t.removeWho("max@example.com"))
+      .getByRole("button", { name: t.remove, exact: true })
+      .click();
+    await told(page, t.removedUnread("max@example.com"));
+    mock.shares = were;
     await page.context().close();
   },
   T,

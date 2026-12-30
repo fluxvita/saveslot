@@ -13,23 +13,32 @@ export interface Shares {
   readonly loading: boolean;
 }
 
+/**
+ * What the owner was last shown: the `acceptance` of what sharing gives, and the revision on the
+ * page. What is sent agrees to what is shown, so another one is shown before it is agreed to.
+ */
+export interface Seen {
+  readonly acceptance: string | undefined;
+  readonly rev: number;
+}
+
 /** Read once the page is there, and again when asked; not at all when `on` is false. */
 export function useShares(
   client: WebClient,
   artifact: string,
   on: boolean,
   onUnauthorized: (login: string | undefined, reason: string | undefined) => void,
-): Shares & { readonly reload: () => void } {
+): Shares & { readonly reload: () => Promise<void> } {
   const [shares, setShares] = useState<Shares>({ loading: on });
   const reading = useRef<AbortController | null>(null);
-  const reload = useCallback(() => {
+  const reload = useCallback(async () => {
     if (!on) return;
     reading.current?.abort();
     const controller = new AbortController();
     reading.current = controller;
     const { signal } = controller;
     setShares(({ value }) => ({ ...(value !== undefined ? { value } : {}), loading: true }));
-    client.listShares(artifact, signal).then(
+    await client.listShares(artifact, signal).then(
       (value) => {
         if (!signal.aborted) setShares({ value, loading: false });
       },
@@ -42,7 +51,7 @@ export function useShares(
     );
   }, [client, artifact, on, onUnauthorized]);
   useEffect(() => {
-    reload();
+    void reload();
     return () => reading.current?.abort();
   }, [reload]);
   return { ...shares, reload };

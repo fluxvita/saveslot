@@ -32,6 +32,13 @@ export interface SharedStrings {
   readonly preview: string;
   readonly previewIs: string;
   readonly added: (email: string) => string;
+  /** On the list already: who can see it, and who cannot now, by the words of the state. */
+  readonly addedBefore: (email: string) => string;
+  readonly addedNotSeen: (email: string, state: string, resumable: boolean) => string;
+  /** What adding and resuming both have to say (06-sharing «8. In effect at once»). */
+  readonly sharedWhat: readonly string[];
+  /** It is not what was seen last; `preview`: the button that shows it. */
+  readonly changedSince: (preview: string) => string;
   readonly addNoAnswer: string;
 
   readonly people: string;
@@ -45,6 +52,7 @@ export interface SharedStrings {
   readonly removeStillPublic: string;
   readonly removed: (who: string) => string;
   readonly addedAgain: (who: string) => string;
+  readonly removedUnread: (who: string) => string;
   readonly removeGone: string;
   readonly removeNoAnswer: string;
   readonly takeOff: string;
@@ -208,7 +216,17 @@ export const SHARED_ZH: SharedStrings = {
   preview: "看看对方会看到什么",
   previewIs: "这是对方会看到的样子。",
   added: (x) => `已添加 ${x}。SaveSlot 不发邮件：把链接发给对方，对方用这个邮箱登录就能看。`,
-  addNoAnswer: "没有收到回答，可能已经添加了。请看下面的名单，没有再添加一次。",
+  addedBefore: (x) => `${x} 已经在名单里，能看。SaveSlot 不发邮件，链接要你自己发给对方。`,
+  addedNotSeen: (x, state, resumable) =>
+    `${x} 已经在名单里，但是${state}。${resumable ? "要让对方能看，先看看改了什么，再恢复。" : ""}`,
+  sharedWhat: [
+    "对方看到的是实时的结果，包括以后写入的数据。",
+    "Agent 以后改的标题和文字，对方马上就能看到。",
+    "对方已经看过的，收不回来。",
+  ],
+  changedSince: (preview) =>
+    `你看过之后，这个页面改过。现在会给出的内容列在这里，具体数据点「${preview}」看。看过再继续。`,
+  addNoAnswer: "没有收到回答，可能已经添加了。请看下面的名单，如果里面没有，再添加一次。",
 
   people: "现在能看的人",
   you: "你（所有者）",
@@ -228,6 +246,8 @@ export const SHARED_ZH: SharedStrings = {
   removeWhat: (x) => `从此 ${x} 看不到这个页面。已经看过的收不回来。`,
   removeStillPublic: "这个页面现在知道链接的任何人都能看，所以对方凭链接照样看得到。",
   removed: (x) => `已移除 ${x}。`,
+  removedUnread: (x) =>
+    `已移除 ${x} 的这份分享，但没能再读到名单，不知道对方有没有在别处又被添加。请重新打开看一下。`,
   addedAgain: (x) => `${x} 刚刚在别处又被添加了，现在仍能看。要移除，请再移除一次。`,
   removeGone: "没有添加上：对方刚刚在别处被移除了。",
   removeNoAnswer: "没有收到回答，可能已经移除了。请关闭后看名单。",
@@ -373,6 +393,17 @@ export const SHARED_EN: SharedStrings = {
   previewIs: "This is how they will see it.",
   added: (x) =>
     `Added ${x}. SaveSlot sends no email: send them the link, and they see it once signed in with this address.`,
+  addedBefore: (x) =>
+    `${x} was on the list already, and can see it. SaveSlot sends no email: you send them the link yourself.`,
+  addedNotSeen: (x, state, resumable) =>
+    `${x} was on the list already, but: ${state}.${resumable ? " For them to see it, look at what changed, and resume." : ""}`,
+  sharedWhat: [
+    "They see live results, data written later included.",
+    "Titles and text an Agent changes later are shown to them at once.",
+    "What they have seen cannot be taken back.",
+  ],
+  changedSince: (preview) =>
+    `This Artifact was changed after you looked at it. What it gives now is listed here; “${preview}” shows the data itself. Look before you go on.`,
   addNoAnswer:
     "No answer came, and they may have been added. Look at the list below, and add them again if they are not in it.",
 
@@ -397,6 +428,8 @@ export const SHARED_EN: SharedStrings = {
   removeStillPublic:
     "Anyone with the link can see this Artifact now, so they can still see it with the link.",
   removed: (x) => `Removed ${x}.`,
+  removedUnread: (x) =>
+    `This share with ${x} is removed, but the list could not be read again, so it is not known whether they were added somewhere else meanwhile. Open this again to look.`,
   addedAgain: (x) =>
     `${x} was added again somewhere else just now, and can still see it. Remove them once more.`,
   removeGone: "Not added: they were removed somewhere else just now.",

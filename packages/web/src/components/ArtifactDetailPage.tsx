@@ -26,7 +26,7 @@ import { type RefreshOutcome, RefreshScheduler } from "../artifact-refresh.ts";
 import { type WebClient, WebError } from "../client.ts";
 import { EvaluationShare, paramsKey, type SharedEvaluation } from "../evaluation-share.ts";
 import { dropShareHash, useShareHash } from "../hooks/useShareHash.ts";
-import { seenBy, sharedWith, useShares } from "../hooks/useShares.ts";
+import { type Seen, seenBy, sharedWith, useShares } from "../hooks/useShares.ts";
 import { formatInstantShort, getStrings, type ViewerLocale } from "../i18n.ts";
 import { useViewerTitle } from "../viewer-title.ts";
 import { DeleteConfirmModal } from "./DeleteConfirmModal.tsx";
@@ -203,12 +203,6 @@ export function ArtifactDetailPage({
   const [menuOpen, setMenuOpen] = useState(false);
   const shares = useShares(client, artifactId, shareable, onUnauthorized);
   const reloadShares = shares.reload;
-  const openShare = useCallback(() => {
-    setMenuOpen(false);
-    setDrawer("share");
-    reloadShares();
-  }, [reloadShares]);
-  useShareHash(shareable && data !== null, openShare);
   const menuRef = useRef<HTMLDivElement>(null);
 
   const activeParamsRef = useRef(activeParams);
@@ -383,6 +377,38 @@ export function ArtifactDetailPage({
     },
     [readArtifact, takeHeld],
   );
+
+  const [seenShared, setSeenShared] = useState<Seen>();
+  const [rereading, setRereading] = useState(0);
+  /**
+   * How it is shared, then the page: changed between the two, the page has the newer content, and
+   * the service refuses the `acceptance` of the older.
+   */
+  const rereadShared = useCallback(async () => {
+    setRereading((n) => n + 1);
+    try {
+      await reloadShares();
+      await loadArtifact(true);
+    } finally {
+      setRereading((n) => n - 1);
+    }
+  }, [reloadShares, loadArtifact]);
+  const bothRead = data !== null && shares.value !== undefined && !shares.loading;
+  const acceptance = shares.value?.acceptance;
+  // The first time only: the ones read later are compared with it.
+  useEffect(() => {
+    const rev = dataRef.current?.artifact.rev;
+    if (bothRead && rev !== undefined) setSeenShared((was) => was ?? { acceptance, rev });
+  }, [bothRead, acceptance]);
+  const openShare = useCallback(() => {
+    setMenuOpen(false);
+    setDrawer("share");
+    // The page may have been refreshed since: what it shows now is what was seen of it.
+    const rev = dataRef.current?.artifact.rev;
+    if (rev !== undefined) setSeenShared((was) => was && { ...was, rev });
+    void rereadShared();
+  }, [rereadShared]);
+  useShareHash(shareable && data !== null, openShare);
 
   /**
    * An evaluation of this Artifact, made by this page or another of the browser: shown when it has
@@ -683,7 +709,7 @@ export function ArtifactDetailPage({
     setMenuOpen(false);
     setDrawerData(data);
     setDrawer(kind);
-    if (kind === "delete") shares.reload();
+    if (kind === "delete") void shares.reload();
   };
 
   const seen = shares.value === undefined ? undefined : seenBy(shares.value);
@@ -929,7 +955,10 @@ export function ArtifactDetailPage({
           artifactId={artifactId}
           title={displayTitle}
           blocks={rawBlocks}
-          shares={shares}
+          shares={{ ...shares, loading: shares.loading || rereading > 0, reload: rereadShared }}
+          rev={data.artifact.rev}
+          seen={seenShared}
+          onSeen={setSeenShared}
           theme={theme}
           locale={locale}
           onClose={() => {

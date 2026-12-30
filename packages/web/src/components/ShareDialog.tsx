@@ -13,7 +13,7 @@ import { flushSync } from "react-dom";
 import { answered } from "../asked.ts";
 import { type WebClient, WebError } from "../client.ts";
 import { useFresh } from "../hooks/useAsked.ts";
-import { type Shares, seenBy, unusable } from "../hooks/useShares.ts";
+import { type Seen, type Shares, seenBy, unusable } from "../hooks/useShares.ts";
 import { formatInstantFull, formatInstantShort, getStrings, type ViewerLocale } from "../i18n.ts";
 import type { SharedStrings } from "../i18n-shared.ts";
 import { formatError } from "../pending-helpers.ts";
@@ -33,7 +33,12 @@ interface Props {
   readonly title: string;
   /** The Artifact's, to name its queries by. */
   readonly blocks: readonly unknown[];
-  readonly shares: Shares & { readonly reload: () => void };
+  readonly shares: Shares & { readonly reload: () => Promise<void> };
+  /** The revision the page shows. */
+  readonly rev: number;
+  /** What was shown before it was read again. */
+  readonly seen: Seen | undefined;
+  readonly onSeen: (seen: Seen) => void;
   readonly theme: ThemeMode;
   readonly locale: ViewerLocale;
   readonly onClose: () => void;
@@ -49,12 +54,19 @@ function refusalOf(e: WebError, t: SharedStrings): string | undefined {
   return e.reason === undefined ? undefined : t.refused[e.reason];
 }
 
-export function ShareDialog({ shares, onClose, ...p }: Props) {
+export function ShareDialog({ shares, rev, seen: shown, onSeen, onClose, ...p }: Props) {
   const { client, artifactId, locale } = p;
   const s = getStrings(locale);
   const t = s.shared;
   const id = useId();
-  const { value: now, reload } = shares;
+  const { value: now } = shares;
+  const reload = () => void shares.reload();
+  /** Not what was seen: said, with what it gives now, before anything is sent. */
+  const changed =
+    now?.acceptance !== undefined &&
+    shown !== undefined &&
+    (now.acceptance !== shown.acceptance || rev !== shown.rev);
+  const agreed = () => onSeen({ acceptance: now?.acceptance, rev });
   const [email, setEmail] = useState("");
   const [sending, setSending] = useState<"add" | "unpublish">();
   /** What was done, or why it was not; `copy`: with the link to send beside it. */
@@ -103,7 +115,12 @@ export function ShareDialog({ shares, onClose, ...p }: Props) {
       async () => {
         const share = await client.share(artifactId, { email: to }, acceptance);
         setEmail("");
-        tell(t.added(share.email ?? to), { copy: true });
+        agreed();
+        const who = share.email ?? to;
+        if (share.state === "not_opened") tell(t.added(who), { copy: true });
+        // On the list already, and it stays as it was: not always seen.
+        else if (share.state === "active") tell(t.addedBefore(who), { copy: true });
+        else tell(t.addedNotSeen(who, t.shareStates[share.state], share.state === "paused"));
       },
       t.addNoAnswer,
     );
@@ -120,7 +137,19 @@ export function ShareDialog({ shares, onClose, ...p }: Props) {
 
   const heading = t.shareWhat(p.title);
   const seen = now === undefined ? undefined : seenBy(now);
-  const steps = { ...p, now, onClose: () => setStep(undefined), onDone: tell, onChanged: reload };
+  const steps = {
+    ...p,
+    now,
+    changed,
+    reading: shares.loading,
+    onClose: () => setStep(undefined),
+    onDone: tell,
+    onAgreed: (text: string) => {
+      agreed();
+      tell(text);
+    },
+    onChanged: reload,
+  };
   return (
     <>
       <Overlay label={heading} centered onEscape={onClose} onBackdrop={onClose}>
@@ -194,6 +223,13 @@ export function ShareDialog({ shares, onClose, ...p }: Props) {
                     </button>
                   </p>
                 )}
+                {changed && now.gives !== undefined && (
+                  <div className="wv-banner wv-banner-neutral wv-share-changed" role="alert">
+                    <span>{t.changedSince(t.preview)}</span>
+                    <Gives gives={now.gives} blocks={p.blocks} t={t} open />
+                  </div>
+                )}
+                {now.can_add && now.blocked === undefined && <Notes of={t.sharedWhat} />}
                 <div ref={toldRef} role="status" tabIndex={-1} className="wv-share-told">
                   {told !== undefined && (
                     <div className={`wv-banner wv-banner-${told.bad ? "bad" : "good"}`}>
@@ -456,20 +492,27 @@ function Person({
 
 // --- What is asked about first --------------------------------------------------------------------
 
-interface StepProps extends Omit<Props, "shares"> {
+interface StepProps extends Omit<Props, "shares" | "rev" | "seen" | "onSeen"> {
   readonly now: ArtifactSharesResult | undefined;
+  /** What it gives is not what was seen last. */
+  readonly changed: boolean;
+  /** It is being read again: nothing is sent until that is shown. */
+  readonly reading: boolean;
   /** Done: closes it, and says so in the dialog below. */
   readonly onDone: (text: string) => void;
+  /** The same, of what gives access to what was shown. */
+  readonly onAgreed: (text: string) => void;
   /** Refused, or not known: how it stands is read again. */
   readonly onChanged: () => void;
 }
 
 function Ask({
   run,
+  reading,
   onChanged,
   refusal,
   ...p
-}: Pick<StepProps, "onChanged" | "locale" | "onClose" | "onUnauthorized"> & {
+}: Pick<StepProps, "reading" | "onChanged" | "locale" | "onClose" | "onUnauthorized"> & {
   readonly title: string;
   readonly confirm: string;
   readonly danger?: boolean;
@@ -485,7 +528,7 @@ function Ask({
       title={p.title}
       confirm={p.confirm}
       danger={p.danger ?? false}
-      ready={p.ready ?? true}
+      ready={(p.ready ?? true) && !reading}
       noAnswer={p.noAnswer}
       locale={p.locale}
       onClose={p.onClose}
@@ -513,7 +556,7 @@ const Notes = ({ of }: { readonly of: readonly string[] }) => (
   </ul>
 );
 
-function PublishDialog({ client, artifactId, blocks, now, onDone, ...p }: StepProps) {
+function PublishDialog({ client, artifactId, blocks, now, changed, onAgreed, ...p }: StepProps) {
   const t = getStrings(p.locale).shared;
   const acceptance = now?.acceptance;
   return (
@@ -526,12 +569,14 @@ function PublishDialog({ client, artifactId, blocks, now, onDone, ...p }: StepPr
       run={async () => {
         if (acceptance === undefined) return;
         await client.publish(artifactId, acceptance);
-        onDone(t.published);
+        onAgreed(t.published);
       }}
     >
       <Notes of={t.publishWhat} />
+      {changed && <p className="wv-hint-text">{t.changedSince(t.preview)}</p>}
       {now?.gives !== undefined ? (
-        <Gives gives={now.gives} blocks={blocks} t={t} />
+        // Whoever opens the link switches no parameter.
+        <Gives gives={{ ...now.gives, params: undefined }} blocks={blocks} t={t} open={changed} />
       ) : (
         <p className="wv-hint-text">{t.whyNot(now?.blocked)}</p>
       )}
@@ -549,7 +594,7 @@ function pausedOf(now: ArtifactSharesResult, t: SharedStrings) {
   ].filter((x) => x.state === "paused");
 }
 
-function ResumeDialog({ client, artifactId, blocks, now, onDone, ...p }: StepProps) {
+function ResumeDialog({ client, artifactId, blocks, now, onAgreed, ...p }: StepProps) {
   const t = getStrings(p.locale).shared;
   const paused = now === undefined ? [] : pausedOf(now, t);
   const alike = new Map<string, typeof paused>();
@@ -581,7 +626,7 @@ function ResumeDialog({ client, artifactId, blocks, now, onDone, ...p }: StepPro
           else await client.share(artifactId, { share: x.share }, x.acceptance);
           done.current.push(x.who);
         }
-        onDone(t.resumed);
+        onAgreed(t.resumed);
       }}
     >
       {[...alike].map(([key, list]) => (
@@ -592,6 +637,7 @@ function ResumeDialog({ client, artifactId, blocks, now, onDone, ...p }: StepPro
           )}
         </section>
       ))}
+      <Notes of={t.sharedWhat} />
       {cannot !== undefined && <p className="wv-hint-text">{t.whyNotResume(cannot.blocked)}</p>}
     </Ask>
   );
@@ -655,6 +701,7 @@ function RemoveDialog({
         const again =
           x.email !== undefined && left?.shares.some((y) => y.email === x.email && !unusable(y));
         if (again) return onDone(t.addedAgain(name));
+        if (left === undefined && !off) return onDone(t.removedUnread(name));
         onDone(
           off ? t.takenOff : [t.removed(name), ...(open ? [t.removeStillPublic] : [])].join(" "),
         );
