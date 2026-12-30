@@ -2038,8 +2038,8 @@ describe("the web viewer's routes, server mode", () => {
         send(s, {
           method,
           path: "/s/evaluate",
-          // As a page without an origin sends it, so that no preflight is asked for.
-          headers: { origin: "null", "content-type": "text/plain;charset=UTF-8", ...headers },
+          // As a page without an origin sends it.
+          headers: { origin: "null", "content-type": "application/json", ...headers },
           ...(method === "POST" ? { body: JSON.stringify(body) } : {}),
         });
       const refused = async (r: Promise<Reply>) => {
@@ -2123,7 +2123,7 @@ describe("the web viewer's routes, server mode", () => {
     "every request of the viewer's client that is not a plain read is one the service takes: sent by the client itself, whose bodies a test that writes its own does not see",
     async () => {
       const { row } = await twoSlotsOfJars("cellarium", "loft");
-      const { client: signedInClient } = await viewerClient();
+      const { client: signedInClient, web } = await viewerClient();
       const called = new Set<string>();
       const client = new Proxy(signedInClient, {
         get: (on, name) => {
@@ -2168,6 +2168,27 @@ describe("the web viewer's routes, server mode", () => {
       expect(await client.unshare(id, `sh_${"0".repeat(16)}`).catch((e: WebError) => e.code)).toBe(
         "not_found",
       );
+      // Opening asks the control database's clock, which is not this server's.
+      await store.write((tx) =>
+        tx.query("UPDATE web_sessions SET expires_at = '2099-01-01T00:00:00.000Z'"),
+      );
+      // Opened by the owner, their own; by a share or a token that names nothing, not found.
+      const { link } = (await web("POST", `/web/artifacts/${id}/link`)).body;
+      const own = new URL(link as string).hash.slice("#t=".length);
+      expect(await client.openShared({ token: own })).toEqual({ own: id });
+      for (const x of [{ token: "none" }, { share: `sh_${"0".repeat(16)}` }])
+        expect((await refusal(client.openShared(x))).slice(0, 2)).toEqual(["not_found", "share"]);
+      // The sandboxed page's: a credential that is none is told so, for it to get another.
+      const bad = await send(s, {
+        method: "POST",
+        path: "/s/shared/evaluate",
+        headers: { origin: "null", "content-type": "application/json" },
+        body: JSON.stringify({ view: "none" }),
+      });
+      expect([bad.status, json(bad).error.reason]).toEqual([401, "view_expired"]);
+      expect(bad.headers).toMatchObject({ "access-control-allow-origin": "*" });
+      expect(bad.headers).not.toHaveProperty("www-authenticate");
+      expect(JSON.stringify(logged)).not.toContain(own);
       expect(await client.setOwnName("Robin")).toEqual({ name: "Robin" });
       expect(await client.setOwnName(null)).toEqual({ name: undefined });
       await client.deleteArtifact(id, await rev());
@@ -2219,7 +2240,7 @@ describe("the web viewer's routes, server mode", () => {
         "resolveTableById",
       ];
       // Requests of the version before, which the service does not take any more.
-      const old = ["confirmShare", "evaluateShared", "inviteToShare"];
+      const old = ["confirmShare", "inviteToShare"];
       const all = Object.entries(Object.getOwnPropertyDescriptors(WebClient.prototype))
         .filter(([name, d]) => name !== "constructor" && typeof d.value === "function")
         .map(([name]) => name);

@@ -31,7 +31,7 @@ import type { ValidationDetail } from "./validation.ts";
  * reasons each gives (none: `[]`). The domain codes' are contract-core's.
  */
 export const OUTER_ERROR_REASONS = {
-  unauthenticated: ["missing", "invalid", "revoked", "expired", "account_disabled"],
+  unauthenticated: ["missing", "invalid", "revoked", "expired", "view_expired", "account_disabled"],
   insufficient_scope: [],
   rate_limited: ["quota", "busy", "min_interval"],
   handle_expired: [

@@ -65,6 +65,7 @@ import {
   tokenHash,
   type UserId,
   WEB_OPERATIONS,
+  type WebAsker,
   waiterOf,
   webOnly,
 } from "@fluxvita/saveslot-service";
@@ -261,7 +262,7 @@ async function shareRequest(o: {
   readonly task?: string | undefined;
   readonly idempotencyKey?: string | undefined;
   /** The web session it came with; none of another kind. */
-  readonly web?: { readonly email?: string };
+  readonly web?: WebAsker;
 }): Promise<unknown> {
   const { ctx, caller, operation } = o;
   const call = kernelCall({
@@ -287,7 +288,7 @@ async function shareRequest(o: {
   const user = caller.principal.actor as UserId;
   // What others share is read in their tenants: its own is not held meanwhile, or one request
   // would keep two open.
-  if (operation === "shared.list" || operation === "shared.evaluate") caller.release?.();
+  if (operation.startsWith("shared.")) caller.release?.();
   return sharing.run({
     user,
     tenant: caller.tenant,
@@ -706,6 +707,11 @@ const ROUTES: readonly Route[] = [
   route("GET", "/v1/shared", "shared", {
     operation: "shared.list",
     params: (_, q) => q,
+  }),
+  route("POST", "/v1/shared/open", "shared_open", {
+    operation: "shared.open",
+    webOnly: true,
+    body: true,
   }),
   route("POST", "/v1/shared/{}/evaluate", "shared_evaluate", {
     operation: "shared.evaluate",
@@ -1538,7 +1544,9 @@ export function handleApi(api: Api, req: IncomingMessage, res: ServerResponse): 
           task,
           idempotencyKey,
           now: requestNow,
-          ...(webCaller !== undefined ? { web: webCaller.session } : {}),
+          ...(webCaller !== undefined && webToken !== undefined
+            ? { web: { ...webCaller.session, session: tokenHash(webToken) } }
+            : {}),
         });
         send(req, res, 200, result);
         record?.({ ok: true });

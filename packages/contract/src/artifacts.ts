@@ -518,6 +518,14 @@ export type PublicEvaluateResult =
   /** Paused, or its data source is gone; which one is not said. */
   | { available: false };
 
+/** shared.open: by the token of a link, or by a share of the list */
+export type SharedOpenParams = { token: string } | { share: ShareId };
+export type SharedOpenResult =
+  /** The view credential, for the sandboxed page. */
+  | { view: string; expires_at: Instant }
+  /** It is the caller's own. */
+  | { own: ArtifactId };
+
 /** shared.list */
 export interface SharedListParams {
   /** 20 by default and at most. */
@@ -544,11 +552,14 @@ export interface SharedEntry {
 }
 
 /** shared.evaluate */
-export interface SharedEvaluateParams {
-  share: ShareId;
+export type SharedEvaluateParams = (
+  | { share: ShareId }
+  /** The view credential, which names the share: from the sandboxed page. */
+  | { view: string }
+) & {
   params?: Record<ParamName, ParamValue>;
   if_none_match?: string;
-}
+};
 
 /** The Spec as given to the other account: no queries, no hidden block. */
 export type SharedView = Record<string, unknown>;

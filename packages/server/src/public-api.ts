@@ -7,16 +7,21 @@
 // is answered here.
 
 import type { IncomingMessage, ServerResponse } from "node:http";
-import type { PublicEvaluateResult } from "@fluxvita/saveslot-contract";
+import type { PublicEvaluateResult, SharedEvaluateResult } from "@fluxvita/saveslot-contract";
 import { ContractError, TenantRateLimiter } from "@fluxvita/saveslot-service";
 import { sendError } from "./api.ts";
 import { readBytes, send } from "./http-io.ts";
 import { VIEWER_HEADERS } from "./web-files.ts";
 
-/** `public.evaluate`. */
+/** `public.evaluate`, by a link's token. */
 export const PUBLIC_EVALUATE_PATH = "/s/evaluate";
+/** `shared.evaluate`, by a view credential. */
+export const VIEW_EVALUATE_PATH = "/s/shared/evaluate";
 
-/** Requests a minute of one source address, one with a wrong token too (07-public-links §5). */
+/**
+ * Requests a minute of one source address, to each of the two endpoints: one with a wrong token, or
+ * a credential that is not good, too (07-public-links §5).
+ */
 export const PUBLIC_SOURCE_PER_MINUTE = 60;
 
 const HEADERS: Readonly<Record<string, string>> = {
@@ -37,14 +42,24 @@ export interface PublicApi {
     readonly token: unknown;
     readonly ifNoneMatch?: unknown;
   }) => Promise<PublicEvaluateResult>;
-  /** Counts by source address; `PUBLIC_SOURCE_PER_MINUTE` a minute. */
-  readonly sources: TenantRateLimiter;
+  readonly evaluateView: (o: {
+    readonly view: unknown;
+    readonly params?: unknown;
+    readonly ifNoneMatch?: unknown;
+  }) => Promise<SharedEvaluateResult>;
+  /** Each counts by source address; `PUBLIC_SOURCE_PER_MINUTE` a minute. */
+  readonly sources: Readonly<
+    Record<typeof PUBLIC_EVALUATE_PATH | typeof VIEW_EVALUATE_PATH, TenantRateLimiter>
+  >;
   /** Told of an error that is not the contract's; the answer says nothing of it. */
   readonly failed: (e: unknown) => void;
 }
 
-export const publicSources = (monotonic: () => number): TenantRateLimiter =>
-  new TenantRateLimiter(PUBLIC_SOURCE_PER_MINUTE, PUBLIC_SOURCE_PER_MINUTE, monotonic);
+export const publicSources = (monotonic: () => number): PublicApi["sources"] => {
+  const one = () =>
+    new TenantRateLimiter(PUBLIC_SOURCE_PER_MINUTE, PUBLIC_SOURCE_PER_MINUTE, monotonic);
+  return { [PUBLIC_EVALUATE_PATH]: one(), [VIEW_EVALUATE_PATH]: one() };
+};
 
 async function bodyOf(req: IncomingMessage): Promise<Readonly<Record<string, unknown>>> {
   let v: unknown;
@@ -77,17 +92,29 @@ export function refusePublic(req: IncomingMessage, res: ServerResponse, e: Contr
 }
 
 /**
- * Answers a request to `PUBLIC_EVALUATE_PATH` from the source address `remote`. The request line is
- * the caller's: it has neither the token nor its hash.
+ * Answers a request to `PUBLIC_EVALUATE_PATH` or `VIEW_EVALUATE_PATH` from the source address
+ * `remote`. The request line is the caller's: it has neither what the body names nor its hash.
  */
 export async function handlePublic(
   api: PublicApi,
   req: IncomingMessage,
   res: ServerResponse,
   remote: string,
+  path: typeof PUBLIC_EVALUATE_PATH | typeof VIEW_EVALUATE_PATH,
 ): Promise<void> {
   if (begun(req, res)) return;
+  const open = path === PUBLIC_EVALUATE_PATH;
+  const takes = open ? ["token", "if_none_match"] : ["view", "params", "if_none_match"];
   try {
+    if (req.method === "OPTIONS") {
+      res.writeHead(204, {
+        "access-control-allow-methods": "POST",
+        "access-control-allow-headers": "Content-Type",
+        "access-control-max-age": "600",
+      });
+      res.end();
+      return;
+    }
     if (req.method !== "POST") {
       res.writeHead(405, { allow: "OPTIONS, POST", "content-length": 0 });
       res.end();
@@ -95,7 +122,7 @@ export async function handlePublic(
     }
     // Before anything is read: trying tokens is limited, and does not reach the control database.
     try {
-      api.sources.take(remote);
+      api.sources[path].take(remote);
     } catch (e) {
       // It counts tenants elsewhere, and says so.
       throw e instanceof ContractError
@@ -104,11 +131,19 @@ export async function handlePublic(
     }
     if (req.headers.authorization !== undefined) throw malformed("authorization");
     const body = await bodyOf(req);
-    for (const k of Object.keys(body))
-      if (k !== "token" && k !== "if_none_match") throw malformed(k);
+    for (const k of Object.keys(body)) if (!takes.includes(k)) throw malformed(k);
     const etag = body["if_none_match"];
     if (etag !== undefined && typeof etag !== "string") throw malformed("if_none_match");
-    send(req, res, 200, await api.evaluate({ token: body["token"], ifNoneMatch: etag }));
+    const { token, view, params } = body;
+    const given = etag !== undefined ? { ifNoneMatch: etag } : {};
+    send(
+      req,
+      res,
+      200,
+      open
+        ? await api.evaluate({ token, ...given })
+        : await api.evaluateView({ view, ...given, ...(params !== undefined ? { params } : {}) }),
+    );
   } catch (e) {
     if (e instanceof ContractError) sendError(req, res, e, { challenge: false });
     else {

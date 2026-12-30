@@ -169,6 +169,7 @@ export const httpDriver =
       "artifact.publish": { method: "POST", path: `/v1/artifacts/${id}/public`, body: true },
       "artifact.unpublish": { method: "DELETE", path: `/v1/artifacts/${id}/public` },
       "shared.list": { method: "GET", path: "/v1/shared" },
+      "shared.open": { method: "POST", path: "/v1/shared/open" },
       "shared.evaluate": {
         method: "POST",
         path: `/v1/shared/${String(rest["share"])}/evaluate`,

@@ -1017,7 +1017,7 @@ describe("an Artifact shared with people by their address", () => {
         user: t.user,
         tenant: t.tenant,
         call: { ctx: call().ctx, params: { id: artifact, ...p } } as never,
-        web: { email: OWNER },
+        web: { session: "ab12", email: OWNER },
         warn: () => {},
       }) as Promise<Loose>;
 

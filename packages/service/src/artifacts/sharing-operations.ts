@@ -10,6 +10,7 @@ import { keysOnly } from "../operations.ts";
 import type { ArtifactPublishing } from "./publishing.ts";
 import { invalid } from "./reads.ts";
 import type { SharedWithMe } from "./shared.ts";
+import type { SharedViews } from "./shared-views.ts";
 import type { ArtifactSharing } from "./sharing.ts";
 
 /** The parameters each takes: any other is refused. */
@@ -24,6 +25,7 @@ const KEYS = {
   "artifact.unpublish": ["id"],
   "shared.list": ["limit", "position"],
   "shared.evaluate": ["share", "params", "if_none_match"],
+  "shared.open": ["token", "share"],
 } as const satisfies Partial<Record<Operation, readonly string[]>>;
 
 export type SharingOperation = keyof typeof KEYS;
@@ -31,14 +33,20 @@ export const isSharing = (o: Operation): o is SharingOperation => Object.hasOwn(
 
 type Warn = (event: string, fields: Readonly<Record<string, string>>) => void;
 
+/** A web session: the hash of its token, and the verified address of its login. */
+export interface WebAsker {
+  readonly session: string;
+  readonly email?: string;
+}
+
 export interface SharingCall {
   readonly operation: SharingOperation;
   readonly user: UserId;
   /** The caller's own tenant. */
   readonly tenant: TenantId;
   readonly call: Pick<KernelCall, "ctx" | "params">;
-  /** The web session it came with, with the verified address of its login; none of another kind. */
-  readonly web?: { readonly email?: string };
+  /** The web session it came with (`WebAsker`); none of another kind. */
+  readonly web?: WebAsker;
   readonly warn: Warn;
 }
 
@@ -69,17 +77,21 @@ export class SharingOperations {
   readonly #sharing: ArtifactSharing;
   readonly #shared: SharedWithMe;
   readonly #publishing: ArtifactPublishing;
+  readonly #views: Pick<SharedViews, "open"> | undefined;
   readonly #byEmail: boolean;
   constructor(o: {
     readonly sharing: ArtifactSharing;
     readonly shared: SharedWithMe;
     readonly publishing: ArtifactPublishing;
+    /** Absent when the web viewer is off: no web session, and nothing to open. */
+    readonly views?: Pick<SharedViews, "open">;
     /** `SAVESLOT_TRUST_VERIFIED_EMAIL`: off, no session has an address, whatever its row holds. */
     readonly byEmail: boolean;
   }) {
     this.#sharing = o.sharing;
     this.#shared = o.shared;
     this.#publishing = o.publishing;
+    this.#views = o.views;
     this.#byEmail = o.byEmail;
   }
 
@@ -130,6 +142,10 @@ export class SharingOperations {
           position: p["position"],
           now: o.call.ctx.now,
         });
+      case "shared.open":
+        if (this.#views === undefined || o.web === undefined)
+          throw new Error("shared.open without a web session");
+        return this.#views.open({ user: o.user, session: o.web.session }, p);
       case "shared.evaluate":
         return this.#shared.evaluate(o.user, {
           share: text(p, "share"),

@@ -2,7 +2,7 @@
 // manifest lists, never one guessed from its name, never the entry page.
 
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { createServer, request } from "node:http";
+import { createServer, type IncomingHttpHeaders, request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
@@ -83,6 +83,71 @@ describe("serveWebFile", () => {
         req.end();
       });
       expect(got).toEqual({ status: 200, cache: "no-cache" });
+    } finally {
+      await new Promise((r) => server.close(r));
+    }
+  });
+
+  it("the sandboxed page is given with its sandbox however its address is written, and not at all without an origin", async () => {
+    const dir = realpathSync(build());
+    mkdirSync(join(dir, "s"));
+    mkdirSync(join(dir, "assets"));
+    writeFileSync(join(dir, "index.html"), "the viewer");
+    writeFileSync(join(dir, "s", "index.html"), "the sandboxed page");
+    writeFileSync(join(dir, "assets", "s-Ab12Cd34.js"), "export {};");
+    writeFileSync(join(dir, "plain.txt"), "x");
+    const hashed = new Set(["assets/s-Ab12Cd34.js"]);
+    let origin: string | undefined = "https://view.example";
+    const server = createServer((req, res) => {
+      void serveWebFile(req, res, dir, req.url ?? "/", hashed, origin);
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    const { port } = server.address() as { port: number };
+    const get = (path: string) =>
+      new Promise<{ status: number; headers: IncomingHttpHeaders; body: string }>(
+        (resolve, reject) => {
+          const req = request({ host: "127.0.0.1", port, path }, (res) => {
+            let body = "";
+            res.setEncoding("utf8").on("data", (c: string) => {
+              body += c;
+            });
+            res.on("end", () =>
+              resolve({ status: res.statusCode ?? 0, headers: res.headers, body }),
+            );
+          });
+          req.on("error", reject);
+          req.end();
+        },
+      );
+    try {
+      const ways = ["/s/", "/s/index.html", "/%73/index.html", "/s/%69ndex.html", "/S/index.html"];
+      for (const path of ways) {
+        const { status, headers, body } = await get(path);
+        // Another case of the name is the same file on some file systems, and no file on others.
+        if (path.startsWith("/S") && status === 404) continue;
+        expect([path, status, body]).toEqual([path, 200, "the sandboxed page"]);
+        const csp = String(headers["content-security-policy"]);
+        expect(csp).toMatch(
+          /^sandbox allow-scripts allow-top-navigation-by-user-activation; default-src https:\/\/view\.example;/,
+        );
+        expect(csp).not.toMatch(/'self'|allow-same-origin/);
+        expect(csp).toContain("frame-ancestors 'none'");
+        expect(headers).toMatchObject({
+          "cache-control": "no-store",
+          "referrer-policy": "no-referrer",
+          "x-robots-tag": "noindex",
+        });
+        expect(headers).not.toHaveProperty("cross-origin-opener-policy");
+      }
+      // Only what the build named by its content can be read by a page without an origin.
+      const open = async (path: string) => (await get(path)).headers["access-control-allow-origin"];
+      expect(await open("/assets/s-Ab12Cd34.js")).toBe("*");
+      for (const path of ["/", "/s/", "/plain.txt", "/artifacts/ar_1"])
+        expect(await open(path)).toBeUndefined();
+      expect((await get("/")).headers["content-security-policy"]).not.toContain("sandbox");
+      // Local mode: nothing is shared.
+      origin = undefined;
+      for (const path of ["/s/", "/s/index.html"]) expect((await get(path)).status).toBe(404);
     } finally {
       await new Promise((r) => server.close(r));
     }

@@ -342,7 +342,7 @@ export interface Client {
   /** Artifacts other accounts share with this one (12-artifacts/06-sharing): a user session only. */
   readonly shared: {
     list(p?: SharedListParams): Promise<SharedListResult>;
-    evaluate(p: SharedEvaluateParams): Promise<SharedEvaluateResult>;
+    evaluate(p: Extract<SharedEvaluateParams, { share: unknown }>): Promise<SharedEvaluateResult>;
   };
   readonly slots: {
     /** Removes an empty slot, by its ID only (04-contract §17). */

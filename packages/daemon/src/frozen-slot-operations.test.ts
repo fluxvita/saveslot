@@ -618,6 +618,7 @@ const PROBES: Readonly<Record<Operation, readonly Probe[]>> = {
   "artifact.unpublish": [],
   "shared.list": [],
   "shared.evaluate": [],
+  "shared.open": [],
   "artifact.catalog": [
     { by: "block types", params: () => ({}), frozen: each("silent"), control: answered },
   ],

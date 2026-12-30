@@ -134,6 +134,7 @@ export const OPERATIONS = {
   "artifact.unpublish": { scope: "user_session" },
   "shared.list": { scope: "user_session", paged: true },
   "shared.evaluate": { scope: "user_session" },
+  "shared.open": { scope: "user_session", webOnly: true },
 } as const satisfies Readonly<Record<string, OperationRule>>;
 export type Operation = keyof typeof OPERATIONS;
 
@@ -180,6 +181,7 @@ export const WEB_OPERATIONS: ReadonlySet<Operation> = new Set<Operation>([
   "artifact.publish",
   "artifact.unpublish",
   "shared.list",
+  "shared.open",
   "catalog",
   "query",
   "history",

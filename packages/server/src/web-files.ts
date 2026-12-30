@@ -33,6 +33,27 @@ export const VIEWER_HEADERS: Readonly<Record<string, string>> = {
   "cross-origin-opener-policy": "same-origin",
 };
 
+/** The directory of the sandboxed page, in the files and in the address. */
+const SANDBOX = "s/";
+
+/**
+ * The headers of the sandboxed page, on the viewer origin `origin` (01-origins «3. Response
+ * headers»): the browser gives it no origin of its own, so it reaches neither the viewer's session
+ * nor its storage. The origin is named where the viewer says `'self'`, which matches nothing there.
+ */
+export function sandboxHeaders(origin: string): Readonly<Record<string, string>> {
+  return {
+    "content-security-policy": [
+      "sandbox allow-scripts allow-top-navigation-by-user-activation",
+      VIEWER_CONTENT_SECURITY_POLICY.replaceAll("'self'", origin),
+    ].join("; "),
+    "x-content-type-options": "nosniff",
+    "referrer-policy": "no-referrer",
+    "x-robots-tag": "noindex",
+    "cache-control": "no-store",
+  };
+}
+
 /** The headers `/web/…`'s answers add (01-origins §3). */
 export const VIEWER_API_HEADERS: Readonly<Record<string, string>> = {
   "cache-control": "no-store",
@@ -76,7 +97,7 @@ export async function hashedFiles(root: string): Promise<ReadonlySet<string>> {
       ...(Array.isArray(c.css) ? c.css : []),
       ...(Array.isArray(c.assets) ? c.assets : []),
     ])
-      if (typeof f === "string" && f !== "index.html") out.add(f);
+      if (typeof f === "string" && !f.endsWith(".html")) out.add(f);
   }
   return out;
 }
@@ -120,6 +141,8 @@ export async function serveWebFile(
   path: string,
   /** The hashed files (`hashedFiles`): cached for a year; every other file, `no-cache`. */
   hashed: ReadonlySet<string>,
+  /** The viewer origin, where what others share is shown; without it there is no sandboxed page. */
+  sandbox?: string,
 ): Promise<number> {
   for (const [k, v] of Object.entries(VIEWER_HEADERS)) res.setHeader(k, v);
   if (req.method !== "GET" && req.method !== "HEAD") {
@@ -127,13 +150,23 @@ export async function serveWebFile(
     res.end();
     return 405;
   }
-  const parts = segments(path);
+  const parts = segments(path === `/${SANDBOX}` ? `/${SANDBOX}index.html` : path);
   let file = parts === undefined ? undefined : await fileIn(root, parts);
   let rel = parts?.join("/") ?? "";
   // A client-side route (`/artifacts/{id}`): no extension, no file; the entry page answers it.
   if (file === undefined && parts !== undefined && extname(rel) === "") {
     file = await fileIn(root, ["index.html"]);
     rel = "index.html";
+  }
+  // By where the file is, never by how the address was written: whatever is of the sandboxed page is
+  // never given without its sandbox.
+  const sandboxed = file?.startsWith(join(root, SANDBOX)) === true;
+  if (sandboxed) {
+    if (sandbox === undefined) file = undefined;
+    else {
+      for (const k of Object.keys(VIEWER_HEADERS)) res.removeHeader(k);
+      for (const [k, v] of Object.entries(sandboxHeaders(sandbox))) res.setHeader(k, v);
+    }
   }
   const type = file === undefined ? undefined : TYPES[extname(file).toLowerCase()];
   if (file === undefined || type === undefined) {
@@ -145,7 +178,15 @@ export async function serveWebFile(
   res.writeHead(200, {
     "content-type": type,
     "content-length": body.length,
-    "cache-control": hashed.has(rel) ? "public, max-age=31536000, immutable" : "no-cache",
+    ...(sandboxed
+      ? {}
+      : hashed.has(rel)
+        ? {
+            "cache-control": "public, max-age=31536000, immutable",
+            // The sandboxed page has no origin, so to it these come from another.
+            "access-control-allow-origin": "*",
+          }
+        : { "cache-control": "no-cache" }),
   });
   res.end(req.method === "HEAD" ? undefined : body);
   return 200;

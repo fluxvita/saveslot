@@ -72,6 +72,7 @@ import {
   requestTarget,
   sendError,
   serveWebFile,
+  VIEW_EVALUATE_PATH,
   VIEWER_API_HEADERS,
   VIEWER_HEADERS,
   WEB_LOGIN_PATH,
@@ -137,6 +138,8 @@ import {
   requestIdOf,
   requestSource,
   residueContext,
+  SharedOpening,
+  SharedViews,
   SharedWithMe,
   SharingOperations,
   serverCallers,
@@ -157,6 +160,7 @@ import {
   trustedProxies,
   type UserId,
   upgradeTables,
+  VIEW_CREDENTIAL_PURPOSE,
   WEB_CSRF_PURPOSE,
   WEB_ISSUER,
   type WebSessions,
@@ -1499,7 +1503,7 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
             return;
           }
           // The sandboxed page can read only what carries these endpoints' headers.
-          if (path === PUBLIC_EVALUATE_PATH && side === "viewer") {
+          if ((path === PUBLIC_EVALUATE_PATH || path === VIEW_EVALUATE_PATH) && side === "viewer") {
             refusePublic(req, res, refused);
             return;
           }
@@ -1510,13 +1514,16 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
         // The viewer origin serves its files and `/web/…` only (01-origins §1, §3); the service
         // origin serves no `/web/…`.
         if (side === "viewer" && webRoot !== undefined) {
-          if (path === PUBLIC_EVALUATE_PATH && publicApi !== undefined) {
+          if (
+            (path === PUBLIC_EVALUATE_PATH || path === VIEW_EVALUATE_PATH) &&
+            publicApi !== undefined
+          ) {
             const started = Date.now();
-            await handlePublic(publicApi, req, res, remote);
+            await handlePublic(publicApi, req, res, remote, path);
             requestLine({
               ...requestField(req),
               method: req.method ?? "",
-              route: "public_evaluate",
+              route: path === PUBLIC_EVALUATE_PATH ? "public_evaluate" : "view_evaluate",
               status: res.statusCode,
               ms: Date.now() - started,
             });
@@ -1534,7 +1541,7 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
             res.end();
             return;
           }
-          await serveWebFile(req, res, webRoot, path, webHashed);
+          await serveWebFile(req, res, webRoot, path, webHashed, config.web?.origin);
           return;
         }
         // `/web/…` on the service origin: not the viewer origin, so misdirected (02-sessions §5).
@@ -1734,6 +1741,16 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
       role: appRole,
       byEmail: config.trustVerifiedEmail === true,
     });
+    const shared = new SharedWithMe({
+      db,
+      pool: lending,
+      cursors,
+      role: appRole,
+      warn,
+      monotonic: () => performance.now(),
+    });
+    const byEmail = config.trustVerifiedEmail === true;
+    let views: SharedViews | undefined;
     if (config.web !== undefined) {
       const publicView = new PublicView({
         db,
@@ -1744,8 +1761,17 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
         warn,
         monotonic: () => performance.now(),
       });
+      const sharedViews = new SharedViews({
+        opening: new SharedOpening({ db, pool: lending, role: appRole, byEmail }),
+        shared,
+        keys: cursors.derive(VIEW_CREDENTIAL_PURPOSE),
+        now,
+        ...(config.verifyEmailUrl !== undefined ? { verifyEmailUrl: config.verifyEmailUrl } : {}),
+      });
+      views = sharedViews;
       publicApi = {
         evaluate: (given) => publicView.evaluate(given),
+        evaluateView: (given) => sharedViews.evaluate(given),
         sources: publicSources(() => performance.now()),
         failed: (e) => warn("public_evaluate_failed", { error: errorKind(e) }),
       };
@@ -1761,15 +1787,9 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
           ? { address: (token: string) => `${config.web?.origin}/s/#t=${token}` }
           : {}),
       }),
-      shared: new SharedWithMe({
-        db,
-        pool: lending,
-        cursors,
-        role: appRole,
-        warn,
-        monotonic: () => performance.now(),
-      }),
-      byEmail: config.trustVerifiedEmail === true,
+      shared,
+      ...(views !== undefined ? { views } : {}),
+      byEmail,
     });
     let scanningDeletions = false;
     const scan = () => {
