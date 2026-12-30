@@ -921,3 +921,48 @@ it(
   },
   T,
 );
+
+// The fourth write, on another field, gives the entity a value from 11-07 on, where the conflict is
+// then taken back up to. The constant's stretch from there rests on that write by way of what was put
+// back (03-deletion «Other»): the switch records it, and the stretch goes with it.
+it.each(HOW)(
+  "a constant from where a previous value was put back up to goes with whoever gave that day, the deletion %s",
+  async (how) => {
+    await draft([budget([text("amount"), text("owner")])]);
+    await start("we said one", "2026-10-01", { owner: "dora" });
+    const first = ver;
+    const off = { intent: "revoke", valid_from: "2026-11-03", valid_to: "2026-11-09" };
+    const r: Any = await w("off for days", [{ table: "budget", entity, ver, ...off }]);
+    nowSeen(r.ops[0].ver);
+    const stale = { valid_from: "2026-11-05", valid_to: "2026-11-07", set: { owner: "eve" } };
+    await say("we said two", stale, first, B);
+    const [open] = await rows("SELECT id FROM pending_items WHERE state = 'open'");
+    await say("we said secretword", {
+      valid_from: "2026-11-07",
+      valid_to: "2026-11-09",
+      set: { amount: "4" },
+      acknowledge: ["overwrite"],
+    });
+    const [gave] = await rows(
+      "SELECT max(seq)::int AS seq FROM log_content WHERE path = 'fields/f1/0'",
+    );
+    const item: Any = await pending(s.store, ctx(), { id: open.id } as never);
+    await resolve(s.store, ctx(), {
+      id: open.id,
+      item_ver: item.item_ver,
+      decision: "take_previous",
+    } as never);
+    await draft([budget([text("amount"), FILLED])]);
+    const [fill] = (await fills()).map((x) => JSON.parse(x.body));
+    expect(fill.valid).toEqual({ from: "2026-11-07", to: "2026-11-09" });
+    expect(fill.deps).toContainEqual({ event: gave.seq, field: "f1", k: 0 });
+    const before = await shown();
+    const d = await drop("secretword");
+    const left = before.filter((x) => !x.startsWith("2026-11-07"));
+    expect(left).toHaveLength(before.length - 1);
+    expect(await shown()).toEqual(left);
+    await finish(how, d.id, ["secretword"]);
+    expect(await shown()).toEqual(how === "cancelled" ? before : left);
+  },
+  T,
+);
