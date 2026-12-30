@@ -1850,6 +1850,11 @@ describe("carrying it out", () => {
              VALUES ($1, 'u_else', 'someone', $2, 'ar_x', 'v', 0, $3)`,
           [`sh_${a.tenant}`, a.tenant, NOW],
         );
+        await tx.query(
+          `INSERT INTO artifact_links (token_hash, link, tenant, artifact, created_at)
+             VALUES ($1, $1, $2, 'ar_x', $3)`,
+          [`pl_${a.tenant}`, a.tenant, NOW],
+        );
         await tx.query("INSERT INTO recent_login_issues VALUES ($1, 'ci_m', $2, $3, $3)", [
           a.tenant,
           o,
@@ -1908,6 +1913,7 @@ describe("carrying it out", () => {
           ["recent_login_issues", "tenant", a.tenant],
           ["invitations", "tenant", a.tenant],
           ["artifact_share_index", "tenant", a.tenant],
+          ["artifact_links", "tenant", a.tenant],
           ["principal_names", "tenant", a.tenant],
           ["credentials", "tenant", a.tenant],
           ["web_codes", "user_id", o],

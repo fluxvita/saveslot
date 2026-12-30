@@ -325,7 +325,9 @@ describe("a one-time code and its redemption", () => {
       // As an external login's provider gives it (the "inLogin" cases of ./external-identity.test.ts).
       const external: Pick<IdentityProvider, "inLogin"> = {
         inLogin: (u, l, n, fn) =>
-          identity.inLogin(u, l, n, (tx, login) => fn(tx, { ...login, sid: "sid-from-row" })),
+          identity.inLogin(u, l, n, (tx, login) =>
+            fn(tx, { ...login, sid: "sid-from-row", email: "lin@example.com", hasAuthTime: true }),
+          ),
       };
       const p = pkce();
       const code = await web.issueCode(external, {
@@ -347,6 +349,18 @@ describe("a one-time code and its redemption", () => {
       const r = await web.redeem(external, { code, verifier: p.verifier, now: NOW });
       expect(r.session.sid).toBe("sid-from-row");
       expect(await sids("web_sessions")).toEqual(["sid-from-row"]);
+      // The address and whether the login said when it was signed in come with it.
+      expect(r.session.email).toBe("lin@example.com");
+      expect((await web.sessionOf(r.token, NOW))?.email).toBe("lin@example.com");
+      const marks = async () =>
+        (
+          await db.read((tx) =>
+            tx.query("SELECT email, has_auth_time FROM web_sessions WHERE token_hash = $1", [
+              tokenHash(r.token),
+            ]),
+          )
+        ).rows;
+      expect(await marks()).toEqual([{ email: "lin@example.com", has_auth_time: true }]);
       // A login that has ended gets no code.
       await db.write((tx) => tx.query("DELETE FROM web_logins WHERE id = $1", [s.login]));
       await expect(
@@ -541,7 +555,7 @@ describe("revoke-all and the sweep", () => {
   );
 
   it(
-    "no web tables: revoke-all and the sweep do nothing, and the store is not opened",
+    "no web tables: revoke-all stops only what is public, the sweep does nothing, and the store is not opened",
     async () => {
       const bare = await testBackend().open(
         { kind: "pglite", dir: join(root, "bare") },
@@ -549,7 +563,26 @@ describe("revoke-all and the sweep", () => {
       );
       try {
         await initControlPlane(bare);
-        expect(await revokeAllWebSessions(bare)).toEqual({ sessions: 0, codes: 0, pending: 0 });
+        expect(await revokeAllWebSessions(bare)).toEqual({
+          sessions: 0,
+          codes: 0,
+          pending: 0,
+          public: 0,
+        });
+        // What is public is stopped there too: it is given without a session.
+        await bare.write(async (tx) => {
+          await tx.query(
+            "INSERT INTO tenants (id, owner, cell, database, state) VALUES ('t_1', 'u_1', 'c', 'd', 'active')",
+          );
+          await tx.query(
+            `INSERT INTO artifact_links
+               (token_hash, link, tenant, artifact, public_share, public_restore_count, created_at)
+             VALUES ('h', 'pl_1', 't_1', 'ar_1', 'sh_1', 0, $1)`,
+            [NOW],
+          );
+        });
+        expect((await revokeAllWebSessions(bare)).public).toBe(1);
+        expect((await revokeAllWebSessions(bare)).public).toBe(0);
         expect(await sweepWebSessions(bare, NOW)).toEqual({ codes: 0, sessions: 0 });
         await expect(openWebSessions(bare)).rejects.toMatchObject({ code: "web_not_initialized" });
       } finally {

@@ -21,7 +21,11 @@ import {
  * What the components show: the owner's own evaluation, or that of an Artifact shared with the
  * person who looks (12-artifacts/06-sharing «4. What the other account sees»), which has less in it.
  */
-export type ShownEvaluation = ArtifactEvaluation | SharedEvaluation;
+export type ShownEvaluation =
+  | ArtifactEvaluation
+  // The person's own preview has no share, and a public Artifact no parameters either.
+  | (Omit<SharedEvaluation, "share" | "etag" | "params"> &
+      Partial<Pick<SharedEvaluation, "params">>);
 export type ShownOutcome = QueryOutcome | SharedOutcome;
 
 /** A query's marks; of a shared Artifact only that there are some. */

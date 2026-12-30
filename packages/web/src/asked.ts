@@ -6,13 +6,7 @@
 import type { ConfirmationStatus } from "@fluxvita/saveslot-contract";
 import type { WebErrorBody } from "./session.ts";
 
-export type AskedKind =
-  | "connections.issue"
-  | "connections.update"
-  | "policy.set"
-  | "export"
-  | "artifact.share_invite"
-  | "artifact.share_confirm";
+export type AskedKind = "connections.issue" | "connections.update" | "policy.set" | "export";
 
 /** `unknown`: the service has it no more, so what came of it is not known. */
 export type AskedStatus = ConfirmationStatus["status"] | "unknown";
@@ -22,9 +16,9 @@ export interface AskedFor {
   readonly kind: AskedKind;
   /** The page it was started from, which shows it. */
   readonly place: string;
-  /** The ID of the connection, slot, Artifact, invitation or share; none for a new connection and an export. */
+  /** The ID of the connection or slot; none for a new connection and an export. */
   readonly target?: string;
-  /** The name of the connection, the slot, the Artifact, or the account it is shared with; empty for an export. */
+  /** The name of the connection or the slot; empty for an export. */
   readonly name: string;
 }
 

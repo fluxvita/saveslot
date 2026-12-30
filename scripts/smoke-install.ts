@@ -181,8 +181,12 @@ export function viewerProblems(daemon: string): string[] {
     problems.push(
       `${VIEWER_FILES}/.vite/manifest.json is missing: every file would be served no-cache`,
     );
-  if (!existsSync(join(at, "assets")) || readdirSync(join(at, "assets")).length === 0)
-    problems.push(`${VIEWER_FILES}/assets is missing or empty`);
+  const files = join(at, "static");
+  if (
+    !existsSync(files) ||
+    !readdirSync(files, { recursive: true }).some((f) => /\.js$/.test(String(f)))
+  )
+    problems.push(`${VIEWER_FILES}/static is missing or empty`);
   return problems;
 }
 

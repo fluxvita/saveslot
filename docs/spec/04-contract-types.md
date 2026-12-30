@@ -3508,6 +3508,7 @@ interface ShareChanges {
 interface ArtifactSharesParams { id: ArtifactId }
 interface ArtifactSharesResult {
   shares: ArtifactShare[];             // the first added first
+  invitations: [];                     // always empty: kept only for the command line of 0.7.0, which reads it; to be removed later
   access: "added" | "anyone";          // who can open it by the link: only the people added, or anyone who has it
   link?: string;                       // absent when none was made yet, and when it cannot be computed (12-artifacts/07-public-links §6)
   link_lost?: true;                    // there is a link, but it cannot be computed; it has to be reset before it can be copied again

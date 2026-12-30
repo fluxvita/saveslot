@@ -28,6 +28,7 @@ import {
   revokeServerConnection,
 } from "./server-connections.ts";
 import { ControlPlaneError } from "./server-control-plane.ts";
+import { errorKind } from "./tenant-deletion.ts";
 import { type OpenTenant, type TenantPool, TenantPoolError } from "./tenant-pool.ts";
 import type { WebSessions } from "./web-sessions.ts";
 
@@ -51,6 +52,8 @@ export type AuthenticateServer = (o: {
  * released, the same order as the limiter's least wait.
  */
 const BUSY_RETRY_AFTER = 1;
+/** How long a revision just saved waits for what is public of it to be counted (`revised`). */
+const REVISED_WAIT_MS = 1_000;
 /**
  * Seconds to wait for a server stopping (`stopping`): the process drains and its manager starts it
  * again within seconds; once it is up and catching up, the answer is `starting`.
@@ -145,6 +148,7 @@ function servedTenant(
     readonly artifactLink?: (id: string) => string;
     readonly viewerLink?: (path: string) => string;
     readonly hiddenSkills?: ReadonlySet<string>;
+    readonly warn?: (event: string, fields: Readonly<Record<string, string>>) => void;
   },
   tenant: TenantId,
   t: OpenTenant,
@@ -167,6 +171,25 @@ function servedTenant(
       deleted: async (artifact) => {
         await o.control.artifactShares?.dropArtifact(tenant, artifact).catch(() => {});
       },
+      revised: async (artifact) => {
+        // The revision is saved: neither a control database that fails nor a slow one is its matter.
+        const failed = (error: string) =>
+          o.warn?.("public_revision_not_counted", { tenant, error });
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const late = new Promise<void>((done) => {
+          timer = setTimeout(() => {
+            failed("timeout");
+            done();
+          }, REVISED_WAIT_MS);
+          timer.unref();
+        });
+        const counted = o.control.artifactShares
+          ?.revised(tenant, artifact)
+          .catch((e: unknown) => failed(errorKind(e)));
+        await Promise.race([counted, late]);
+        clearTimeout(timer);
+      },
+      publicNamed: async () => (await o.control.artifactShares?.publicNamed(tenant)) ?? [],
       ...(o.artifactLink !== undefined ? { link: o.artifactLink } : {}),
     },
     ...(o.viewerLink !== undefined ? { viewer: o.viewerLink } : {}),

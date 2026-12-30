@@ -43,7 +43,13 @@ interface OperationRule {
    * task), as `user_session` ones do not take one either.
    */
   readonly management?: true;
+  /** Of the user's sessions, only one of the web viewer (12-artifacts/06-sharing). */
+  readonly webOnly?: true;
 }
+
+/** Whether `operation` is refused to a user session that is not the web viewer's. */
+export const webOnly = (operation: Operation): boolean =>
+  (OPERATIONS[operation] as OperationRule).webOnly === true;
 
 /** The operations the local surfaces call in this version, and what each needs. */
 export const OPERATIONS = {
@@ -118,11 +124,17 @@ export const OPERATIONS = {
   // Sharing (12-artifacts/06-sharing «9. Endpoints»): the user's own sessions only. They take the
   // tenants they need themselves: `SharingOperations`, not `runOperation`.
   "artifact.shares": { scope: "user_session" },
-  "artifact.share_invite": { scope: "user_session" },
-  "artifact.share_confirm": { scope: "user_session" },
+  "artifact.share": { scope: "user_session", webOnly: true },
+  "artifact.share_preview": { scope: "user_session", webOnly: true },
   "artifact.unshare": { scope: "user_session" },
+  // The link and making it public (12-artifacts/07-public-links «7. In effect at once, and the deletion preview»).
+  "artifact.link": { scope: "user_session", webOnly: true },
+  "artifact.reset_link": { scope: "user_session", webOnly: true },
+  "artifact.publish": { scope: "user_session", webOnly: true },
+  "artifact.unpublish": { scope: "user_session" },
   "shared.list": { scope: "user_session", paged: true },
   "shared.evaluate": { scope: "user_session" },
+  "shared.open": { scope: "user_session", webOnly: true },
 } as const satisfies Readonly<Record<string, OperationRule>>;
 export type Operation = keyof typeof OPERATIONS;
 
@@ -161,9 +173,15 @@ export const WEB_OPERATIONS: ReadonlySet<Operation> = new Set<Operation>([
   "artifact.delete",
   "artifact.health",
   "artifact.shares",
+  "artifact.share",
+  "artifact.share_preview",
   "artifact.unshare",
+  "artifact.link",
+  "artifact.reset_link",
+  "artifact.publish",
+  "artifact.unpublish",
   "shared.list",
-  "shared.evaluate",
+  "shared.open",
   "catalog",
   "query",
   "history",

@@ -281,12 +281,15 @@ export function artifactDeleted(r: ArtifactDeleteResult): Line[] {
   ];
 }
 
-/** After an Artifact a deletion touches: how many accounts it is shared with now, if any. */
+/** After an Artifact a deletion touches: who else can see it now, if anyone. */
 export const sharedWith = (a: R): Part[] => {
   const n = a["shared_with"];
-  return n === undefined
-    ? []
-    : t` · shared with ${count(n)} ${n === 1 ? t`other account` : t`other accounts`}`;
+  return [
+    ...(n === undefined
+      ? []
+      : t` · shared with ${count(n)} ${n === 1 ? t`other account` : t`other accounts`}`),
+    ...(a["public"] === true ? t` · public: anyone with its link can see it` : []),
+  ];
 };
 
 /**

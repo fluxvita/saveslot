@@ -18,7 +18,7 @@ import { APP_SCHEMA, AppStorageUnavailable, type AppTx, withAppStorage } from ".
 import type { ServedTenant } from "../callers.ts";
 import { liveSlot } from "./reads.ts";
 import type { ArtifactSetting } from "./setting.ts";
-import { accountsSharedWith } from "./share-storage.ts";
+import { accountsSharedWith, publicStanding } from "./share-storage.ts";
 import { artifactsOfSlot, markSourceRemoved, titleOf } from "./storage.ts";
 
 type SlotId = `sl_${string}`;
@@ -29,6 +29,8 @@ export interface AffectedArtifact {
   readonly title: string;
   /** How many accounts it is shared with now (06-sharing); left out when none. */
   readonly shared_with?: number;
+  /** Anyone with its link can see it (12-artifacts/07-public-links «7. In effect at once, and the deletion preview»). */
+  readonly public?: true;
 }
 
 type Warn = (event: string, fields: Readonly<Record<string, string>>) => void;
@@ -105,10 +107,13 @@ export function deletionArtifacts(
 ): Promise<readonly AffectedArtifact[]> {
   return listed(t, operation, warn, async (s) => {
     const restores = await restoresOf(t);
+    const named = (await s.publicNamed?.()) ?? [];
     return t.store.read((tx) =>
-      withAppStorage(tx, s.role, async (a) =>
-        sharedToo(a, restores, await artifactsOfSlot(a, slot)),
-      ),
+      withAppStorage(tx, s.role, async (a) => {
+        const list = await sharedToo(a, restores, await artifactsOfSlot(a, slot));
+        const anyone = await publicStanding(a, named);
+        return list.map((x) => (anyone.has(x.id) ? { ...x, public: true } : x));
+      }),
     );
   });
 }

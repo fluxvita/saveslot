@@ -31,9 +31,10 @@ import {
   type Tx,
   withPrincipals,
 } from "@fluxvita/saveslot-kernel";
+import { ARTIFACT_LINKS } from "./artifact-links-table.ts";
 import type { ArtifactRegister } from "./artifact-register.ts";
-import { serverArtifactRegister } from "./artifact-register-server.ts";
-import { ARTIFACT_SHARE_INDEX } from "./artifact-share-index.ts";
+import { countDeletionChange, serverArtifactRegister } from "./artifact-register-server.ts";
+import { ARTIFACT_SHARE_INDEX, SHARES_BY_EMAIL } from "./artifact-share-index.ts";
 import { artifactShareRows } from "./artifacts/share-index.ts";
 import type {
   ArtifactShareRows,
@@ -90,9 +91,10 @@ export interface ControlDb {
  * keeps (02-architecture §9 «Deleting a whole tenant (server mode)»): `tenants`' deletion columns and its three
  * deletion states, `deleted_tenants`, `tenant_deletion_keys`; and the due-time index covers the
  * entries `intent` too. 7 adds the names of a tenant and of its user, and the invitations to other
- * accounts (§9 «Inviting and confirming»).
+ * accounts (§9 «Inviting and confirming»). 8 adds shares given to an email address, the Artifacts'
+ * links, and the anchor's deletion count (12-artifacts/06-sharing, 07-public-links).
  */
-export const CONTROL_FORMAT = 7;
+export const CONTROL_FORMAT = 8;
 
 /**
  * The row format 4 adds, at 0: the same statement where the tables are made and where they upgrade.
@@ -193,6 +195,21 @@ CREATE TABLE anchor_artifact_deletions (
   PRIMARY KEY (tenant, artifact)
 )`;
 
+/**
+ * The anchor's column format 8 adds: how many times the tenant's deletion registers changed, only
+ * ever going up, by which a public link's kept result is told to be out of date. The default is a
+ * constant, so the table is not rewritten.
+ */
+const DELETION_COUNT_COLUMN = "deletion_count bigint NOT NULL DEFAULT 0";
+
+/**
+ * The invitations to a single Artifact that did not become a share, withdrawn: that kind is no
+ * longer sent. One that stopped half way (`used`) is left for the scan to settle, as its share may
+ * be in the tenant.
+ */
+const WITHDRAW_ARTIFACT_INVITATIONS = `UPDATE invitations SET status = 'withdrawn', account_name = NULL
+  WHERE kind = 'artifact' AND status IN ('sent', 'accepted')`;
+
 /** The oldest control format this version upgrades: 1, the first, made by 0.1.0. */
 export const OLDEST_CONTROL_FORMAT = 1;
 
@@ -234,6 +251,13 @@ export const CONTROL_UPGRADE_STEPS: readonly UpgradeStep[] = [
     from: 6,
     run: `ALTER TABLE tenants ADD COLUMN ${TENANT_NAME_COLUMN}; ${INVITATION_TABLES}; ${ARTIFACT_SHARE_INDEX}`,
   },
+  // Shares by email address, the links, the deletion count: columns that may be empty or have a
+  // constant default, and one new table, empty.
+  {
+    from: 7,
+    run: `${SHARES_BY_EMAIL}; ${WITHDRAW_ARTIFACT_INVITATIONS}; ${ARTIFACT_LINKS};
+      ALTER TABLE anchors ADD COLUMN ${DELETION_COUNT_COLUMN}`,
+  },
 ];
 
 const DDL = `
@@ -269,7 +293,8 @@ CREATE TABLE anchors (
   high_water bigint NOT NULL,
   restore_count bigint NOT NULL,
   restore_id text,
-  import_id text
+  import_id text,
+  ${DELETION_COUNT_COLUMN}
 );
 CREATE TABLE anchor_deletions (
   tenant text NOT NULL REFERENCES anchors (tenant),
@@ -282,7 +307,9 @@ ${ANCHOR_PRINCIPALS_TABLE};
 ${ANCHOR_ARTIFACTS_TABLES};
 ${DELETION_TABLES}
 ${INVITATION_TABLES};
-${ARTIFACT_SHARE_INDEX}`;
+${ARTIFACT_SHARE_INDEX};
+${SHARES_BY_EMAIL};
+${ARTIFACT_LINKS}`;
 
 /**
  * Why the control plane refused. Stable codes; messages carry no stored content.
@@ -1041,8 +1068,13 @@ class ControlAnchorStore implements AnchorStore {
            ON CONFLICT (tenant) DO NOTHING`,
         [tenant],
       );
-      const { anchor, result } = change(await this.#load(tx, tenant, true));
+      const before = await this.#load(tx, tenant, true);
+      const { anchor, result } = change(before);
       if (anchor !== undefined) await this.#save(tx, tenant, anchor);
+      // Every change of the register makes another list of its entries.
+      if (anchor !== undefined && anchor.deletions !== before.deletions) {
+        await countDeletionChange(tx, tenant);
+      }
       return result;
     });
   }

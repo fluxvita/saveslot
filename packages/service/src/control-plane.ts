@@ -133,10 +133,17 @@ export interface TenantNaming {
 
 /** What the control plane does of its own with the index of Artifacts shared (./artifacts/share-index.ts). */
 export interface ArtifactShareRows {
-  /** The rows of an Artifact that was deleted: its shares went with it. */
+  /** The rows of an Artifact that was deleted, its link's too: its shares went with it. */
   dropArtifact(tenant: TenantId, artifact: string): Promise<void>;
-  /** The rows of `tenant` compared with its shares once more, those missed deleted. */
-  tidy(tenant: TenantId, store: Pick<TenantStore, "read">, role: string): Promise<void>;
+  /** A new revision of an Artifact was saved: what is public of it is evaluated afresh. */
+  revised(tenant: TenantId, artifact: string): Promise<void>;
+  /** The public shares its Artifacts' links name, made since its last restore. */
+  publicNamed(tenant: TenantId): Promise<readonly string[]>;
+  /**
+   * The rows of `tenant` compared with its shares and its Artifacts once more, those missed
+   * deleted; and the public shares no link names, left by a publishing stopped half way, ended.
+   */
+  tidy(tenant: TenantId, store: Pick<TenantStore, "read" | "write">, role: string): Promise<void>;
 }
 
 export interface ControlPlane {

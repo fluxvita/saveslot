@@ -11,17 +11,11 @@ import { accountActive } from "../invitations.ts";
 import { TenantRateLimiter } from "../rate-limit.ts";
 import type { ControlDb } from "../server-control-plane.ts";
 import { errorKind } from "../tenant-deletion.ts";
-import { tenantNames } from "../tenant-names.ts";
 import { type OpenTenant, type TenantPool, TenantPoolError } from "../tenant-pool.ts";
 import { invalid } from "./reads.ts";
 import { ownerCall } from "./share-access.ts";
-import {
-  BUSY_RETRY_AFTER,
-  noShare,
-  type SharedCall,
-  sharedEvaluate,
-  sharedTitle,
-} from "./share-evaluate.ts";
+import { type SharedCall, sharedEvaluate, sharedTitle } from "./share-evaluate.ts";
+import { BUSY_RETRY_AFTER, noShare } from "./share-owner.ts";
 
 /** A page of the list, by default and at most. */
 export const SHARED_PAGE = 20;
@@ -45,6 +39,21 @@ const unread = () =>
     retry_after: BUSY_RETRY_AFTER,
   });
 
+/** Reads the control database; one that cannot be read is told as an owner's tenant is. */
+export async function readControl<T>(warn: SharedDeps["warn"], read: () => Promise<T>): Promise<T> {
+  try {
+    return await read();
+  } catch (e) {
+    if (e instanceof ContractError) throw e;
+    const state = sqlStateOf(e);
+    warn("shared_index_unread", {
+      error: errorKind(e),
+      ...(state !== undefined ? { sql_state: state } : {}),
+    });
+    throw unread();
+  }
+}
+
 /** Evaluations of one share a minute, one at a time (06-sharing «4. What the other account sees»). */
 export const SHARE_EVALUATIONS_PER_MINUTE = 30;
 
@@ -60,7 +69,7 @@ export interface ListedShared {
   readonly share: string;
   readonly title?: string;
   readonly from?: string;
-  readonly confirmed_at?: string;
+  readonly added_at?: string;
   readonly available?: false;
   readonly unavailable?: true;
 }
@@ -71,9 +80,11 @@ interface Row {
   readonly viewer: string;
   readonly owner: UserId;
   readonly created_at: string;
+  /** The sharer as this person sees them; none of one from before addresses were added. */
+  readonly from_name: string | null;
 }
 
-const COLUMNS = "x.share, x.tenant, x.viewer, x.created_at, t.owner";
+const COLUMNS = "x.share, x.tenant, x.viewer, x.created_at, x.from_name, t.owner";
 /** Of a tenant that is being deleted nothing is given: the answer is that of a withdrawal. */
 const FROM = "artifact_share_index x JOIN tenants t ON t.id = x.tenant AND t.state = 'active'";
 
@@ -92,19 +103,8 @@ export class SharedWithMe {
     );
   }
 
-  /** Reads the control database; one that cannot be read is told as an owner's tenant is. */
-  async #control<T>(read: () => Promise<T>): Promise<T> {
-    try {
-      return await read();
-    } catch (e) {
-      if (e instanceof ContractError) throw e;
-      const state = sqlStateOf(e);
-      this.#d.warn("shared_index_unread", {
-        error: errorKind(e),
-        ...(state !== undefined ? { sql_state: state } : {}),
-      });
-      throw unread();
-    }
+  #control<T>(read: () => Promise<T>): Promise<T> {
+    return readControl(this.#d.warn, read);
   }
 
   /** As the owner, in their tenant; its anchor is in the control database, so read as that is. */
@@ -160,21 +160,20 @@ export class SharedWithMe {
   }
 
   async #entry(row: Row): Promise<ListedShared | undefined> {
-    const owner = await this.#control(async () =>
-      (await this.#d.db.read((tx) => accountActive(tx, row.owner, "")))
-        ? await tenantNames(this.#d.db, row.tenant, row.owner)
-        : undefined,
+    const active = await this.#control(() =>
+      this.#d.db.read((tx) => accountActive(tx, row.owner, "")),
     );
-    if (owner === undefined) return undefined;
-    const { userName } = owner;
-    const known = { share: row.share, ...(userName !== undefined ? { from: userName } : {}) };
+    if (!active) return undefined;
+    const known = {
+      share: row.share,
+      ...(row.from_name !== null ? { from: row.from_name } : {}),
+      added_at: row.created_at,
+    };
     try {
-      const { title, confirmedAt } = await this.#d.pool.use(row.tenant, (t) =>
+      const title = await this.#d.pool.use(row.tenant, (t) =>
         sharedTitle({ ...this.#as(t), share: row.share, viewer: row.viewer }),
       );
-      return title === undefined
-        ? { ...known, confirmed_at: confirmedAt, available: false }
-        : { ...known, title, confirmed_at: confirmedAt };
+      return title === undefined ? { ...known, available: false } : { ...known, title };
     } catch (e) {
       if (e instanceof ContractError && e.code === "not_found") return undefined;
       if (tenantUnread(e)) return { ...known, unavailable: true };
@@ -200,7 +199,6 @@ export class SharedWithMe {
       }),
     );
     if (row === undefined) throw noShare();
-    const { userName } = await this.#control(() => tenantNames(this.#d.db, row.tenant, row.owner));
     // Counted only for a share that is theirs: no one else can use up its places.
     const leave = this.#oneAtATime.enter(row.share);
     if (leave === undefined) throw limited();
@@ -216,7 +214,7 @@ export class SharedWithMe {
           ...this.#as(t),
           cursors: this.#d.cursors,
           viewer: row.viewer,
-          ...(userName !== undefined ? { from: userName } : {}),
+          ...(row.from_name !== null ? { from: row.from_name } : {}),
         }),
       );
     } catch (e) {

@@ -449,16 +449,16 @@ describe("viewerProblems", () => {
     const dir = mkdtempSync(join(tmpdir(), "saveslot-viewer-"));
     dirs.push(dir);
     const web = join(dir, "dist", "web");
-    mkdirSync(join(web, "assets"), { recursive: true });
+    mkdirSync(join(web, "static", "1"), { recursive: true });
     if (o.page !== undefined) writeFileSync(join(web, "index.html"), o.page);
     if (o.manifest !== false) {
       mkdirSync(join(web, ".vite"));
       writeFileSync(join(web, ".vite", "manifest.json"), "{}");
     }
-    if (o.asset !== false) writeFileSync(join(web, "assets", "index-Ab12Cd34.js"), "");
+    if (o.asset !== false) writeFileSync(join(web, "static", "1", "index-Ab12Cd34.js"), "");
     return dir;
   };
-  const PAGE = '<!doctype html><script type="module" src="/assets/index-Ab12Cd34.js"></script>';
+  const PAGE = '<!doctype html><script type="module" src="/static/1/index-Ab12Cd34.js"></script>';
 
   it("the entry page, the manifest and an asset, the page clean: none", () => {
     expect(viewerProblems(installed({ page: PAGE }))).toEqual([]);
@@ -470,7 +470,7 @@ describe("viewerProblems", () => {
       "dist/web/.vite/manifest.json is missing: every file would be served no-cache",
     ]);
     expect(viewerProblems(installed({ page: PAGE, asset: false }))).toEqual([
-      "dist/web/assets is missing or empty",
+      "dist/web/static is missing or empty",
     ]);
     expect(viewerProblems(installed({ page: `${PAGE}<script>alert(1)</script>` }))).toEqual([
       "dist/web/index.html: an inline <script>",

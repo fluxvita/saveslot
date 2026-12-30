@@ -5,33 +5,39 @@
 import type { KernelCall, Operation } from "../calls.ts";
 import { ContractError } from "../contract-error.ts";
 import type { TenantId, UserId } from "../control-plane.ts";
+import { maskedEmail } from "../email-address.ts";
 import { keysOnly } from "../operations.ts";
-import type { PendingParams } from "../pending-operations.ts";
-import type { RecordedParams } from "../recorded-operations.ts";
+import type { ArtifactPublishing } from "./publishing.ts";
 import { invalid } from "./reads.ts";
 import type { SharedWithMe } from "./shared.ts";
-import type { ArtifactSharing, ShareOrInvitation } from "./sharing.ts";
+import type { SharedViews } from "./shared-views.ts";
+import type { ArtifactSharing } from "./sharing.ts";
 
 /** The parameters each takes: any other is refused. */
 const KEYS = {
   "artifact.shares": ["id"],
-  "artifact.share_invite": ["id"],
-  "artifact.share_confirm": ["id", "invitation", "share", "acceptance"],
-  "artifact.unshare": ["id", "invitation", "share"],
+  "artifact.share": ["id", "email", "share", "acceptance"],
+  "artifact.share_preview": ["id", "params"],
+  "artifact.unshare": ["id", "share"],
+  "artifact.link": ["id"],
+  "artifact.reset_link": ["id"],
+  "artifact.publish": ["id", "acceptance"],
+  "artifact.unpublish": ["id"],
   "shared.list": ["limit", "position"],
   "shared.evaluate": ["share", "params", "if_none_match"],
+  "shared.open": ["token", "share"],
 } as const satisfies Partial<Record<Operation, readonly string[]>>;
 
 export type SharingOperation = keyof typeof KEYS;
 export const isSharing = (o: Operation): o is SharingOperation => Object.hasOwn(KEYS, o);
 
-/** Those a front end in a browser only asks for (13-web-viewer/08-reverification §2). */
-export type AskedSharing = "artifact.share_invite" | "artifact.share_confirm";
-
-export const isAskedSharing = (o: Operation): o is AskedSharing =>
-  o === "artifact.share_invite" || o === "artifact.share_confirm";
-
 type Warn = (event: string, fields: Readonly<Record<string, string>>) => void;
+
+/** A web session: the hash of its token, and the verified address of its login. */
+export interface WebAsker {
+  readonly session: string;
+  readonly email?: string;
+}
 
 export interface SharingCall {
   readonly operation: SharingOperation;
@@ -39,6 +45,8 @@ export interface SharingCall {
   /** The caller's own tenant. */
   readonly tenant: TenantId;
   readonly call: Pick<KernelCall, "ctx" | "params">;
+  /** The web session it came with (`WebAsker`); none of another kind. */
+  readonly web?: WebAsker;
   readonly warn: Warn;
 }
 
@@ -54,61 +62,90 @@ function text(p: Readonly<Record<string, unknown>>, k: string): string {
 }
 
 /** The one of the two that is named. */
-function named(p: Readonly<Record<string, unknown>>): ShareOrInvitation {
-  if (p["share"] !== undefined && p["invitation"] !== undefined)
-    throw new ContractError("invalid_argument", "name a share or an invitation, not both", {
+function named(
+  p: Readonly<Record<string, unknown>>,
+): { readonly share: string } | { readonly email: string } {
+  if (p["share"] !== undefined && p["email"] !== undefined)
+    throw new ContractError("invalid_argument", "give an address or name a share, not both", {
       reason: "mutually_exclusive",
       param: "share",
     });
-  return p["share"] !== undefined
-    ? { share: text(p, "share") }
-    : { invitation: text(p, "invitation") };
+  return p["share"] !== undefined ? { share: text(p, "share") } : { email: text(p, "email") };
 }
 
 export class SharingOperations {
   readonly #sharing: ArtifactSharing;
   readonly #shared: SharedWithMe;
-  readonly #link: (token: string) => string;
-  /** `link`: the address of the page that accepts the invitation a token is of. */
+  readonly #publishing: ArtifactPublishing;
+  readonly #views: Pick<SharedViews, "open"> | undefined;
+  readonly #byEmail: boolean;
   constructor(o: {
     readonly sharing: ArtifactSharing;
     readonly shared: SharedWithMe;
-    readonly link: (token: string) => string;
+    readonly publishing: ArtifactPublishing;
+    /** Absent when the web viewer is off: no web session, and nothing to open. */
+    readonly views?: Pick<SharedViews, "open">;
+    /** `SAVESLOT_TRUST_VERIFIED_EMAIL`: off, no session has an address, whatever its row holds. */
+    readonly byEmail: boolean;
   }) {
     this.#sharing = o.sharing;
     this.#shared = o.shared;
-    this.#link = o.link;
+    this.#publishing = o.publishing;
+    this.#views = o.views;
+    this.#byEmail = o.byEmail;
   }
 
   async run(o: SharingCall): Promise<unknown> {
     const p = o.call.params;
     keysOnly(p, KEYS[o.operation]);
+    const sharer = this.#byEmail ? o.web?.email : undefined;
     switch (o.operation) {
-      case "artifact.shares":
-        return this.#sharing.list(o.tenant, text(p, "id"));
-      case "artifact.share_invite": {
-        const { invitation, token } = await this.#sharing.invite(o.tenant, o.user, text(p, "id"));
-        return { ...invitation, link: this.#link(token) };
+      case "artifact.shares": {
+        const id = text(p, "id");
+        const offer = await this.#sharing.offer(o.tenant, id);
+        return {
+          ...(await this.#sharing.list(o.tenant, id, offer)),
+          ...(await this.#publishing.state(o.tenant, id, offer)),
+          ...(sharer !== undefined ? { shown_as: maskedEmail(sharer) } : {}),
+        };
       }
-      case "artifact.share_confirm":
-        return this.#sharing.confirm(o.tenant, text(p, "id"), named(p), text(p, "acceptance"));
+      case "artifact.share": {
+        const at = { artifact: text(p, "id"), acceptance: text(p, "acceptance"), ...named(p) };
+        return "share" in at
+          ? this.#sharing.resume(o.tenant, at)
+          : this.#sharing.add(o.tenant, { ...at, ...(sharer !== undefined ? { sharer } : {}) });
+      }
+      case "artifact.share_preview":
+        return this.#sharing.preview(o.tenant, {
+          artifact: text(p, "id"),
+          params: p["params"],
+          warn: o.warn,
+          ...(sharer !== undefined ? { from: maskedEmail(sharer) } : {}),
+        });
       case "artifact.unshare": {
-        const of = named(p);
-        // It has ended: what of it could not be cleared away, the scan does.
-        await this.#sharing.unshare(o.tenant, text(p, "id"), of, (e) =>
-          o.warn("invitation_cleanup_failed", {
-            tenant: o.tenant,
-            error: e instanceof Error ? e.name : "unknown",
-          }),
-        );
-        return { withdrawn: true, ...of };
+        const share = text(p, "share");
+        const open = await this.#sharing.unshare(o.tenant, text(p, "id"), share);
+        return { withdrawn: true, share, ...(open ? { still_public: true } : {}) };
       }
+      case "artifact.link":
+        return this.#publishing.link(o.tenant, text(p, "id"));
+      case "artifact.reset_link":
+        return this.#publishing.reset(o.tenant, text(p, "id"));
+      case "artifact.publish":
+        return this.#publishing.publish(o.tenant, text(p, "id"), text(p, "acceptance"));
+      case "artifact.unpublish":
+        await this.#publishing.unpublish(o.tenant, text(p, "id"));
+        return { unpublished: true };
       case "shared.list":
         return this.#shared.list(o.user, {
           limit: p["limit"],
           position: p["position"],
           now: o.call.ctx.now,
         });
+      case "shared.open":
+        if (this.#views === undefined || o.web === undefined)
+          throw new Error("shared.open without a web session");
+        return this.#views.open({ user: o.user, session: o.web.session }, p);
       case "shared.evaluate":
         return this.#shared.evaluate(o.user, {
           share: text(p, "share"),
@@ -118,37 +155,4 @@ export class SharingOperations {
         });
     }
   }
-
-  /** What to record of one asked for in a browser: refused at once as it would be if run now. */
-  async asked(o: SharingCall & { readonly operation: AskedSharing }): Promise<PendingParams> {
-    const p = o.call.params;
-    keysOnly(p, KEYS[o.operation]);
-    const id = text(p, "id");
-    const r =
-      o.operation === "artifact.share_invite"
-        ? await this.#sharing.invitable(o.tenant, id)
-        : await this.#sharing.confirmable(o.tenant, id, named(p), text(p, "acceptance"));
-    return r as unknown as PendingParams;
-  }
-
-  /** The other account of a recorded confirmation, for the page that shows it. */
-  otherAccount(tenant: TenantId, p: RecordedParams["artifact.share_confirm"]) {
-    return this.#sharing.otherAccount(tenant, p.artifact.id, namedIn(p));
-  }
-}
-
-const namedIn = (p: RecordedParams["artifact.share_confirm"]): ShareOrInvitation =>
-  "share" in p ? { share: p.share } : { invitation: p.invitation };
-
-/** A recorded one's parameters, as the operation takes them. */
-export function recordedSharing(
-  operation: AskedSharing,
-  params: PendingParams,
-): Readonly<Record<string, unknown>> {
-  if (operation === "artifact.share_invite") {
-    const p = params as unknown as RecordedParams["artifact.share_invite"];
-    return { id: p.artifact.id };
-  }
-  const p = params as unknown as RecordedParams["artifact.share_confirm"];
-  return { id: p.artifact.id, ...namedIn(p), acceptance: p.acceptance };
 }

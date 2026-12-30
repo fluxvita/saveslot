@@ -520,22 +520,15 @@ describe("artifacts", () => {
       method: "GET",
       url: `/v1/artifacts/${AR}/health`,
     });
-    const [sh, inv] = ["sh_0000000000000001", "in_0000000000000001"];
+    const sh = "sh_0000000000000001";
     const at = `/v1/artifacts/${AR}/shares`;
     for (const [call, method, url, body] of [
       [() => client.artifacts.shares({ id: AR }), "GET", at, undefined],
-      [() => client.artifacts.invite({ id: AR }), "POST", at, undefined],
-      [
-        () => client.artifacts.confirmShare({ id: AR, invitation: inv, acceptance: "a" }),
-        "POST",
-        `${at}/confirm`,
-        { invitation: inv, acceptance: "a" },
-      ],
       [() => client.artifacts.unshare({ id: AR, share: sh }), "DELETE", `${at}/${sh}`, undefined],
       [
-        () => client.artifacts.unshare({ id: AR, invitation: inv }),
+        () => client.artifacts.unpublish({ id: AR }),
         "DELETE",
-        `${at}/${inv}`,
+        `/v1/artifacts/${AR}/public`,
         undefined,
       ],
       [() => client.shared.list({ limit: 5 }), "GET", "/v1/shared?limit=5", undefined],

@@ -108,7 +108,7 @@ const registerOnly = async (owner: UserId) => {
 };
 
 /** The provider; `real` makes tenants as the server does, storage and genesis included. */
-const provider = (l: ExternalLogins = logins, real = false) =>
+const provider = (l: ExternalLogins = logins, real = false, trustEmail?: boolean) =>
   new ExternalIdentity({
     logins: l,
     config,
@@ -117,6 +117,7 @@ const provider = (l: ExternalLogins = logins, real = false) =>
     cell: CELL,
     cells: new Set([CELL]),
     now: () => clock,
+    ...(trustEmail === undefined ? {} : { trustEmail }),
     ...(real ? {} : { makeTenantForTests: registerOnly }),
   });
 
@@ -1083,6 +1084,53 @@ describe("new users counted by the browser's source an assertion carries", () =>
   );
 
   it(
+    "keep a verified address with the login only where the deployment trusts it, and give it with the login",
+    async () => {
+      const claims = (c: Record<string, unknown>): Record<string, unknown> => ({
+        ...c,
+        email: "Lin@Example.com",
+        email_verified: true,
+        auth_time: Math.floor(clock / 1000) - 60,
+      });
+      /** What the row holds, and what a web session made from it is given. */
+      const login = async (made: boolean, read: boolean, edit = claims) => {
+        const p = provider(logins, false, made);
+        const state = await begin(p);
+        const r = await callback(p, { state, assertion: authorizeFor(state, account(), edit) });
+        const who = await current(p, cookieOf(r, LOGIN) as string);
+        if (who === undefined) throw new Error("not signed in");
+        const row = await db.read((tx) =>
+          tx.query<{ email: string | null }>("SELECT email FROM external_logins WHERE id = $1", [
+            who.session,
+          ]),
+        );
+        const given = await provider(logins, false, read).inLogin(
+          who.user,
+          who.session,
+          new Date(clock).toISOString(),
+          async (_, l) => ({ email: l.email, hasAuthTime: l.hasAuthTime }),
+        );
+        return { stored: row.rows[0]?.email, ...given };
+      };
+      const kept = { stored: "lin@example.com", hasAuthTime: true };
+      expect(await login(true, true)).toEqual({ ...kept, email: "lin@example.com" });
+      // Turned off since: what was kept is given to nobody.
+      expect(await login(true, false)).toEqual({ ...kept, email: undefined });
+      expect(await login(false, true)).toEqual({
+        stored: null,
+        email: undefined,
+        hasAuthTime: true,
+      });
+      expect(await login(true, true, (c) => c)).toEqual({
+        stored: null,
+        email: undefined,
+        hasAuthTime: false,
+      });
+    },
+    T,
+  );
+
+  it(
     "record when the login was established, by the database's clock, and the person's last interactive sign-in",
     async () => {
       const p = provider();
@@ -1606,7 +1654,7 @@ describe("the external login's tables upgraded from format 1", () => {
         await fresh.write((tx) =>
           tx.exec(`DROP TABLE external_ended;
             ALTER TABLE external_states DROP COLUMN client_id;
-            ALTER TABLE external_logins DROP COLUMN created_at, DROP COLUMN auth_time;
+            ALTER TABLE external_logins DROP COLUMN created_at, DROP COLUMN auth_time, DROP COLUMN email;
             ALTER TABLE external_logins ALTER COLUMN sid DROP NOT NULL;
             UPDATE control_meta SET value = '1' WHERE key = 'external_format';
             INSERT INTO external_users (issuer, subject, user_id, state)
@@ -1663,7 +1711,7 @@ describe("the external login's tables upgraded from format 2", () => {
         // As format 2 left them, with a login begun then.
         await fresh.write((tx) =>
           tx.exec(`ALTER TABLE external_states DROP COLUMN client_id;
-            ALTER TABLE external_logins DROP COLUMN created_at, DROP COLUMN auth_time;
+            ALTER TABLE external_logins DROP COLUMN created_at, DROP COLUMN auth_time, DROP COLUMN email;
             UPDATE control_meta SET value = '2' WHERE key = 'external_format';`),
         );
         await fresh.write((tx) =>
@@ -2544,11 +2592,12 @@ describe("inLogin", () => {
           ]),
         )
       ).rows[0]?.subject;
-      expect(got).toEqual({ sid: `sid-${u.login}`, name: subject });
+      expect(got).toEqual({ sid: `sid-${u.login}`, name: subject, hasAuthTime: false });
       const named = await userWithLogin("active", later, "Robin Example");
       expect(await provider().inLogin(named.user, named.login, NOW, async (_tx, l) => l)).toEqual({
         sid: `sid-${named.login}`,
         name: "Robin Example",
+        hasAuthTime: false,
       });
     },
     T,

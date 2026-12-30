@@ -1,0 +1,174 @@
+/* The sharing dialog and the line at the head of an Artifact's page (docs/spec/13-web-viewer/
+   05-browsing.md «Sharing one's own Artifact»). In a file of its own, apart from viewer.css. */
+
+.wv-modal.wv-share {
+  width: min(520px, 100%);
+  max-height: calc(100dvh - 32px);
+}
+
+.wv-share > .wv-drawer-head,
+.wv-share > .wv-drawer-foot {
+  flex: none;
+}
+
+.wv-share > .wv-drawer-body {
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.wv-share > .wv-drawer-body > * {
+  flex: none;
+}
+
+.wv-share h2 {
+  overflow-wrap: anywhere;
+}
+
+.wv-share h3 {
+  margin: 0 0 6px;
+  font-size: 13.5px;
+}
+
+.wv-share-add {
+  display: flex;
+  gap: 8px;
+}
+
+.wv-share-add .wv-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.wv-share-add .wv-btn {
+  flex: none;
+}
+
+.wv-share-changed {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.wv-share-people {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.wv-share-person {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  padding: 10px 0;
+  border-top: 1px solid var(--ssui-line-2);
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--ssui-ink);
+}
+
+.wv-share-person:first-child {
+  border-top: 0;
+}
+
+.wv-share-who {
+  flex: 1 1 200px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.wv-share-who b {
+  font-weight: 600;
+}
+
+.wv-share-who small {
+  display: block;
+  font-size: 12.5px;
+  color: var(--ssui-ink-3);
+}
+
+.wv-share-access label {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  margin: 6px 0;
+  font-size: 13.5px;
+  line-height: 1.5;
+}
+
+.wv-share-access input {
+  margin-top: 4px;
+}
+
+.wv-share-access small {
+  display: block;
+  font-size: 12.5px;
+  color: var(--ssui-ink-3);
+}
+
+.wv-share > .wv-drawer-foot {
+  align-items: flex-start;
+  justify-content: flex-start;
+  flex-wrap: wrap;
+}
+
+.wv-share-more {
+  font-size: 13px;
+}
+
+.wv-share-more summary {
+  padding: 7px 4px;
+  cursor: pointer;
+}
+
+.wv-share-link {
+  flex: 1 1 100%;
+}
+
+.wv-share-fold summary {
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.wv-share-see {
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--ssui-ink-3);
+}
+
+.wv-share-preview {
+  width: min(960px, 100%);
+}
+
+/* The head of the page: who can see it now. */
+.wv-share-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  margin: 0 0 14px;
+  font-size: 13px;
+  color: var(--ssui-ink-3);
+}
+
+/* On the card of a public Artifact. */
+.wv-share-mark {
+  flex: none;
+  padding: 2px 8px;
+  border: 1px solid var(--ssui-line-2);
+  border-radius: 999px;
+  font-size: 12px;
+  color: var(--ssui-ink-3);
+}
+
+.wv-share-told:focus {
+  outline: none;
+}
+
+/* Still in the page, so that what comes into it is read out, and without a gap. */
+.wv-share-told:empty {
+  position: absolute;
+}
+
+.wv-share-access legend {
+  padding: 0;
+}

@@ -57,17 +57,22 @@ import {
   handleApi,
   handleMcp,
   handleOAuth,
+  handlePublic,
   hashedFiles,
-  INVITE_PATH,
   keepIdleConnections,
   langOf,
   oauthTexts,
   originGuard,
   PREFLIGHT_HEADERS,
+  PUBLIC_EVALUATE_PATH,
+  type PublicApi,
+  publicSources,
+  refusePublic,
   requestField,
   requestTarget,
   sendError,
   serveWebFile,
+  VIEW_EVALUATE_PATH,
   VIEWER_API_HEADERS,
   VIEWER_HEADERS,
   WEB_LOGIN_PATH,
@@ -77,6 +82,7 @@ import {
   ACTIVITY_WAIT_DEFAULTS,
   type AccessKinds,
   ActivityWaits,
+  ArtifactPublishing,
   ArtifactSharing,
   artifactAccess,
   CallRecorder,
@@ -121,6 +127,7 @@ import {
   openControlPlane,
   openOAuthStore,
   openWebSessions,
+  PublicView,
   RECENT_LOGIN_SECONDS,
   REQUEST_ID_HEADER,
   REQUESTS_CLEANUP_MS,
@@ -131,6 +138,8 @@ import {
   requestIdOf,
   requestSource,
   residueContext,
+  SharedOpening,
+  SharedViews,
   SharedWithMe,
   SharingOperations,
   serverCallers,
@@ -151,6 +160,7 @@ import {
   trustedProxies,
   type UserId,
   upgradeTables,
+  VIEW_CREDENTIAL_PURPOSE,
   WEB_CSRF_PURPOSE,
   WEB_ISSUER,
   type WebSessions,
@@ -876,15 +886,16 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
     );
     // The page for accepting an invitation is there on every deployment (02-architecture §9
     // «Inviting and confirming»); an Artifact is the one kind of access there is.
-    const kinds: AccessKinds = { artifact: artifactAccess({ db, role: appRole }) };
+    const kinds: AccessKinds = { artifact: artifactAccess({ role: appRole }) };
     let sharing: ArtifactSharing | undefined;
     let sharingOperations: SharingOperations | undefined;
+    let publicApi: PublicApi | undefined;
     const invitations = {
       service: new Invitations(db, kinds),
       kinds: {
-        artifact: artifactInvitationPage((tenant, artifact) => {
-          if (sharing === undefined) throw new Error("the server is not started");
-          return sharing.title(tenant as TenantId, artifact);
+        // The upgrade withdrew the open ones, and none is sent any more.
+        artifact: artifactInvitationPage(async () => {
+          throw new Error("no invitation to an Artifact is open");
         }),
       },
     };
@@ -995,6 +1006,8 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
       ...(config.apiAliases !== undefined ? { apiAliases: config.apiAliases } : {}),
       ...(config.artifactUrl !== undefined ? { artifactUrl: config.artifactUrl } : {}),
       ...(config.viewerUrl !== undefined ? { viewerUrl: config.viewerUrl } : {}),
+      ...(config.trustVerifiedEmail === true ? { trustVerifiedEmail: true } : {}),
+      ...(config.verifyEmailUrl !== undefined ? { verifyEmailUrl: config.verifyEmailUrl } : {}),
       ...(config.web?.helpUrl !== undefined ? { webHelpUrl: config.web.helpUrl } : {}),
       ...(config.web?.homeUrl !== undefined ? { webHomeUrl: config.web.homeUrl } : {}),
       ...(config.hostReturnUrl !== undefined ? { hostReturnUrl: config.hostReturnUrl } : {}),
@@ -1198,6 +1211,12 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
       get sharing() {
         return sharingOperations;
       },
+      ...(config.web !== undefined
+        ? {
+            shareDialog: (artifact: string) =>
+              `${config.web?.origin}/artifacts/${encodeURIComponent(artifact)}#share`,
+          }
+        : {}),
       recentLogin: (p) => markRecentLogin(db, { ...p, seconds: recentLoginSeconds }),
       pendingPage: (p) =>
         confirmations.issue(
@@ -1474,19 +1493,18 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
           // On /v1/ the contract's error (05-surfaces §13): starting, or stopping (closing, past
           // its drain, or the control database lost, after which the server stops); elsewhere a
           // bare 503.
+          const why = state === "starting" ? "starting" : "stopping";
+          const refused = new ContractError("unavailable", `the server is ${why}`, {
+            reason: why,
+            retry_after: 1,
+          });
           if (path.startsWith("/v1/") && side !== "viewer") {
-            sendError(
-              req,
-              res,
-              new ContractError(
-                "unavailable",
-                `the server is ${state === "starting" ? "starting" : "stopping"}`,
-                {
-                  reason: state === "starting" ? "starting" : "stopping",
-                  retry_after: 1,
-                },
-              ),
-            );
+            sendError(req, res, refused);
+            return;
+          }
+          // The sandboxed page can read only what carries these endpoints' headers.
+          if ((path === PUBLIC_EVALUATE_PATH || path === VIEW_EVALUATE_PATH) && side === "viewer") {
+            refusePublic(req, res, refused);
             return;
           }
           res.writeHead(503, { "content-length": 0, "retry-after": "1" });
@@ -1496,6 +1514,21 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
         // The viewer origin serves its files and `/web/…` only (01-origins §1, §3); the service
         // origin serves no `/web/…`.
         if (side === "viewer" && webRoot !== undefined) {
+          if (
+            (path === PUBLIC_EVALUATE_PATH || path === VIEW_EVALUATE_PATH) &&
+            publicApi !== undefined
+          ) {
+            const started = Date.now();
+            await handlePublic(publicApi, req, res, remote, path);
+            requestLine({
+              ...requestField(req),
+              method: req.method ?? "",
+              route: path === PUBLIC_EVALUATE_PATH ? "public_evaluate" : "view_evaluate",
+              status: res.statusCode,
+              ms: Date.now() - started,
+            });
+            return;
+          }
           if (webPath) {
             for (const [k, v] of Object.entries({ ...VIEWER_HEADERS, ...VIEWER_API_HEADERS }))
               res.setHeader(k, v);
@@ -1508,7 +1541,7 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
             res.end();
             return;
           }
-          await serveWebFile(req, res, webRoot, path, webHashed);
+          await serveWebFile(req, res, webRoot, path, webHashed, config.web?.origin);
           return;
         }
         // `/web/…` on the service origin: not the viewer origin, so misdirected (02-sessions §5).
@@ -1703,23 +1736,61 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
     sharing = new ArtifactSharing({
       db,
       pool: lending,
-      invitations: invitations.service,
+      keys: cursors,
       access: invitationAccess,
       role: appRole,
+      byEmail: config.trustVerifiedEmail === true,
     });
-    sharingOperations = new SharingOperations({
-      sharing,
-      shared: new SharedWithMe({
+    const shared = new SharedWithMe({
+      db,
+      pool: lending,
+      cursors,
+      role: appRole,
+      warn,
+      monotonic: () => performance.now(),
+    });
+    const byEmail = config.trustVerifiedEmail === true;
+    let views: SharedViews | undefined;
+    if (config.web !== undefined) {
+      const publicView = new PublicView({
         db,
         pool: lending,
+        register: control.artifactRegister,
         cursors,
         role: appRole,
         warn,
         monotonic: () => performance.now(),
+      });
+      const sharedViews = new SharedViews({
+        opening: new SharedOpening({ db, pool: lending, role: appRole, byEmail }),
+        shared,
+        keys: cursors.derive(VIEW_CREDENTIAL_PURPOSE),
+        now,
+        warn,
+        ...(config.verifyEmailUrl !== undefined ? { verifyEmailUrl: config.verifyEmailUrl } : {}),
+      });
+      views = sharedViews;
+      publicApi = {
+        evaluate: (given) => publicView.evaluate(given),
+        evaluateView: (given) => sharedViews.evaluate(given),
+        sources: publicSources(() => performance.now()),
+        failed: (e) => warn("public_evaluate_failed", { error: errorKind(e) }),
+      };
+    }
+    sharingOperations = new SharingOperations({
+      sharing,
+      publishing: new ArtifactPublishing({
+        db,
+        pool: lending,
+        keys: cursors,
+        role: appRole,
+        ...(config.web !== undefined
+          ? { address: (token: string) => `${config.web?.origin}/s/#t=${token}` }
+          : {}),
       }),
-      // The token in the fragment, which no server is sent (05-surfaces «The page for accepting an
-      // invitation»).
-      link: (token) => `${config.publicUrl}${INVITE_PATH}#${token}`,
+      shared,
+      ...(views !== undefined ? { views } : {}),
+      byEmail,
     });
     let scanningDeletions = false;
     const scan = () => {

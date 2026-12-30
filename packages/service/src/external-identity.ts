@@ -119,9 +119,9 @@ import { createServerTenant, creatingBusy, ServerTenantError } from "./server-te
  * `jti` with a prefix of its kind of token, and requires a login's platform session ID. 3 keeps the
  * OAuth client that started a login with its state (`external_states.client_id`). 4 records when a
  * login was established and the person's last interactive sign-in (`external_logins.created_at`,
- * `auth_time`).
+ * `auth_time`). 5 keeps the verified email address of a login (`external_logins.email`).
  */
-export const EXTERNAL_FORMAT = 4;
+export const EXTERNAL_FORMAT = 5;
 
 /** The oldest external login format this version upgrades. */
 export const OLDEST_EXTERNAL_FORMAT = 1;
@@ -148,6 +148,8 @@ const STATE_CLIENT = "ALTER TABLE external_states ADD COLUMN client_id text";
 /** What format 4 adds, the same where the tables are made and where they upgrade. */
 const LOGIN_INSTANTS =
   "ALTER TABLE external_logins ADD COLUMN created_at text, ADD COLUMN auth_time text";
+/** What format 5 adds, the same where the tables are made and where they upgrade. */
+const LOGIN_EMAIL = "ALTER TABLE external_logins ADD COLUMN email text";
 
 /** The advisory lock the external login's initializations take turns on. */
 const INIT_LOCK = 0x5ab0e7a1;
@@ -165,6 +167,8 @@ const INIT_LOCK = 0x5ab0e7a1;
  *
  * 3 → 4, one transaction: `external_logins.created_at` and `auth_time`, both empty for the logins
  * already there. No row is deleted.
+ *
+ * 4 → 5, one transaction: `external_logins.email`, empty for the logins already there.
  */
 export const EXTERNAL_UPGRADE_STEPS: readonly UpgradeStep[] = [
   {
@@ -187,6 +191,7 @@ export const EXTERNAL_UPGRADE_STEPS: readonly UpgradeStep[] = [
     },
   },
   { from: 3, run: LOGIN_INSTANTS },
+  { from: 4, run: LOGIN_EMAIL },
 ];
 
 /** The external login's tables as a group of the control database (02-architecture §8). */
@@ -267,7 +272,8 @@ ${ENDED_TABLE};
 ${ENDED_INDEX};
 ${SID_REQUIRED};
 ${STATE_CLIENT};
-${LOGIN_INSTANTS};`;
+${LOGIN_INSTANTS};
+${LOGIN_EMAIL};`;
 
 /** Why an external login operation was refused. Stable codes; messages carry no secrets. */
 export type ExternalLoginErrorCode =
@@ -422,6 +428,7 @@ export class ExternalIdentity implements IdentityProvider {
   readonly #keys: AssertionKeys;
   readonly #now: () => number;
   readonly #secure: boolean;
+  readonly #trustEmail: boolean;
   readonly #stateCookiePrefix: string;
   readonly #loginCookie: string;
   readonly #newUsers: Counts;
@@ -438,6 +445,11 @@ export class ExternalIdentity implements IdentityProvider {
     readonly cell: string;
     /** The cells this deployment has. */
     readonly cells: ReadonlySet<string>;
+    /**
+     * `SAVESLOT_TRUST_VERIFIED_EMAIL`: the verified email address of an assertion is kept with its
+     * login. Absent: it is not.
+     */
+    readonly trustEmail?: boolean;
     readonly now?: () => number;
     /** The service's log: a sign-out of an account it does not know, a sign-out that failed. */
     readonly log?: (event: string, fields: Readonly<Record<string, string>>) => void;
@@ -456,6 +468,7 @@ export class ExternalIdentity implements IdentityProvider {
     this.#newUsersWide = new Counts(NEW_USERS_WINDOW_MS, o.countCapForTests);
     this.#config = o.config;
     this.#keys = assertionKeys(o.config.keys);
+    this.#trustEmail = o.trustEmail ?? false;
     this.#now = o.now ?? Date.now;
     this.#log = o.log ?? (() => {});
     this.#secure = o.config.audience.startsWith("https://");
@@ -755,8 +768,13 @@ export class ExternalIdentity implements IdentityProvider {
       if (await ownerFrozen(tx, user)) {
         throw new UserSessionError("account_inactive", "the account's tenant is being deleted");
       }
-      const l = await tx.query<{ sid: string; name: string | null }>(
-        `SELECT sid, name FROM external_logins WHERE id = $1 AND user_id = $2 AND expires_at > $3
+      const l = await tx.query<{
+        sid: string;
+        name: string | null;
+        email: string | null;
+        auth_time: string | null;
+      }>(
+        `SELECT sid, name, email, auth_time FROM external_logins WHERE id = $1 AND user_id = $2 AND expires_at > $3
            FOR SHARE`,
         [login, user, now],
       );
@@ -764,7 +782,12 @@ export class ExternalIdentity implements IdentityProvider {
       if (row === undefined) throw ended;
       // The platform session, from the row locked (not null since the format that requires it);
       // the name as `currentUser` gives it: the platform's display name, else the account ID.
-      return fn(tx, { sid: row.sid, name: row.name ?? (u.rows[0]?.subject as string) });
+      return fn(tx, {
+        sid: row.sid,
+        name: row.name ?? (u.rows[0]?.subject as string),
+        ...(this.#trustEmail && row.email !== null ? { email: row.email } : {}),
+        hasAuthTime: row.auth_time !== null,
+      });
     });
   }
 
@@ -924,8 +947,8 @@ export class ExternalIdentity implements IdentityProvider {
       await tx.query("DELETE FROM external_logins WHERE expires_at <= $1", [iso(now)]);
       await tx.query(
         `INSERT INTO external_logins
-             (id, cookie_hash, user_id, sid, name, expires_at, created_at, auth_time)
-           VALUES ($1, $2, $3, $4, $5, $6, ${DATABASE_NOW}, $7)`,
+             (id, cookie_hash, user_id, sid, name, expires_at, created_at, auth_time, email)
+           VALUES ($1, $2, $3, $4, $5, $6, ${DATABASE_NOW}, $7, $8)`,
         [
           random(),
           hashOf(cookie),
@@ -934,6 +957,7 @@ export class ExternalIdentity implements IdentityProvider {
           a.name ?? null,
           iso(now + LOGIN_MS),
           a.authTime === undefined ? null : iso(a.authTime * 1000),
+          this.#trustEmail ? (a.email ?? null) : null,
         ],
       );
       return true;

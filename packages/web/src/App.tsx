@@ -28,9 +28,9 @@ import { NotFoundView } from "./components/NotFoundView.tsx";
 import { PendingDetailPage } from "./components/PendingDetailPage.tsx";
 import { PendingListPage } from "./components/PendingListPage.tsx";
 import { ReadsPage } from "./components/ReadsPage.tsx";
+import { openAgain, RelayPage } from "./components/RelayPage.tsx";
 import { RowDetailPage } from "./components/RowDetailPage.tsx";
 import { SharedListPage } from "./components/SharedListPage.tsx";
-import { SharedPage } from "./components/SharedPage.tsx";
 import { SlotDetailPage } from "./components/SlotDetailPage.tsx";
 import { SlotsListPage } from "./components/SlotsListPage.tsx";
 import { TableDetailPage } from "./components/TableDetailPage.tsx";
@@ -47,11 +47,11 @@ import {
   routeSection,
   rowPath,
   sharedListPath,
-  sharedPath,
   slotPath,
   slotsPath,
   tablePath,
 } from "./routes.ts";
+import { readFragment, relayAddress } from "./sandbox/address.ts";
 import type { WebSession } from "./session.ts";
 import { useViewerTitle } from "./viewer-title.ts";
 import { routeTitle } from "./viewer-title-format.ts";
@@ -338,7 +338,7 @@ export function App({
   const served = state?.kind === "ready" && state.session.mode === "server";
   const missing =
     route.kind === "not_found" ||
-    (!served && (route.kind === "shared_list" || route.kind === "shared"));
+    (!served && (route.kind === "shared_list" || route.kind === "shared_open"));
   const activeSession = state?.kind === "ready" ? state.session : undefined;
 
   return (
@@ -416,8 +416,14 @@ export function App({
           <SignedOutView
             login={state.login}
             currentPath={currentPath}
+            asked={route.kind === "shared_open"}
             locale={locale}
-            onRetry={reloadSession}
+            onRetry={() => {
+              const { opened } = readFragment(window.location.hash);
+              if (route.kind === "shared_open" && opened !== undefined && "token" in opened)
+                openAgain(opened);
+              else void reloadSession();
+            }}
           />
         )}
 
@@ -538,20 +544,18 @@ export function App({
             client={client}
             locale={locale}
             onGoArtifacts={() => navigate(artifactsPath())}
-            onOpen={(share) => navigate(sharedPath(share))}
+            onOpen={(share) => window.location.assign(relayAddress({ opened: { share } }))}
             onUnauthorized={handleUnauthorized}
           />
         )}
 
-        {served && route.kind === "shared" && (
-          <SharedPage
-            key={route.share}
+        {served && route.kind === "shared_open" && (
+          <RelayPage
             client={client}
-            share={route.share}
-            theme={theme}
+            {...(route.share !== undefined ? { share: route.share } : {})}
+            account={state.session.user.name}
             locale={locale}
-            onGoList={() => navigate(sharedListPath())}
-            onGoHome={() => navigate(slotsPath())}
+            onOtherAccount={() => void handleSignOut()}
             onUnauthorized={handleUnauthorized}
           />
         )}

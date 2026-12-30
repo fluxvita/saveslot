@@ -112,6 +112,44 @@ describe("the server mode's callers", () => {
     ]);
   });
 
+  it("a revision saved: counted for what is public of it; one that fails or hangs is logged, and holds the answer for a second at most", async () => {
+    const counted: string[][] = [];
+    const warned: unknown[] = [];
+    let revised: () => Promise<void> = async () => {};
+    const callers = serverCallers({
+      control: {
+        artifactShares: {
+          revised: (...of: string[]) => {
+            counted.push(of);
+            return revised();
+          },
+        },
+      } as unknown as ControlPlane,
+      appRole: ROLE,
+      pool: pool().p,
+      identity,
+      now: () => "2026-11-21T08:00:00.000Z",
+      authenticate: async () => ({ tenant: TENANT, principal, release: () => {} }),
+      warn: (event, fields) => warned.push([event, fields]),
+    });
+    const caller = await callers.resolve("Bearer t");
+    if (!("use" in caller)) throw new Error("refused");
+    const saved = () => caller.use(async (t) => t.artifacts?.revised?.("ar_1"));
+    await saved();
+    expect([counted, warned]).toEqual([[[TENANT, "ar_1"]], []]);
+    revised = () => Promise.reject(new TypeError("not to be told"));
+    await saved();
+    revised = () => new Promise(() => {});
+    const from = performance.now();
+    await saved();
+    expect(performance.now() - from).toBeLessThan(5_000);
+    expect(warned).toEqual([
+      ["public_revision_not_counted", { tenant: TENANT, error: expect.any(String) }],
+      ["public_revision_not_counted", { tenant: TENANT, error: "timeout" }],
+    ]);
+    expect(JSON.stringify(warned)).not.toContain("not to be told");
+  });
+
   it.each(["missing", "invalid", "revoked", "expired"] as const)(
     "a credential refused as %s comes back as it is, with no tenant lent",
     async (reason) => {
