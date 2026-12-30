@@ -1632,7 +1632,12 @@ describe("sharing an Artifact with another account, server mode", () => {
         ["DELETE", `/v1/${shares}/sh_none`],
         ["GET", "/v1/shared"],
       ] as const) {
-        const { error } = (await d.v1(method, path, { token: c.token })).json;
+        const { error } = (
+          await d.v1(method, path, {
+            token: c.token,
+            ...(method === "POST" ? { body: { email, acceptance } } : {}),
+          })
+        ).json;
         expect(error).toMatchObject({ code: "insufficient_scope", required_scope: "user_session" });
       }
       expect((await listed()).shares).toEqual([]);

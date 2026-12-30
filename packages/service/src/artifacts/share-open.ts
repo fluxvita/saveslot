@@ -4,7 +4,7 @@
 
 import type { ReadTx } from "@fluxvita/saveslot-kernel";
 import type { TenantId, UserId } from "../control-plane.ts";
-import { comparableEmail, maskedEmail } from "../email-address.ts";
+import { maskedEmail } from "../email-address.ts";
 import { accountActive, CLOCK } from "../invitations.ts";
 import type { ControlDb } from "../server-control-plane.ts";
 import type { TenantPool } from "../tenant-pool.ts";
@@ -48,11 +48,8 @@ interface Session {
   readonly email?: string;
 }
 
-/** An account's name as the owner is told it: of the form of an address, masked as one. */
-const shownName = (name: string): string => {
-  const address = comparableEmail(name);
-  return address === undefined ? name : maskedEmail(address);
-};
+/** An account's name as the owner is told it: masked wherever something reads as an address. */
+const shownName = (name: string): string => name.replace(/[^\s@]+@[^\s@]+/gu, maskedEmail);
 
 export class SharedOpening {
   readonly #d: SharedOpeningDeps;

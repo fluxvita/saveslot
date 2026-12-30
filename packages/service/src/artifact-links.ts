@@ -89,14 +89,11 @@ export async function linkRow(
 const CONTROL_WAIT_MS = 5_000;
 
 /**
- * The link's row, read with the Artifact's row locked in its tenant: every write there of the
- * tenant waits meanwhile, so it is given up (`busy`) once `CONTROL_WAIT_MS` have passed.
+ * What was asked of the control database with the Artifact's row locked in its tenant: every write
+ * there of the tenant waits meanwhile, so it is given up (`busy`) once `CONTROL_WAIT_MS` have
+ * passed.
  */
-export async function linkRowSoon(
-  db: Pick<TenantStore, "read">,
-  of: { readonly tenant: TenantId; readonly artifact: string },
-  waitMs = CONTROL_WAIT_MS,
-): Promise<ArtifactLink | undefined> {
+export async function controlSoon<T>(asked: Promise<T>, waitMs = CONTROL_WAIT_MS): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<never>((_, reject) => {
     timer = setTimeout(
@@ -111,11 +108,22 @@ export async function linkRowSoon(
     );
   });
   try {
-    return await Promise.race([db.read((tx) => linkRow(tx, of)), late]);
+    return await Promise.race([asked, late]);
   } finally {
     clearTimeout(timer);
   }
 }
+
+/** The link's row, asked for while the Artifact's row is locked (`controlSoon`). */
+export const linkRowSoon = (
+  db: Pick<TenantStore, "read">,
+  of: { readonly tenant: TenantId; readonly artifact: string },
+  waitMs?: number,
+): Promise<ArtifactLink | undefined> =>
+  controlSoon(
+    db.read((tx) => linkRow(tx, of)),
+    waitMs,
+  );
 
 /**
  * Stops everything public, of every tenant, and voids what is being published; how many were. The

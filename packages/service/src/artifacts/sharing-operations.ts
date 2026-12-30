@@ -88,12 +88,15 @@ export class SharingOperations {
     keysOnly(p, KEYS[o.operation]);
     const sharer = this.#byEmail ? o.web?.email : undefined;
     switch (o.operation) {
-      case "artifact.shares":
+      case "artifact.shares": {
+        const id = text(p, "id");
+        const offer = await this.#sharing.offer(o.tenant, id);
         return {
-          ...(await this.#sharing.list(o.tenant, text(p, "id"))),
-          ...(await this.#publishing.state(o.tenant, text(p, "id"))),
+          ...(await this.#sharing.list(o.tenant, id, offer)),
+          ...(await this.#publishing.state(o.tenant, id, offer)),
           ...(sharer !== undefined ? { shown_as: maskedEmail(sharer) } : {}),
         };
+      }
       case "artifact.share": {
         const at = { artifact: text(p, "id"), acceptance: text(p, "acceptance"), ...named(p) };
         return "share" in at

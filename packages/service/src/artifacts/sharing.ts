@@ -4,7 +4,7 @@
 
 import type { ArtifactShare, ArtifactSharesResult } from "@fluxvita/saveslot-contract";
 import { withAppStorage } from "../app-storage.ts";
-import { LINK_PURPOSE, publicNamed } from "../artifact-links.ts";
+import { controlSoon, LINK_PURPOSE, publicNamed } from "../artifact-links.ts";
 import { ContractError } from "../contract-error.ts";
 import type { TenantId } from "../control-plane.ts";
 import type { CursorKeys } from "../cursor.ts";
@@ -45,6 +45,8 @@ export interface ArtifactSharingDeps {
    * can be added without them.
    */
   readonly byEmail: boolean;
+  /** How long adding waits for the control database with the Artifact locked (`controlSoon`). */
+  readonly controlWaitMs?: number;
 }
 
 /** What `artifact.shares` says of the people added (04-contract-types §10.5). */
@@ -66,11 +68,16 @@ export class ArtifactSharing {
     return this.#d.pool.use(tenant, (t) => f(ownerCall(this.#d.role, t)));
   }
 
+  /**
+   * What sharing the Artifact gives now, worked out once for all of an answer: what the owner is
+   * shown is what each `acceptance` covers. Refused when the Artifact is not there.
+   */
+  offer(tenant: TenantId, artifact: string): Promise<Offer> {
+    return this.#as(tenant, (c) => offerNow(c, artifact));
+  }
+
   /** `artifact.shares`: the people the Artifact is shared with, the first added first. */
-  async list(tenant: TenantId, artifact: string, offered?: Offer): Promise<OwnSharing> {
-    // Refused first when it is not there. What it gives is worked out this once: what is shown, and
-    // what each `acceptance` covers.
-    const offer = offered ?? (await this.#as(tenant, (c) => offerNow(c, artifact)));
+  async list(tenant: TenantId, artifact: string, offer: Offer): Promise<OwnSharing> {
     const { shared, blocked } = offer;
     return {
       // The command line and the viewer still read it: it goes with what they had for it.
@@ -178,7 +185,11 @@ export class ArtifactSharing {
       );
       if (row === undefined) continue;
       const { share, viewer } = row;
-      const current = () => db.read((tx) => rowCurrent(tx, share));
+      const current = () =>
+        controlSoon(
+          db.read((tx) => rowCurrent(tx, share)),
+          this.#d.controlWaitMs,
+        );
       const done = await this.#as(tenant, (c) =>
         writeShare(c, { artifact, share, viewer, acceptance, current }),
       );
@@ -210,6 +221,8 @@ export class ArtifactSharing {
     const now = (await this.#shares(tenant, o.artifact)).find((x) => x.share === o.share);
     // Taken off meanwhile.
     if (now === undefined) throw noShare();
+    // Added again meanwhile: the share in its place is another.
+    if (now.state === "account_unknown") throw busy();
     return now;
   }
 

@@ -15,10 +15,12 @@ import {
 } from "@fluxvita/saveslot-kernel";
 import { unsupportedProvider } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { testBackend } from "../../../test-backend/src/index.fixture.ts";
+import { TEST_BACKEND, testBackend } from "../../../test-backend/src/index.fixture.ts";
+import { secondConnection } from "../../../test-backend/src/second-connection.fixture.ts";
 import { APP_SCHEMA, DEFAULT_APP_ROLE, withAppStorage } from "../app-storage.ts";
 import { LINK_PURPOSE, linkRow } from "../artifact-links.ts";
 import { artifactRegisterFile, FileArtifactRegister } from "../artifact-register-file.ts";
+import { clearShareIndex } from "../artifact-share-index.ts";
 import { ContractError } from "../contract-error.ts";
 import type { UserId } from "../control-plane.ts";
 import { CursorKeys } from "../cursor.ts";
@@ -36,6 +38,7 @@ import { type ControlDb, initControlPlane } from "../server-control-plane.ts";
 import { type OpenTenant, type TenantPool, TenantPoolError } from "../tenant-pool.ts";
 import { initWebTables } from "../web-sessions.ts";
 import { CheckIntervals } from "./interval.ts";
+import { ArtifactPublishing } from "./publishing.ts";
 import { type ArtifactCall, artifactGet } from "./reads.ts";
 import { artifactAccess } from "./share-access.ts";
 import { artifactShareRows, indexedShares, standingOf } from "./share-index.ts";
@@ -45,6 +48,7 @@ import { claimRow, putRow, rowOfEmail } from "./share-rows.ts";
 import { SHARES_MAX } from "./share-storage.ts";
 import { SharedWithMe } from "./shared.ts";
 import { ArtifactSharing, type ArtifactSharingDeps } from "./sharing.ts";
+import { SharingOperations } from "./sharing-operations.ts";
 import { artifactCreate, artifactDelete, artifactUpdate } from "./writes.ts";
 
 type Loose = ReturnType<typeof JSON.parse>;
@@ -60,6 +64,7 @@ const [ANN, BEN] = ["8", "9"].map((c) => `u_${c.repeat(26)}`) as [UserId, UserId
 /** Their verified addresses, and the hash of each one's web session: the user ID, as it is. */
 const EMAIL: Record<UserId, string> = { [ANN]: "ann@example.com", [BEN]: "ben@example.com" };
 const OWNER = "lin@example.com";
+const nameOf = (u: UserId) => (u === ANN ? "Ann Lee" : u === BEN ? "Ben Wu" : "Lin");
 
 let db: TenantStore;
 let t: LocalTenant;
@@ -174,7 +179,7 @@ const seenBy = async (user: UserId) => {
     throw e;
   }
 };
-const list = () => sharing.list(t.tenant, artifact);
+const list = async () => sharing.list(t.tenant, artifact, await sharing.offer(t.tenant, artifact));
 const change = (from: string, to: string) =>
   app((a) =>
     a.query(
@@ -218,7 +223,7 @@ beforeAll(async () => {
     await sql(
       `INSERT INTO web_sessions (token_hash, user_id, login, name, code_hash, established_at,
          expires_at, email) VALUES ($1, $1, $1, $2, $1, $3, '2999-01-01T00:00:00.000Z', $4)`,
-      [u, `Name of ${EMAIL[u] ?? "the owner"}`, NOW, EMAIL[u] ?? OWNER],
+      [u, nameOf(u), NOW, EMAIL[u] ?? OWNER],
     );
   const kinds = { artifact: artifactAccess({ role: DEFAULT_APP_ROLE }) };
   const invitations = new Invitations(db, kinds);
@@ -336,7 +341,7 @@ describe("an Artifact shared with people by their address", () => {
         });
         expect(await seenBy(ANN)).toBe("not_found");
         expect(await open(ANN)).toMatchObject({ is: "shared", share: share.share });
-        const theirs = { ...share, state: "active", account: "Name of ann@example.com" };
+        const theirs = { ...share, state: "active", account: nameOf(ANN) };
         const gives = { columns: { rows: ["item"] }, params: [] };
         expect(await list()).toEqual({ invitations: [], shares: [theirs], can_add: true, gives });
         expect(await seenBy(ANN)).toEqual([["lunch"]]);
@@ -394,7 +399,9 @@ describe("an Artifact shared with people by their address", () => {
         const off = new ArtifactSharing({ ...owner, byEmail: false });
         const given = { artifact, email: "ann@example.com", acceptance: accepts };
         expect(await refusal(off.add(t.tenant, given))).toBe("no_verified_email");
-        expect((await off.list(t.tenant, artifact)).can_add).toBe(false);
+        expect(
+          (await off.list(t.tenant, artifact, await off.offer(t.tenant, artifact))).can_add,
+        ).toBe(false);
         expect(await refusal(add("ann@example.com", NOBODY, accepts))).toBe("artifact");
         // Another Artifact's, of the same content.
         expect(await refusal(add("ann@example.com", await create(), accepts))).toBe("changed");
@@ -438,6 +445,52 @@ describe("an Artifact shared with people by their address", () => {
         past = { [uses + 1]: () => sql("UPDATE tenants SET state = 'deleting'") };
         expect(await refusal(add("ann@example.com"))).toBe("artifact");
         expect(await index()).toEqual([]);
+      },
+      T,
+    );
+
+    it(
+      "the control database silent while the Artifact is locked: given up as busy, nothing shared; then it is added",
+      async () => {
+        const accepts = await acceptance();
+        asked = () => new Promise(() => {});
+        const hasty = new ArtifactSharing({ ...owner, controlWaitMs: 50 });
+        const o = { artifact, email: "ann@example.com", acceptance: accepts };
+        expect(await refusal(hasty.add(t.tenant, o))).toBe("busy");
+        expect(asked).toBeUndefined();
+        expect(await inForce()).toEqual([]);
+        const { share } = await add("ann@example.com");
+        expect(await inForce()).toEqual([share]);
+      },
+      T,
+    );
+
+    // The one lock of a tenant's shares: an adding counts what another process has just added.
+    it.runIf(TEST_BACKEND === "postgres")(
+      `two processes adding the last of ${SHARES_MAX}: one waits for the other, and is refused`,
+      async () => {
+        const accepts = await acceptance();
+        for (let i = 1; i < SHARES_MAX; i++) await add(`p${i}@example.com`, artifact, accepts);
+        const other = await secondConnection(dir);
+        const [reached, go] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+        try {
+          const theirs = other.write(async (tx) => {
+            const of = { tenant: t.tenant, artifact, email: "ben@example.com" };
+            await putRow(tx, keys.derive(LINK_PURPOSE), { ...of, was: undefined });
+            reached.resolve();
+            await go.promise;
+          });
+          await reached.promise;
+          const own = refusal(add("ann@example.com", artifact, accepts));
+          const early = await Promise.race([own, new Promise((r) => setTimeout(r, 500, "waits"))]);
+          go.resolve();
+          await theirs;
+          expect([early, await own]).toEqual(["waits", "too_many_shares"]);
+          expect(await index()).toHaveLength(SHARES_MAX);
+        } finally {
+          go.resolve();
+          await other.close();
+        }
       },
       T,
     );
@@ -615,11 +668,14 @@ describe("an Artifact shared with people by their address", () => {
           ANN,
         ]);
         await opened();
-        await sql("UPDATE web_sessions SET name = $2 WHERE user_id = $1", [
-          ANN,
-          `Name of ${EMAIL[ANN]}`,
-        ]);
-        expect((await list()).shares[0]?.account).toBe("an***@other.example");
+        await sql("UPDATE web_sessions SET name = $2 WHERE user_id = $1", [ANN, nameOf(ANN)]);
+        expect((await list()).shares[0]?.account).toBe("An***@other.example");
+        // Within a longer name, or of a host without a dot, as well: what touches it is masked with it.
+        await sharing.unshare(t.tenant, artifact, (await index())[0]?.share);
+        await sql("UPDATE web_sessions SET name = 'Ann <annlee@corp>' WHERE user_id = $1", [ANN]);
+        await opened();
+        await sql("UPDATE web_sessions SET name = $2 WHERE user_id = $1", [ANN, nameOf(ANN)]);
+        expect((await list()).shares[0]?.account).toBe("Ann <a***@corp>");
       },
       T,
     );
@@ -658,6 +714,154 @@ describe("an Artifact shared with people by their address", () => {
         } finally {
           for (const u of [ANN, BEN])
             await sql("UPDATE web_sessions SET email = $2 WHERE user_id = $1", [u, EMAIL[u]]);
+        }
+      },
+      T,
+    );
+
+    /** `ANN` opens the link; between what it read and its claim, `meanwhile` is done. */
+    const openWhile = async (meanwhile: () => Promise<unknown>) => {
+      let then: (() => Promise<unknown>) | undefined = meanwhile;
+      const slow = new SharedOpening({
+        db: {
+          read: (fn) => db.read(fn),
+          write: async (fn) => {
+            const run = then;
+            then = undefined;
+            await run?.();
+            return db.write(fn);
+          },
+        },
+        pool: owner.pool,
+        role: DEFAULT_APP_ROLE,
+        byEmail: true,
+      });
+      const link = await db.read((tx) => linkRow(tx, { tenant: t.tenant, artifact }));
+      const got = await slow.open({ linkHash: link?.tokenHash }, ANN);
+      expect(then).toBeUndefined();
+      return got;
+    };
+
+    it(
+      "in two tabs at once: both are given the one share",
+      async () => {
+        const { share } = await add("ann@example.com");
+        let other: unknown;
+        const got = await openWhile(async () => {
+          other = await open(ANN);
+        });
+        expect([got, other]).toMatchObject([
+          { is: "shared", share },
+          { is: "shared", share },
+        ]);
+        expect(await index()).toMatchObject([{ share, user_id: ANN }]);
+      },
+      T,
+    );
+
+    it(
+      "added again, or taken off, between the reading and the claim: the new share, or nothing",
+      async () => {
+        const first = (await add("ann@example.com")).share;
+        let second = "";
+        const got = await openWhile(async () => {
+          second = (await add("ann@example.com")).share;
+        });
+        expect(second).not.toBe(first);
+        expect(got).toMatchObject({ is: "shared", share: second });
+        expect(await seenBy(ANN)).toEqual([["lunch"]]);
+        await sharing.unshare(t.tenant, artifact, second);
+        const third = (await add("ann@example.com")).share;
+        expect(await openWhile(() => sharing.unshare(t.tenant, artifact, third))).toEqual(none);
+        expect(await index()).toEqual([]);
+      },
+      T,
+    );
+
+    it(
+      "the claim itself judges what it was read by again: expired, from before a restore, or another of theirs by now",
+      async () => {
+        const { share } = await add("ann@example.com");
+        const claim = (ended?: string) =>
+          db.write((tx) =>
+            claimRow(tx, {
+              tenant: t.tenant,
+              artifact,
+              share,
+              user: ANN,
+              accountName: "Ann",
+              ...(ended !== undefined ? { ended } : {}),
+            }),
+          );
+        const [row] = await sql("SELECT created_at FROM artifact_share_index");
+        await age(share);
+        expect(await claim()).toBe(false);
+        await sql("UPDATE artifact_share_index SET created_at = $1, restore_count = -1", [
+          row.created_at,
+        ]);
+        expect(await claim()).toBe(false);
+        await sql("UPDATE artifact_share_index SET restore_count = 0");
+        await sql(
+          `INSERT INTO artifact_share_index (share, user_id, account_name, tenant, artifact, viewer,
+             restore_count, created_at) VALUES ('sh_theirs', $1, 'Ann', $2, $3, 'vw_theirs', 0, $4)`,
+          [ANN, t.tenant, artifact, row.created_at],
+        );
+        expect(await claim()).toBe(false);
+        expect(await index()).toHaveLength(2);
+        // That one ended, as the tenant was asked: it makes way.
+        expect(await claim("sh_theirs")).toBe(true);
+        expect(await index()).toMatchObject([{ share, user_id: ANN }]);
+      },
+      T,
+    );
+
+    it.runIf(TEST_BACKEND === "postgres")(
+      "claimed while the owner's whole tenant is deleted: the rows are locked in one order, and neither fails",
+      async () => {
+        const { share } = await add("ann@example.com");
+        await sql("UPDATE artifact_share_index SET share = 'sh_2' WHERE share = $1", [share]);
+        await sql(
+          `INSERT INTO artifact_share_index (share, user_id, account_name, tenant, artifact, viewer,
+             restore_count, created_at) VALUES ('sh_1', $1, 'Ann', $2, $3, 'vw_1', 0, $4)`,
+          [ANN, t.tenant, artifact, LONG_AGO],
+        );
+        const other = await secondConnection(dir);
+        const [reached, go] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+        const lock = "SELECT 1 FROM artifact_share_index WHERE share = $1 FOR UPDATE";
+        try {
+          // The deletion's locks one by one, in its order, as if it had been held up between them.
+          const deletion = other.write(async (tx) => {
+            await tx.query(lock, ["sh_1"]);
+            reached.resolve();
+            await go.promise;
+            await tx.query(lock, ["sh_2"]);
+            await clearShareIndex(tx, { user: t.user, tenant: t.tenant });
+          });
+          await reached.promise;
+          const claimed = db.write((tx) =>
+            claimRow(tx, {
+              tenant: t.tenant,
+              artifact,
+              share: "sh_2",
+              user: ANN,
+              accountName: "Ann",
+              ended: "sh_1",
+            }),
+          );
+          const early = await Promise.race([
+            claimed,
+            new Promise((r) => setTimeout(r, 500, "waits")),
+          ]);
+          go.resolve();
+          expect([early, ...(await Promise.all([deletion, claimed]))]).toEqual([
+            "waits",
+            undefined,
+            false,
+          ]);
+          expect(await index()).toEqual([]);
+        } finally {
+          go.resolve();
+          await other.close();
         }
       },
       T,
@@ -794,6 +998,58 @@ describe("an Artifact shared with people by their address", () => {
   });
 
   describe("as its owner lists it", () => {
+    const operations = (byEmail = true) =>
+      new SharingOperations({
+        sharing,
+        shared: mine,
+        publishing: new ArtifactPublishing({
+          db,
+          pool: owner.pool,
+          keys,
+          role: DEFAULT_APP_ROLE,
+          address: (token) => `https://view.example/s#${token}`,
+        }),
+        byEmail,
+      });
+    const ask = (o: SharingOperations, operation: "artifact.shares" | "artifact.share", p = {}) =>
+      o.run({
+        operation,
+        user: t.user,
+        tenant: t.tenant,
+        call: { ctx: call().ctx, params: { id: artifact, ...p } } as never,
+        web: { email: OWNER },
+        warn: () => {},
+      }) as Promise<Loose>;
+
+    it(
+      "changed while the answer is put together: what it says is given, and what its acceptance covers, are one",
+      async () => {
+        const before = await ask(operations(), "artifact.shares");
+        const more = () => change("SELECT item, amount", "SELECT item, amount, item AS secret");
+        for (const use of [2, 3]) {
+          at = { [uses + use]: more };
+          const got = await ask(operations(), "artifact.shares");
+          expect([got.gives, got.acceptance]).toEqual([before.gives, before.acceptance]);
+          const adding = { email: "ann@example.com", acceptance: got.acceptance };
+          expect(await refusal(ask(operations(), "artifact.share", adding))).toBe("changed");
+          await change("SELECT item, amount, item AS secret", "SELECT item, amount");
+        }
+        expect(await inForce()).toEqual([]);
+      },
+      T,
+    );
+
+    it(
+      "the name shown for the sharer: of a deployment that trusts addresses, whatever the session's row holds",
+      async () => {
+        expect(await ask(operations(), "artifact.shares")).toMatchObject({
+          shown_as: "li***@example.com",
+        });
+        expect(await ask(operations(false), "artifact.shares")).not.toHaveProperty("shown_as");
+      },
+      T,
+    );
+
     it(
       "what it gives and each acceptance are of one moment: changed while the list is made, neither passes for the new",
       async () => {
@@ -844,13 +1100,14 @@ describe("an Artifact shared with people by their address", () => {
               return typeof v === "function" ? v.bind(of) : v;
             },
           });
-          return new ArtifactSharing({
+          const own = new ArtifactSharing({
             ...owner,
             pool: {
               use: (tenant, fn) =>
                 fn({ tenant, owner: t.user, store, anchor: t.anchor } as OpenTenant),
             },
-          }).list(t.tenant, artifact);
+          });
+          return own.offer(t.tenant, artifact).then((offer) => own.list(t.tenant, artifact, offer));
         };
         expect((await listing(1)).gives?.columns).toEqual({ rows: ["amount"] });
         const e = await listing(100).catch((x: unknown) => x);
@@ -941,13 +1198,15 @@ describe("an Artifact shared with people by their address", () => {
         const resume = (of: string) =>
           refusal(sharing.resume(t.tenant, { artifact: of, share, acceptance: "" }));
         expect([await off(other), await resume(other)]).toEqual(["share", "share"]);
-        expect((await sharing.list(t.tenant, other)).shares).toEqual([]);
+        expect(
+          (await sharing.list(t.tenant, other, await sharing.offer(t.tenant, other))).shares,
+        ).toEqual([]);
         expect(await seenBy(ANN)).toEqual([["lunch"]]);
         // Its row gone too, only the tenant can tell.
         await sql("DELETE FROM artifact_share_index");
         expect(await off(other)).toBe("share");
         expect(await inForce()).toEqual([share]);
-        expect(await refusal(sharing.list(t.tenant, NOBODY))).toBe("artifact");
+        expect(await refusal(sharing.offer(t.tenant, NOBODY))).toBe("artifact");
         await app((a) => a.query(`UPDATE ${S}.artifact_shares SET kind = 'public'`));
         expect((await list()).shares).toEqual([]);
         expect(await off(artifact)).toBe("share");
@@ -977,7 +1236,7 @@ describe("an Artifact shared with people by their address", () => {
           share,
           state: "active",
           email: "ann@example.com",
-          account: "Name of ann@example.com",
+          account: nameOf(ANN),
           added_at: paused?.added_at,
         });
         expect(await seenBy(ANN)).toEqual([["lunch"]]);
@@ -1006,7 +1265,7 @@ describe("an Artifact shared with people by their address", () => {
           share: old,
           state: "restored",
           email: "ben@example.com",
-          account: "Name of ben@example.com",
+          account: nameOf(BEN),
           added_at: expect.any(String),
         });
         expect(
@@ -1336,6 +1595,43 @@ describe("an Artifact shared with people by their address", () => {
         await app((a) => a.query(`UPDATE ${S}.artifact_shares SET confirmed_at = $1`, [LONG_AGO]));
         await tidy();
         expect(await inForce()).toEqual([kept]);
+      },
+      T,
+    );
+
+    it(
+      "a row written while the shares without one are looked for: its share does not end",
+      async () => {
+        const share = await opened();
+        const [row] = await sql("SELECT * FROM artifact_share_index");
+        await sql("DELETE FROM artifact_share_index");
+        await app((a) => a.query(`UPDATE ${S}.artifact_shares SET confirmed_at = $1`, [LONG_AGO]));
+        // The clean-up reads five times: the rows, the links, their shares, and then these two.
+        let reads = 0;
+        const counted = async () => {
+          if (++reads === 5)
+            await sql(
+              `INSERT INTO artifact_share_index (${Object.keys(row).join(", ")})
+                 VALUES (${Object.keys(row).map((_, i) => `$${i + 1}`)})`,
+              Object.values(row),
+            );
+        };
+        const store = {
+          read: async (fn: never) => {
+            await counted();
+            return t.store.read(fn);
+          },
+          write: (fn: never) => t.store.write(fn),
+        };
+        await artifactShareRows({
+          read: async (fn) => {
+            await counted();
+            return db.read(fn);
+          },
+          write: (fn) => db.write(fn),
+        }).tidy(t.tenant, store as never, DEFAULT_APP_ROLE);
+        expect(reads).toBe(5);
+        expect(await inForce()).toEqual([share]);
       },
       T,
     );

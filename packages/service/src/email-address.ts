@@ -24,7 +24,9 @@ export function comparableEmail(given: unknown): string | undefined {
   if (local === "" || /[\s@\p{C}]/u.test(local) || NOT_IN_A_DOMAIN.test(domain)) return undefined;
   const ascii = domainToASCII(domain).toLowerCase();
   if (!DOMAIN.test(ascii)) return undefined;
-  const address = `${local.replace(/[A-Z]/g, (c) => c.toLowerCase())}@${ascii}`;
+  // Composed once more: a letter in lowercase may compose where its capital does not.
+  const lower = local.replace(/[A-Z]/g, (c) => c.toLowerCase()).normalize("NFC");
+  const address = `${lower}@${ascii}`;
   return Buffer.byteLength(address, "utf8") > ADDRESS_MAX ? undefined : address;
 }
 

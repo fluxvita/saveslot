@@ -11,6 +11,7 @@ describe("the form an address is compared in", () => {
       ["lin@例子.example", "lin@xn--fsqu00a.example"],
       ["lin@XN--FSQU00A.example", "lin@xn--fsqu00a.example"],
       ["zoe\u0308@example.com", "zo\u00eb@example.com"],
+      ["J\u030c@example.com", "\u01f0@example.com"],
       ["O'Lin_1@mail.example.com", "o'lin_1@mail.example.com"],
     ] as const) {
       expect(comparableEmail(given)).toBe(form);

@@ -174,9 +174,17 @@ export async function claimRow(
   },
 ): Promise<boolean> {
   await lockShares(tx, o.tenant);
+  // Every row it may change, in the order of the share IDs, as deleting a whole tenant locks them
+  // (02-architecture §12 «Lock order»).
+  await tx.query(
+    `SELECT 1 FROM artifact_share_index
+      WHERE share = $1 OR (tenant = $2 AND artifact = $3 AND user_id = $4)
+      ORDER BY share FOR UPDATE`,
+    [o.share, o.tenant, o.artifact, o.user],
+  );
   const free = await tx.query(
     `SELECT 1 FROM artifact_share_index x
-      WHERE x.share = $1 AND x.user_id IS NULL AND NOT ${EXPIRED} AND ${CURRENT} FOR UPDATE`,
+      WHERE x.share = $1 AND x.user_id IS NULL AND NOT ${EXPIRED} AND ${CURRENT}`,
     [o.share],
   );
   if (free.rows.length === 0) return false;
