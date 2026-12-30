@@ -667,10 +667,11 @@ it(
       db,
       pool,
       role: DEFAULT_APP_ROLE,
-      invitations: {} as never,
+      keys,
+      byEmail: true,
       access: {} as InvitationAccess,
     });
-    expect(await refusal(sharing.unshare(t.tenant, artifact, { share }))).toBe("share");
+    expect(await refusal(sharing.unshare(t.tenant, artifact, share))).toBe("share");
     expect(await isPublic()).toBe(true);
   },
   T,

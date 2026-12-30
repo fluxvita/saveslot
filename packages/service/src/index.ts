@@ -22,6 +22,7 @@ export * from "./artifact-requests.ts";
 export * from "./artifact-settle.ts";
 export { ArtifactPublishing } from "./artifacts/publishing.ts";
 export { artifactAccess } from "./artifacts/share-access.ts";
+export * from "./artifacts/share-open.ts";
 export * from "./artifacts/shared.ts";
 export * from "./artifacts/sharing.ts";
 export * from "./artifacts/sharing-operations.ts";

@@ -39,13 +39,13 @@ import {
   callRecord,
   contractError,
   IMPORT_BUSY_RETRY_AFTER,
-  isAskedSharing,
+  isOldSharing,
   isSharing,
-  type KernelCall,
   kernelCall,
   label,
   newCallId,
   type Operation,
+  oldSharing,
   operationAllowed,
   outsideWebSet,
   type PendingOperation,
@@ -54,11 +54,9 @@ import {
   type RecordedParams,
   type ResolvedCaller,
   recordedExport,
-  recordedSharing,
   releaseWithResponse,
   requestIdFor,
   resolveScopeNeeded,
-  runExport,
   runOperation,
   type ServedTenant,
   type SharingOperation,
@@ -84,7 +82,7 @@ import {
   waitingOut,
 } from "./confirmations.ts";
 import { streamExport } from "./export-stream.ts";
-import { header, isJson, readBody, readBodyText, readBytes, send } from "./http-io.ts";
+import { header, readBody, readBodyText, readBytes, send } from "./http-io.ts";
 import { requestUrl } from "./request-host.ts";
 import { memberText } from "./spec-text.ts";
 import { HTTP_STATUS } from "./status.ts";
@@ -253,10 +251,7 @@ export interface Api {
   readonly log: (fields: Readonly<Record<string, string | number>>) => void;
 }
 
-/**
- * One of the operations of sharing: run, or recorded to be confirmed elsewhere when a front end in a
- * browser asked for it. Outside any use of a tenant, as it takes those it needs itself.
- */
+/** One of the operations of sharing, outside any use of a tenant: it takes those it needs itself. */
 async function shareRequest(o: {
   readonly ctx: ApiContext;
   readonly caller: ResolvedCaller;
@@ -265,18 +260,17 @@ async function shareRequest(o: {
   readonly now: string;
   readonly task?: string | undefined;
   readonly idempotencyKey?: string | undefined;
-  readonly asker?: Asker;
+  /** The web session it came with; none of another kind. */
+  readonly web?: { readonly email?: string };
 }): Promise<unknown> {
   const { ctx, caller, operation } = o;
-  const asks = o.asker !== undefined && isAskedSharing(operation);
   const call = kernelCall({
     principal: caller.principal,
     tenant: { tenant: caller.tenant },
     operation,
     body: o.params,
     ...(o.task !== undefined ? { task: o.task } : {}),
-    // Of what is asked for to be confirmed it is the recording's (./confirmations.ts).
-    ...(o.idempotencyKey !== undefined && !asks ? { idempotencyKey: o.idempotencyKey } : {}),
+    ...(o.idempotencyKey !== undefined ? { idempotencyKey: o.idempotencyKey } : {}),
     now: o.now,
     windows: ctx.windows,
     cursors: ctx.cursors,
@@ -291,26 +285,17 @@ async function shareRequest(o: {
       },
     );
   const user = caller.principal.actor as UserId;
-  const at = { user, tenant: caller.tenant, call, warn: ctx.warn };
-  if (o.asker !== undefined && isAskedSharing(operation) && ctx.pending !== undefined) {
-    // Always recorded, and so refused: it does not come back.
-    await askElsewhere({
-      pending: ctx.pending,
-      tenant: { tenant: caller.tenant },
-      operation,
-      call,
-      judge: async () => ({ run: false, params: await sharing.asked({ ...at, operation }) }),
-      user,
-      asker: o.asker,
-      key: label({ idempotency_key: o.idempotencyKey }, "idempotency_key"),
-      ...(ctx.pendingPage !== undefined ? { pageOf: ctx.pendingPage } : {}),
-      warn: ctx.warn,
-    });
-  }
   // What others share is read in their tenants: its own is not held meanwhile, or one request
   // would keep two open.
   if (operation === "shared.list" || operation === "shared.evaluate") caller.release?.();
-  return sharing.run({ ...at, operation });
+  return sharing.run({
+    user,
+    tenant: caller.tenant,
+    call,
+    warn: ctx.warn,
+    operation,
+    ...(o.web !== undefined ? { web: o.web } : {}),
+  });
 }
 
 /** An operation whose answer was streamed as it was made (`export`): nothing more to send. */
@@ -677,19 +662,19 @@ const ROUTES: readonly Route[] = [
     parts: ["any"],
     params: ([id], q) => ({ ...q, id }),
   }),
-  route("POST", "/v1/artifacts/{}/shares", "artifact_share_invite", {
-    operation: "artifact.share_invite",
-    parts: ["any"],
-    noBody: true,
-    params: ([id], q) => ({ ...q, id }),
-  }),
-  route("POST", "/v1/artifacts/{}/shares/confirm", "artifact_share_confirm", {
-    operation: "artifact.share_confirm",
+  route("POST", "/v1/artifacts/{}/shares", "artifact_share", {
+    operation: "artifact.share",
     parts: ["any"],
     body: true,
     params: ([id], _, b) => withPath(b, "id", id as string),
   }),
-  // Its link, and making it public (12-artifacts/07-public-links «8. The sandboxed page, the relay page and the endpoints»).
+  route("POST", "/v1/artifacts/{}/shares/preview", "artifact_share_preview", {
+    operation: "artifact.share_preview",
+    webOnly: true,
+    parts: ["any"],
+    body: true,
+    params: ([id], _, b) => withPath(b, "id", id as string),
+  }),
   route("POST", "/v1/artifacts/{}/link", "artifact_link", {
     operation: "artifact.link",
     parts: ["any"],
@@ -713,15 +698,10 @@ const ROUTES: readonly Route[] = [
     parts: ["any"],
     params: ([id], q) => ({ ...q, id }),
   }),
-  // By the ID's prefix: `in_` an invitation; any other is taken for a share, and found or not.
   route("DELETE", "/v1/artifacts/{}/shares/{}", "artifact_unshare", {
     operation: "artifact.unshare",
     parts: ["any", "any"],
-    params: ([id, of], q) => ({
-      ...q,
-      id,
-      [(of as string).startsWith("in_") ? "invitation" : "share"]: of,
-    }),
+    params: ([id, share], q) => ({ ...q, id, share }),
   }),
   route("GET", "/v1/shared", "shared", {
     operation: "shared.list",
@@ -1102,7 +1082,9 @@ export function handleApi(api: Api, req: IncomingMessage, res: ServerResponse): 
             }),
           );
       };
-      let webCaller: ResolvedCaller | undefined;
+      let webCaller:
+        | (ResolvedCaller & { readonly session: { readonly email?: string } })
+        | undefined;
       // Its token, to authenticate a long poll's reads again (05-surfaces section 14).
       let webToken: string | undefined;
       if (web && viewer?.mode === "local" && resolveWeb !== undefined) {
@@ -1406,14 +1388,7 @@ export function handleApi(api: Api, req: IncomingMessage, res: ServerResponse): 
                 { pending, warn: ctx.warn, user, tenant: caller.tenant, use: caller.use },
                 id,
                 async (p, tenant, done) => {
-                  if (isAskedSharing(p.kind))
-                    return shareRequest({
-                      ctx,
-                      caller,
-                      operation: p.kind,
-                      params: recordedSharing(p.kind, p.params),
-                      now: ctx.now(),
-                    });
+                  if (isOldSharing(p.kind)) throw oldSharing();
                   const call = kernelCall({
                     principal: who,
                     tenant,
@@ -1563,7 +1538,7 @@ export function handleApi(api: Api, req: IncomingMessage, res: ServerResponse): 
           task,
           idempotencyKey,
           now: requestNow,
-          ...(asks && asker !== undefined ? { asker } : {}),
+          ...(webCaller !== undefined ? { web: webCaller.session } : {}),
         });
         send(req, res, 200, result);
         record?.({ ok: true });

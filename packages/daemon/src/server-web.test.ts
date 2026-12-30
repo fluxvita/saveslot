@@ -2037,7 +2037,6 @@ describe("the web viewer's routes, server mode", () => {
           (e: WebError) => [e.code, e.reason, e.body?.error?.message],
         );
       const ASKED = ["reverification_required", undefined, expect.any(String)];
-      const NONE = (reason: string) => ["not_found", reason, expect.any(String)];
 
       // Artifacts.
       const spec = (title: string) => ({
@@ -2057,17 +2056,10 @@ describe("the web viewer's routes, server mode", () => {
       await client.restoreArtifact(id, { base_rev: await rev(), to_rev: 1 });
       expect((await client.getArtifact(id)).artifact.title).toBe("Jars");
 
-      // Sharing: what is asked for is recorded, and what names nothing is not found.
-      expect(await refusal(client.inviteToShare(id, "all-invite"))).toEqual(ASKED);
-      const invited = json(await v1("POST", `/v1/artifacts/${id}/shares`)).id;
-      expect(await client.unshare(id, invited)).toMatchObject({ withdrawn: true });
-      const named = { invitation: `in_${"0".repeat(16)}`, acceptance: "x" };
-      expect(await refusal(client.confirmShare(id, named, "all-confirm"))).toEqual(
-        NONE("invitation"),
+      // Sharing: what names nothing is not found.
+      expect(await client.unshare(id, `sh_${"0".repeat(16)}`).catch((e: WebError) => e.code)).toBe(
+        "not_found",
       );
-      expect(
-        await refusal(client.evaluateShared(`sh_${"0".repeat(16)}`, { params: {}, etag: "x" })),
-      ).toEqual(NONE("share"));
       expect(await client.setOwnName("Robin")).toEqual({ name: "Robin" });
       expect(await client.setOwnName(null)).toEqual({ name: undefined });
       await client.deleteArtifact(id, await rev());
@@ -2118,11 +2110,13 @@ describe("the web viewer's routes, server mode", () => {
         "readSession",
         "resolveTableById",
       ];
+      // Requests of the version before, which the service does not take any more.
+      const old = ["confirmShare", "evaluateShared", "inviteToShare"];
       const all = Object.entries(Object.getOwnPropertyDescriptors(WebClient.prototype))
         .filter(([name, d]) => name !== "constructor" && typeof d.value === "function")
         .map(([name]) => name);
       expect(
-        all.filter((x) => !called.has(x) && x !== "redeem").sort(),
+        all.filter((x) => !called.has(x) && x !== "redeem" && !old.includes(x)).sort(),
         "a method of the client neither called here nor known to be a read",
       ).toEqual(reads);
     },

@@ -11,6 +11,7 @@
 
 import { createHash } from "node:crypto";
 import { randomCrockford, type Tx } from "@fluxvita/saveslot-kernel";
+import { ContractError } from "./contract-error.ts";
 import type { TenantId, UserId } from "./control-plane.ts";
 import { DATABASE_NOW, sqlInstant } from "./control-tables.ts";
 
@@ -24,6 +25,18 @@ export const PENDING_KINDS = [
   "artifact.share_confirm",
 ] as const;
 export type PendingKind = (typeof PENDING_KINDS)[number];
+
+/**
+ * Asked for by a version that shared by an invitation (12-artifacts/06-sharing): one still waiting is
+ * listed and can be declined, and carrying it out is refused.
+ */
+export type OldSharingKind = "artifact.share_invite" | "artifact.share_confirm";
+export const isOldSharing = (k: PendingKind): k is OldSharingKind =>
+  k === "artifact.share_invite" || k === "artifact.share_confirm";
+export const oldSharing = (): ContractError =>
+  new ContractError("not_in_this_version", "an Artifact is shared in the web viewer now", {
+    reason: "operation",
+  });
 
 /** How long one waits to be confirmed. */
 export const PENDING_SECONDS = 10 * 60;

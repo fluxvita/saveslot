@@ -38,6 +38,7 @@ import { CheckIntervals } from "./interval.ts";
 import type { ArtifactCall } from "./reads.ts";
 import { type SharedCall, sharedEvaluate } from "./share-evaluate.ts";
 import {
+  acceptanceOfArtifact,
   ownShares,
   resumeShare,
   shareableNow,
@@ -45,7 +46,6 @@ import {
   withdrawShare,
   writeShare,
 } from "./share-owner.ts";
-import { SHARES_MAX } from "./share-storage.ts";
 import { artifactCreate, artifactDelete, artifactUpdate } from "./writes.ts";
 
 type Loose = ReturnType<typeof JSON.parse>;
@@ -231,12 +231,14 @@ const update = async (id: string, spec: unknown) => {
   await artifactUpdate(call({ artifact: id, base_rev: `${rev}.0`, spec }));
 };
 const newId = (p: "sh" | "vw") => `${p}_${String(++n).padStart(16, "0")}`;
-const indexed = async () => true;
+const current = async () => true;
+const acceptance = async (artifact: string) =>
+  acceptanceOfArtifact(artifact, (await shareableNow(call(), artifact)).hash);
 /** Shares `artifact` as it is with a new viewer. */
 const share = async (artifact: string) => {
-  const { hash } = await shareableNow(call(), artifact);
   const s = { share: newId("sh"), viewer: newId("vw") };
-  await writeShare(call(), { artifact, ...s, hash, indexed });
+  const o = { artifact, ...s, acceptance: await acceptance(artifact), current };
+  expect(await writeShare(call(), o)).toBe("written");
   return s;
 };
 const see = (
@@ -803,125 +805,67 @@ describe("what cannot be shared", () => {
     },
     T,
   );
-
-  it(
-    `more than ${SHARES_MAX}`,
-    async () => {
-      const id = await create();
-      for (let i = 0; i < SHARES_MAX; i++) await share(id);
-      expect(await refusal(shareableNow(call(), id, { room: true }))).toMatchObject({
-        reason: "too_many_shares",
-      });
-      await withdrawShare(call(), (await standing(id)).share.id);
-      expect(await refusal(shareableNow(call(), id, { room: true }))).toBeUndefined();
-    },
-    T,
-  );
 });
 
 describe("written once, ended for good", () => {
   it(
-    "written again: as it is, not a second one; another hash: refused, nothing written",
-    async () => {
-      const id = await create();
-      const { hash } = await shareableNow(call(), id);
-      const o = { artifact: id, share: newId("sh"), viewer: newId("vw"), hash, indexed };
-      expect(await refusal(writeShare(call(), { ...o, hash: "1.other" }))).toMatchObject({
-        code: "confirmation_mismatch",
-        reason: "changed",
-      });
-      expect(await shareNow(call(), o.share)).toBeUndefined();
-      const first = await writeShare(call(), o);
-      expect(await writeShare(call({}, "2026-12-12T19:00:00.000Z"), o)).toEqual(first);
-      expect(await ownShares(call(), id)).toHaveLength(1);
-    },
-    T,
-  );
-
-  it(
-    "written again after the Artifact changed: as it is; withdrawn since: said so; of another Artifact or viewer: not there",
+    "another hash, or no longer shareable: nothing written, and the viewer's own ended; its row gone: nothing done at all",
     async () => {
       const [id, other] = [await create(), await create()];
-      const { hash } = await shareableNow(call(), id);
-      const o = { artifact: id, share: newId("sh"), viewer: newId("vw"), hash, indexed };
-      const first = await writeShare(call(), o);
-      await update(id, {
-        ...SPEC,
-        params: { period: { ...SPEC.params.period, default: "today" } },
-      });
-      expect(await writeShare(call(), o)).toEqual(first);
-      for (const wrong of [{ artifact: other }, { viewer: newId("vw") }])
-        expect(await refusal(writeShare(call(), { ...o, ...wrong }))).toEqual({
-          code: "not_found",
-          reason: "share",
-        });
-      await withdrawShare(call(), o.share);
-      expect(await refusal(writeShare(call(), o))).toMatchObject({
-        code: "invalid_argument",
-        reason: "share_withdrawn",
-      });
-    },
-    T,
-  );
-
-  it(
-    "a second share for the same viewer: refused; one a restore made void does not count",
-    async () => {
-      const id = await create();
       const s = await share(id);
-      const { hash } = await shareableNow(call(), id);
-      const next = { artifact: id, share: newId("sh"), viewer: s.viewer, hash, indexed };
-      expect(await refusal(writeShare(call(), next))).toMatchObject({
-        code: "invalid_argument",
-        reason: "already_has_access",
+      const kept = await share(other);
+      const accepts = await acceptance(id);
+      const next = { artifact: id, share: newId("sh"), viewer: s.viewer };
+      const stands = async (x: string) => (await shareNow(call(), x))?.state;
+      const gone = { ...next, acceptance: accepts, current: async () => false };
+      expect(await writeShare(call(), gone)).toBe("gone");
+      expect(await writeShare(call(), { ...gone, acceptance: "other" })).toBe("gone");
+      expect(await stands(s.share)).toBe("active");
+      expect(await writeShare(call(), { ...next, acceptance: "other", current })).toMatchObject({
+        code: "confirmation_mismatch",
+        detail: { reason: "changed" },
       });
-      expect(await shareNow(call(), next.share)).toBeUndefined();
+      expect(await stands(s.share)).toBe("withdrawn");
+      expect(await stands(next.share)).toBeUndefined();
+      expect(await stands(kept.share)).toBe("active");
+
+      const again = await share(id);
       await app((a) =>
-        a.query(`UPDATE ${S}.artifact_shares SET restore_count = -1 WHERE id = $1`, [s.share]),
+        a.query(
+          `UPDATE ${S}.artifact_revisions SET spec = replace(spec, 'FROM spend', 'FROM gone') WHERE artifact_id = $1`,
+          [id],
+        ),
       );
-      await writeShare(call(), next);
-      expect((await ownShares(call(), id)).map((x) => x.share.id)).toEqual([next.share]);
-      expect(await shareNow(call(), s.share)).toMatchObject({ state: "withdrawn" });
+      expect(
+        await writeShare(call(), { ...next, viewer: again.viewer, acceptance: accepts, current }),
+      ).toMatchObject({ detail: { reason: "share_unavailable" } });
+      expect(await stands(again.share)).toBe("withdrawn");
     },
     T,
   );
 
   it(
-    "a share for the same viewer whose index row is gone, as after an older control database: ended, and the new one written; the viewer's other Artifact is left",
+    "a second share for the same viewer takes the place of the first; the viewer's other Artifact is left",
     async () => {
       const [id, other] = [await create(), await create()];
-      const viewer = newId("vw");
-      const write = async (artifact: string, index: (share: string) => Promise<boolean>) => {
-        const { hash } = await shareableNow(call(), artifact);
+      const s = await share(id);
+      const write = async (artifact: string) => {
         const share = newId("sh");
-        await writeShare(call(), { artifact, share, viewer, hash, indexed: index });
-        return { share, viewer };
+        const o = { artifact, share, viewer: s.viewer, acceptance: await acceptance(artifact) };
+        expect(await writeShare(call(), { ...o, current })).toBe("written");
+        return share;
       };
-      const kept = await write(other, indexed);
-      const old = await write(id, indexed);
-      // Not read is not gone: nothing ended, nothing written.
-      const failed = write(id, async () => {
-        throw new Error("the control database is gone");
-      });
-      expect(await refusal(failed)).toMatchObject({ code: "unavailable", reason: "busy" });
-      expect((await ownShares(call(), id)).map((x) => x.share.id)).toEqual([old.share]);
-      const asked: string[] = [];
-      const next = await write(id, async (x) => {
-        // Asked once the share is seen, and before anything is changed.
-        expect(await shareNow(call(), x)).toMatchObject({ state: "active" });
-        asked.push(x);
-        return false;
-      });
-      expect(asked).toEqual([old.share]);
-      expect(await shareNow(call(), old.share)).toMatchObject({ state: "withdrawn" });
-      expect(await refusal(see(old))).toMatchObject({ reason: "share" });
-      for (const x of [next, kept]) expect((await see(x)).queries.total.status).toBe("ok");
+      const kept = await write(other);
+      const next = await write(id);
+      expect((await ownShares(call(), id)).map((x) => x.share.id)).toEqual([next]);
+      expect(await shareNow(call(), s.share)).toMatchObject({ state: "withdrawn" });
+      expect((await ownShares(call(), other)).map((x) => x.share.id)).toEqual([kept]);
     },
     T,
   );
 
   it(
-    "withdrawn: gives nothing, keeps nothing of what it covered, is not written again; the viewer can be given another",
+    "withdrawn: gives nothing, keeps nothing of what it covered; the viewer can be given another",
     async () => {
       const id = await create();
       const s = await share(id);
@@ -934,14 +878,13 @@ describe("written once, ended for good", () => {
         state: "withdrawn",
         share: { content: null, withdrawnAt: NOW },
       });
-      const { hash } = await shareableNow(call(), id);
-      expect(
-        await refusal(writeShare(call(), { artifact: id, ...s, hash, indexed })),
-      ).toMatchObject({
-        reason: "share_withdrawn",
-      });
       const next = { share: newId("sh"), viewer: s.viewer };
-      await writeShare(call(), { artifact: id, ...next, hash, indexed });
+      await writeShare(call(), {
+        artifact: id,
+        ...next,
+        acceptance: await acceptance(id),
+        current,
+      });
       expect((await see(next)).share).toBe(next.share);
       // Kept 30 days, then gone.
       const clean = (now: string) =>

@@ -262,6 +262,8 @@ export const SHARED_ZH: SharedStrings = {
   confirmedAt: (at) => `${at} 确认`,
   shareStates: {
     active: "对方看得到。",
+    not_opened: "对方还没打开过。",
+    expired: "30 天没有打开，已经过期；可以重新添加。",
     paused: "已暂停：会给出的内容变了，恢复之前对方看不到。",
     source_removed: "数据来源不在，对方现在看不到。",
     restored: "因为从备份恢复而失效，对方看不到；要重新分享。",
@@ -407,6 +409,8 @@ export const SHARED_EN: SharedStrings = {
   confirmedAt: (at) => `Confirmed ${at}`,
   shareStates: {
     active: "They can see it.",
+    not_opened: "They have not opened it yet.",
+    expired: "Not opened for 30 days, and expired: they can be added again.",
     paused: "Paused: what would be shared changed, and they cannot see it until you resume it.",
     source_removed: "Its data source is gone: they cannot see it now.",
     restored:

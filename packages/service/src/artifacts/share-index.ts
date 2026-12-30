@@ -6,12 +6,14 @@ import { type ReadTx, restorePoint, type TenantStore, type Tx } from "@fluxvita/
 import { withAppStorage } from "../app-storage.ts";
 import { clearPublic, dropLinks, linkRowSoon, linksOf, publicNamed } from "../artifact-links.ts";
 import type { ArtifactShareRows, TenantId, UserId } from "../control-plane.ts";
+import { EXPIRED, SETTLED } from "./share-rows.ts";
 import {
+  endShare,
   endUnnamed,
   inForce,
-  publicSharesBefore,
   publicStanding,
   readShare,
+  sharesBefore,
 } from "./share-storage.ts";
 import { artifactsThere, readArtifact } from "./storage.ts";
 
@@ -21,31 +23,35 @@ interface IndexDb {
   write<T>(fn: (tx: Tx) => Promise<T>): Promise<T>;
 }
 
-/** Which rows: those of one tenant, or of one of its Artifacts, or of one account's. */
+/** Which rows: those of one tenant, or of one of its Artifacts. */
 export interface IndexOf {
-  readonly tenant?: TenantId;
+  readonly tenant: TenantId;
   readonly artifact?: string;
-  readonly user?: UserId;
 }
 
 export interface IndexedShare {
   readonly share: string;
-  readonly user: UserId;
-  readonly accountName: string;
+  /** The account, with its name, when it has claimed the share. */
+  readonly user?: UserId;
+  readonly accountName?: string;
+  /** The address added, in the form addresses are compared in; none of one from before addresses. */
+  readonly email?: string;
+  readonly addedAt: string;
+  /** Nobody claimed it in the days there are for it. */
+  readonly expired: boolean;
   readonly tenant: TenantId;
   readonly artifact: string;
   readonly viewer: string;
   readonly restoreCount: number;
-  /**
-   * Whether its confirmation is over: its invitation says when the share was written, or is no
-   * longer there. One not over is the common flow's to finish or to end.
-   */
+  /** Whether it can no longer be of an adding between its two steps. */
   readonly settled: boolean;
+  /** Its invitation, from before addresses were added, stopped half way: the scan's to end. */
+  readonly halfWay: boolean;
 }
 
 /**
  * - `in_force`: the share gives access.
- * - `unfinished`: its confirmation stopped half way.
+ * - `unfinished`: its share may be about to be written.
  * - `restored`: given once, and made void by a restore of the tenant; it stays until its owner
  *   removes it, or the Artifact is gone.
  */
@@ -53,8 +59,8 @@ export type Standing = "in_force" | "unfinished" | "restored";
 
 /**
  * The rows with what their invitations say, in one statement, in the order they were made. Read
- * before the tenant is asked (`standingOf`): the other way round, a confirmation that finished in
- * between would make a share just in force look left over.
+ * before the tenant is asked (`standingOf`): the other way round, a share written in between would
+ * look left over.
  */
 export async function indexedShares(
   db: Pick<IndexDb, "read">,
@@ -63,34 +69,42 @@ export async function indexedShares(
   const r = await db.read((tx) =>
     tx.query<{
       share: string;
-      user_id: string;
-      account_name: string;
+      user_id: string | null;
+      account_name: string | null;
+      email: string | null;
+      created_at: string;
       tenant: string;
       artifact: string;
       viewer: string;
       restore_count: unknown;
+      expired: boolean;
       settled: boolean;
+      half_way: boolean;
     }>(
-      `SELECT x.share, x.user_id, x.account_name, x.tenant, x.artifact, x.viewer, x.restore_count,
-              (i.id IS NULL OR i.written_at IS NOT NULL) AS settled
+      `SELECT x.share, x.user_id, x.account_name, x.email, x.created_at, x.tenant, x.artifact,
+              x.viewer, x.restore_count, ${EXPIRED} AS expired, ${SETTLED} AS settled,
+              (i.id IS NOT NULL AND i.written_at IS NULL) AS half_way
          FROM artifact_share_index x
          LEFT JOIN invitations i
            ON i.tenant = x.tenant AND i.kind = 'artifact' AND i.result_id = x.share
-        WHERE ($1::text IS NULL OR x.tenant = $1) AND ($2::text IS NULL OR x.artifact = $2)
-          AND ($3::text IS NULL OR x.user_id = $3)
+        WHERE x.tenant = $1 AND ($2::text IS NULL OR x.artifact = $2)
         ORDER BY x.created_at, x.share`,
-      [of.tenant ?? null, of.artifact ?? null, of.user ?? null],
+      [of.tenant, of.artifact ?? null],
     ),
   );
   return r.rows.map((x) => ({
     share: x.share,
-    user: x.user_id as UserId,
-    accountName: x.account_name,
+    ...(x.user_id !== null ? { user: x.user_id as UserId } : {}),
+    ...(x.account_name !== null ? { accountName: x.account_name } : {}),
+    ...(x.email !== null ? { email: x.email } : {}),
+    addedAt: x.created_at,
     tenant: x.tenant as TenantId,
     artifact: x.artifact,
     viewer: x.viewer,
     restoreCount: Number(x.restore_count),
+    expired: x.expired,
     settled: x.settled,
+    halfWay: x.half_way,
   }));
 }
 
@@ -105,11 +119,15 @@ export const artifactShareRows = (db: IndexDb): ArtifactShareRows => ({
   tidy: async (tenant, store, role) => {
     await standingOf({ db, role }, store, await indexedShares(db, { tenant }));
     await tidyLinks(db, tenant, store, role);
+    await tidyShares(db, store, role);
   },
 });
 
 /** How long a public share no link names may be of a publishing in progress (07-public-links §6). */
 const PUBLISHING_MS = 15 * 60 * 1000;
+/** How long one with a person that has no index row may be of an adding in progress (§6). */
+const ADDING_MS = 60 * 60 * 1000;
+const before = (ms: number) => new Date(Date.now() - ms).toISOString();
 
 async function tidyLinks(
   db: IndexDb,
@@ -140,7 +158,7 @@ async function tidyLinks(
             ? [{ artifact: l.artifact, share: l.public.share }]
             : [],
         ),
-        old: await publicSharesBefore(a, new Date(now.getTime() - PUBLISHING_MS).toISOString()),
+        old: await sharesBefore(a, "public", new Date(now.getTime() - PUBLISHING_MS).toISOString()),
       };
     });
   });
@@ -163,6 +181,35 @@ async function tidyLinks(
       ),
     );
   }
+}
+
+/** The shares with people that no index row is of: nobody can use them. */
+async function tidyShares(
+  db: Pick<IndexDb, "read">,
+  store: Pick<TenantStore, "read" | "write">,
+  role: string,
+): Promise<void> {
+  const old = await store.read((tx) =>
+    withAppStorage(tx, role, (a) => sharesBefore(a, "account", before(ADDING_MS))),
+  );
+  if (old.length === 0) return;
+  // The rows after the shares: a row is written before its share, so none found now is none.
+  const r = await db.read((tx) =>
+    tx.query<{ share: string }>(
+      `SELECT share FROM artifact_share_index
+        WHERE share IN (SELECT jsonb_array_elements_text($1::jsonb))`,
+      [JSON.stringify(old.map((x) => x.id))],
+    ),
+  );
+  const named = new Set(r.rows.map((x) => x.share));
+  const lost = old.filter((x) => !named.has(x.id));
+  if (lost.length === 0) return;
+  const now = new Date().toISOString();
+  await store.write((tx) =>
+    withAppStorage(tx, role, async (a) => {
+      for (const { id } of lost) await endShare(a, id, now);
+    }),
+  );
 }
 
 const dropRows = (db: Pick<IndexDb, "write">, rows: readonly { readonly share: string }[]) =>
@@ -196,12 +243,15 @@ export async function standingOf(
           standing:
             share !== undefined && inForce(share, restoreCount)
               ? "in_force"
-              : !row.settled
+              : row.halfWay
                 ? "unfinished"
-                : row.restoreCount < restoreCount &&
-                    (await readArtifact(a, row.artifact)) !== undefined
-                  ? "restored"
-                  : "left_over",
+                : row.restoreCount < restoreCount
+                  ? (await readArtifact(a, row.artifact)) !== undefined
+                    ? "restored"
+                    : "left_over"
+                  : row.settled
+                    ? "left_over"
+                    : "unfinished",
         });
       }
       return out;

@@ -58,7 +58,6 @@ import {
   handleMcp,
   handleOAuth,
   hashedFiles,
-  INVITE_PATH,
   keepIdleConnections,
   langOf,
   oauthTexts,
@@ -877,15 +876,15 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
     );
     // The page for accepting an invitation is there on every deployment (02-architecture §9
     // «Inviting and confirming»); an Artifact is the one kind of access there is.
-    const kinds: AccessKinds = { artifact: artifactAccess({ db, role: appRole }) };
+    const kinds: AccessKinds = { artifact: artifactAccess({ role: appRole }) };
     let sharing: ArtifactSharing | undefined;
     let sharingOperations: SharingOperations | undefined;
     const invitations = {
       service: new Invitations(db, kinds),
       kinds: {
-        artifact: artifactInvitationPage((tenant, artifact) => {
-          if (sharing === undefined) throw new Error("the server is not started");
-          return sharing.title(tenant as TenantId, artifact);
+        // The upgrade withdrew the open ones, and none is sent any more.
+        artifact: artifactInvitationPage(async () => {
+          throw new Error("no invitation to an Artifact is open");
         }),
       },
     };
@@ -1712,9 +1711,10 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
     sharing = new ArtifactSharing({
       db,
       pool: lending,
-      invitations: invitations.service,
+      keys: cursors,
       access: invitationAccess,
       role: appRole,
+      byEmail: config.trustVerifiedEmail === true,
     });
     sharingOperations = new SharingOperations({
       sharing,
@@ -1735,9 +1735,7 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
         warn,
         monotonic: () => performance.now(),
       }),
-      // The token in the fragment, which no server is sent (05-surfaces «The page for accepting an
-      // invitation»).
-      link: (token) => `${config.publicUrl}${INVITE_PATH}#${token}`,
+      byEmail: config.trustVerifiedEmail === true,
     });
     let scanningDeletions = false;
     const scan = () => {

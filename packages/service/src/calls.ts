@@ -124,8 +124,8 @@ export const OPERATIONS = {
   // Sharing (12-artifacts/06-sharing «9. Endpoints»): the user's own sessions only. They take the
   // tenants they need themselves: `SharingOperations`, not `runOperation`.
   "artifact.shares": { scope: "user_session" },
-  "artifact.share_invite": { scope: "user_session" },
-  "artifact.share_confirm": { scope: "user_session" },
+  "artifact.share": { scope: "user_session", webOnly: true },
+  "artifact.share_preview": { scope: "user_session", webOnly: true },
   "artifact.unshare": { scope: "user_session" },
   // The link and making it public (12-artifacts/07-public-links «7. In effect at once, and the deletion preview»).
   "artifact.link": { scope: "user_session", webOnly: true },
@@ -172,13 +172,14 @@ export const WEB_OPERATIONS: ReadonlySet<Operation> = new Set<Operation>([
   "artifact.delete",
   "artifact.health",
   "artifact.shares",
+  "artifact.share",
+  "artifact.share_preview",
   "artifact.unshare",
   "artifact.link",
   "artifact.reset_link",
   "artifact.publish",
   "artifact.unpublish",
   "shared.list",
-  "shared.evaluate",
   "catalog",
   "query",
   "history",

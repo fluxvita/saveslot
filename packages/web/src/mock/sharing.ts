@@ -199,6 +199,7 @@ export function handleSharing(
   if (own[2] === undefined && method === "GET") {
     const body: ArtifactSharesResult = {
       access: "added",
+      can_add: true,
       invitations: mine ? sharing.invitations : [],
       shares: mine ? sharing.shares : [],
       ...(mine ? { gives: GIVES } : { blocked: "share_unavailable" }),

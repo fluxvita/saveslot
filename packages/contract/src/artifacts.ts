@@ -347,10 +347,25 @@ export interface ShareChanges {
  */
 export interface ArtifactShare {
   share: ShareId;
-  state: "active" | "paused" | "source_removed" | "restored" | "account_unknown";
-  /** The other account's name when it accepted; none when `account_unknown`. */
+  /** Which is given when several fit: 12-artifacts/06-sharing §5. */
+  state:
+    | "active"
+    | "not_opened"
+    | "paused"
+    | "expired"
+    | "source_removed"
+    | "restored"
+    | "account_unknown";
+  /**
+   * The address the owner added, in the form addresses are compared in; for the owner only. None
+   * of a share from before addresses were added, and when `account_unknown`.
+   */
+  email?: string;
+  /** The other account's name when it claimed the share; none when `not_opened` or `account_unknown`. */
   account?: UntrustedText;
-  /** The latest confirmation; none when `restored`. */
+  /** The latest adding; none when `account_unknown`. */
+  added_at?: Instant;
+  /** Of the versions that shared by an invitation; never given. */
   confirmed_at?: Instant;
   /** Given when paused. */
   changes?: ShareChanges;
@@ -374,7 +389,7 @@ export interface ArtifactShareInviteResult extends ArtifactInvitation {
   link: string;
 }
 
-/** artifact.shares: the oldest first */
+/** artifact.shares: the first added first */
 export interface ArtifactSharesParams {
   id: ArtifactId;
 }
@@ -389,8 +404,16 @@ export interface ArtifactSharesResult {
   public?: PublicLink;
   /** What to publish with; none with `blocked`. */
   acceptance?: string;
+  /** Of the versions that shared by an invitation; always empty. */
   invitations: ArtifactInvitation[];
   shares: ArtifactShare[];
+  /** Whether people can be added: not where the deployment gives no verified email address. */
+  can_add: boolean;
+  /**
+   * The caller as the others see them, masked; when absent they see "A SaveSlot user". To a web
+   * session only.
+   */
+  shown_as?: string;
   /**
    * What the other account would see were it shared, confirmed or resumed now, of the same share
    * hash as each `acceptance` of this answer. Exactly one of this and `blocked` is given.
@@ -448,7 +471,21 @@ export interface ShareGives {
   params: ParamName[];
 }
 
-/** artifact.share_confirm; with `share`, resumes a paused one */
+/** artifact.share: adds an address; with `share`, resumes a paused one */
+export type ArtifactShareParams = { id: ArtifactId; acceptance: string } & (
+  | { email: string }
+  | { share: ShareId }
+);
+export type ArtifactShareResult = ArtifactShare;
+
+/** artifact.share_preview: what the other person sees when they open it */
+export interface ArtifactSharePreviewParams {
+  id: ArtifactId;
+  params?: SharedEvaluateParams["params"];
+}
+export type ArtifactSharePreviewResult = Omit<SharedEvaluation, "share" | "etag">;
+
+/** artifact.share_confirm, of the versions before artifact.share */
 export type ArtifactShareConfirmParams = { id: ArtifactId; acceptance: string } & (
   | { invitation: InvitationId }
   | { share: ShareId }
@@ -458,12 +495,15 @@ export type ArtifactShareConfirmResult = ArtifactShare;
 /** artifact.unshare */
 export type ArtifactUnshareParams = { id: ArtifactId } & (
   | { share: ShareId }
+  /** Of the versions that shared by an invitation: refused. */
   | { invitation: InvitationId }
 );
-export type ArtifactUnshareResult = { withdrawn: true } & (
-  | { share: ShareId }
-  | { invitation: InvitationId }
-);
+export interface ArtifactUnshareResult {
+  withdrawn: true;
+  share: ShareId;
+  /** The Artifact is public: they still see it by the link. */
+  still_public?: true;
+}
 
 /** shared.list */
 export interface SharedListParams {
@@ -479,8 +519,10 @@ export interface SharedEntry {
   share: ShareId;
   /** Only when neither `available` nor `unavailable` is given. */
   title?: UntrustedText;
-  /** The name the sharer gave themselves; absent when none. */
+  /** The sharer, as a masked address; absent when there is none. */
   from?: UntrustedText;
+  added_at?: Instant;
+  /** Of the versions that shared by an invitation; never given. */
   confirmed_at?: Instant;
   /** Paused, or its data source is gone; which one is not said. */
   available?: false;
@@ -514,7 +556,7 @@ export type SharedOutcome =
 
 export interface SharedEvaluation {
   share: ShareId;
-  /** The name the sharer gave themselves, not verified; absent when none. */
+  /** The sharer, as a masked address; absent when there is none. */
   from?: UntrustedText;
   /** The evaluation instant. */
   at: Instant;

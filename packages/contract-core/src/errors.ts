@@ -99,6 +99,8 @@ export const DOMAIN_ERROR_REASONS = {
     "queries_need_agent",
     // Sharing an Artifact (12-artifacts/06-sharing «2. What cannot be shared»).
     "too_many_shares",
+    "own_email",
+    "no_verified_email",
     "already_has_access",
     "share_withdrawn",
     "share_unavailable",

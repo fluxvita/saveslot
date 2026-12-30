@@ -1,99 +1,60 @@
-// Sharing an Artifact, as its owner does it (12-artifacts/06-sharing «1. Adding a person, and opening the link»,
-// «5. Listing and removing»): the invitations and the index of the control database and the
-// shares of the tenant, put together. It borrows the tenant itself, more than once: none of it may
-// be called while the tenant is borrowed already.
+// Sharing an Artifact with named people, as its owner does it (12-artifacts/06-sharing §1, §5): the
+// index of the control database and the shares of the tenant, put together. It borrows the tenant
+// itself, more than once: none of it may be called while the tenant is borrowed already.
 
-import { visibleSlots } from "@fluxvita/saveslot-kernel";
+import type { ArtifactShare, ArtifactSharesResult } from "@fluxvita/saveslot-contract";
 import { withAppStorage } from "../app-storage.ts";
+import { LINK_PURPOSE, publicNamed } from "../artifact-links.ts";
 import { ContractError } from "../contract-error.ts";
 import type { TenantId } from "../control-plane.ts";
+import type { CursorKeys } from "../cursor.ts";
+import { comparableEmail, maskedEmail } from "../email-address.ts";
 import type { InvitationAccess } from "../invitation-access.ts";
-import { type Invitation, type Invitations, lockAccess, shortCode } from "../invitations.ts";
-import type { RecordedParams, RecordedShare } from "../recorded-operations.ts";
 import type { ControlDb } from "../server-control-plane.ts";
 import type { TenantPool } from "../tenant-pool.ts";
-import { narrowed, seen, specOf } from "./reads.ts";
+import { invalid, type TenantCall } from "./reads.ts";
 import { ownerCall } from "./share-access.ts";
-import type { Shared } from "./share-content.ts";
-import { noShare } from "./share-evaluate.ts";
-import { indexedShares, standingOf } from "./share-index.ts";
+import { sharePreview } from "./share-evaluate.ts";
+import { type IndexedShare, indexedShares, standingOf } from "./share-index.ts";
 import {
+  acceptanceOfArtifact,
+  BUSY_RETRY_AFTER,
+  changed,
+  noShare,
   type Offer,
-  type OwnShare,
   offerNow,
   ownShares,
   resumeShare,
   shareableNow,
+  shareNow,
   withdrawShare,
+  writeShare,
 } from "./share-owner.ts";
-import { readShare } from "./share-storage.ts";
+import { dropRow, putRow, rowCurrent, rowOfEmail } from "./share-rows.ts";
+import { publicStanding, readShare } from "./share-storage.ts";
 
 export interface ArtifactSharingDeps {
   readonly db: ControlDb;
   readonly pool: Pick<TenantPool, "use">;
-  readonly invitations: Pick<Invitations, "send" | "checkRoom">;
-  readonly access: Pick<InvitationAccess, "list" | "check" | "confirm" | "withdraw" | "takeAway">;
+  readonly keys: Pick<CursorKeys, "derive">;
+  readonly access: Pick<InvitationAccess, "takeAway">;
   /** The application-layer role (06-cli §4.1 `SAVESLOT_APP_ROLE`). */
   readonly role: string;
+  /**
+   * Whether the deployment gives verified email addresses (`SAVESLOT_TRUST_VERIFIED_EMAIL`): nobody
+   * can be added without them.
+   */
+  readonly byEmail: boolean;
 }
 
-/** An invitation as its owner is given it (04-contract-types §10.5 `ArtifactInvitation`). */
-export interface OwnInvitation {
-  readonly id: string;
-  readonly artifact: string;
-  readonly status: Invitation["state"];
-  readonly created_at: string;
-  readonly expires_at: string;
-  readonly account?: string;
-  readonly acceptance?: string;
-  readonly code?: string;
-}
+/** What `artifact.shares` says of the people added (04-contract-types §10.5). */
+export type OwnSharing = Pick<
+  ArtifactSharesResult,
+  "invitations" | "shares" | "can_add" | "gives" | "blocked"
+>;
 
-/** A share as its owner is given it (04-contract-types §10.5 `ArtifactShare`). */
-export interface ListedShare extends Pick<OwnShare, "changes" | "acceptance" | "blocked"> {
-  readonly share: string;
-  readonly state: OwnShare["state"] | "restored" | "account_unknown";
-  readonly account?: string;
-  readonly confirmed_at?: string;
-}
-
-/** What `artifact.shares` answers (04-contract-types §10.5 `ArtifactSharesResult`). */
-export interface OwnSharing {
-  readonly invitations: OwnInvitation[];
-  readonly shares: ListedShare[];
-  readonly gives?: Pick<RecordedShare, "columns" | "params">;
-  readonly blocked?: NonNullable<Offer["blocked"]>;
-}
-
-const givesOf = (s: Shared): NonNullable<OwnSharing["gives"]> => ({
-  columns: s.content.columns,
-  params: Object.keys(s.content.params),
-});
-
-/** What an invitation's `acceptance` covers of the Artifact (`artifactAccess`'s `covers`). */
-const coversOf = (artifact: string, s: Shared) => ({ artifact, hash: s.hash });
-
-/** Which of the two an operation names. */
-export type ShareOrInvitation = { readonly share: string } | { readonly invitation: string };
-
-const noInvitation = () =>
-  new ContractError("not_found", "no such invitation", {
-    reason: "invitation",
-  });
-
-function given(i: Invitation, acceptance?: string): OwnInvitation {
-  const accepted = i.state === "accepted" || i.state === "stalled";
-  return {
-    id: i.id,
-    artifact: i.given["artifact"] as string,
-    status: i.state,
-    created_at: i.createdAt,
-    expires_at: i.expiresAt,
-    ...(accepted && i.accountName !== undefined ? { account: i.accountName } : {}),
-    ...(accepted && acceptance !== undefined ? { acceptance } : {}),
-    ...(accepted && i.acceptedBy !== undefined ? { code: shortCode(i.id, i.acceptedBy) } : {}),
-  };
-}
+/** How often adding judges a row again that changed while it was judged. */
+const TRIES = 4;
 
 export class ArtifactSharing {
   readonly #d: ArtifactSharingDeps;
@@ -101,247 +62,220 @@ export class ArtifactSharing {
     this.#d = deps;
   }
 
-  /** The Artifact's title, for the person an invitation to it was sent to. */
-  title(tenant: TenantId, artifact: string): Promise<string> {
-    return this.#d.pool.use(tenant, async (t) => {
-      const c = ownerCall(this.#d.role, t);
-      return specOf((await seen(c, { role: this.#d.role }, artifact)).artifact.spec).spec.title;
-    });
+  #as<T>(tenant: TenantId, f: (c: TenantCall) => Promise<T>): Promise<T> {
+    return this.#d.pool.use(tenant, (t) => f(ownerCall(this.#d.role, t)));
   }
 
-  /** What an invitation is recorded as, once `invite` would not refuse it as it stands. */
-  async invitable(tenant: TenantId, artifact: string): Promise<RecordedShare> {
-    const { gives } = await this.#offered(tenant, artifact);
-    await this.#d.invitations.checkRoom(tenant, "artifact");
-    return gives;
-  }
-
-  /**
-   * What sharing the Artifact gives now, for the person who confirms it, refused when it cannot be
-   * shared; with what it was worked out from, which an `acceptance` is then judged by.
-   */
-  #offered(
-    tenant: TenantId,
-    artifact: string,
-  ): Promise<{ readonly gives: RecordedShare; readonly offer: { readonly shared: Shared } }> {
-    return this.#d.pool.use(tenant, async (t) => {
-      const c = ownerCall(this.#d.role, t);
-      const offer = await offerNow(c, artifact);
-      // Refused with what is wrong with it, as anything that shares it is.
-      const shared = offer.blocked === undefined ? offer.shared : await shareableNow(c, artifact);
-      const found = await seen(c, { role: this.#d.role }, artifact);
-      const slot = found.slot?.slot ?? found.artifact.slot;
-      const names = await t.store.read((tx) => visibleSlots(tx, narrowed(c.ctx, slot)));
-      const gives: RecordedShare = {
-        v: 1,
-        artifact: { id: found.artifact.id, title: specOf(found.artifact.spec).spec.title },
-        slot: { id: slot, name: names[0]?.name ?? slot },
-        ...givesOf(shared),
-      };
-      return { gives, offer: { shared } };
-    });
-  }
-
-  /** What a confirmation is recorded as, once it would not be refused as it stands. */
-  async confirmable(
-    tenant: TenantId,
-    artifact: string,
-    of: ShareOrInvitation,
-    acceptance: string,
-  ): Promise<RecordedParams["artifact.share_confirm"]> {
-    if ("invitation" in of) {
-      if (!(await this.#invited(tenant, artifact, of.invitation))) throw noInvitation();
-      const { gives, offer } = await this.#offered(tenant, artifact);
-      await this.#d.access.check({
-        tenant,
-        id: of.invitation,
-        acceptance,
-        covers: coversOf(artifact, offer.shared),
-      });
-      return { ...gives, ...of, acceptance };
-    }
-    const { gives, offer } = await this.#offered(tenant, artifact);
-    const share = (await this.#shares(tenant, artifact, offer)).find((x) => x.share === of.share);
-    if (share === undefined || share.state === "restored" || share.state === "account_unknown")
-      throw noShare();
-    if (share.acceptance !== acceptance)
-      throw new ContractError("confirmation_mismatch", "what is shared has changed", {
-        reason: "changed",
-      });
-    return {
-      ...gives,
-      ...of,
-      acceptance,
-      ...(share.changes !== undefined ? { changes: share.changes } : {}),
-    };
-  }
-
-  /** Who the other account is, read when a recorded confirmation is shown: neither is recorded. */
-  async otherAccount(
-    tenant: TenantId,
-    artifact: string,
-    of: ShareOrInvitation,
-  ): Promise<{ readonly account?: string; readonly code?: string }> {
-    const { invitations, shares } = await this.list(tenant, artifact);
-    const x: { account?: string; code?: string } | undefined =
-      "invitation" in of
-        ? invitations.find((i) => i.id === of.invitation)
-        : shares.find((s) => s.share === of.share);
-    return {
-      ...(x?.account !== undefined ? { account: x.account } : {}),
-      ...(x?.code !== undefined ? { code: x.code } : {}),
-    };
-  }
-
-  /** `artifact.shares`: the open invitations of the Artifact, and its shares, the oldest first. */
-  async list(tenant: TenantId, artifact: string): Promise<OwnSharing> {
-    // First whether it is there: the invitations to one that is gone are nobody's to see here. What
-    // it gives is worked out this once: what is shown, and what each `acceptance` covers.
-    const offer = await this.#d.pool.use(tenant, (t) =>
-      offerNow(ownerCall(this.#d.role, t), artifact),
-    );
+  /** `artifact.shares`: the people the Artifact is shared with, the first added first. */
+  async list(tenant: TenantId, artifact: string, offered?: Offer): Promise<OwnSharing> {
+    // Refused first when it is not there. What it gives is worked out this once: what is shown, and
+    // what each `acceptance` covers.
+    const offer = offered ?? (await this.#as(tenant, (c) => offerNow(c, artifact)));
     const { shared, blocked } = offer;
-    const gives = blocked === undefined ? shared : undefined;
-    // Before the shares: it records those found written, which are then listed as shares.
-    const listed = await this.#d.access.list(tenant, "artifact", (i) =>
-      gives !== undefined && i.given["artifact"] === artifact
-        ? coversOf(artifact, gives)
-        : undefined,
-    );
-    const invitations = listed
-      .filter((x) => x.invitation.given["artifact"] === artifact)
-      .map((x) => given(x.invitation, x.acceptance))
-      .reverse();
     return {
-      invitations,
+      // The command line and the viewer still read it: it goes with what they had for it.
+      invitations: [],
       shares: await this.#shares(tenant, artifact, offer),
-      ...(gives !== undefined ? { gives: givesOf(gives) } : {}),
-      ...(blocked !== undefined ? { blocked } : {}),
+      can_add: this.#d.byEmail,
+      ...(blocked !== undefined
+        ? { blocked }
+        : {
+            gives: {
+              columns: Object.fromEntries(
+                Object.entries(shared.content.columns).map(([q, cs]) => [q, [...cs]]),
+              ),
+              params: Object.keys(shared.content.params),
+            },
+          }),
     };
   }
 
-  async #shares(tenant: TenantId, artifact: string, offer?: Offer): Promise<ListedShare[]> {
+  async #shares(tenant: TenantId, artifact: string, offer?: Offer): Promise<ArtifactShare[]> {
     // The rows before the tenant is asked, as `standingOf` needs them.
     const rows = await indexedShares(this.#d.db, { tenant, artifact });
     const { standing, own } = await this.#d.pool.use(tenant, async (t) => ({
       standing: await standingOf({ db: this.#d.db, role: this.#d.role }, t.store, rows),
       own: await ownShares(ownerCall(this.#d.role, t), artifact, offer),
     }));
-    const names = new Map(rows.map((r) => [r.share, r.accountName]));
-    // One confirmed since the rows were read has its row by now; only one without is unknown.
-    if (own.some((x) => !names.has(x.share.id))) {
+    const byShare = new Map(rows.map((r) => [r.share, r]));
+    // One added since the rows were read has its row by now; only one without is unknown.
+    if (own.some((x) => !byShare.has(x.share.id))) {
       for (const r of await indexedShares(this.#d.db, { tenant, artifact }))
-        names.set(r.share, r.accountName);
+        byShare.set(r.share, r);
     }
-    return [
-      // Made before the restore, so before all that are in force.
+    const listed = [
       ...standing
         .filter((x) => x.standing === "restored")
-        .map((x) => ({ share: x.share, state: "restored" as const, account: x.accountName })),
-      ...own.map(({ share, state, ...more }): ListedShare => {
-        const account = names.get(share.id);
+        .map((row) => ({ at: row.addedAt, x: { ...whose(row), state: "restored" as const } })),
+      ...own.map(({ share, state, ...more }): { at: string; x: ArtifactShare } => {
+        const row = byShare.get(share.id);
         // Nobody can use it: how it stands otherwise, and resuming it, mean nothing.
-        return account === undefined
-          ? { share: share.id, state: "account_unknown", confirmed_at: share.confirmedAt }
-          : { share: share.id, state, account, confirmed_at: share.confirmedAt, ...more };
+        if (row === undefined)
+          return { at: share.confirmedAt, x: { share: share.id, state: "account_unknown" } };
+        const known = whose(row);
+        const at = row.addedAt;
+        if (state === "source_removed") return { at, x: { ...known, state } };
+        if (row.expired) return { at, x: { ...known, state: "expired" } };
+        if (state === "paused") return { at, x: { ...known, state, ...more } };
+        return { at, x: { ...known, state: row.user === undefined ? "not_opened" : "active" } };
       }),
     ];
+    return listed.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0)).map((l) => l.x);
   }
 
-  /** `artifact.share_invite`: refused at once when it cannot be shared now. The token is given once. */
-  async invite(
-    tenant: TenantId,
-    by: string,
-    artifact: string,
-  ): Promise<{ readonly invitation: OwnInvitation; readonly token: string }> {
-    await this.#d.pool.use(tenant, (t) => shareableNow(ownerCall(this.#d.role, t), artifact));
-    const sent = await this.#d.invitations.send({
-      tenant,
-      by,
-      kind: "artifact",
-      given: { artifact },
-    });
-    return { invitation: given(sent.invitation), token: sent.token };
+  /**
+   * The share as `artifact.shares` lists it, for the answer to what was just done to it. Of another
+   * adding between its two steps nothing is said yet: whether it is given is not known.
+   */
+  async #listed(tenant: TenantId, artifact: string, share: string): Promise<ArtifactShare> {
+    const found = (await this.#shares(tenant, artifact)).find((x) => x.share === share);
+    if (found !== undefined && found.state !== "restored") return found;
+    const rows = await indexedShares(this.#d.db, { tenant, artifact });
+    throw rows.some((r) => r.share === share) ? busy() : noShare();
   }
 
-  /** `artifact.share_confirm`: confirms who accepted, or resumes a paused share. */
-  async confirm(
+  /**
+   * `artifact.share` with an address (§1 "Adding"): the share is written in the tenant after its
+   * index row, and both have to be there for the other person to see anything. `sharer`: the
+   * verified address of the owner's web session, in the form addresses are compared in.
+   */
+  async add(
     tenant: TenantId,
-    artifact: string,
-    of: ShareOrInvitation,
-    acceptance: string,
-  ): Promise<ListedShare> {
-    let id: string;
-    if ("invitation" in of) {
-      if (!(await this.#invited(tenant, artifact, of.invitation))) throw noInvitation();
-      id = (await this.#d.access.confirm({ tenant, id: of.invitation, acceptance })).resultId;
-    } else {
-      id = of.share;
-      // Without its row nobody can use it: there is nothing to resume.
-      const rows = await indexedShares(this.#d.db, { tenant, artifact });
-      if (!rows.some((r) => r.share === id)) throw noShare();
-      await this.#d.pool.use(tenant, (t) =>
-        resumeShare(ownerCall(this.#d.role, t), { artifact, share: id, acceptance }),
+    o: {
+      readonly artifact: string;
+      readonly email: string;
+      readonly acceptance: string;
+      readonly sharer?: string;
+    },
+  ): Promise<ArtifactShare> {
+    const { db } = this.#d;
+    const { artifact, acceptance, sharer } = o;
+    if (!this.#d.byEmail)
+      throw new ContractError("invalid_argument", "this deployment verifies no email addresses", {
+        reason: "no_verified_email",
+      });
+    const email = comparableEmail(o.email);
+    if (email === undefined) throw invalid("email");
+    if (email === sharer)
+      throw new ContractError("invalid_argument", "this is your own address", {
+        reason: "own_email",
+      });
+    const of = { tenant, artifact, email };
+    const now = await this.#as(tenant, (c) => shareableNow(c, artifact));
+    if (acceptanceOfArtifact(artifact, now.hash) !== acceptance) throw changed();
+    for (let n = 0; n < TRIES; n++) {
+      const was = await db.read((tx) => rowOfEmail(tx, of));
+      if (was?.user !== undefined) {
+        const share = await this.#as(tenant, (c) => shareNow(c, was.share));
+        if (share?.state === "active") return this.#listed(tenant, artifact, was.share);
+      }
+      const row = await db.write((tx) =>
+        putRow(tx, this.#d.keys.derive(LINK_PURPOSE), {
+          ...of,
+          was,
+          ...(sharer !== undefined ? { from: maskedEmail(sharer) } : {}),
+        }),
       );
+      if (row === undefined) continue;
+      const { share, viewer } = row;
+      const current = () => db.read((tx) => rowCurrent(tx, share));
+      const done = await this.#as(tenant, (c) =>
+        writeShare(c, { artifact, share, viewer, acceptance, current }),
+      );
+      if (done instanceof ContractError) {
+        await db.write((tx) => dropRow(tx, tenant, share));
+        throw done;
+      }
+      if (done === "written") {
+        // Taken off, or added again, while the share was being written: it is nobody's.
+        if (await current()) return this.#listed(tenant, artifact, share);
+        await this.#as(tenant, (c) => withdrawShare(c, share));
+      }
+      const other = await db.read((tx) => rowOfEmail(tx, of));
+      if (other === undefined) throw noShare();
+      return this.#listed(tenant, artifact, other.share);
     }
-    const now = (await this.#shares(tenant, artifact)).find((x) => x.share === id);
-    // Withdrawn meanwhile.
+    throw busy();
+  }
+
+  /** `artifact.share` with a share: resumes a paused one (§3). */
+  async resume(
+    tenant: TenantId,
+    o: { readonly artifact: string; readonly share: string; readonly acceptance: string },
+  ): Promise<ArtifactShare> {
+    // Without its row nobody can use it: there is nothing to resume.
+    const rows = await indexedShares(this.#d.db, { tenant, artifact: o.artifact });
+    if (!rows.some((r) => r.share === o.share)) throw noShare();
+    await this.#as(tenant, (c) => resumeShare(c, o));
+    const now = (await this.#shares(tenant, o.artifact)).find((x) => x.share === o.share);
+    // Taken off meanwhile.
     if (now === undefined) throw noShare();
     return now;
   }
 
-  /** `artifact.unshare`: withdrawn already, the same answer. `failed`: what the scan makes up for. */
-  async unshare(
+  /** `artifact.share_preview`: what the other person sees when they open it. */
+  preview(
     tenant: TenantId,
-    artifact: string,
-    of: ShareOrInvitation,
-    failed?: (e: unknown) => void,
-  ): Promise<void> {
-    if ("invitation" in of) {
-      if (!(await this.#invited(tenant, artifact, of.invitation))) throw noInvitation();
-      await this.#d.access.withdraw(tenant, of.invitation, failed);
-      return;
-    }
-    const id = of.share;
-    const rows = await indexedShares(this.#d.db, { tenant, artifact });
-    if (!rows.some((r) => r.share === id)) {
-      // Withdrawn before, or its row lost: the tenant tells whether it is of this Artifact.
-      const was = await this.#d.pool.use(tenant, (t) =>
-        t.store.read((tx) => withAppStorage(tx, this.#d.role, (a) => readShare(a, id))),
-      );
-      // Making it public is ended by `artifact.unpublish` alone, which takes it off the link too.
-      if (was?.artifact !== artifact || was.kind !== "account") throw noShare();
-    }
-    await this.#d.access.takeAway({
-      tenant,
-      kind: "artifact",
-      resultId: id,
-      end: () => this.#d.pool.use(tenant, (t) => withdrawShare(ownerCall(this.#d.role, t), id)),
-      remove: () =>
-        this.#d.db.write(async (tx) => {
-          const r = await tx.query<{ user_id: string }>(
-            "SELECT user_id FROM artifact_share_index WHERE share = $1 AND tenant = $2",
-            [id, tenant],
-          );
-          const user = r.rows[0]?.user_id;
-          if (user === undefined) return;
-          await lockAccess(tx, tenant, user as Parameters<typeof lockAccess>[2]);
-          await tx.query("DELETE FROM artifact_share_index WHERE share = $1 AND tenant = $2", [
-            id,
-            tenant,
-          ]);
-        }),
-    });
+    o: Pick<Parameters<typeof sharePreview>[0], "artifact" | "params" | "from" | "warn">,
+  ): ReturnType<typeof sharePreview> {
+    // From the web viewer alone, whose reads are the owner's own and leave no record.
+    return this.#as(tenant, (c) =>
+      sharePreview({ ...c, ...o, ctx: { ...c.ctx, reads_unrecorded: true } }),
+    );
   }
 
-  /** Whether the invitation is one of the tenant's to this Artifact, whatever became of it. */
-  async #invited(tenant: TenantId, artifact: string, id: string): Promise<boolean> {
-    const r = await this.#d.db.read((tx) =>
-      tx.query(
-        "SELECT 1 FROM invitations WHERE tenant = $1 AND id = $2 AND kind = 'artifact' AND artifact = $3",
-        [tenant, id, artifact],
+  /**
+   * `artifact.unshare`: taken off already, the same answer; added again meanwhile, the share that
+   * took its place is taken off, as the person could still see it otherwise. Whether the Artifact is
+   * public, and so still seen by the link.
+   */
+  async unshare(tenant: TenantId, artifact: string, share: string): Promise<boolean> {
+    const rows = await indexedShares(this.#d.db, { tenant, artifact });
+    let viewer = rows.find((r) => r.share === share)?.viewer;
+    if (viewer === undefined) {
+      // Taken off before, or its row lost: the tenant tells whether it is of this Artifact.
+      const was = await this.#d.pool.use(tenant, (t) =>
+        t.store.read((tx) => withAppStorage(tx, this.#d.role, (a) => readShare(a, share))),
+      );
+      if (was?.artifact !== artifact || was.kind !== "account") throw noShare();
+      viewer = was.viewer;
+    }
+    const takeOff = (of: string) =>
+      this.#d.access.takeAway({
+        tenant,
+        kind: "artifact",
+        resultId: of,
+        end: () => this.#as(tenant, (c) => withdrawShare(c, of)),
+        remove: () => this.#d.db.write((tx) => dropRow(tx, tenant, of)),
+      });
+    await takeOff(share);
+    const again = (await indexedShares(this.#d.db, { tenant, artifact })).find(
+      (r) => r.viewer === viewer,
+    );
+    if (again !== undefined) await takeOff(again.share);
+    const named = await this.#d.db.read((tx) => publicNamed(tx, tenant));
+    return this.#d.pool.use(tenant, (t) =>
+      t.store.read((tx) =>
+        withAppStorage(tx, this.#d.role, async (a) =>
+          (await publicStanding(a, named)).has(artifact),
+        ),
       ),
     );
-    return r.rows.length > 0;
   }
 }
+
+const busy = () =>
+  new ContractError("unavailable", "it was changed meanwhile; try again", {
+    reason: "busy",
+    retry_after: BUSY_RETRY_AFTER,
+  });
+
+/** Whose a share is, as its owner is told. */
+const whose = (
+  r: IndexedShare,
+): Pick<ArtifactShare, "share" | "email" | "account" | "added_at"> => ({
+  share: r.share,
+  ...(r.email !== undefined ? { email: r.email } : {}),
+  ...(r.accountName !== undefined ? { account: r.accountName } : {}),
+  added_at: r.addedAt,
+});

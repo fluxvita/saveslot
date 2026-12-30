@@ -66,15 +66,16 @@ export const PUBLIC_VIEWER = "public";
 export const publicInForce = (s: StoredShare, restores: number): boolean =>
   s.withdrawnAt === null && s.kind === "public" && s.restores === restores;
 
-/** The tenant's public shares not withdrawn that were last confirmed before `at`, by ID. */
-export async function publicSharesBefore(
+/** The tenant's shares of a kind not withdrawn that were last confirmed before `at`, by ID. */
+export async function sharesBefore(
   a: AppTx,
+  kind: "account" | "public",
   at: string,
 ): Promise<readonly { readonly id: string; readonly artifact: string }[]> {
   const r = await a.query<{ id: string; artifact: string }>(
     `SELECT id, artifact_id AS artifact FROM ${S}.artifact_shares
-      WHERE kind = 'public' AND withdrawn_at IS NULL AND confirmed_at < $1 ORDER BY id`,
-    [at],
+      WHERE kind = $1 AND withdrawn_at IS NULL AND confirmed_at < $2 ORDER BY id`,
+    [kind, at],
   );
   return r.rows;
 }
@@ -151,11 +152,12 @@ export async function readShare(a: AppTx, id: string): Promise<StoredShare | und
   return r.rows[0] === undefined ? undefined : shareOf(r.rows[0]);
 }
 
-/** The Artifact's shares not withdrawn, in the order they were confirmed. */
+/** The Artifact's shares with named people not withdrawn, in the order they were confirmed. */
 export async function sharesOf(a: AppTx, artifact: string): Promise<StoredShare[]> {
   const r = await a.query<Row>(
     `SELECT ${COLUMNS} FROM ${S}.artifact_shares
-      WHERE artifact_id = $1 AND withdrawn_at IS NULL ORDER BY confirmed_at, id`,
+      WHERE artifact_id = $1 AND kind = 'account' AND withdrawn_at IS NULL
+      ORDER BY confirmed_at, id`,
     [artifact],
   );
   return r.rows.map(shareOf);

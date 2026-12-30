@@ -154,15 +154,15 @@ export const httpDriver =
       },
       "artifact.delete": { method: "DELETE", path: `/v1/artifacts/${String(rest["artifact"])}` },
       "artifact.shares": { method: "GET", path: `/v1/artifacts/${id}/shares` },
-      "artifact.share_invite": { method: "POST", path: `/v1/artifacts/${id}/shares` },
-      "artifact.share_confirm": {
+      "artifact.share": { method: "POST", path: `/v1/artifacts/${id}/shares`, body: true },
+      "artifact.share_preview": {
         method: "POST",
-        path: `/v1/artifacts/${id}/shares/confirm`,
+        path: `/v1/artifacts/${id}/shares/preview`,
         body: true,
       },
       "artifact.unshare": {
         method: "DELETE",
-        path: `/v1/artifacts/${id}/shares/${String(rest["share"] ?? rest["invitation"])}`,
+        path: `/v1/artifacts/${id}/shares/${String(rest["share"])}`,
       },
       "artifact.link": { method: "POST", path: `/v1/artifacts/${id}/link` },
       "artifact.reset_link": { method: "POST", path: `/v1/artifacts/${id}/link/reset` },

@@ -11,12 +11,15 @@ import { join } from "node:path";
 import { GET_PATHS } from "@fluxvita/saveslot-server";
 import {
   addLocalUser,
+  ControlPendingOperations,
   CursorKeys,
   initControlPlane,
   initLocalAccounts,
   initLocalHome,
   initOAuthTables,
   initWebTables,
+  type NewPending,
+  SharedOpening,
   sessionFile,
   voidLoginGrants,
   writeUserSession,
@@ -24,13 +27,7 @@ import {
 import { useScryptForTests } from "@fluxvita/saveslot-service/testing";
 import { osFileLock } from "@fluxvita/saveslot-store-pglite";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { run as runCli } from "../../cli/src/run.ts";
-import {
-  addProfile,
-  type Client,
-  createClient,
-  writeProfileCredentials,
-} from "../../client/src/index.ts";
+import { type Client, createClient } from "../../client/src/index.ts";
 import { testBackend } from "../../test-backend/src/index.fixture.ts";
 import { httpRequest } from "./http-driver.fixture.ts";
 import { runServer } from "./run-server.ts";
@@ -60,7 +57,7 @@ interface Sent {
 type Call = (method: string, path: string, o?: Sent) => Promise<Answer>;
 interface Deployment {
   /** A new web session; its calls, and its sign-out. */
-  signIn(): Promise<{ web: Call; signOut(): Promise<void> }>;
+  signIn(email?: string): Promise<{ web: Call; signOut(): Promise<void> }>;
   readonly v1: Call;
   readonly log: string[];
   /** The rows of the control database a web session's request could touch (server mode). */
@@ -73,6 +70,10 @@ interface Deployment {
   readonly sam?: Call;
   /** Where the server is reached, and the user session: for the client itself (server mode). */
   readonly own?: { readonly server: string; readonly token: string };
+  /** sam opens the page of a share, signed in to the viewer with this address (server mode). */
+  readonly opens?: (share: string, email: string) => Promise<unknown>;
+  /** Recorded for robin, as a version before recorded it: its ID (server mode). */
+  readonly recorded?: (o: Pick<NewPending, "kind" | "params">) => Promise<string>;
 }
 interface Host {
   /**
@@ -245,6 +246,7 @@ async function server(at_ = "server"): Promise<Deployment> {
         residueRewriteLimitMb: 64,
         web: { origin: VIEWER },
         hostReturnUrl: HOST_RETURN,
+        trustVerifiedEmail: true,
       },
       version: "0.0.0-test",
       openControl: async () => ({
@@ -435,6 +437,38 @@ async function server(at_ = "server"): Promise<Deployment> {
     sam: async (method, path, o = {}) =>
       answer(await at(method, path, o, { host: own, authorization: `Bearer ${otherSession}` })),
     host: host_,
+    opens: async (share, email) => {
+      const hash = randomBytes(32).toString("hex");
+      await store.write((tx) =>
+        tx.query(
+          `INSERT INTO web_sessions (token_hash, user_id, login, name, code_hash, established_at,
+             expires_at, email) VALUES ($1, $2, $1, 'sam', $1, $3, '2099-01-01T00:00:00.000Z', $4)`,
+          [hash, other, new Date().toISOString(), email],
+        ),
+      );
+      const pool = { use: () => Promise.reject(new Error("no tenant is needed")) };
+      return new SharedOpening({ db: store, pool, role: "unused", byEmail: true }).open(
+        { share },
+        hash,
+      );
+    },
+    recorded: async (o) => {
+      const session = randomBytes(32).toString("hex");
+      await store.write((tx) =>
+        tx.query(
+          `INSERT INTO web_sessions (token_hash, user_id, login, name, code_hash, established_at,
+             expires_at) VALUES ($1, $2, $1, 'robin', $1, $3, '2099-01-01T00:00:00.000Z')`,
+          [session, user, new Date().toISOString()],
+        ),
+      );
+      const p = await new ControlPendingOperations(store).begin({
+        ...o,
+        user,
+        tenant: tenant as never,
+        asker: { from: "viewer", session },
+      });
+      return p.id;
+    },
     rows: () =>
       store.read(async (tx) => {
         const of = async (table: string) =>
@@ -455,7 +489,7 @@ async function server(at_ = "server"): Promise<Deployment> {
           authorization: `Bearer ${o.token ?? session}`,
         }),
       ),
-    signIn: async () => {
+    signIn: async (email) => {
       const cookie = randomBytes(24).toString("base64url");
       const hash = createHash("sha256").update(cookie).digest("hex");
       await store.write((tx) =>
@@ -482,6 +516,13 @@ async function server(at_ = "server"): Promise<Deployment> {
         { body: { code, code_verifier: verifier } },
         { host, origin: VIEWER },
       );
+      if (email !== undefined)
+        await store.write((tx) =>
+          tx.query("UPDATE web_sessions SET email = $2 WHERE login = $1", [
+            `wl_${hash.slice(0, 16)}`,
+            email,
+          ]),
+        );
       const held = {
         host,
         origin: VIEWER,
@@ -1386,7 +1427,6 @@ describe("what the deployer's front end asks for, server mode", () => {
 
 describe("sharing an Artifact with another account, server mode", () => {
   let d: Deployment;
-  let b: Browser;
   let web: Call;
   let sam: Call;
   let artifact: string;
@@ -1401,9 +1441,8 @@ describe("sharing an Artifact with another account, server mode", () => {
   });
   beforeAll(async () => {
     d = await server("sharing");
-    b = d.browser as Browser;
     sam = d.sam as Call;
-    ({ web } = await d.signIn());
+    ({ web } = await d.signIn("robin@example.com"));
     await makeSlot(d.v1, "ledger");
     const w = await d.v1("POST", "/v1/writes", {
       body: {
@@ -1429,97 +1468,63 @@ describe("sharing an Artifact with another account, server mode", () => {
     shares = `artifacts/${artifact}/shares`;
   });
 
-  const field = (page: Answer, name: string) =>
-    new RegExp(`name="${name}" value="([^"]*)"`).exec(page.text)?.[1] ?? "";
-  const code = (page: Answer) => /<bdi>([0-9A-Z]{6})<\/bdi>/.exec(page.text)?.[1];
   const refused = (r: Answer) => [r.status, r.json.error?.code, r.json.error?.reason];
   const listed = async () => (await web("GET", `/web/${shares}`)).json;
   const see = (share: string, o?: Sent) =>
     sam("POST", `/v1/shared/${share}/evaluate`, o ?? { body: {} });
-  /** One asked for in the browser: its confirmation page. */
-  const page = (r: Answer) => {
-    expect(r.json.error?.code, r.text).toBe("reverification_required");
-    return new URL(r.json.error.confirm_url).pathname;
-  };
-  /** The page as a sign-in just made shows it, and the answer to what is pressed there. */
-  const press = async (path: string, choice = "do") => {
-    const cookie = await b.login();
-    const shown = await b.get(path, cookie);
-    const form = {
-      form_token: field(shown, "form_token"),
-      offered: field(shown, "offered"),
-      choice,
-    };
-    await b.read();
-    return { shown, done: await b.post(path, cookie, form) };
-  };
-  /** sam opens the link and accepts: the code the page gives. */
-  const accept = async (link: string) => {
-    const cookie = await b.login({ user: "other" });
-    const token = new URL(link).hash.slice(1);
-    const asks = await b.post("/invite", cookie, { token });
-    expect(asks.text).toContain("Open &lt;notes&gt;");
-    const r = await b.post("/invite", cookie, {
-      token,
-      form_token: field(asks, "form_token"),
-      decision: "accept",
-    });
+  const waiting = async () => (await d.v1("GET", "/v1/confirmations")).json.confirmations;
+  const add = async (email = "sam@example.com") =>
+    web("POST", `/web/${shares}`, { body: { email, acceptance: (await listed()).acceptance } });
+  /** Added, and opened by sam. */
+  const shared = async (): Promise<string> => {
+    const r = await add();
     expect(r.status, r.text).toBe(200);
-    return code(r);
-  };
-  /** Made, unless its link is given, and confirmed on the command line. */
-  const shared = async (made?: string): Promise<string> => {
-    await accept(made ?? (await d.v1("POST", `/v1/${shares}`)).json.link);
-    const [i] = (await listed()).invitations;
-    const r = await d.v1("POST", `/v1/${shares}/confirm`, {
-      body: { invitation: i.id, acceptance: i.acceptance },
-    });
-    expect(r.status, r.text).toBe(200);
+    expect(await d.opens?.(r.json.share, "sam@example.com")).toMatchObject({ is: "shared" });
     return r.json.share;
+  };
+  /** Its query changed: the acceptance of the share it pauses. */
+  const change = async (sql: string) => {
+    const { artifact: now } = (await d.v1("GET", `/v1/artifacts/${artifact}`)).json;
+    const r = await d.v1("PATCH", `/v1/artifacts/${artifact}`, {
+      body: { base_rev: now.rev_token, spec: spec(sql) },
+    });
+    expect(r.status, r.text).toBe(200);
+    return (await listed()).shares[0]?.acceptance as string;
   };
 
   it(
-    "asked for in the viewer and confirmed twice elsewhere; seen by the other account until it is withdrawn",
+    "added at once by the owner's web session, with nothing to confirm elsewhere; seen once opened, until taken off",
     async () => {
-      const invite = page(await web("POST", `/web/${shares}`));
-      expect((await listed()).invitations).toEqual([]);
-      const made = await press(invite);
-      for (const x of ["Open &lt;notes&gt;", "ledger", "rows", ">Make the invitation</button>"])
-        expect(made.shown.text).toContain(x);
-      const link = /<code>([^<]+#[^<]+)<\/code>/.exec(made.done.text)?.[1] as string;
-      expect(made.done.text).toContain("Shown only this once");
-      expect(link).toMatch(/^http:\/\/127\.0\.0\.1:8080\/invite#/);
-      expect(d.log.join("\n")).not.toContain(new URL(link).hash.slice(1));
-      const said = await accept(link);
-
-      const [i] = (await listed()).invitations;
-      expect(i).toMatchObject({ status: "accepted", account: "sam", code: said, artifact });
+      const before = await waiting();
+      expect(await listed()).toMatchObject({
+        shares: [],
+        can_add: true,
+        shown_as: "ro***@example.com",
+      });
+      const made = await add("Sam@Example.com");
+      expect(made.json, made.text).toEqual({
+        share: expect.stringMatching(/^sh_/),
+        state: "not_opened",
+        email: "sam@example.com",
+        added_at: expect.any(String),
+      });
+      const { share } = made.json;
       expect((await sam("GET", "/v1/shared")).json).toEqual({ shared: [] });
-      const body = { invitation: i.id, acceptance: i.acceptance };
-      const confirm = page(await web("POST", `/web/${shares}/confirm`, { body }));
-      const waits = (await d.v1("GET", "/v1/confirmations")).text;
-      // The account and the code are not recorded.
-      expect(waits).toContain(i.id);
-      for (const x of ["sam", said as string]) expect(waits).not.toContain(x);
-      const { shown, done } = await press(confirm);
-      for (const x of ["<bdi>sam</bdi>", `<code>${said}</code>`, ">Share</button>"])
-        expect(shown.text).toContain(x);
-      expect([done.status, done.text.includes("sam")]).toEqual([200, true]);
-
-      const { shared: mine } = (await sam("GET", "/v1/shared")).json;
-      expect(mine).toEqual([
+      expect(refused(await see(share))).toEqual([404, "not_found", "share"]);
+      expect(await d.opens?.(share, "someone@example.com")).toEqual({ is: "none", noEmail: false });
+      expect(await d.opens?.(share, "sam@example.com")).toMatchObject({ is: "shared", share });
+      expect((await sam("GET", "/v1/shared")).json.shared).toEqual([
         {
-          share: expect.stringMatching(/^sh_/),
+          share,
           title: "Open <notes>",
-          confirmed_at: expect.any(String),
+          from: "ro***@example.com",
+          added_at: expect.any(String),
         },
       ]);
-      const [{ share }] = mine;
       const seen = await see(share);
       expect(seen.headers["cache-control"]).toBe("no-store");
       expect(seen.json.queries.rows.rows).toEqual([["open: fix the gate"]]);
-      expect(seen.text).not.toContain("SELECT");
-      expect(seen.text).not.toContain(artifact);
+      for (const x of ["SELECT", artifact, "robin@", "sam@"]) expect(seen.text).not.toContain(x);
       // By its share only, and only by the account it is for.
       expect(refused(await sam("GET", `/v1/artifacts/${artifact}`))[0]).toBe(404);
       expect(refused(await d.v1("POST", `/v1/shared/${share}/evaluate`, { body: {} }))).toEqual([
@@ -1536,273 +1541,134 @@ describe("sharing an Artifact with another account, server mode", () => {
       expect((await web("DELETE", `/web/${shares}/${share}`)).json).toEqual(off.json);
       expect(refused(await see(share))).toEqual([404, "not_found", "share"]);
       expect((await sam("GET", "/v1/shared")).json).toEqual({ shared: [] });
+      expect(await waiting()).toEqual(before);
+      expect(d.log.join("\n")).not.toContain("@example.com");
     },
     T,
   );
 
   it(
-    "the name the owner fills in from the viewer: on the invitation, in the list and on what is shared; cleared, on none",
-    async () => {
-      const named = async (name: string | null) => {
-        const r = await web("PATCH", "/web/tenant", { body: { user_name: name } });
-        expect([r.status, r.json.user_name]).toEqual([200, name ?? undefined]);
-      };
-      const NONE = "They gave no name";
-      const { link } = (await d.v1("POST", `/v1/${shares}`)).json;
-      const cookie = await b.login({ user: "other" });
-      const invitation = async () => {
-        const r = await b.post("/invite", cookie, { token: new URL(link).hash.slice(1) });
-        expect(r.status, r.text).toBe(200);
-        return [r.text.includes("Robin of the Meadow"), r.text.includes(NONE)];
-      };
-      expect(await invitation()).toEqual([false, true]);
-      await named("Robin of the Meadow");
-      expect(await invitation()).toEqual([true, false]);
-      await named(null);
-      expect(await invitation()).toEqual([false, true]);
-
-      const share = await shared(link);
-      const from = async () => {
-        const list = (await sam("GET", "/v1/shared")).json.shared;
-        const listedOne = list.find((x: { share: string }) => x.share === share);
-        const seen = await see(share);
-        // Both are there, whatever the name: a missing `from` is not a missing share.
-        expect([listedOne?.title, seen.json.share]).toEqual(["Open <notes>", share]);
-        return [listedOne.from, seen.json.from];
-      };
-      expect(await from()).toEqual([undefined, undefined]);
-      await named("Robin of the Meadow");
-      expect(await from()).toEqual(["Robin of the Meadow", "Robin of the Meadow"]);
-      await named(null);
-      expect(await from()).toEqual([undefined, undefined]);
-      expect((await web("DELETE", `/web/${shares}/${share}`)).status).toBe(200);
-    },
-    T,
-  );
-
-  it(
-    "paused by a changed query: the page has the old and the new, and warns; resumed, seen again",
+    "paused by a changed query, and resumed with what the list gives now, not before",
     async () => {
       const share = await shared();
-      const { artifact: now } = (await d.v1("GET", `/v1/artifacts/${artifact}`)).json;
-      const wide = "SELECT b FROM notes";
-      const r = await d.v1("PATCH", `/v1/artifacts/${artifact}`, {
-        body: { base_rev: now.rev_token, spec: spec(wide) },
-      });
-      expect(r.status, r.text).toBe(200);
+      const old = await change("SELECT b FROM notes WHERE b LIKE 'closed%'");
       expect((await see(share)).json).toEqual({ share, available: false });
-      const [paused] = (await listed()).shares;
-      expect(paused).toMatchObject({ share, state: "paused", account: "sam" });
-      const { shown } = await press(
-        page(
-          await web("POST", `/web/${shares}/confirm`, {
-            body: { share, acceptance: paused.acceptance },
-          }),
-        ),
-      );
-      for (const x of [SQL.replaceAll("'", "&#39;"), `<bdi>${wide}</bdi>`, "may see more rows"])
-        expect(shown.text).toContain(x);
-      expect((await listed()).shares).toEqual([
-        { share, state: "active", account: "sam", confirmed_at: expect.any(String) },
-      ]);
+      expect((await listed()).shares).toMatchObject([{ share, state: "paused", account: "sam" }]);
+      const now = await change("SELECT b FROM notes");
+      const resume = (acceptance: string) =>
+        web("POST", `/web/${shares}`, { body: { share, acceptance } });
+      expect(refused(await resume(old))).toEqual([409, "confirmation_mismatch", "changed"]);
+      const r = await resume(now);
+      expect([r.status, r.json]).toMatchObject([200, { share, state: "active", account: "sam" }]);
       expect((await see(share)).json.queries.rows.rows).toHaveLength(2);
     },
     T,
   );
 
   it(
-    "resuming with what the list gave before another change: refused at once, and nothing recorded",
+    "what someone added would see: with nobody added, and not among the reads",
     async () => {
-      const share = await shared();
-      const change = async (sql: string) => {
-        const { artifact: now } = (await d.v1("GET", `/v1/artifacts/${artifact}`)).json;
-        const r = await d.v1("PATCH", `/v1/artifacts/${artifact}`, {
-          body: { base_rev: now.rev_token, spec: spec(sql) },
-        });
-        expect(r.status, r.text).toBe(200);
-        const [x] = (await listed()).shares;
-        expect(x).toMatchObject({ share, state: "paused" });
-        return x.acceptance as string;
-      };
-      const resume = (acceptance: string) =>
-        web("POST", `/web/${shares}/confirm`, { body: { share, acceptance } });
-      const waiting = async () => (await d.v1("GET", "/v1/confirmations")).text;
-      const old = await change("SELECT b FROM notes");
-      const now = await change("SELECT b FROM notes WHERE b LIKE 'closed%'");
-      const before = await waiting();
-      expect(refused(await resume(old))).toEqual([409, "confirmation_mismatch", "changed"]);
-      expect(await waiting()).toBe(before);
-      // The one it has now is recorded, and seen to be.
-      page(await resume(now));
-      expect(await waiting()).not.toBe(before);
+      const reads = async () => (await d.v1("GET", "/v1/reads")).json.reads.length;
+      const before = await reads();
+      const preview = (body: unknown) => web("POST", `/web/${shares}/preview`, { body });
+      const r = await preview({ params: {} });
+      expect(r.status, r.text).toBe(200);
+      expect(r.json.queries.rows.rows).toEqual([["open: fix the gate"]]);
+      expect(r.json.from).toBe("ro***@example.com");
+      expect(r.text).not.toContain("SELECT");
+      expect((await preview({})).status).toBe(200);
+      expect(refused(await preview({ params: { no: 1 } }))[0]).toBe(400);
+      const other = await d.v1("POST", `/v1/${shares}/preview`, { body: {} });
+      expect(refused(other)[0]).toBe(404);
+      expect(await reads()).toBe(before);
+      expect((await listed()).shares).toEqual([]);
     },
     T,
   );
 
   it(
-    "withdrawn between asking and the page: nobody to name, so only a refusal is offered",
+    "the parameters of each held to their form; adding is the web session's, and any other is told where to go",
     async () => {
-      await accept((await d.v1("POST", `/v1/${shares}`)).json.link);
-      const [i] = (await listed()).invitations;
-      const path = page(
-        await web("POST", `/web/${shares}/confirm`, {
-          body: { invitation: i.id, acceptance: i.acceptance },
-        }),
-      );
-      expect((await web("DELETE", `/web/${shares}/${i.id}`)).json).toEqual({
-        withdrawn: true,
-        invitation: i.id,
-      });
-      const { shown, done } = await press(path);
-      expect(shown.text).not.toContain(">Share</button>");
-      expect(shown.text).toContain("can no longer be read");
-      expect(done.status).toBe(400);
-      expect(await listed()).toMatchObject({ invitations: [], shares: [] });
-    },
-    T,
-  );
-
-  it(
-    "one more to who has it already, and one more than may be open: refused at once, not recorded",
-    async () => {
-      const waiting = async () =>
-        (await d.v1("GET", "/v1/confirmations")).json.confirmations.length;
-      const before = await waiting();
-      // Both accepted while neither is a share: who has it is not let accept another.
-      for (let k = 0; k < 2; k++) await accept((await d.v1("POST", `/v1/${shares}`)).json.link);
-      const [first, i] = (await listed()).invitations;
-      const done = await d.v1("POST", `/v1/${shares}/confirm`, {
-        body: { invitation: first.id, acceptance: first.acceptance },
-      });
-      expect(done.status, done.text).toBe(200);
-      const again = { invitation: i.id, acceptance: i.acceptance };
-      expect(refused(await web("POST", `/web/${shares}/confirm`, { body: again }))).toEqual([
-        400,
-        "invalid_argument",
-        "already_has_access",
-      ]);
-      const made: string[] = [i.id];
-      for (;;) {
-        const r = await d.v1("POST", `/v1/${shares}`);
-        if (r.status !== 200) {
-          expect(refused(r)).toEqual([429, "rate_limited", "quota"]);
-          break;
-        }
-        made.push(r.json.id);
-      }
-      expect(refused(await web("POST", `/web/${shares}`))).toEqual([429, "rate_limited", "quota"]);
-      expect(await waiting()).toBe(before);
-      for (const id of made) expect((await d.v1("DELETE", `/v1/${shares}/${id}`)).status).toBe(200);
-    },
-    T,
-  );
-
-  it(
-    "what would be refused is refused at once and not recorded; the parameters of each held to their form",
-    async () => {
-      await accept((await d.v1("POST", `/v1/${shares}`)).json.link);
-      const [i] = (await listed()).invitations;
-      const waiting = async () =>
-        (await d.v1("GET", "/v1/confirmations")).json.confirmations.length;
-      const before = await waiting();
-      const confirm = (body: unknown) => web("POST", `/web/${shares}/confirm`, { body });
-      expect(refused(await confirm({ invitation: i.id, acceptance: "another" }))).toEqual([
+      const { acceptance } = await listed();
+      const post = (body: unknown) => web("POST", `/web/${shares}`, { body });
+      const email = "sam@example.com";
+      expect(refused(await post({ email, acceptance: "another" }))).toEqual([
         409,
         "confirmation_mismatch",
         "changed",
       ]);
-      expect(refused(await confirm({ invitation: "in_none", acceptance: "x" }))).toEqual([
-        404,
-        "not_found",
-        "invitation",
-      ]);
-      expect(refused(await confirm({ share: "sh_none", acceptance: "x" }))).toEqual([
+      expect(refused(await post({ email: "sam", acceptance }))[2]).toBe("malformed");
+      expect(refused(await post({ email: "robin@example.com", acceptance }))[2]).toBe("own_email");
+      expect(refused(await post({ share: "sh_none", acceptance }))).toEqual([
         404,
         "not_found",
         "share",
       ]);
-      expect(
-        refused(await confirm({ share: "sh_none", invitation: i.id, acceptance: "x" }))[2],
-      ).toBe("mutually_exclusive");
-      expect(refused(await confirm({ invitation: i.id }))[2]).toBe("missing");
-      expect(refused(await web("POST", "/web/artifacts/ar_none/shares"))[0]).toBe(404);
-      expect(refused(await d.v1("POST", `/v1/${shares}`, { body: { note: "x" } }))[0]).toBe(400);
+      expect(refused(await post({ share: "sh_none", email, acceptance }))[2]).toBe(
+        "mutually_exclusive",
+      );
+      expect(refused(await post({ email }))[2]).toBe("missing");
+      expect(refused(await post({ acceptance }))[2]).toBe("missing");
+      expect(refused(await post({ email, acceptance, note: "x" }))[0]).toBe(400);
       expect(refused(await d.v1("GET", `/v1/${shares}?all=1`))[0]).toBe(400);
-      expect(await waiting()).toBe(before);
+      expect(refused(await web("DELETE", `/web/${shares}/in_none`))).toEqual([
+        404,
+        "not_found",
+        "share",
+      ]);
+      const other = await d.v1("POST", `/v1/${shares}`, { body: { email, acceptance } });
+      expect([other.status, other.json.error]).toMatchObject([
+        403,
+        {
+          code: "insufficient_scope",
+          required_scope: "web_session",
+          url: expect.stringMatching(new RegExp(`^https?://[^/]+/artifacts/${artifact}#share$`)),
+        },
+      ]);
       const c = (await d.v1("POST", "/v1/connections", { body: { name: "an agent" } })).json;
       for (const [method, path] of [
         ["GET", `/v1/${shares}`],
         ["POST", `/v1/${shares}`],
-        ["DELETE", `/v1/${shares}/${i.id}`],
+        ["DELETE", `/v1/${shares}/sh_none`],
         ["GET", "/v1/shared"],
-      ] as const)
-        expect((await d.v1(method, path, { token: c.token })).json.error).toMatchObject({
-          code: "insufficient_scope",
-          required_scope: "user_session",
-        });
+      ] as const) {
+        const { error } = (await d.v1(method, path, { token: c.token })).json;
+        expect(error).toMatchObject({ code: "insufficient_scope", required_scope: "user_session" });
+      }
+      expect((await listed()).shares).toEqual([]);
     },
     T,
   );
 
-  it(
-    "from the command line: share, share-confirm and unshare, the other account seeing it in between",
-    async () => {
-      const { server: at, token } = d.own as { server: string; token: string };
-      const home = join(tmp.root, "cli-home");
-      mkdirSync(home, { mode: 0o700 });
-      await addProfile(home, "lab", at);
-      await writeProfileCredentials(home, "lab", {
-        server: at,
-        access_token: token,
-        access_expires_at: "2099-01-01T00:00:00.000Z",
-        refresh_token: `slr_${"r".repeat(43)}`,
-      });
-      /** `saveslot artifact …`, answered `y` where it asks. */
-      const cli = async (...argv: string[]) => {
-        let [out, err] = ["", ""];
-        const asked: string[] = [];
-        const code = await runCli(
-          ["--home", home, "--profile", "lab", "artifact", ...argv],
-          { NO_COLOR: "1" },
-          {
-            out: (x) => {
-              out += x;
-            },
-            err: (x) => {
-              err += x;
-            },
-            stdoutIsTTY: false,
-            stderrIsTTY: true,
-            stdinIsTTY: true,
-            ask: async (prompt) => {
-              asked.push(prompt);
-              return "y";
-            },
-          },
-        );
-        expect(code, err).toBe(0);
-        return { out, asked };
+  it.each(["artifact.share_invite", "artifact.share_confirm"] as const)(
+    "%s, asked for before the upgrade and still waiting: listed, not carried out, and can be declined",
+    async (kind) => {
+      const of = {
+        v: 1,
+        artifact: { id: artifact, title: "Open <notes>" },
+        slot: { id: `s_${"1".repeat(16)}`, name: "ledger" },
+        columns: { rows: ["b"] },
+        params: [],
       };
-      const invited = await cli("share", artifact);
-      expect(invited.asked).toHaveLength(1);
-      const link = /http\S+\/invite#[\w-]+/.exec(invited.out)?.[0] as string;
-      const said = await accept(link);
-      const [i] = (await listed()).invitations;
-      const listing = await cli("shares", artifact);
-      for (const x of [i.id, "sam", said]) expect(listing.out).toContain(x);
-
-      const confirmed = await cli("share-confirm", "--id", artifact, i.id);
-      expect(confirmed.asked[0]).toContain("sam");
-      const [{ share }] = (await sam("GET", "/v1/shared")).json.shared;
-      expect(confirmed.out).toContain(share);
-      expect((await see(share)).json.queries.rows.rows).toEqual([["open: fix the gate"]]);
-
-      await cli("unshare", "--id", artifact, share);
-      expect(refused(await see(share))).toEqual([404, "not_found", "share"]);
-      // One not accepted yet, by its invitation.
-      const again = /in_[0-9A-Z]{16}/.exec((await cli("share", artifact)).out)?.[0] as string;
-      await cli("unshare", "--id", artifact, again);
-      expect(await listed()).toMatchObject({ invitations: [], shares: [] });
+      const ask = async (): Promise<string> =>
+        (await d.recorded?.({
+          kind,
+          params: {
+            ...of,
+            ...(kind === "artifact.share_confirm"
+              ? { invitation: "in_none", acceptance: "a" }
+              : {}),
+          } as NewPending["params"],
+        })) as string;
+      const [id, second] = [await ask(), await ask()];
+      expect((await waiting()).map((x: { id: string }) => x.id)).toEqual(
+        expect.arrayContaining([id, second]),
+      );
+      const r = await d.v1("POST", `/v1/confirmations/${id}/approve`);
+      expect([r.status, r.json.error.code]).toEqual([501, "not_in_this_version"]);
+      expect((await d.v1("POST", `/v1/confirmations/${second}/reject`)).status).toBe(200);
+      expect((await waiting()).map((x: { id: string }) => x.id)).not.toContain(second);
+      expect((await listed()).shares).toEqual([]);
     },
     T,
   );
@@ -1918,23 +1784,13 @@ describe("sharing an Artifact with another account, server mode", () => {
         patch: [{ op: "replace", path: "/title", value: "Open notes" }],
       } as never);
       await c.artifacts.restore({ artifact: id, base_rev: await rev(), to_rev: 1 } as never);
-      const invited = await c.artifacts.invite({ id });
-      expect(invited.link).toContain("/invite#");
-      const [accepted] = await (async () => {
-        await accept(invited.link);
-        return (await plain.artifacts.shares({ id })).invitations;
-      })();
-      const share = await c.artifacts.confirmShare({
-        id,
-        invitation: accepted?.id,
-        acceptance: accepted?.acceptance,
-      } as never);
-      expect(await refusal(c.shared.evaluate({ share: share.share, params: {} } as never))).toEqual(
-        ["not_found", "share"],
+      // Sharing: what names nothing is not found. Giving access is the web viewer's alone.
+      const nobody = `sh_${"0".repeat(16)}`;
+      const NO_SHARE = ["not_found", "share"];
+      expect(await refusal(c.shared.evaluate({ share: nobody, params: {} } as never))).toEqual(
+        NO_SHARE,
       );
-      expect(await c.artifacts.unshare({ id, share: share.share })).toMatchObject({
-        withdrawn: true,
-      });
+      expect(await refusal(c.artifacts.unshare({ id, share: nobody } as never))).toEqual(NO_SHARE);
       await c.artifacts.delete({ artifact: id, base_rev: await rev() } as never);
 
       // What waits to be confirmed, the rest.
@@ -1951,13 +1807,15 @@ describe("sharing an Artifact with another account, server mode", () => {
         "tenant_not_empty",
       ]);
 
+      // Requests of the version before, which the service does not take any more.
+      const old = ["artifacts.confirmShare", "artifacts.invite"];
       const operations = (on: object, at = ""): string[] =>
         Object.entries(on).flatMap(([k, v]) =>
           typeof v === "function" ? [at + k] : operations(v as object, `${at}${k}.`),
         );
       expect(
         operations(plain)
-          .filter((x) => !called.has(x))
+          .filter((x) => !called.has(x) && !old.includes(x))
           .sort(),
         "an operation of the client neither called here nor known to be a GET",
       ).toEqual([

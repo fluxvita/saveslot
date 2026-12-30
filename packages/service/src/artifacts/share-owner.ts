@@ -5,8 +5,8 @@
 
 import { createHash } from "node:crypto";
 import type { ShareChanges } from "@fluxvita/saveslot-contract";
-import { restorePoint, visibleSlots } from "@fluxvita/saveslot-kernel";
-import { APP_SCHEMA, withAppStorage } from "../app-storage.ts";
+import { visibleSlots } from "@fluxvita/saveslot-kernel";
+import { type AppTx, withAppStorage } from "../app-storage.ts";
 import { ContractError } from "../contract-error.ts";
 import {
   liveSlot,
@@ -25,26 +25,25 @@ import {
   shareContentText,
   sharedNow,
 } from "./share-content.ts";
-import { BUSY_RETRY_AFTER, noShare } from "./share-evaluate.ts";
 import {
   endShare,
   inForce,
   insertShare,
+  lockArtifact,
   readShare,
   reconfirmShare,
-  SHARES_MAX,
   type StoredShare,
   sharesOf,
 } from "./share-storage.ts";
 import { readArtifact } from "./storage.ts";
 
+export const noShare = () => new ContractError("not_found", "no such share", { reason: "share" });
+
+/** How many seconds later to try again: the schema kept changing, or the index was not read. */
+export const BUSY_RETRY_AFTER = 1;
+
 const refused = (
-  reason:
-    | "share_unavailable"
-    | "share_linked_table"
-    | "too_many_shares"
-    | "share_withdrawn"
-    | "already_has_access",
+  reason: "share_unavailable" | "share_linked_table",
   message: string,
   more: Record<string, unknown> = {},
 ) => new ContractError("invalid_argument", message, { reason, ...more });
@@ -71,29 +70,17 @@ export async function shareable(c: TenantCall, found: Seen): Promise<Shared> {
   return shared;
 }
 
-/**
- * The Artifact `id` as it would be shared now: what an invitation is refused for, and the hash its
- * acceptance includes (§1). `room`: refused too when it has as many shares as it may have.
- */
-export async function shareableNow(
-  c: TenantCall,
-  id: unknown,
-  o: { readonly room?: true } = {},
-): Promise<Shared> {
-  const s = settingOf(c.tenant);
-  const found = await seen(c, s, id);
-  const shared = await shareable(c, found);
-  if (o.room === true) {
-    // The restores as the tenant's own log has them: this is asked with only its storage at hand too.
-    const { restores, all } = await c.tenant.store.read(async (tx) => ({
-      restores: (await restorePoint(tx)).restoreCount,
-      all: await withAppStorage(tx, s.role, (a) => sharesOf(a, found.artifact.id)),
-    }));
-    if (all.filter((x) => inForce(x, restores)).length >= SHARES_MAX)
-      throw refused("too_many_shares", `an Artifact has at most ${SHARES_MAX} shares`);
-  }
-  return shared;
+/** The Artifact `id` as it would be shared now, refused when it cannot be (§2). */
+export async function shareableNow(c: TenantCall, id: unknown): Promise<Shared> {
+  return shareable(c, await seen(c, settingOf(c.tenant), id));
 }
+
+/** The refusals that say the Artifact is not there, or cannot be shared as it is now (§2). */
+const notShareable = (e: unknown): e is ContractError =>
+  e instanceof ContractError &&
+  ((e.code === "not_found" && e.detail["reason"] === "artifact") ||
+    (e.code === "invalid_argument" &&
+      (e.detail["reason"] === "share_unavailable" || e.detail["reason"] === "share_linked_table")));
 
 /** What a share ID is now (§1): in force, ended (void after a restore counts), or not there. */
 export async function shareNow(
@@ -110,126 +97,97 @@ export async function shareNow(
     : { state: inForce(share, restores) ? "active" : "withdrawn", share };
 }
 
-/**
- * The share `was`, of the ID a new one is to be written with, as the answer to writing it again;
- * refused when it has ended, or is of another Artifact or viewer.
- */
-function writtenAlready(
-  was: StoredShare,
-  o: { readonly artifact: string; readonly viewer: string },
-  restores: number,
-): StoredShare {
-  if (was.artifact !== o.artifact || was.viewer !== o.viewer) throw noShare();
-  if (!inForce(was, restores)) throw refused("share_withdrawn", "this share was withdrawn");
-  return was;
-}
+/** What a confirmation writes on a share. */
+const confirmation = (c: TenantCall, shared: Shared) => ({
+  confirmedBy: c.ctx.actor,
+  confirmedAt: c.ctx.now,
+  hash: shared.hash,
+  content: shareContentText(shared.content),
+});
 
 /**
- * Writes what the owner confirmed (§1 step 2, §3): a new share, or one confirmed again. The hash is
- * computed before the write transaction, which writes only while the revision and the schema
- * version are the ones it was computed from; otherwise it is computed again. A new share's ID is
- * looked up first: one written already is answered as it is, whatever the Artifact has become.
+ * Runs `write` with the Artifact's row locked, where the revision and the schema version are the
+ * ones `shared` was computed from; undefined when they are not, and it is to be computed again.
  */
-async function confirmed(
+function whileSo<T>(
   c: TenantCall,
-  artifact: string,
-  accepts: (s: Shared) => boolean,
-  target: {
-    readonly share: string;
-    readonly viewer?: string;
-    readonly indexed?: (share: string) => Promise<boolean>;
-  },
-): Promise<StoredShare> {
-  const s = settingOf(c.tenant);
-  const restores = await restoresOf(c);
-  const { viewer } = target;
-  if (viewer !== undefined) {
-    const was = await c.tenant.store.read((tx) =>
-      withAppStorage(tx, s.role, (a) => readShare(a, target.share)),
-    );
-    if (was !== undefined) return writtenAlready(was, { artifact, viewer }, restores);
-  }
-  /** Shares of the viewer seen in force and found to have no index row: they give no access. */
-  const orphans = new Set<string>();
-  for (;;) {
-    const found = await seen(c, s, artifact);
-    const shared = await shareable(c, found);
-    if (!accepts(shared)) throw changed();
-    let other: string | undefined;
-    const done = await c.tenant.store.write(async (tx) => {
-      const slot = await liveSlot(tx, found.artifact.slot);
-      return withAppStorage(tx, s.role, async (a) => {
-        await a.query(`SELECT 1 FROM ${APP_SCHEMA}.artifacts WHERE id = $1 FOR UPDATE`, [artifact]);
-        const as = await readArtifact(a, artifact);
-        if (as?.rev !== found.artifact.rev || slot?.sv !== shared.sv) return undefined;
-        const was = await readShare(a, target.share);
-        const what = {
-          confirmedBy: c.ctx.actor,
-          confirmedAt: c.ctx.now,
-          hash: shared.hash,
-          content: shareContentText(shared.content),
-        };
-        if (viewer === undefined) {
-          if (was !== undefined && !inForce(was, restores))
-            throw refused("share_withdrawn", "this share was withdrawn");
-          if (was === undefined || was.artifact !== artifact) throw noShare();
-          await reconfirmShare(a, was.id, what);
-        } else {
-          if (was !== undefined) return writtenAlready(was, { artifact, viewer }, restores);
-          // At most one for each viewer. One made void by a restore, or without its index row,
-          // gives no access: it ends here.
-          const before = (await sharesOf(a, artifact)).find((x) => x.viewer === viewer);
-          if (before !== undefined) {
-            if (before.restores === restores && !orphans.has(before.id)) {
-              other = before.id;
-              return undefined;
-            }
-            await endShare(a, before.id, c.ctx.now);
-          }
-          await insertShare(a, { id: target.share, artifact, viewer, restores, ...what });
-        }
-        return readShare(a, target.share);
-      });
+  found: Seen,
+  shared: Shared,
+  write: (a: AppTx) => Promise<T>,
+): Promise<T | undefined> {
+  const { artifact } = found;
+  return c.tenant.store.write(async (tx) => {
+    const slot = await liveSlot(tx, artifact.slot);
+    return withAppStorage(tx, settingOf(c.tenant).role, async (a) => {
+      await lockArtifact(a, artifact.id);
+      const as = await readArtifact(a, artifact.id);
+      return as?.rev === artifact.rev && slot?.sv === shared.sv ? write(a) : undefined;
     });
-    if (done !== undefined) return done;
-    // Its index row is read once the share was seen, outside the tenant's transaction: the row is
-    // always written first, so none found now is none. One that cannot be read is not none: nothing
-    // is written.
-    if (other !== undefined) {
-      const there = await target.indexed?.(other).catch((e: unknown) => {
-        if (e instanceof ContractError) throw e;
-        throw new ContractError("unavailable", "the share's index was not read; try again", {
-          reason: "busy",
-          retry_after: BUSY_RETRY_AFTER,
-        });
-      });
-      if (there !== false)
-        throw refused("already_has_access", "this account has a share of it already");
-      orphans.add(other);
-    }
-  }
+  });
 }
 
 /**
- * Writes the share `share` for `viewer`, when what is shared still has the hash confirmed.
- * `indexed`: whether a share has its index row in the control database, asked of another share the
- * viewer has of the Artifact, by its ID. What it throws is answered `unavailable`: it logs why.
+ * Step 2 of adding (§1 "Adding"): writes the share `share` for `viewer` when what is shared still
+ * is what `acceptance` was given for, in place of the viewer's others, which end with it. What it
+ * answers:
+ *
+ * - `written`;
+ * - `gone`: `current` says the index row of this share ID is not there any more. Nothing is written
+ *   and nothing ended: another adding of the address may have written its share since;
+ * - a refusal: nothing written, the viewer's others ended. The caller deletes the row.
  */
-export const writeShare = (
+export async function writeShare(
   c: TenantCall,
   o: {
     readonly artifact: string;
     readonly share: string;
     readonly viewer: string;
-    readonly hash: string;
-    readonly indexed: (share: string) => Promise<boolean>;
+    readonly acceptance: string;
+    /** Whether the index row of `share` is there: asked with the Artifact's row locked. */
+    readonly current: () => Promise<boolean>;
   },
-): Promise<StoredShare> =>
-  confirmed(c, o.artifact, (s) => s.hash === o.hash, {
-    share: o.share,
-    viewer: o.viewer,
-    indexed: o.indexed,
-  });
+): Promise<"written" | "gone" | ContractError> {
+  const s = settingOf(c.tenant);
+  const restores = await restoresOf(c);
+  const endOthers = async (a: AppTx) => {
+    for (const x of await sharesOf(a, o.artifact))
+      if (x.viewer === o.viewer) await endShare(a, x.id, c.ctx.now);
+  };
+  const refuse = (why: ContractError) =>
+    c.tenant.store.write((tx) =>
+      withAppStorage(tx, s.role, async (a) => {
+        await lockArtifact(a, o.artifact);
+        if (!(await o.current())) return "gone" as const;
+        await endOthers(a);
+        return why;
+      }),
+    );
+  for (;;) {
+    let found: Seen;
+    let shared: Shared;
+    try {
+      found = await seen(c, s, o.artifact);
+      shared = await shareable(c, found);
+    } catch (e) {
+      if (notShareable(e)) return refuse(e);
+      throw e;
+    }
+    if (acceptanceOfArtifact(o.artifact, shared.hash) !== o.acceptance) return refuse(changed());
+    const done = await whileSo(c, found, shared, async (a) => {
+      if (!(await o.current())) return "gone" as const;
+      await endOthers(a);
+      await insertShare(a, {
+        id: o.share,
+        artifact: o.artifact,
+        viewer: o.viewer,
+        restores,
+        ...confirmation(c, shared),
+      });
+      return "written" as const;
+    });
+    if (done !== undefined) return done;
+  }
+}
 
 /** What the owner gives back to resume the share as it was shown: of this share and this hash. */
 const acceptanceOf = (share: string, hash: string): string =>
@@ -246,14 +204,29 @@ export const acceptanceOfArtifact = (artifact: string, hash: string): string =>
     .update(JSON.stringify(["artifact", artifact, hash]), "utf8")
     .digest("base64url");
 
-/** Resumes a paused share: confirmed again as it is now, when `acceptance` is of that. */
-export const resumeShare = (
+/**
+ * Resumes a paused share (§3): confirmed again as it is now, when `acceptance` is of that. The hash
+ * is computed before the write transaction, which writes only while it is still that.
+ */
+export async function resumeShare(
   c: TenantCall,
   o: { readonly artifact: string; readonly share: string; readonly acceptance: string },
-): Promise<StoredShare> =>
-  confirmed(c, o.artifact, (s) => acceptanceOf(o.share, s.hash) === o.acceptance, {
-    share: o.share,
-  });
+): Promise<void> {
+  const s = settingOf(c.tenant);
+  const restores = await restoresOf(c);
+  for (;;) {
+    const found = await seen(c, s, o.artifact);
+    const shared = await shareable(c, found);
+    if (acceptanceOf(o.share, shared.hash) !== o.acceptance) throw changed();
+    const done = await whileSo(c, found, shared, async (a) => {
+      const was = await readShare(a, o.share);
+      if (was?.artifact !== o.artifact || !inForce(was, restores)) throw noShare();
+      await reconfirmShare(a, was.id, confirmation(c, shared));
+      return true;
+    });
+    if (done !== undefined) return;
+  }
+}
 
 /**
  * Ends the share `id`: from the commit on it gives nothing. One that has ended already is answered

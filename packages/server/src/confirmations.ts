@@ -9,7 +9,7 @@ import {
   type ConnectionId,
   ContractError,
   canonicalHash,
-  isSharing,
+  isOldSharing,
   type KernelCall,
   type Operation,
   PENDING_ID,
@@ -25,7 +25,7 @@ import {
 
 type Warn = (event: string, fields: Readonly<Record<string, string>>) => void;
 
-export const isPendingKind = (o: Operation): o is PendingKind =>
+export const isPendingKind = (o: Operation): o is Operation & PendingKind =>
   (PENDING_KINDS as readonly string[]).includes(o);
 
 /** The session a recording is made for has ended meanwhile: answered as any ended session. */
@@ -254,9 +254,8 @@ export async function carryOut<T, P>(
     done: () => Promise<void>,
   ) => Promise<T>,
 ): Promise<T> {
-  // One of these takes the tenants it needs itself, which may not be within a use: the user and the
-  // tenant are found good first, as for the others, and given back.
-  const apart = isSharing(p.kind);
+  // One of these is refused, whoever asks: not within a use of the tenant.
+  const apart = isOldSharing(p.kind);
   let lent = false;
   let ended = false;
   const end = async (to: "executed" | "failed") => {

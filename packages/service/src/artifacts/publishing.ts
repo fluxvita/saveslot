@@ -28,8 +28,13 @@ import type { TenantPool } from "../tenant-pool.ts";
 import { endPublicShares, publicStands, publicState, writePublicShare } from "./public-owner.ts";
 import { restoresOf, seen, type TenantCall } from "./reads.ts";
 import { ownerCall } from "./share-access.ts";
-import { BUSY_RETRY_AFTER } from "./share-evaluate.ts";
-import { acceptanceOfArtifact, changed, type Offer, offerNow } from "./share-owner.ts";
+import {
+  acceptanceOfArtifact,
+  BUSY_RETRY_AFTER,
+  changed,
+  type Offer,
+  offerNow,
+} from "./share-owner.ts";
 import { tenantUnread } from "./shared.ts";
 
 export interface PublishingDeps {
