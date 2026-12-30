@@ -337,8 +337,109 @@ it.each(Object.keys(KINDS) as Kind[])(
   T,
 );
 
+describe("what can no longer be deleted by source after the switch (`source_deletion_lost`)", () => {
+  /** Said when submitted, in the detail, and on the receipt, the first and one sent again. */
+  const said3 = async (doc: never) => {
+    const draft: Any = await schemaDraft(s.store, ctx(), doc);
+    const detail = await shown(draft.item.id);
+    const params = {
+      id: draft.item.id,
+      decision: "confirm",
+      item_ver: detail.item_ver,
+      idempotency_key: `d-${++n}`,
+    } as never;
+    const receipt: Any = await resolve(s.store, ctx(), params);
+    expect(receipt.schema.switched).toBe(true);
+    // Written after the switch: not among what the receipt says, sent again or not.
+    const again: Any = await resolve(s.store, ctx(), params);
+    expect(again.schema).toEqual(receipt.schema);
+    // Closed, the detail says nothing of it.
+    expect((await shown(draft.item.id)).impact.source_deletion_lost).toBeUndefined();
+    const all = [draft.impact, detail.impact, receipt.schema].map((x) => x.source_deletion_lost);
+    expect(all[1]).toEqual(all[0]);
+    expect(all[2]).toEqual(all[0]);
+    return all[0];
+  };
+
+  it.each(Object.keys(KINDS) as Kind[])(
+    "kind %s: a required field, by the table's name after the switch; nothing said of a dropped table",
+    async (kind) => {
+      await start(kind);
+      const [plans, trips] = [table("plans", kind, [RANK]), table("trips", kind)];
+      const [ids] = await rowsOf("SELECT body FROM log_content WHERE path = 'compiled' LIMIT 1");
+      const id = JSON.parse(ids.body).tables.find((t: Any) => t.name === "plans").id;
+      expect(await said3(document(1, [{ ...plans, name: "projects", id }, trips]))).toEqual([
+        "projects",
+      ]);
+      expect(
+        await said3(
+          document(2, [{ ...table("plans", kind, [KEPT_RANK]), name: "projects", id }], {
+            drop_tables: ["trips"],
+          }),
+        ),
+      ).toBeUndefined();
+      await remove("trips-TWO");
+    },
+    T,
+  );
+
+  it(
+    "an optional field, a description, a new table: nothing said, and a source of each table is still deleted",
+    async () => {
+      await start("none");
+      expect(
+        await said3(
+          document(1, [
+            table("plans", "none", [NOTE]),
+            table("trips", "none", [], "said otherwise"),
+            table("more", "none"),
+          ]),
+        ),
+      ).toBeUndefined();
+      await remove("plans-TWO");
+      await remove("trips-TWO");
+    },
+    T,
+  );
+
+  it(
+    "a table written while the draft waits: the detail says it from then on, the draft's receipt does not change",
+    async () => {
+      await start("none");
+      const more = (extra: readonly object[]) => [
+        table("plans", "none"),
+        table("trips", "none"),
+        table("more", "none", extra),
+      ];
+      const made: Any = await schemaDraft(s.store, ctx(), document(1, more([])));
+      expect(made.outcome).toBe("applied");
+      // It waits for the table it drops; `more`, rebuilt, has nothing written yet.
+      const rebuild = {
+        ...(document(2, [table("plans", "none"), table("more", "none", [RANK])], {
+          drop_tables: ["trips"],
+        }) as object),
+        idempotency_key: "rebuild-more",
+      } as never;
+      const draft: Any = await schemaDraft(s.store, ctx(), rebuild);
+      expect(draft.impact.source_deletion_lost).toBeUndefined();
+      expect((await shown(draft.item.id)).impact.source_deletion_lost).toBeUndefined();
+      await write(s.store, ctx(), {
+        sv: 2,
+        evidence: [{ kind: "user_message", text: "late" }],
+        ops: [{ table: "more", intent: "insert", set: { title: "late" } }],
+      } as never);
+      expect((await shown(draft.item.id)).impact.source_deletion_lost).toEqual(["more"]);
+      const again: Any = await schemaDraft(s.store, ctx(), rebuild);
+      expect(again.impact.source_deletion_lost).toBeUndefined();
+      // Written since, the table it rebuilds holds it up.
+      await expect(decide(draft.item.id)).rejects.toThrow("was written since");
+    },
+    T,
+  );
+});
+
 it.each(["state", "none"] as const)(
-  "kind %s, rebuilt: a later correction of an earlier row, a source that wrote another table too and a row added since are deleted by source",
+  "kind %s, rebuilt: neither a later correction of an earlier row nor a source that wrote another table too is deleted by source; a row added since is",
   async (kind) => {
     await start(kind);
     const from = kind === "state" ? { valid_from: "2026-01-04" } : {};
@@ -370,18 +471,21 @@ it.each(["state", "none"] as const)(
       { table: "plans", intent: "insert", ...from, set: { title: "added", rank: 2 } },
       2,
     );
-    for (const words of ["both-ONE", "plans-LATER", "plans-ADDED"]) await remove(words);
+    for (const words of ["both-ONE", "plans-LATER"])
+      await expect(remove(words)).rejects.toMatchObject({
+        detail: { reason: "not_implemented", kind: "schema_const" },
+      });
+    await remove("plans-ADDED");
   },
   T,
 );
 
 it.each(REBUILDS)(
-  "%s: a source that wrote the table before is deleted, as one of another table is",
+  "%s: a source that wrote the table before is no longer deleted, one of another table is",
   async (change) => {
     await start("none");
     await goesAhead((await open(CHANGES[change]("none"))).id);
-    await cancel((await remove("plans-TWO")).id);
-    await remove("plans-TWO");
+    await expect(remove("plans-TWO")).rejects.toThrow();
     await remove("trips-TWO");
   },
   T,

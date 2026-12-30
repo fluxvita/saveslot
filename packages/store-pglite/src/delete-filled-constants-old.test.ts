@@ -2,7 +2,7 @@
 // and another such draft waits (packages/test-backend/fixtures/filled-constant/<release>.json.gz:
 // for each kind, the export the release wrote, what it was sent, and what it answered). The release
 // said with both which tables' sources could no longer be deleted (`source_deletion_lost`): the
-// item reads, and the draft and the confirmation sent again answer, as before without it; and
+// item reads, and the draft and the confirmation sent again answer, as before; and, let through,
 // those sources are deleted, the deletion cancelled or carried out. Fictional data.
 
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
@@ -26,6 +26,7 @@ import {
 import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { bodyOf } from "./testing/export-file.fixture.ts";
+import { takeFilledRows } from "./testing/filled-rows-taken.fixture.ts";
 import { replaysAsLive } from "./testing/replays-as-live.fixture.ts";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
 
@@ -49,6 +50,7 @@ const samples = readdirSync(DIR).flatMap((f) =>
   ).map(([kind, x]) => [f.replace(".json.gz", ""), kind, x] as const),
 );
 
+takeFilledRows();
 let s: ReusableStore;
 let ra: ReusableStore;
 let rb: ReusableStore;
@@ -81,12 +83,6 @@ afterAll(async () => {
   rmSync(dir, { recursive: true, force: true });
 }, T);
 
-/** `x` without `source_deletion_lost`, which it must have had. */
-const without = (x: Any) => {
-  expect(x.source_deletion_lost).toEqual(["budget"]);
-  const { source_deletion_lost: _, ...rest } = x;
-  return rest;
-};
 const same = () => replaysAsLive(s.store, ra, rb, { exportedAt: now() });
 const owners = async () =>
   ((await query(s.store, ctx(), { table: "budget" } as never)) as Any).rows.map(
@@ -109,15 +105,15 @@ describe.each(samples)("a log of %s, kind %s", (_release, kind, x) => {
   }, T);
 
   it(
-    "the waiting draft reads, and what was sent is answered again, without the tables listed",
+    "the waiting draft reads, and what was sent is answered again, the tables listed",
     async () => {
       const shown: Any = await pending(s.store, ctx(), { id: x.open.shown.id } as never);
-      expect(shown.impact).toEqual(without(x.open.shown.impact));
+      expect(shown.impact).toEqual(x.open.shown.impact);
       const draft: Any = await schemaDraft(s.store, ctx(), x.open.params);
-      expect(draft.impact).toEqual(without(x.open.result.impact));
+      expect(draft.impact).toEqual(x.open.result.impact);
       expect(draft.item.id).toBe(x.open.result.item.id);
       const done: Any = await resolve(s.store, ctx(), x.confirmed.params);
-      expect(done.schema).toEqual(without(x.confirmed.result.schema));
+      expect(done.schema).toEqual(x.confirmed.result.schema);
       await same();
       // And the draft is confirmed as any other.
       const r: Any = await resolve(s.store, ctx(), {
@@ -125,7 +121,7 @@ describe.each(samples)("a log of %s, kind %s", (_release, kind, x) => {
         decision: "confirm",
         item_ver: shown.item_ver,
       } as never);
-      expect(r.schema).toEqual({ switched: true, sv: 3 });
+      expect(r.schema).toEqual({ switched: true, sv: 3, source_deletion_lost: ["budget"] });
       await same();
     },
     T,

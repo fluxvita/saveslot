@@ -1,7 +1,7 @@
 // What a switch of version does to the deletions of a table's rows (07-scope-v1 «7. Deletion»).
 
 import type { CompiledBaseTable, CompiledSchema } from "@fluxvita/saveslot-contract-core";
-import { addsOptionalFieldsOnly } from "./convert.ts";
+import { addsOptionalFieldsOnly, tableMapOf, tightenedOf } from "./convert.ts";
 import type { SlotVersion } from "./shapes.ts";
 
 /**
@@ -17,6 +17,23 @@ export function tablesRebuilt(before: CompiledSchema, after: CompiledSchema): st
     return now.physical.table !== was.physical.table && !addsOptionalFieldsOnly(was, now)
       ? [was.id]
       : [];
+  });
+}
+
+/**
+ * The base tables a switch from `before` to `after` gives a constant `backfill` for: on a row it
+ * fills one into, what was written before can no longer be deleted by its source (07-scope-v1
+ * «7. Deletion»). `changes`: the switch's. Whether they were ever written is not looked at.
+ */
+export function tablesFilled(
+  before: CompiledSchema,
+  after: CompiledSchema,
+  changes: Parameters<typeof tightenedOf>[0],
+): string[] {
+  return tablesRebuilt(before, after).filter((id) => {
+    const of = (c: CompiledSchema) => c.tables.find((t) => t.id === id) as CompiledBaseTable;
+    const m = tableMapOf(of(before), of(after), tightenedOf(changes, id));
+    return m.tightened.length > 0 || m.added.some((x) => x.backfill !== undefined);
   });
 }
 

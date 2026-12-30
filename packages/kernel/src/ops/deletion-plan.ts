@@ -27,6 +27,8 @@
 // - `external_key`: the table has an external key (keys with deletion);
 // - `premise`: a premise declaration names an affected row, as its target or its dependent row
 //   (premises with deletion: the forecast and `premise.changed`);
+// - `schema_const`: a schema switch filled a constant `backfill` into an affected row (the whole of it
+//   is written, and is reached by the tests alone: `filledRowsForTests`);
 // - `item_numbered_anew`: a restatement gives an (event, target) an item index it did not have
 //   (apply does not number items anew);
 // - `day_without_source`: on a row a switch filled a constant into, a day would stay in a block that
@@ -124,6 +126,7 @@ export type RefusedKind =
   | "referenced_revoke_awaiting"
   | "external_key"
   | "premise"
+  | "schema_const"
   | "item_numbered_anew"
   | "pending_items_touched"
   | "items_restored"
@@ -1143,9 +1146,26 @@ async function writeBacksResting(
   return out;
 }
 
+let filledRowsTaken = false;
+/**
+ * Tests only: plan a deletion, and a cancellation, on a row a schema switch filled a constant into as
+ * on any other. This version refuses both (`schema_const`).
+ */
+export function filledRowsForTests(on: boolean): void {
+  filledRowsTaken = on;
+}
+
+async function holdsSchemaConst(tx: ReadTx, id: string): Promise<boolean> {
+  const r = await tx.query<{ n: unknown }>(
+    "SELECT 1 AS n FROM base_sources WHERE row_id = $1 AND source_kind = 'schema_const' LIMIT 1",
+    [id],
+  );
+  return r.rows.length > 0;
+}
+
 /**
  * The shapes of an affected row this version refuses before replaying it (see the file's head):
- * `external_key`, `premise`. A cancellation refuses the same.
+ * `external_key`, `premise`, `schema_const`. A cancellation refuses the same.
  */
 export async function refuseRowShapes(
   tx: ReadTx,
@@ -1162,6 +1182,9 @@ export async function refuseRowShapes(
       row: id,
       ...(await premises?.()),
     });
+  }
+  if (!filledRowsTaken && (await holdsSchemaConst(tx, id))) {
+    throw refuse("schema_const", "on a row holding a schema constant", { row: id });
   }
 }
 

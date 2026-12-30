@@ -171,6 +171,8 @@ interface ResolveReceiptBase {
     readonly switched: boolean;
     readonly sv?: number;
     readonly slot?: string;
+    /** Switched: ../schema/source-deletion.ts; none when there are none. */
+    readonly source_deletion_lost?: readonly string[];
     readonly migration?: {
       readonly target_sv: number;
       readonly state: "building" | "failed";

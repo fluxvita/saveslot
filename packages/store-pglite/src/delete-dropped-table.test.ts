@@ -1131,22 +1131,34 @@ describe.each(KINDS)("two people, a table of kind %s dropped", (kind) => {
   });
 });
 
-// This also keeps a day from being left behind: a premise's interval is not listed for a day its own
-// write stated (#1765). What lifts `premise` turns the case red: that has to be right first.
-it(
-  "what no table takes yet, a dropped one does not either: a premise",
-  async () => {
+// Two of these also keep a day from being left behind: a constant's fill block does not name every
+// write that stated its days (#1764), and a premise's interval is not listed for a day its own write
+// stated (#1765). What lifts `schema_const` or `premise` turns a case here red: that has to be right
+// first.
+it.each(["schema_const", "premise"])(
+  "what no table takes yet, a dropped one does not either: %s",
+  async (kind) => {
     await draft([RUNS, notes("none")]);
     const a = await w("we said secretword", [added("none", "marmalade")]);
-    await w("we said planword", [
-      {
-        table: "runs",
-        intent: "insert",
-        set: { route: "lane" },
-        premises: [{ table: "notes", row: a.ops[0].target.row, ver: a.ops[0].ver }],
-      },
-    ]);
-    const refused = { detail: { reason: "not_implemented", kind: "premise" } };
+    if (kind === "premise")
+      await w("we said planword", [
+        {
+          table: "runs",
+          intent: "insert",
+          set: { route: "lane" },
+          premises: [{ table: "notes", row: a.ops[0].target.row, ver: a.ops[0].ver }],
+        },
+      ]);
+    if (kind === "schema_const")
+      await draft([
+        RUNS,
+        base("notes", [
+          text("body"),
+          text("extra"),
+          text("z", { required: true, backfill: { const: "z" } }),
+        ]),
+      ]);
+    const refused = { detail: { reason: "not_implemented", kind } };
     await expect(preview("secretword")).rejects.toMatchObject(refused);
     await draft([RUNS], ["notes"]);
     await expect(preview("secretword")).rejects.toMatchObject(refused);

@@ -22,6 +22,7 @@ import {
 import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { bodyOf } from "./testing/export-file.fixture.ts";
+import { takeFilledRows } from "./testing/filled-rows-taken.fixture.ts";
 import { replaysAsLive } from "./testing/replays-as-live.fixture.ts";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
 
@@ -45,6 +46,7 @@ const samples = readdirSync(DIR).flatMap((f) =>
   ).map(([name, x]) => [f.replace(".json.gz", ""), name, x] as const),
 );
 
+takeFilledRows();
 let s: ReusableStore;
 let ra: ReusableStore;
 let rb: ReusableStore;

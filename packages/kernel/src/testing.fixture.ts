@@ -63,7 +63,7 @@ export { requiredPaths } from "./log/verify.ts";
 export { versionsAt } from "./ops/deletion.ts";
 export { DAY_BLOCKS, unsaidDaysOffForTests } from "./ops/deletion-days.ts";
 // A deletion plan's rows as a preview gives them (04-contract-types `DeletionRowResult`).
-export { previewRows } from "./ops/deletion-plan.ts";
+export { filledRowsForTests, previewRows } from "./ops/deletion-plan.ts";
 // What `log.reconcile` compares of each table's structure, read for the whole store (store-pglite
 // reconcile-catalog.test).
 export { catalogOf } from "./ops/reconcile-log.ts";
