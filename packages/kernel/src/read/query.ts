@@ -21,8 +21,9 @@ import { changersOf } from "./changed-by.ts";
 import { erasedTargets, revokedTargets } from "./dangling.ts";
 import { queryDerived } from "./derived.ts";
 import { rowDetails } from "./detail.ts";
+import { enumValuesEver } from "./former.ts";
 import { type KeyValue, queryKeys, type SqlKey } from "./order-sql.ts";
-import { type QueryPlan, queryPlan } from "./params.ts";
+import { namesOtherEnumValue, type QueryPlan, queryPlan } from "./params.ts";
 import type { QueryInput, QueryOutput } from "./query-io.ts";
 import {
   cmpKeys,
@@ -404,7 +405,11 @@ export async function queryInTx(tx: ReadTx, input: QueryInput): Promise<QueryOut
   const named = await resolveTableAt(tx, get(params, "table"), "table", slots);
   if (named.table.kind === "derived")
     return withRenamed(await queryDerived(tx, input, params, named), named);
-  const first = queryPlan(params, named, { now: input.now, task: input.task });
+  const ever =
+    named.table.kind === "base" && namesOtherEnumValue(params, named.table)
+      ? await enumValuesEver(tx, named.slot.slot, named.table.id)
+      : undefined;
+  const first = queryPlan(params, named, { now: input.now, task: input.task, ever });
   const restore = await restoreCount(tx);
   const latest = await logPosition(tx);
   const identity = queryIdentity(first, { at: has(params, "at") });
@@ -428,7 +433,7 @@ export async function queryInTx(tx: ReadTx, input: QueryInput): Promise<QueryOut
   const plan =
     position === undefined || has(params, "at")
       ? first
-      : queryPlan(params, named, { now: position.at as Instant, task: input.task });
+      : queryPlan(params, named, { now: position.at as Instant, task: input.task, ever });
   const asOf = position?.seq ?? input.asOf;
   // A page is pushed down to SQL where it can be: a first page of the latest state, a later page
   // after its first page's operation. The rest is the whole read.
