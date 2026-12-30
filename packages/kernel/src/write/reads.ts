@@ -345,6 +345,59 @@ export async function rowTable(tx: ReadTx, row: string): Promise<string | undefi
   return r.rows[0]?.table_id;
 }
 
+/** The write that first created a row or entity, as registered (`row_origins`). */
+export async function registeredCreation(tx: ReadTx, row: string): Promise<Seq | undefined> {
+  const r = await tx.query<{ origin_seq: unknown }>(
+    "SELECT origin_seq FROM row_origins WHERE row_id = $1",
+    [row],
+  );
+  return r.rows[0] === undefined ? undefined : (Number(r.rows[0].origin_seq) as Seq);
+}
+
+/**
+ * The write that first created a row or entity by what the log recorded of it, as `apply` registers
+ * it: `target.created` of its writes, and `recreated/<k>` of the deletions and cancellations since,
+ * one cancelled later included (09-event-format «`recreated/<k>`»). `at`: the event that
+ * made it so, 0 when none did. All of it is metadata, which no deletion clears.
+ */
+export async function recordedCreation(
+  tx: ReadTx,
+  table: string,
+  row: string,
+): Promise<{ readonly origin: Seq | undefined; readonly at: number }> {
+  const writes = await tx.query<{ seq: unknown; body: string | null }>(
+    `SELECT e.seq, c.body FROM log_events e
+     LEFT JOIN log_content c ON c.seq = e.seq AND c.path = 'target'
+     WHERE e.type = 'write.base' AND e.target_table = $1 AND e.target_row = $2`,
+    [table, row],
+  );
+  const own = new Set(writes.rows.map((x) => Number(x.seq)));
+  const marks = writes.rows.flatMap((x) =>
+    x.body !== null && JSON.parse(x.body).created === true
+      ? [{ at: Number(x.seq), event: Number(x.seq), created: true }]
+      : [],
+  );
+  const again = await tx.query<{ seq: unknown; body: string }>(
+    `SELECT e.seq, c.body FROM log_events e
+     JOIN log_content c ON c.seq = e.seq AND c.path LIKE 'recreated/%' AND c.body IS NOT NULL
+     WHERE e.type IN ('deletion.confirmed', 'deletion.cancelled')`,
+  );
+  for (const x of again.rows) {
+    const b = JSON.parse(x.body) as { event: number; created: boolean };
+    if (own.has(b.event)) marks.push({ at: Number(x.seq), ...b });
+  }
+  // Of one event, what is taken back before what is given: a creation that moved is registered.
+  marks.sort((a, b) => a.at - b.at || Number(a.created) - Number(b.created));
+  let origin: number | undefined;
+  let at = 0;
+  for (const m of marks) {
+    if (!m.created && origin !== m.event) continue;
+    origin = m.created ? m.event : undefined;
+    at = m.at;
+  }
+  return { origin: origin as Seq | undefined, at };
+}
+
 /** The task a head event recorded (`task`), as SQL on head event `e`: NULL when it has none. */
 // The task of the operation `e` heads, as readable (a data block: 09 §5.1).
 const taskOf = taskOfOperation("e.seq");
