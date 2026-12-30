@@ -4,7 +4,15 @@
 // (03-deletion «First-creation mark (recomputed)»: a schema change since does not change it), the open cells
 // by that of the write which last settled the row. Fictional data.
 
-import { history, pending, query, resolve } from "@fluxvita/saveslot-kernel";
+import {
+  appendOperation,
+  applyEvents,
+  eventsOf,
+  history,
+  pending,
+  query,
+  resolve,
+} from "@fluxvita/saveslot-kernel";
 import { describe, expect, it } from "vitest";
 import {
   AMOUNT,
@@ -14,8 +22,10 @@ import {
   draft,
   drop,
   end,
+  entity,
   finish,
   type Kind,
+  now,
   type Op,
   rows,
   s,
@@ -24,6 +34,7 @@ import {
   start,
   T,
   text,
+  USER,
   useFilledConstants,
   w,
 } from "./testing/filled-constants.fixture.ts";
@@ -307,6 +318,61 @@ describe("the cells of an entity settled since its field was made optional", () 
       await undone();
       await later();
       await gone("executed", "said one", "said three");
+    },
+    "its values settled again": async () => {
+      await undone(true);
+      const at = now();
+      await s.store.write(async (tx) => {
+        const [slot] = (await tx.query("SELECT id FROM slots")).rows as Any[];
+        const o = await appendOperation(tx, {
+          actor: USER as never,
+          now: at as never,
+          events: [
+            {
+              type: "values.resettled",
+              v: 5,
+              slot: slot.id,
+              blocks: {
+                ctx: { now: at, today: at.slice(0, 10), ruleset_version: 1, policy_version: 1 },
+                target: {},
+                "rows/0": { table: "t1", entity, fields: ["f1", "f2"] },
+              },
+            } as never,
+          ],
+        });
+        await applyEvents(tx, eventsOf(o));
+      });
+    },
+    "a deletion that changed only its sources": async () => {
+      await draft([budget([AMOUNT, NOTE])]);
+      await start("said zero", "2027-02-02", { amount: "a0", note: "n0" });
+      for (const [x, k] of [
+        ["said over it", "1"],
+        ["said over both", "2"],
+      ])
+        await say(x as string, {
+          valid_from: "2027-02-02",
+          set: { amount: `a${k}`, note: `n${k}` },
+        });
+      await say("said one", { valid_from: "2026-03-25", set: { amount: "secret1" } });
+      await say("said two", {
+        valid_from: "2026-05-03",
+        valid_to: "2026-08-11",
+        set: { note: "n2" },
+      });
+      await undo("said two");
+      await undo("said one");
+      await draft([budget([LOOSE, NOTE])]);
+      const d = await drop("said over it");
+      const [e] = await rows(
+        "SELECT max(seq) AS seq FROM log_events WHERE type = 'deletion.confirmed'",
+      );
+      const results = await rows(
+        "SELECT body FROM log_content WHERE seq = $1 AND path LIKE 'results/%/target'",
+        [e.seq],
+      );
+      expect(results.map((x) => JSON.parse(x.body).outcome)).toEqual(["sources_changed"]);
+      await end("executed", d.id);
     },
   };
   const rebuilt = async () => {

@@ -43,6 +43,7 @@ import {
   definitionsSettling,
   gainedByDefinition,
   gainedEmpties,
+  type Listings,
   lostEmpties,
 } from "./loosened.ts";
 import { ApplyError, type Backfill, type Change } from "./model.ts";
@@ -73,6 +74,8 @@ export interface RebuildSpec {
   readonly switchOp: Seq;
   readonly backfill: Backfill;
   readonly constOf: ConstOf;
+  /** Of the table, before the switch (./loosened.ts). */
+  readonly listings: Listings;
 }
 
 /** A conversion the switch cannot make: the build fails (`build_failed`). */
@@ -342,6 +345,7 @@ export async function planRebuildRow(
     spec.sv,
     rowId,
     spec.switchSeq,
+    spec.listings,
   );
   const gained = gainedByDefinition(before, to, items, settled, openCells);
   const empties = gainedEmpties(before, to, items, settled, openCells);

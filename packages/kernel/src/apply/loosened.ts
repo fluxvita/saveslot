@@ -33,14 +33,39 @@ export function definitionsBefore(
   });
 }
 
+/** The last event that listed a row or entity among those it settled, by its ID. */
+export type Listings = () => Promise<ReadonlyMap<string, Seq>>;
+
+/**
+ * The {@link Listings} of table `table` before event `at`: of the deletions and cancellations, whose
+ * `results/<k>/target` name each row they changed, one of which only the sources changed included;
+ * and of the `values.resettled`, whose `rows/<k>` do. Metadata, read once and when first asked for.
+ */
+export function listingsBefore(tx: ReadTx, table: string, at: Seq): Listings {
+  let read: Promise<ReadonlyMap<string, Seq>> | undefined;
+  const all = async () => {
+    const r = await tx.query<{ id: string; seq: unknown }>(
+      `SELECT x.id, max(x.seq) AS seq FROM (
+         SELECT coalesce(c.body::jsonb ->> 'row', c.body::jsonb ->> 'entity') AS id, e.seq
+         FROM log_events e JOIN log_content c ON c.seq = e.seq AND c.body IS NOT NULL
+           AND (c.path LIKE 'results/%/target' OR c.path LIKE 'rows/%')
+           AND c.path LIKE CASE e.type WHEN 'values.resettled' THEN 'rows/%' ELSE 'results/%/target' END
+         WHERE e.type IN ('deletion.confirmed', 'deletion.cancelled', 'values.resettled')
+           AND e.seq < $2 AND c.body::jsonb ->> 'table' = $1
+       ) x GROUP BY x.id`,
+      [table, at],
+    );
+    return new Map(r.rows.map((x) => [x.id, Number(x.seq) as Seq]));
+  };
+  return () => (read ??= all());
+}
+
 /**
  * The definitions before version `sv` the open cells of row or entity `rowId` may be settled by at
  * event `at`: those with the physical table `physical`, as a switch to another settles every row,
- * and in effect since the row was last settled whole: by a write to it, or by a deletion or
- * cancellation that changed it. One that touched it and changed nothing is not looked for: releases
- * before 0.7.0 left the cells of such a row as they were, and nothing recorded says which one did.
- * Nor is one that changed only the row's sources, nor a `values.resettled`, though both settle it
- * whole: more definitions are then allowed for than need be, and no sound row is refused by that.
+ * and in effect since the row was last settled whole: by a write to it, or by an event that lists it
+ * (`listings`). A deletion that touched it and does not list it is not looked for: releases before
+ * 0.7.0 left the cells of such a row as they were, and nothing recorded says which one did.
  */
 export async function definitionsSettling(
   tx: ReadTx,
@@ -50,19 +75,23 @@ export async function definitionsSettling(
   sv: number,
   rowId: string,
   at: Seq,
+  listings: Listings,
 ): Promise<CompiledBaseTable[]> {
   const before = definitionsBefore(versions, now.id, physical, sv);
   if (askingOtherwise(before, now).length === 0) return before;
   const r = await tx.query<{ seq: unknown }>(
-    `SELECT max(x.seq) AS seq FROM (
-       SELECT max(seq) AS seq FROM log_events
-       WHERE target_table = $1 AND target_row = $2 AND type = 'write.base' AND seq < $3
-       UNION ALL
-       SELECT max(op) AS seq FROM deletion_versions WHERE table_id = $1 AND row_id = $2 AND op < $3
-     ) x`,
+    `SELECT max(seq) AS seq FROM log_events
+     WHERE target_table = $1 AND target_row = $2 AND type = 'write.base' AND seq < $3`,
     [now.id, rowId, at],
   );
-  return definitionsBefore(versions, now.id, physical, sv, Number(r.rows[0]?.seq ?? 0));
+  const listed = (await listings()).get(rowId) ?? 0;
+  return definitionsBefore(
+    versions,
+    now.id,
+    physical,
+    sv,
+    Math.max(Number(r.rows[0]?.seq ?? 0), listed),
+  );
 }
 
 /** Those of `before` that required other fields than `now` does. */
