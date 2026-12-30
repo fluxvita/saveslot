@@ -40,7 +40,7 @@ import {
   type Seq,
 } from "@fluxvita/saveslot-contract-core";
 import type { SqlValue } from "../store/ports.ts";
-import { canonical, type Interval, type IntervalSet, meet, WHOLE } from "../time/index.ts";
+import { canonical, type Interval, type IntervalSet, meet, minus, WHOLE } from "../time/index.ts";
 import type { RowConstant } from "./fills.ts";
 import { keyedTable } from "./key-fields.ts";
 import { askingOtherwise, gainedByDefinition, gainedEmpties, lostEmpties } from "./loosened.ts";
@@ -925,8 +925,14 @@ function planRows(
       met && gainedByDefinition(earlier, row.table, met.items, met.settled, row.openCells);
     const empties = met && gainedEmpties(earlier, row.table, met.items, met.settled, row.openCells);
     const lost = met && lostEmpties(earlier, row.table, met.items, met.settled, row.openCells);
+    // Where an item the event gave other content gives a cell: the item is the one that gave it, and
+    // the value is another. Always listed (§5.9 «Which to list»).
+    const renewed = settled.cells.filter(
+      (c) => c.by !== null && after.renewed.has(key(c.by.event, c.by.target, c.by.k)),
+    );
     // Where the row would have changed so without the event. What the event itself gives or takes
-    // there is given by another item than the definition alone would have it, and is to be listed.
+    // there is given by another item than the definition alone would have it, or by one with other
+    // content, and is to be listed.
     const gained = (field: string): IntervalSet => {
       if (met === undefined) return [];
       const all = canonical([
@@ -934,7 +940,11 @@ function planRows(
         ...(empties?.(field) ?? []),
         ...(lost?.(field) ?? []),
       ]);
-      return all.length === 0 ? all : meet(all, givenAlike(met.settled, settled, field));
+      if (all.length === 0) return all;
+      return minus(
+        meet(all, givenAlike(met.settled, settled, field)),
+        canonical(renewed.filter((c) => c.field === field).map((c) => c.valid ?? WHOLE)),
+      );
     };
     const settledChanges = withoutAddedFields(settling, row.addedSince);
     // A deletion D' confirmed after this event touches the row (only in a replay from empty
@@ -987,15 +997,8 @@ function planRows(
       const gone = !isState && !exists && row.count === 0;
       // Only what a definition later than its cells gives it may change, and is settled now, as a
       // replay in which the write is already cleared settles it.
-      // Nor may it where the event gave an item other content: the item that gives the value is the
-      // same one, and the value is another (§5.9 «Which to list»).
       const byDefinitionAlone = () => {
-        if (
-          settled.cells.some(
-            (c) => c.by !== null && after.renewed.has(key(c.by.event, c.by.target, c.by.k)),
-          )
-        )
-          return false;
+        if (renewed.length > 0) return false;
         const by = new Map(
           [...settled.cells, ...row.openCells].map((c) => [c.field, [] as IntervalSet]),
         );

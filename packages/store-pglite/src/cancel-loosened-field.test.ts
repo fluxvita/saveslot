@@ -246,6 +246,56 @@ describe.each(["none", "event", "state"] as const)("a table of kind %s", (kind) 
     },
     T,
   );
+
+  // The write-back of the undo falls back to `n1` and is given its content again. Left out of the
+  // results it is refused: a deletion before took that content, and what the event met is without it.
+  const left = async (id: string) => {
+    await same();
+    omitted.length = 0;
+    trying = true;
+    await end("cancelled", id);
+    trying = false;
+    const notes = omitted.filter((x) => x.field === (kind === "event" ? "f3" : "f2"));
+    expect(notes).not.toEqual([]);
+    expect(notes.filter((x) => x.refused === undefined)).toEqual([]);
+    await same();
+  };
+  const noted = async () => {
+    target = undefined;
+    await draft(table(false));
+    await put("said one", "2026-03-25", { amount: "a1" });
+    await put("said two", "2026-03-25", { note: "n1" });
+    await put("said over", "2026-03-25", { note: "n2" });
+    await undo("said over");
+  };
+  it(
+    "a value an undo wrote back left out of a cancellation's results is refused",
+    async () => {
+      await noted();
+      await drop("said one");
+      const { id } = await drop("said two");
+      await loosen();
+      await left(id);
+    },
+    T,
+  );
+  // The row was revoked, and that undone, and the deletion of it settles the row by the definition of
+  // now; the cancellation then gives the write-back another value where no open cell gives any.
+  it.runIf(kind !== "state")(
+    "the same, the row revoked and that undone, and deleted since the field was made optional",
+    async () => {
+      await noted();
+      const { rows: now }: Any = await query(s.store, ctx(), { table: "budget" } as never);
+      await w("said revoke", [{ table: "budget", ...target, ver: now[0].ver, intent: "revoke" }]);
+      await undo("said revoke");
+      await drop("said one");
+      const { id } = await drop("said two");
+      await loosen();
+      await drop("said revoke");
+      await left(id);
+    },
+    T,
+  );
 });
 
 describe("an entity, its writes on days of their own", () => {
@@ -481,6 +531,35 @@ describe("an entity, its writes on days of their own", () => {
       await draft(table(true));
       await same();
       await drop("said z0");
+      await same();
+    },
+    T,
+  );
+  // The row as the cancellation meets it is without the constant: the other deletion took it.
+  it(
+    "a write that shows nowhere given back, a constant taken by another deletion",
+    async () => {
+      const owner = text("owner", { required: true, backfill: { const: "unset" } });
+      await draft([budget([AMOUNT, text("owner"), NOTE])]);
+      await say("said base", {
+        intent: "insert",
+        valid_from: "2026-01-01",
+        valid_to: "2026-02-01",
+        set: { amount: "a0", owner: "o0" },
+      });
+      await on("said one", "2026-05-03", "2026-08-11", { amount: "a1" });
+      await on("said two", "2026-05-03", "2026-08-11", { note: "n1" });
+      await on("said z0", "2026-01-05", "2026-01-09", { note: "z0" });
+      await on("said z1", "2026-01-05", "2026-01-09", { note: "z1" });
+      await draft([budget([AMOUNT, owner, NOTE])]);
+      const one = await drop("said one");
+      const { id } = await drop("said z0");
+      await same();
+      await draft([budget([LOOSE, text("owner", { required: true }), NOTE])]);
+      await same();
+      await end("cancelled", id);
+      await same();
+      await end("cancelled", one.id);
       await same();
     },
     T,
