@@ -1,5 +1,180 @@
 # @fluxvita/saveslot-ui
 
+## 0.7.0
+
+### Minor Changes
+
+- a9dc705: In an Artifact's table, a `text` cell that `tone_column` colors is now shown as a tag, with a dot before it, the way an enum value is. It was bold text in that color. So a state the query words with `CASE` ("Overdue") looks like one read from an enum field. This changes saved pages, and pages of others that use `@fluxvita/saveslot-ui`. The same as before: a cell without a tone, an empty cell, a cell of any other type, and the first column when `bar_column` draws a bar behind it. A tag too long for its cell now ends in an ellipsis.
+  
+  The writing guidance an agent reads (`artifact_blocks`) changes where following it made a page worse: the width of a calendar goes by its number of weeks; the first N rows are asked for with `LIMIT` in the SQL, not with `max_rows`, which marks the block as showing only a part; `tone_column` takes `good`, `warn` and `bad` only, and color is not to be the only sign of a state. New in it: how to put numbers from several sources in one `stats`, and what a funnel counts.
+- e470589: Small corrections to how the blocks of an Artifact are shown. Saved pages change without a change to them:
+  
+  - `calendar`: the first and the last date are written above it, and on a narrow screen a side with more weeks out of sight fades. Where the reader scrolled it stays when the width of the screen changes; it went back to the latest week.
+  - `insight`: the text folds after 11 lines, not 2, in a block that is not a whole row wide, and after 5 on a phone.
+  - `stats`: each item has its label, value and foot from top to bottom, whether it has a foot or not, and the values of a row are level. In a block of width `third` the second row starts where the first does.
+  - `chart` of kind `line` or `area`: when no series has two points with a value, the points are listed with their values and the reference band, under them "Not enough data for a trend". Before, it was an almost empty chart.
+  - `chart` of kind `area`: the fill is darker, so that it is told from a line chart.
+  
+  For a page that embeds `@fluxvita/saveslot-ui`: in the exported type `UiStrings`, `chartTooFew` and `chartBand` are new. The class names `is-plain`, `has-foot` and `ss-kpi-inner` are gone.
+- 0764f51: A chart of an Artifact whose horizontal axis is a date or an instant places the values by their real distance, so that a gap in the records can be seen. Before, `line`, `area`, `bar` and `stacked_bar` gave each row the same step, whether a day or a month lay between two of them.
+  
+  What changes on saved pages, without a change to them:
+  
+  - Dates that are not evenly spaced are no longer drawn so. Bars over dates are as wide as the smallest distance allows. Where they would be too thin to see, or two rows have the same date, they are evenly spaced as before, and a note below the chart says why. This is judged at the width the chart has, so it can differ between a phone and a wide screen. Bars over instants stay evenly spaced.
+  - A chart over time runs from the earliest to the latest, also when its query sorts the other way.
+  - A row without a date is not drawn, and a note says how many there are. When no row has one, the chart shows "No record yet".
+  - On an axis of instants the ticks are at midnights or whole hours in the slot's time zone, in a `scatter` too.
+  - A line over time with more than 60 rows shows its highlighted points, and those with no line on either side.
+  - The name of a reference band (`band`) is above the chart, beside a small swatch of its color, no longer in the chart, where it could cover a value. This is so for every chart, over time or not.
+  - Where several rows of a line have the same time, hovering lists each of them.
+  
+  For a page that embeds `@fluxvita/saveslot-ui`: in the exported type `UiStrings`, `chartUndatedRows` and `chartEvenBars` are new.
+- 70a5997: An Artifact says when the tables it uses last changed, beside the time it was queried: "Tables used last changed Dec 26, 21:04". The evaluation (`ArtifactEvaluation`) carries it as `tables_changed_at`. It is optional: absent when the Artifact reads linked tables only, whose changes SaveSlot does not record. A change of the tables gives a new `etag` also where the results are the same.
+  
+  For a page that embeds `@fluxvita/saveslot-ui`: in the exported type `UiStrings`, `tablesChanged` is new.
+- 09b9d8e: A `goals` block of an Artifact can show a value that is to come down to a target, such as a weight or a debt: `polarity_column` takes `down_to` for such a row, and the new optional `start_column` gives the value when the goal was set. The row says how much is left ("0.7 kg to go") or "Reached", and with a start its bar shows how much of the way is done. Before, a weight goal could only be written as `down_good`, which means a ceiling: it showed a full bar and "Over 101%" until the goal was reached. A page that has a goal written that way stays as it is until its query says `down_to`; the page cannot tell which of the two was meant.
+  
+  What changes on saved pages:
+  
+  - A ceiling that is passed says by how much ("Over by ¥65"), not as a share of the ceiling ("Over 119%"). With a ceiling of 0 it now says so too; before, it said nothing.
+  - A row whose progress cannot be computed (no current value, no target, a target of 0) has no bar. It had an empty one, which reads as no progress yet.
+  
+  For a page that embeds `@fluxvita/saveslot-ui`: upgrade the package before a page uses `down_to`. An older one draws such a row as a share of the target. In the exported type `UiStrings`, `goalOver` takes the amount as text instead of a number of percent, and `goalLeft`, `goalReached` and `percentagePoints` are new.
+- 35b88ce: In server mode, an Artifact can be shared in the web viewer. Its menu has "Sharing": what the other account would see, the invitations and the shares, each with what can be done about it. Inviting, confirming and resuming are asked for there and confirmed outside the page. A line above the Artifact says when a share is paused, was ended by a restore, or waits for you, and the dialog that deletes the Artifact says with how many accounts it is shared.
+  
+  "Shared with me", from the list of Artifacts, shows what others share with you. It checks every five minutes while it is in front, and takes away at once what you can no longer see.
+  
+  `shared.evaluate` also gives `from`, the name the person who shares gave themselves. The web components take the evaluation of a shared Artifact as well as your own.
+- 0447033: The instants in an Artifact's blocks, and in the records, history and pending items of the web viewer, are now shown in the time zone of the slot the data is in. Before, a block showed them in the time zone of the reader's device, so the same Artifact read differently on two devices, and a time line could put an entry on another day than the one the data counts it in. When the two time zones are not the same, a line before the content names both. Dates are not converted, as before, and what is not the slot's content (when an item was opened, a deadline, when a source was recorded, the moment of the evaluation) stays in the device's time zone; a deadline then names it.
+  
+  A value whose text names its time zone (`2026-12-12T11:10:00+01:00[Europe/Paris]`, as the service gives a `zoned_datetime` field) was shown with the hour of the time zone it was written in. It is now converted like any other.
+  
+  For a page that embeds `@fluxvita/saveslot-ui`: the time zone is the `timezone` of the evaluation it passes. An evaluation without one, from an earlier version of the service, is shown in the device's time zone, as before.
+
+### Patch Changes
+
+- Updated dependencies [a9dc705]
+- Updated dependencies [c69036f]
+- Updated dependencies [8d6fa48]
+- Updated dependencies [63901b8]
+- Updated dependencies [f54a3f8]
+- Updated dependencies [4d9ff4a]
+- Updated dependencies [47398bd]
+- Updated dependencies [3073c91]
+- Updated dependencies [70a5997]
+- Updated dependencies [f3f59ef]
+- Updated dependencies [09b9d8e]
+- Updated dependencies [e152382]
+- Updated dependencies [3a0f5ae]
+- Updated dependencies [c3b94f3]
+- Updated dependencies [7038233]
+- Updated dependencies [0e028f4]
+- Updated dependencies [b12c717]
+- Updated dependencies [5c7b1d3]
+- Updated dependencies [4dab32a]
+- Updated dependencies [2492a01]
+- Updated dependencies [fb3f694]
+- Updated dependencies [28947e6]
+- Updated dependencies [487afce]
+- Updated dependencies [35b88ce]
+- Updated dependencies [3f29ca1]
+- Updated dependencies [e745430]
+- Updated dependencies [c3b8823]
+- Updated dependencies [351ed97]
+  - @fluxvita/saveslot-artifact@0.7.0
+  - @fluxvita/saveslot-contract@0.7.0
+
+## 0.7.0-rc.1
+
+### Patch Changes
+
+- Updated dependencies [e152382]
+- Updated dependencies [28947e6]
+- Updated dependencies [e745430]
+- Updated dependencies [351ed97]
+  - @fluxvita/saveslot-contract@0.7.0-rc.1
+  - @fluxvita/saveslot-artifact@0.7.0-rc.1
+
+## 0.7.0-rc.0
+
+### Minor Changes
+
+- a9dc705: In an Artifact's table, a `text` cell that `tone_column` colors is now shown as a tag, with a dot before it, the way an enum value is. It was bold text in that color. So a state the query words with `CASE` ("Overdue") looks like one read from an enum field. This changes saved pages, and pages of others that use `@fluxvita/saveslot-ui`. The same as before: a cell without a tone, an empty cell, a cell of any other type, and the first column when `bar_column` draws a bar behind it. A tag too long for its cell now ends in an ellipsis.
+  
+  The writing guidance an agent reads (`artifact_blocks`) changes where following it made a page worse: the width of a calendar goes by its number of weeks; the first N rows are asked for with `LIMIT` in the SQL, not with `max_rows`, which marks the block as showing only a part; `tone_column` takes `good`, `warn` and `bad` only, and color is not to be the only sign of a state. New in it: how to put numbers from several sources in one `stats`, and what a funnel counts.
+- e470589: Small corrections to how the blocks of an Artifact are shown. Saved pages change without a change to them:
+  
+  - `calendar`: the first and the last date are written above it, and on a narrow screen a side with more weeks out of sight fades. Where the reader scrolled it stays when the width of the screen changes; it went back to the latest week.
+  - `insight`: the text folds after 11 lines, not 2, in a block that is not a whole row wide, and after 5 on a phone.
+  - `stats`: each item has its label, value and foot from top to bottom, whether it has a foot or not, and the values of a row are level. In a block of width `third` the second row starts where the first does.
+  - `chart` of kind `line` or `area`: when no series has two points with a value, the points are listed with their values and the reference band, under them "Not enough data for a trend". Before, it was an almost empty chart.
+  - `chart` of kind `area`: the fill is darker, so that it is told from a line chart.
+  
+  For a page that embeds `@fluxvita/saveslot-ui`: in the exported type `UiStrings`, `chartTooFew` and `chartBand` are new. The class names `is-plain`, `has-foot` and `ss-kpi-inner` are gone.
+- 0764f51: A chart of an Artifact whose horizontal axis is a date or an instant places the values by their real distance, so that a gap in the records can be seen. Before, `line`, `area`, `bar` and `stacked_bar` gave each row the same step, whether a day or a month lay between two of them.
+  
+  What changes on saved pages, without a change to them:
+  
+  - Dates that are not evenly spaced are no longer drawn so. Bars over dates are as wide as the smallest distance allows. Where they would be too thin to see, or two rows have the same date, they are evenly spaced as before, and a note below the chart says why. This is judged at the width the chart has, so it can differ between a phone and a wide screen. Bars over instants stay evenly spaced.
+  - A chart over time runs from the earliest to the latest, also when its query sorts the other way.
+  - A row without a date is not drawn, and a note says how many there are. When no row has one, the chart shows "No record yet".
+  - On an axis of instants the ticks are at midnights or whole hours in the slot's time zone, in a `scatter` too.
+  - A line over time with more than 60 rows shows its highlighted points, and those with no line on either side.
+  - The name of a reference band (`band`) is above the chart, beside a small swatch of its color, no longer in the chart, where it could cover a value. This is so for every chart, over time or not.
+  - Where several rows of a line have the same time, hovering lists each of them.
+  
+  For a page that embeds `@fluxvita/saveslot-ui`: in the exported type `UiStrings`, `chartUndatedRows` and `chartEvenBars` are new.
+- 70a5997: An Artifact says when the tables it uses last changed, beside the time it was queried: "Tables used last changed Dec 26, 21:04". The evaluation (`ArtifactEvaluation`) carries it as `tables_changed_at`. It is optional: absent when the Artifact reads linked tables only, whose changes SaveSlot does not record. A change of the tables gives a new `etag` also where the results are the same.
+  
+  For a page that embeds `@fluxvita/saveslot-ui`: in the exported type `UiStrings`, `tablesChanged` is new.
+- 09b9d8e: A `goals` block of an Artifact can show a value that is to come down to a target, such as a weight or a debt: `polarity_column` takes `down_to` for such a row, and the new optional `start_column` gives the value when the goal was set. The row says how much is left ("0.7 kg to go") or "Reached", and with a start its bar shows how much of the way is done. Before, a weight goal could only be written as `down_good`, which means a ceiling: it showed a full bar and "Over 101%" until the goal was reached. A page that has a goal written that way stays as it is until its query says `down_to`; the page cannot tell which of the two was meant.
+  
+  What changes on saved pages:
+  
+  - A ceiling that is passed says by how much ("Over by ¥65"), not as a share of the ceiling ("Over 119%"). With a ceiling of 0 it now says so too; before, it said nothing.
+  - A row whose progress cannot be computed (no current value, no target, a target of 0) has no bar. It had an empty one, which reads as no progress yet.
+  
+  For a page that embeds `@fluxvita/saveslot-ui`: upgrade the package before a page uses `down_to`. An older one draws such a row as a share of the target. In the exported type `UiStrings`, `goalOver` takes the amount as text instead of a number of percent, and `goalLeft`, `goalReached` and `percentagePoints` are new.
+- 35b88ce: In server mode, an Artifact can be shared in the web viewer. Its menu has "Sharing": what the other account would see, the invitations and the shares, each with what can be done about it. Inviting, confirming and resuming are asked for there and confirmed outside the page. A line above the Artifact says when a share is paused, was ended by a restore, or waits for you, and the dialog that deletes the Artifact says with how many accounts it is shared.
+  
+  "Shared with me", from the list of Artifacts, shows what others share with you. It checks every five minutes while it is in front, and takes away at once what you can no longer see.
+  
+  `shared.evaluate` also gives `from`, the name the person who shares gave themselves. The web components take the evaluation of a shared Artifact as well as your own.
+- 0447033: The instants in an Artifact's blocks, and in the records, history and pending items of the web viewer, are now shown in the time zone of the slot the data is in. Before, a block showed them in the time zone of the reader's device, so the same Artifact read differently on two devices, and a time line could put an entry on another day than the one the data counts it in. When the two time zones are not the same, a line before the content names both. Dates are not converted, as before, and what is not the slot's content (when an item was opened, a deadline, when a source was recorded, the moment of the evaluation) stays in the device's time zone; a deadline then names it.
+  
+  A value whose text names its time zone (`2026-12-12T11:10:00+01:00[Europe/Paris]`, as the service gives a `zoned_datetime` field) was shown with the hour of the time zone it was written in. It is now converted like any other.
+  
+  For a page that embeds `@fluxvita/saveslot-ui`: the time zone is the `timezone` of the evaluation it passes. An evaluation without one, from an earlier version of the service, is shown in the device's time zone, as before.
+
+### Patch Changes
+
+- Updated dependencies [a9dc705]
+- Updated dependencies [c69036f]
+- Updated dependencies [8d6fa48]
+- Updated dependencies [63901b8]
+- Updated dependencies [f54a3f8]
+- Updated dependencies [4d9ff4a]
+- Updated dependencies [47398bd]
+- Updated dependencies [3073c91]
+- Updated dependencies [70a5997]
+- Updated dependencies [f3f59ef]
+- Updated dependencies [09b9d8e]
+- Updated dependencies [3a0f5ae]
+- Updated dependencies [c3b94f3]
+- Updated dependencies [7038233]
+- Updated dependencies [0e028f4]
+- Updated dependencies [b12c717]
+- Updated dependencies [5c7b1d3]
+- Updated dependencies [4dab32a]
+- Updated dependencies [2492a01]
+- Updated dependencies [fb3f694]
+- Updated dependencies [487afce]
+- Updated dependencies [35b88ce]
+- Updated dependencies [3f29ca1]
+- Updated dependencies [c3b8823]
+  - @fluxvita/saveslot-artifact@0.7.0-rc.0
+  - @fluxvita/saveslot-contract@0.7.0-rc.0
+
 ## 0.6.2
 
 ### Patch Changes

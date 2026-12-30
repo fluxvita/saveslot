@@ -1,5 +1,183 @@
 # @fluxvita/saveslot-store-postgres
 
+## 0.7.0
+
+### Minor Changes
+
+- c70b132: **Before you restore a dump of a user's database on another server, make the role `saveslot_sql` there** (`CREATE ROLE saveslot_sql NOLOGIN`): once this version has opened a database with the role, its dumps hold grants to it, and `pg_restore --exit-on-error` stops at them where the role is missing.
+  
+  In server mode, the queries of `sql` and `lookup` can run as that role, which reads only the business tables and the derived ones. SaveSlot makes it when its own role has `CREATEROLE` or is a superuser; otherwise make it in advance, as the self-hosting guide says. Without it, everything runs as before, and the service log says which (`restricted_sql_role`). `SAVESLOT_SQL_ROLE` gives it another name; the processes of one deployment must have the same setting.
+- abd8e0b: In server mode, one account's reads sent at the same time are now answered in parallel within a process. Each open tenant keeps its one connection for writes, and its reads may also borrow up to two read-only connections, closed after 60 seconds unused. A new setting, `SAVESLOT_TENANT_READ_CONNECTIONS`, bounds the read-only connections a process holds, all tenants together; it defaults to 10, and 0 turns them off. When they are all in use, or the database refuses one, reads wait as before and none fails; a refused one is logged as `read_connection_refused`, at most once a minute for a tenant.
+  
+  The connection budget grows by that setting per process: `(SAVESLOT_TENANT_CONNECTIONS + SAVESLOT_TENANT_READ_CONNECTIONS) × processes + 9 × processes + imports × 3`. A deployment that set `max_connections` to exactly the old budget raises it by 10 per process, or sets the new setting to 0.
+  
+  Requests in flight at the same time have no order among them: a read sent before a write is answered may not see it. A read sent after the write's answer always does.
+
+### Patch Changes
+
+- c70b132: A transaction in which a statement failed, and which then went back to a savepoint set before it, can commit. The stores refused it with `transaction_failed`, though the database had taken it on again. In server mode, users' databases first opened at the same moment could each try to make the application layer's role: those that came second did without the role until they were opened again. Now they use the one just made.
+- Updated dependencies [af6ceb9]
+- Updated dependencies [de30ac2]
+- Updated dependencies [c70b132]
+- Updated dependencies [e3d0cdd]
+- Updated dependencies [a34ec3e]
+- Updated dependencies [8d6fa48]
+- Updated dependencies [e61a1d1]
+- Updated dependencies [0c16d58]
+- Updated dependencies [4d9ff4a]
+- Updated dependencies [47398bd]
+- Updated dependencies [1aa6180]
+- Updated dependencies [631b6cd]
+- Updated dependencies [c558de0]
+- Updated dependencies [fa23ba5]
+- Updated dependencies [3073c91]
+- Updated dependencies [1ce4225]
+- Updated dependencies [e3c31b6]
+- Updated dependencies [101e7e4]
+- Updated dependencies [e9a449c]
+- Updated dependencies [731f134]
+- Updated dependencies [daf59ba]
+- Updated dependencies [7ef66c3]
+- Updated dependencies [70a5997]
+- Updated dependencies [5ac0e72]
+- Updated dependencies [0e9625a]
+- Updated dependencies [351ed97]
+- Updated dependencies [3a0f5ae]
+- Updated dependencies [9d59be5]
+- Updated dependencies [b7f03a2]
+- Updated dependencies [9d59be5]
+- Updated dependencies [ee17615]
+- Updated dependencies [0e028f4]
+- Updated dependencies [602ae56]
+- Updated dependencies [5ae64b3]
+- Updated dependencies [5c7b1d3]
+- Updated dependencies [53002d2]
+- Updated dependencies [8680dd5]
+- Updated dependencies [24e878e]
+- Updated dependencies [81cb998]
+- Updated dependencies [9cce964]
+- Updated dependencies [e3c31b6]
+- Updated dependencies [4dab32a]
+- Updated dependencies [900c673]
+- Updated dependencies [897b447]
+- Updated dependencies [eb1c710]
+- Updated dependencies [54087d4]
+- Updated dependencies [2492a01]
+- Updated dependencies [fb3f694]
+- Updated dependencies [cee93b1]
+- Updated dependencies [e61a1d1]
+- Updated dependencies [1838e95]
+- Updated dependencies [c70b132]
+- Updated dependencies [28947e6]
+- Updated dependencies [b998f06]
+- Updated dependencies [3f29ca1]
+- Updated dependencies [84fce15]
+- Updated dependencies [2461310]
+- Updated dependencies [3254a4b]
+- Updated dependencies [96b2df6]
+- Updated dependencies [e745430]
+- Updated dependencies [74aace1]
+- Updated dependencies [c3b8823]
+- Updated dependencies [f5a3a12]
+- Updated dependencies [351ed97]
+- Updated dependencies [8c3db68]
+- Updated dependencies [c35ace4]
+- Updated dependencies [f269d62]
+  - @fluxvita/saveslot-kernel@0.7.0
+
+## 0.7.0-rc.1
+
+### Minor Changes
+
+- c70b132: **Before you restore a dump of a user's database on another server, make the role `saveslot_sql` there** (`CREATE ROLE saveslot_sql NOLOGIN`): once this version has opened a database with the role, its dumps hold grants to it, and `pg_restore --exit-on-error` stops at them where the role is missing.
+  
+  In server mode, the queries of `sql` and `lookup` can run as that role, which reads only the business tables and the derived ones. SaveSlot makes it when its own role has `CREATEROLE` or is a superuser; otherwise make it in advance, as the self-hosting guide says. Without it, everything runs as before, and the service log says which (`restricted_sql_role`). `SAVESLOT_SQL_ROLE` gives it another name; the processes of one deployment must have the same setting.
+
+### Patch Changes
+
+- c70b132: A transaction in which a statement failed, and which then went back to a savepoint set before it, can commit. The stores refused it with `transaction_failed`, though the database had taken it on again. In server mode, users' databases first opened at the same moment could each try to make the application layer's role: those that came second did without the role until they were opened again. Now they use the one just made.
+- Updated dependencies [c70b132]
+- Updated dependencies [631b6cd]
+- Updated dependencies [e3c31b6]
+- Updated dependencies [e9a449c]
+- Updated dependencies [0e9625a]
+- Updated dependencies [351ed97]
+- Updated dependencies [9d59be5]
+- Updated dependencies [b7f03a2]
+- Updated dependencies [9d59be5]
+- Updated dependencies [53002d2]
+- Updated dependencies [9cce964]
+- Updated dependencies [e3c31b6]
+- Updated dependencies [eb1c710]
+- Updated dependencies [c70b132]
+- Updated dependencies [28947e6]
+- Updated dependencies [b998f06]
+- Updated dependencies [e745430]
+- Updated dependencies [351ed97]
+- Updated dependencies [8c3db68]
+- Updated dependencies [f269d62]
+  - @fluxvita/saveslot-kernel@0.7.0-rc.1
+
+## 0.7.0-rc.0
+
+### Minor Changes
+
+- abd8e0b: In server mode, one account's reads sent at the same time are now answered in parallel within a process. Each open tenant keeps its one connection for writes, and its reads may also borrow up to two read-only connections, closed after 60 seconds unused. A new setting, `SAVESLOT_TENANT_READ_CONNECTIONS`, bounds the read-only connections a process holds, all tenants together; it defaults to 10, and 0 turns them off. When they are all in use, or the database refuses one, reads wait as before and none fails; a refused one is logged as `read_connection_refused`, at most once a minute for a tenant.
+  
+  The connection budget grows by that setting per process: `(SAVESLOT_TENANT_CONNECTIONS + SAVESLOT_TENANT_READ_CONNECTIONS) × processes + 9 × processes + imports × 3`. A deployment that set `max_connections` to exactly the old budget raises it by 10 per process, or sets the new setting to 0.
+  
+  Requests in flight at the same time have no order among them: a read sent before a write is answered may not see it. A read sent after the write's answer always does.
+
+### Patch Changes
+
+- Updated dependencies [de30ac2]
+- Updated dependencies [e3d0cdd]
+- Updated dependencies [a34ec3e]
+- Updated dependencies [8d6fa48]
+- Updated dependencies [e61a1d1]
+- Updated dependencies [0c16d58]
+- Updated dependencies [4d9ff4a]
+- Updated dependencies [47398bd]
+- Updated dependencies [1aa6180]
+- Updated dependencies [c558de0]
+- Updated dependencies [fa23ba5]
+- Updated dependencies [3073c91]
+- Updated dependencies [1ce4225]
+- Updated dependencies [101e7e4]
+- Updated dependencies [731f134]
+- Updated dependencies [daf59ba]
+- Updated dependencies [7ef66c3]
+- Updated dependencies [70a5997]
+- Updated dependencies [5ac0e72]
+- Updated dependencies [3a0f5ae]
+- Updated dependencies [ee17615]
+- Updated dependencies [0e028f4]
+- Updated dependencies [602ae56]
+- Updated dependencies [5ae64b3]
+- Updated dependencies [5c7b1d3]
+- Updated dependencies [8680dd5]
+- Updated dependencies [24e878e]
+- Updated dependencies [81cb998]
+- Updated dependencies [4dab32a]
+- Updated dependencies [900c673]
+- Updated dependencies [897b447]
+- Updated dependencies [54087d4]
+- Updated dependencies [2492a01]
+- Updated dependencies [fb3f694]
+- Updated dependencies [cee93b1]
+- Updated dependencies [e61a1d1]
+- Updated dependencies [1838e95]
+- Updated dependencies [3f29ca1]
+- Updated dependencies [84fce15]
+- Updated dependencies [2461310]
+- Updated dependencies [3254a4b]
+- Updated dependencies [96b2df6]
+- Updated dependencies [74aace1]
+- Updated dependencies [c3b8823]
+- Updated dependencies [f5a3a12]
+- Updated dependencies [c35ace4]
+  - @fluxvita/saveslot-kernel@0.7.0-rc.0
+
 ## 0.6.2
 
 ### Patch Changes
