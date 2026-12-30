@@ -63,6 +63,7 @@ import { appendImportEventCounted } from "./import-result.ts";
 import { ControlPlaneError, setStagingIn, swapInStagingIn } from "./server-control-plane.ts";
 import { databaseOf } from "./server-tenant.ts";
 import { type TenantPool, TenantPoolError, takeUpImport } from "./tenant-pool.ts";
+import { logUnchecked } from "./unchecked-rebuild.ts";
 
 /**
  * Drops a database of the tenant's cell, the daemon's (the PostgreSQL backend's `discardDatabase`).
@@ -450,7 +451,11 @@ async function importHeld(
     let counted: Omit<ImportResult, "restore_count">;
     try {
       store = await open({ ...ref, database: staging }, true);
-      staged = await importIntoStaging({ staging: store, body: o.body });
+      staged = await importIntoStaging({
+        staging: store,
+        body: o.body,
+        onUnchecked: logUnchecked("import", o.tenant),
+      });
       ({ ev, result: counted } = await appendImportEventCounted(store, {
         tenant: o.tenant,
         user: o.user,

@@ -8,6 +8,7 @@ import {
   importIntoStaging,
   type ReconcileMismatch,
   reconcileLog,
+  type UncheckedRebuild,
   writeExport,
 } from "@fluxvita/saveslot-kernel";
 import { expect } from "vitest";
@@ -24,13 +25,21 @@ const TARGET = `tn_${"8".repeat(26)}`;
  * tombstones and the imported log replayed from empty into `b`): each agrees with `live` table by
  * table. `outsideLog` are the `sources` rows (by `seq`) a fixture put into `live` by hand, which no
  * event gives: those rows alone are left out of the comparison, every other mismatch fails.
+ * Every rebuilt table is held to its switch's checksum (09-event-format §5.5): a deletion of this
+ * version that left one out stops the replay. For a log an earlier release wrote so, `onUnchecked`
+ * is told of each table not held.
  */
 export async function replaysAsLive(
   live: PgliteTenantStore,
   a: ReusableStore,
   b: ReusableStore,
-  o: { readonly outsideLog?: readonly number[]; readonly exportedAt: string },
+  o: {
+    readonly outsideLog?: readonly number[];
+    readonly exportedAt: string;
+    readonly onUnchecked?: (rebuild: UncheckedRebuild) => void;
+  },
 ): Promise<void> {
+  const heard = o.onUnchecked === undefined ? {} : { onUnchecked: o.onUnchecked };
   const byHand = new Set(
     (o.outsideLog ?? []).flatMap((s) => [String(s), `s_${String(s).padStart(16, "0")}`]),
   );
@@ -46,7 +55,7 @@ export async function replaysAsLive(
     }).toEqual({ step, mismatches: [], unlisted: 0 });
   };
   await a.reset();
-  agrees("replayed from empty", await reconcileLog({ live, scratch: a.store }));
+  agrees("replayed from empty", await reconcileLog({ live, scratch: a.store, ...heard }));
   // The replay taken back to format 7 and given the step's activity part: what it fills from the
   // log (table_activity, principals.scope_seq) is what apply kept live.
   // Not of a tenant with members: there were none at format 7, whose table refuses them.
@@ -62,7 +71,7 @@ export async function replaysAsLive(
     }),
   );
   await a.reset();
-  const staged = await importIntoStaging({ staging: a.store, body: bodyOf(lines) });
+  const staged = await importIntoStaging({ staging: a.store, body: bodyOf(lines), ...heard });
   if (staged.placeholders.length === 0) {
     // Nothing held: the import gives the live tables, the rows put in by hand apart.
     const strip = (r: Record<string, string[]>) => ({
@@ -86,6 +95,6 @@ export async function replaysAsLive(
   await b.reset();
   agrees(
     "imported, then replayed from empty",
-    await reconcileLog({ live: a.store, scratch: b.store }),
+    await reconcileLog({ live: a.store, scratch: b.store, ...heard }),
   );
 }

@@ -27,6 +27,7 @@ import { ContractError } from "./contract-error.ts";
 import type { ControlPlane, TenantId } from "./control-plane.ts";
 import { SCRATCH_SUFFIX } from "./server-control-plane.ts";
 import { databaseOf } from "./server-tenant.ts";
+import { logUnchecked } from "./unchecked-rebuild.ts";
 
 /** Where a tenant's scratch storage is made and how it is dropped: the host's. */
 export interface ReconcileScratch {
@@ -105,6 +106,7 @@ export class TenantReconciler {
         return await reconcileLog({
           live,
           scratch: store,
+          onUnchecked: logUnchecked("log.reconcile", tenant),
           ...(batch === undefined ? {} : { batch }),
           ...(page === undefined ? {} : { page }),
           ...(onPhase === undefined ? {} : { onPhase }),

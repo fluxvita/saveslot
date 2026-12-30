@@ -42,8 +42,14 @@ export let anchor: AnchorStore;
 export let minute = 0;
 export let n = 0;
 export let sv = 0;
-export const now = () =>
-  new Date(Date.parse("2026-11-14T09:00:00.000Z") + ++minute * 60_000).toISOString();
+const START = "2026-11-14T09:00:00.000Z";
+let startedAt = START;
+/** The clock goes on from `at` in this test: a loaded log's pending deletion can be cancelled only before it is due. */
+export const clockFrom = (at: string): void => {
+  startedAt = at;
+  minute = 0;
+};
+export const now = () => new Date(Date.parse(startedAt) + ++minute * 60_000).toISOString();
 export const ctx = (actor = USER) =>
   createOpsContext({
     tenant: TENANT,
@@ -172,7 +178,7 @@ export function useFilledConstants(): void {
   }, T);
   beforeEach(async () => {
     await s.reset();
-    minute = 0;
+    clockFrom(START);
     sv = 0;
     entity = "";
     ver = "";
