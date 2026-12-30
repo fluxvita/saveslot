@@ -296,6 +296,29 @@ describe("the cells of an entity settled since its field was made optional", () 
     const d = await drop(...words);
     await finish(how, d.id, how === "executed" ? ["secret1"] : []);
   };
+  const settledAgain = async () => {
+    const at = now();
+    await s.store.write(async (tx) => {
+      const [slot] = (await tx.query("SELECT id FROM slots")).rows as Any[];
+      const o = await appendOperation(tx, {
+        actor: USER as never,
+        now: at as never,
+        events: [
+          {
+            type: "values.resettled",
+            v: 5,
+            slot: slot.id,
+            blocks: {
+              ctx: { now: at, today: at.slice(0, 10), ruleset_version: 1, policy_version: 1 },
+              target: {},
+              "rows/0": { table: "t1", entity, fields: ["f1", "f2"] },
+            },
+          } as never,
+        ],
+      });
+      await applyEvents(tx, eventsOf(o));
+    });
+  };
   /** What settled the entity last, by the definition of now. */
   const LAST: Record<string, () => Promise<void>> = {
     "a write": async () => {
@@ -321,27 +344,7 @@ describe("the cells of an entity settled since its field was made optional", () 
     },
     "its values settled again": async () => {
       await undone(true);
-      const at = now();
-      await s.store.write(async (tx) => {
-        const [slot] = (await tx.query("SELECT id FROM slots")).rows as Any[];
-        const o = await appendOperation(tx, {
-          actor: USER as never,
-          now: at as never,
-          events: [
-            {
-              type: "values.resettled",
-              v: 5,
-              slot: slot.id,
-              blocks: {
-                ctx: { now: at, today: at.slice(0, 10), ruleset_version: 1, policy_version: 1 },
-                target: {},
-                "rows/0": { table: "t1", entity, fields: ["f1", "f2"] },
-              },
-            } as never,
-          ],
-        });
-        await applyEvents(tx, eventsOf(o));
-      });
+      await settledAgain();
     },
     "a deletion that changed only its sources": async () => {
       await draft([budget([AMOUNT, NOTE])]);
@@ -408,6 +411,36 @@ describe("the cells of an entity settled since its field was made optional", () 
       T,
     );
   });
+
+  // The same definitions are asked by a deletion that touches the row and lists nothing of it, here
+  // of a note another covers.
+  it.each(["whole", "damaged"])(
+    "a deletion that changes nothing of an entity whose values were settled again, a cell of it %s",
+    async (cell) => {
+      await draft([budget([AMOUNT, NOTE])]);
+      await start("said zero", "2027-02-02", { amount: "a0", note: "n0" });
+      const day = { valid_from: "2027-03-03", valid_to: "2027-04-04" };
+      await say("said under it", { ...day, set: { note: "n3" } });
+      await say("said over it", { ...day, set: { note: "n4" } });
+      const days = { valid_from: "2026-05-03", valid_to: "2026-08-11" };
+      await say("said two", { ...days, set: { amount: "a2", note: "n2" } });
+      await undo("said two");
+      await draft([budget([LOOSE, NOTE])]);
+      await settledAgain();
+      if (cell === "whole") {
+        await drop("said under it");
+        await same();
+        return;
+      }
+      const done = await s.store.write((tx) => tx.query(`${DAMAGES["gone"]} RETURNING 1`));
+      expect(done.rows).toHaveLength(1);
+      const events = () => rows("SELECT count(*)::int AS n FROM log_events");
+      const before = await events();
+      await expect(drop("said under it")).rejects.toThrow("the deletion does not list it");
+      expect(await events()).toEqual(before);
+    },
+    T,
+  );
 
   it.each(["said one", "said three"])(
     "a write rebuilt over, then taken by a deletion, %s first: carried over, and the log replays to them",

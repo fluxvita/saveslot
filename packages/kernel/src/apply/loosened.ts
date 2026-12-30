@@ -45,14 +45,19 @@ export function listingsBefore(tx: ReadTx, table: string, at: Seq): Listings {
   let read: Promise<ReadonlyMap<string, Seq>> | undefined;
   const all = async () => {
     const r = await tx.query<{ id: string; seq: unknown }>(
-      `SELECT x.id, max(x.seq) AS seq FROM (
-         SELECT coalesce(c.body::jsonb ->> 'row', c.body::jsonb ->> 'entity') AS id, e.seq
-         FROM log_events e JOIN log_content c ON c.seq = e.seq AND c.body IS NOT NULL
-           AND (c.path LIKE 'results/%/target' OR c.path LIKE 'rows/%')
+      // The events first, then the blocks of each by its key: the planner cannot tell how few these
+      // are, and would read every block of the log.
+      `WITH e AS MATERIALIZED (
+         SELECT seq, type FROM log_events
+         WHERE type IN ('deletion.confirmed', 'deletion.cancelled', 'values.resettled') AND seq < $2)
+       SELECT coalesce(x.b ->> 'row', x.b ->> 'entity') AS id, max(e.seq) AS seq
+       FROM e CROSS JOIN LATERAL (
+         SELECT c.body::jsonb AS b FROM log_content c
+         WHERE c.seq = e.seq AND c.body IS NOT NULL
            AND c.path LIKE CASE e.type WHEN 'values.resettled' THEN 'rows/%' ELSE 'results/%/target' END
-         WHERE e.type IN ('deletion.confirmed', 'deletion.cancelled', 'values.resettled')
-           AND e.seq < $2 AND c.body::jsonb ->> 'table' = $1
-       ) x GROUP BY x.id`,
+         OFFSET 0) x
+       WHERE x.b ->> 'table' = $1
+       GROUP BY 1`,
       [table, at],
     );
     return new Map(r.rows.map((x) => [x.id, Number(x.seq) as Seq]));
