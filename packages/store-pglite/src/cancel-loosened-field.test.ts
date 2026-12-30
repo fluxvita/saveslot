@@ -485,6 +485,31 @@ describe("an entity, its writes on days of their own", () => {
     },
     T,
   );
+  // The only deletion on the row. The undone write gave `note` as well, so once no field is required
+  // `note` too has a cell without a value there.
+  it.each(["executed", "cancelled"] as const)(
+    "a write that shows nowhere the only one deleted, after an undone write of both fields: %s",
+    async (how) => {
+      const A = ["2026-03-25", "2026-04-25"] as const;
+      await draft(table(false));
+      await say("said one", {
+        intent: "insert",
+        valid_from: A[0],
+        valid_to: A[1],
+        set: { amount: "a1" },
+      });
+      await on("said p", "2026-05-03", "2026-08-11", { amount: "p1", note: "p2" });
+      await undo("said p");
+      await on("said z0", ...A, { note: "z0" });
+      await on("said z1", ...A, { note: "z1" });
+      await draft(table(true));
+      const { id } = await drop("said z0");
+      await same();
+      await end(how, id);
+      await same();
+    },
+    T,
+  );
   it(
     "a write that shows nowhere deleted before, given back after",
     async () => {
