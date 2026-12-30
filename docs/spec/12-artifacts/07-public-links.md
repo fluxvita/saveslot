@@ -70,7 +70,7 @@ The deletion of a whole slot is in the same row as a privacy deletion: it writes
 
 ## 5. What visitors see
 
-- **Given**: what [`06-sharing.md`](06-sharing.md) §4 lists as given, except the sharer's name (`from`) and the declarations of the parameters. The page has no controls for the parameters.
+- **Given**: what [`06-sharing.md`](06-sharing.md) §4 lists as given, except the sharer's name (`from`) and the declarations of the parameters. Nor does SaveSlot give the owner's email address, account name or account ID in an answer, a page or an error; what the Artifact's own title, text and data say is shown as it is. The page has no controls for the parameters.
 - **Not given**: what is listed there as not given, and also the public link's ID, the instant of the refresh and that of the next one.
 - **Data marks and failed queries**: as there.
 - **`etag`**: as there, with a key whose derivation includes the public link's ID; when the content is the same, the answer is that nothing changed. The cache answers it, and no evaluation runs.
@@ -126,7 +126,7 @@ The public page is on an origin of its own, different from the service origin an
 
 - **Only the public page and its one endpoint are there.** `/v1`, `/web`, the login page and the confirmation page are not. Requests are told apart by `Host`, by the rules of [`../13-web-viewer/01-origins.md`](../13-web-viewer/01-origins.md) §1.
 - **It sets no cookie and reads none**; a request with `Authorization` is refused.
-- **Checked at start**: its host name differs from those of the service origin and the viewer's origin, and from every entry of `SAVESLOT_API_ALIASES` and `SAVESLOT_ALLOWED_ORIGINS`; otherwise the server does not start. It is one of the settings that must be the same in every process. Another registrable domain is recommended; it works on the same site too.
+- **Checked at start**: its host name differs from those of the service origin and the viewer's origin, and from every entry of `SAVESLOT_API_ALIASES` and `SAVESLOT_ALLOWED_ORIGINS`; otherwise the server does not start. It is one of the settings that must be the same in every process. **It has to be a different origin, not another registrable domain.** Under the same registrable domain as the service origin and the viewer (a subdomain each, for example), browsers treat them as the same site and `SameSite` does not stop requests sent from the public page, so these have to hold: the cookies of every service under that domain are limited to their own host, without `Domain` (SaveSlot's own meet this, as they all have `__Host-` names on HTTPS; the deployer checks those of the platform and the console); every request that changes something by a cookie is also checked by its `Origin` or a form token, not by `SameSite` alone; and the public origin itself neither sets nor reads a cookie. Where they cannot hold, use another registrable domain.
 - **The link** is the public origin followed by `/s/#t=<token>`. The token is in the fragment, which a browser does not send to the server, so it is in no access log and no `Referer`.
 - **The response headers** are those of the viewer's pages, with two differences: `frame-ancestors` is open and any website can embed the page, as it has no session and no operation; and `X-Robots-Tag: noindex` is added.
 - **The page always states** that this is content published by a user and does not speak for the site, set apart visually from the user's content.
