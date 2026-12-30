@@ -3271,7 +3271,7 @@ type ValidationDetailCode =
 | `artifact.catalog` | `invalid_argument`（`unknown_block_type`） |
 | `artifact.list` | `not_found`（`slot`：`slot` 过滤给的 slot 不存在或不可见） |
 | `artifact.create` / `update` / `restore` | `validation_failed`（`artifact`；含 `patch_test_failed`、`patch_path_missing`、`trial_budget_exceeded`）、`artifact_outdated`、`not_found`（`artifact`、`slot`；`restore` 的 `to_rev` 不在了：`revision`）、`insufficient_scope`（`saveslot.artifact`）、`invalid_argument`（含 `too_many_artifacts`；网页会话的 `update` / `restore`：`queries_need_agent`、`actions_need_agent`）、`unavailable`（`outdated`：存下的 Spec 有这个进程不认识的写法，12-artifacts/01-spec-format §7） |
-| `artifact.shares` / `unshare` | `not_found`（`artifact`、`share`）、`insufficient_scope`（`user_session`）、`not_in_this_version`（本机模式）、`unavailable` |
+| `artifact.shares` / `unshare` / `unpublish` | `not_found`（`artifact`；`unshare` 另有 `share`）、`insufficient_scope`（`user_session`）、`not_in_this_version`（本机模式）、`unavailable` |
 | `artifact.share` / `share_preview` / `link` / `publish` / `reset_link` | `not_found`（`artifact`；`share` 与 `publish` 另有 `share`）、`insufficient_scope`（`web_session`）、`not_in_this_version`（本机模式）、`invalid_argument`（`share_unavailable`、`share_linked_table`；`share` 另有 `malformed`、`own_email`、`no_verified_email`、`too_many_shares`；`publish` 另有 `already_public`；`share_preview` 另有 `param` 指到的不合法的参数）、`unavailable`；`share` 与 `publish` 另有 `confirmation_mismatch`（`changed`） |
 | `shared.list` / `open` / `evaluate` | `not_found`（`share`；`open` 的这个会话没有已验证邮箱时另带 `no_verified_email: true`）、`insufficient_scope`（`user_session`）、`not_in_this_version`（本机模式）、`rate_limited`；`list` 另有 `invalid_argument`（`limit`、`cursor`）；`evaluate` 另有 `invalid_argument`（`param` 指到不合法的参数）；`open` 与 `evaluate` 另有 `unavailable` |
 | `public.evaluate` | `not_found`（`share`）、`rate_limited`、`unavailable` |
@@ -3518,7 +3518,7 @@ interface ArtifactSharesResult {
   blocked?: "share_unavailable" | "share_linked_table";   // 此刻为什么不能分享；这时答复里没有任何 acceptance
 }
 interface PublicLink {
-  share: ShareId;                      // 公开授权的 ID，停止公开时指明它
+  share: ShareId;                      // 公开授权的 ID
   state: "active" | "paused" | "source_removed" | "restored";
   published_at?: Instant;              // restored 时没有
   text_changed_at?: Instant;           // 公开之后标题或文字最近一次改动；没有改过时没有
@@ -3544,6 +3544,9 @@ type ArtifactPublishResult = PublicLink;
 
 interface ArtifactUnshareParams { id: ArtifactId; share: ShareId }
 interface ArtifactUnshareResult { withdrawn: true; share: ShareId; still_public?: true }   // still_public：移除的是一个人，而这个 Artifact 正公开着
+
+interface ArtifactUnpublishParams { id: ArtifactId }
+interface ArtifactUnpublishResult { unpublished: true }   // 没有公开时也一样
 
 type SharedOpenParams = { token: string } | { share: ShareId };   // token：链接里的令牌
 type SharedOpenResult = { view: string; expires_at: Instant } | { own: ArtifactId };   // view：查看凭证；own：是调用方自己的

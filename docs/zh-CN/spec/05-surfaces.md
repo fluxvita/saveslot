@@ -1077,6 +1077,7 @@ MCP 端点（Streamable HTTP）挂在 `/mcp`，适配器只有这一份实现；
 | `GET /v1/artifacts/{id}/shares` | `artifact.shares`（12-artifacts/06-sharing） | — | 用户会话 | 200 |
 | `POST /v1/artifacts/{id}/shares` | 一律 `insufficient_scope`（`web_session`），带查看界面里分享弹窗的地址：添加人只能在那里做 | — | — | 403 |
 | `DELETE /v1/artifacts/{id}/shares/{share}` | `artifact.unshare` | — | 用户会话 | 200 |
+| `DELETE /v1/artifacts/{id}/public` | `artifact.unpublish` | — | 用户会话 | 200 |
 | `GET /v1/shared` | `shared.list` | `limit`、`cursor` | 用户会话 | 200 |
 | `POST /v1/shared/{share}/evaluate` | `shared.evaluate`；`If-None-Match` 的写法与回答同 `artifact.evaluate`；响应 `Cache-Control: no-store` | 请求体 | 用户会话 | 200 |
 | `POST /v1/claims`、`POST /v1/claims/{lease}/results`（后续） | `extract_claim`、`extract_submit`（`lease` 在路径里，请求体不重复） | 请求体 | `saveslot.read` + `saveslot.write` | 200 |

@@ -17,7 +17,7 @@
 | 跟随变化 | 一个位置之后发生了哪些操作、哪些表变了，让页面能提示可能有更新的数据 | `activity`（`feed`、`tables`） |
 | 管理 | 吊销连接实例、改名、收窄 slot 范围；移除空 slot | `connections.revoke` / `update`、`slots.remove` |
 | Artifact | 列出、打开、切换参数、调整版式（只改展示部分）、恢复修订、删除、健康检查 | `artifact.list`、`artifact.get`、`artifact.evaluate`、`artifact.update`、`artifact.restore`、`artifact.delete`、`artifact.health`（[`../12-artifacts/`](../12-artifacts/README.md)）；不含 `artifact.create` |
-| 分享 | 按邮箱添加能看一个 Artifact 的人、公开、复制与更换链接、列出、移除；看别人分享来的 | `artifact.shares`、`artifact.share`、`artifact.share_preview`、`artifact.link`、`artifact.publish`、`artifact.reset_link`、`artifact.unshare`、`shared.list`、`shared.open`（[`../12-artifacts/06-sharing.md`](../12-artifacts/06-sharing.md)、[`../12-artifacts/07-public-links.md`](../12-artifacts/07-public-links.md)）；只有服务器模式有 |
+| 分享 | 按邮箱添加能看一个 Artifact 的人、公开、复制与更换链接、列出、移除；看别人分享来的 | `artifact.shares`、`artifact.share`、`artifact.share_preview`、`artifact.link`、`artifact.publish`、`artifact.reset_link`、`artifact.unshare`、`artifact.unpublish`、`shared.list`、`shared.open`（[`../12-artifacts/06-sharing.md`](../12-artifacts/06-sharing.md)、[`../12-artifacts/07-public-links.md`](../12-artifacts/07-public-links.md)）；只有服务器模式有 |
 | 自己的名字 | 看、改、清掉给自己填的名字 | `tenants.list`、`tenants.rename`（[`05-browsing.md`](05-browsing.md) §13）；只有服务器模式有 |
 | 在页面上写数据 | 启用与停用一个操作区块、记一条、在清单上改状态与字段、撤销本人刚写的 | `artifact.action_view`、`artifact.action_enable`、`artifact.action_disable`、`artifact.action_run`、`artifact.action_undo`（[`../12-artifacts/05-actions.md`](../12-artifacts/05-actions.md)） |
 

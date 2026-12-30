@@ -1076,14 +1076,15 @@ Artifact 是 Agent 为用户做出来的、slot 数据的长期视图：一份�
 | `artifact.link` | 给出这个 Artifact 的链接，没有就建一个 |
 | `artifact.publish` | 公开：拿到链接的任何人不用登录就看得到；暂停的，看过改动之后恢复。也带回 `acceptance` |
 | `artifact.reset_link` | 换一个链接，旧的立即失效 |
-| `artifact.unshare` | 移除一份共享授权，或停止公开，返回之后开始的请求拿不到数据（公开的至多一秒之后） |
+| `artifact.unshare` | 移除一份共享授权，返回之后开始的请求拿不到数据 |
+| `artifact.unpublish` | 停止公开，指明 Artifact；没有公开时也照做。返回之后至多一秒，没有进程再给出结果 |
 | `shared.list` | 别人分享给调用方的 Artifact |
 | `shared.open` | 打开一个链接：核对调用方是不是被添加的人，第一次打开时认到这个账户上，给一张只能看这一份的查看凭证 |
 | `shared.evaluate` | 凭共享授权的 ID 求值：只给绑定的列，参数只收声明过的，不给 SQL |
 | `public.evaluate` | 凭公开的链接取结果，不带任何凭证；规则见 [`12-artifacts/07-public-links.md`](12-artifacts/07-public-links.md) |
 
 - **给出访问的**（`artifact.share`、`artifact.publish`、`artifact.reset_link`）与 `artifact.link`、`artifact.share_preview`、`shared.open` 只给网页会话；前三个用户会话来调，报 `insufficient_scope`（`web_session`），带查看界面里分享弹窗的地址（`url`；没开查看界面的没有）。为什么，见 [`12-artifacts/06-sharing.md`](12-artifacts/06-sharing.md) §8。
-- `artifact.shares`、`artifact.unshare` 给租户的用户会话与网页会话；`shared.list`、`shared.evaluate` 给任何账户的用户会话，读的是授权给这个账户的，`shared.list` 也给网页会话，`shared.evaluate` 另收查看凭证。
+- `artifact.shares`、`artifact.unshare`、`artifact.unpublish` 给租户的用户会话与网页会话；`shared.list`、`shared.evaluate` 给任何账户的用户会话，读的是授权给这个账户的，`shared.list` 也给网页会话，`shared.evaluate` 另收查看凭证。
 - 都不给连接实例，不进 MCP；本机模式报 `not_in_this_version`。
 
 **求值**

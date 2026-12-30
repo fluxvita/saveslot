@@ -707,12 +707,13 @@ skill 是一个目录，里面是带描述头的 `SKILL.md`，可附参考文件
 | `saveslot artifact update --id <ar_…> --base-rev <修订标记> <文件>`；`… --patch <文件>` | `artifact.update`（整份替换；`--patch`：文件是 JSON Patch 数组） | `--note` | 新修订号、修订标记、链接（本机模式写 `saveslot open /artifacts/{id}`）与提醒 |
 | `saveslot artifact delete --id <ar_…> --base-rev <修订标记>` | `artifact.delete` | `--yes` | 先显示要删的内容（Artifact 与修订数）再确认；写明 slot 数据不动。确认方式同 slot remove（y/N）；删除连同所有修订一起删、撤不回，槽里的数据不受影响 |
 | `saveslot artifact restore --id <ar_…> --base-rev <修订标记> --to <修订号>` | `artifact.restore` | — | 新修订号、修订标记与链接（本机模式写 `saveslot open /artifacts/{id}`） |
-| `saveslot artifact share <ar_…>` | — | `--print` | 打开查看界面里这个 Artifact 的分享弹窗（`/artifacts/{id}#share`），打开的办法与 `--print` 同 `saveslot open`。命令行自己不添加人，也不公开，写明原因：这样的命令 Agent 也能运行。部署没开查看界面时写明要先打开它，退出码 4。只有服务器模式有，下面两条相同 |
+| `saveslot artifact share <ar_…>` | — | `--print` | 打开查看界面里这个 Artifact 的分享弹窗（`/artifacts/{id}#share`），打开的办法与 `--print` 同 `saveslot open`。命令行自己不添加人，也不公开，写明原因：这样的命令 Agent 也能运行。部署没开查看界面时写明要先打开它，退出码 4。只有服务器模式有，下面三条相同 |
 | `saveslot artifact shares <ar_…>` | `artifact.shares` | — | 先写谁能用链接打开，再一份授权一行：ID、添加的邮箱、对方的账户名、状态；公开着的另有一行。暂停的写改了什么。`--json` 另有此刻分享会给对方什么（`gives`），或不能分享的原因（`blocked`） |
-| `saveslot artifact unshare --id <ar_…> <sh_…>` | `artifact.unshare` | — | 移除了哪一份，或停止了公开；移除一个人而仍公开着的，写明这个人凭链接照样看得到 |
+| `saveslot artifact unshare --id <ar_…> <sh_…>` | `artifact.unshare` | — | 移除了哪一份；仍公开着的，写明这个人凭链接照样看得到 |
+| `saveslot artifact unpublish <ar_…>` | `artifact.unpublish` | — | 写明已停止公开，添加的人仍能看；没有公开时说法相同 |
 | `saveslot artifact health <ar_…>` | `artifact.health` | — | 总的状态；每个问题的 `path`、错误码、受影响的区块 |
 
-前六个与 MCP 的 Artifact 工具一一对应（`saveslot <组> <动作>`）。`restore`、`health` 与分享的三条是给人用的命令，没有对应的 MCP 工具：恢复旧修订与分享是人做的决定，健康检查在 MCP 上由 `artifact_get` 带 `check` 做（05-surfaces 第 1 节）。`create`、`update` 的文件是 Spec 的 JSON，按写的原样发出（开头的字节顺序标记去掉），存下的就是文件里的文本（[`12-artifacts/01-spec-format.md`](12-artifacts/01-spec-format.md) §1）；也收 `saveslot artifact get --json` 的输出，取其中的 `spec`，那时会重新写一遍。`--base-rev` 按给的原样发出，从不拿 Artifact 当前的修订来补。所以把一个 Artifact 带到另一个 slot 或另一个租户，就是 `get --json` 存成文件、再 `create`（导出与导入不带 Artifact，契约第 17 节）。
+前六个与 MCP 的 Artifact 工具一一对应（`saveslot <组> <动作>`）。`restore`、`health` 与分享的四条是给人用的命令，没有对应的 MCP 工具：恢复旧修订与分享是人做的决定，健康检查在 MCP 上由 `artifact_get` 带 `check` 做（05-surfaces 第 1 节）。`create`、`update` 的文件是 Spec 的 JSON，按写的原样发出（开头的字节顺序标记去掉），存下的就是文件里的文本（[`12-artifacts/01-spec-format.md`](12-artifacts/01-spec-format.md) §1）；也收 `saveslot artifact get --json` 的输出，取其中的 `spec`，那时会重新写一遍。`--base-rev` 按给的原样发出，从不拿 Artifact 当前的修订来补。所以把一个 Artifact 带到另一个 slot 或另一个租户，就是 `get --json` 存成文件、再 `create`（导出与导入不带 Artifact，契约第 17 节）。
 
 凭证照本章的规则：默认用户会话；设了 `SAVESLOT_TOKEN` 时用连接实例令牌，按它的 scope（写操作要 `saveslot.artifact`）与 slot 范围。用连接实例令牌时，引用的 slot 已被移除的 Artifact 一律看不到（`list` 不列，其余命令报 `not_found`），不论它的 slot 范围；读它、删它要用用户会话（[`04-contract.md`](04-contract.md) §18「可见性」）。
 
