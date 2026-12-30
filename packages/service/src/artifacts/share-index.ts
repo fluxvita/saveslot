@@ -4,7 +4,14 @@
 
 import { type ReadTx, restorePoint, type TenantStore, type Tx } from "@fluxvita/saveslot-kernel";
 import { withAppStorage } from "../app-storage.ts";
-import { clearPublic, dropLinks, linkRowSoon, linksOf, publicNamed } from "../artifact-links.ts";
+import {
+  clearPublic,
+  countRevision,
+  dropLinks,
+  linkRowSoon,
+  linksOf,
+  publicNamed,
+} from "../artifact-links.ts";
 import type { ArtifactShareRows, TenantId, UserId } from "../control-plane.ts";
 import { EXPIRED, SETTLED } from "./share-rows.ts";
 import {
@@ -115,6 +122,7 @@ export const artifactShareRows = (db: IndexDb): ArtifactShareRows => ({
     if (rows.length > 0) await dropRows(db, rows);
     await db.write((tx) => dropLinks(tx, tenant, [artifact]));
   },
+  revised: (tenant, artifact) => db.write((tx) => countRevision(tx, { tenant, artifact })),
   publicNamed: (tenant) => db.read((tx) => publicNamed(tx, tenant)),
   tidy: async (tenant, store, role) => {
     await standingOf({ db, role }, store, await indexedShares(db, { tenant }));

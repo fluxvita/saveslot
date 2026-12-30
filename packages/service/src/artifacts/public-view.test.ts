@@ -31,6 +31,7 @@ import { CheckIntervals } from "./interval.ts";
 import { PUBLIC_LIMITS, PublicView } from "./public-view.ts";
 import { ArtifactPublishing } from "./publishing.ts";
 import type { ArtifactCall } from "./reads.ts";
+import { artifactShareRows } from "./share-index.ts";
 import { artifactCreate, artifactUpdate } from "./writes.ts";
 
 type Loose = ReturnType<typeof JSON.parse>;
@@ -43,6 +44,7 @@ const noLock: HomeLock = { acquire: async () => ({ release: async () => {} }) };
 
 let db: TenantStore;
 let t: LocalTenant;
+let open: OpenTenant;
 let keys: CursorKeys;
 let publishing: ArtifactPublishing;
 let view: PublicView;
@@ -60,7 +62,12 @@ const call = (params: Record<string, unknown> = {}): ArtifactCall => ({
     store: t.store,
     anchor: t.anchor,
     connections: {} as never,
-    artifacts: { mode: "server", role: DEFAULT_APP_ROLE, intervals: new CheckIntervals() },
+    artifacts: {
+      mode: "server",
+      role: DEFAULT_APP_ROLE,
+      intervals: new CheckIntervals(),
+      ...(counts ? { revised: (of) => artifactShareRows(db).revised(t.tenant, of) } : {}),
+    },
   },
   ctx: { ...localUserContext(t, { now: NOW }), task: `task-${++n}` },
   principal: "user",
@@ -69,6 +76,8 @@ const call = (params: Record<string, unknown> = {}): ArtifactCall => ({
 });
 let slot: string;
 let artifact: string;
+/** Whether a revision saved is counted: not when the control database cannot be written then. */
+let counts = false;
 let token: string;
 const spec = (columns = "item, amount") => ({
   spec_version: 1,
@@ -152,7 +161,7 @@ beforeAll(async () => {
     "INSERT INTO tenants (id, owner, cell, database, state) VALUES ($1, $2, 'c', 'd', 'active')",
     [t.tenant, t.user],
   );
-  const open = { tenant: t.tenant, owner: t.user, store: t.store, anchor: t.anchor } as OpenTenant;
+  open = { tenant: t.tenant, owner: t.user, store: t.store, anchor: t.anchor } as OpenTenant;
   publishing = new ArtifactPublishing({
     db,
     pool: { use: (_, fn) => fn(open) },
@@ -187,8 +196,10 @@ afterAll(async () => {
 }, T);
 beforeEach(async () => {
   closed = undefined;
+  counts = false;
   during = async () => {};
   await registered(undefined);
+  await sql("DELETE FROM anchor_artifact_deletions");
   await sql("UPDATE tenants SET state = 'active'");
   await sql("UPDATE accounts SET state = 'active'");
   slot = `money_${++n}`;
@@ -334,11 +345,22 @@ it(
   T,
 );
 
-it(
-  "while a deletion is being confirmed, and it cannot be settled: used for a second only",
-  async () => {
+it.each([
+  ["data", () => registered("intent")],
+  [
+    "an Artifact",
+    () =>
+      sql(
+        `INSERT INTO anchor_artifact_deletions (tenant, artifact, at, attempt, state)
+           VALUES ($1, 'ar_1', $2, 'a1', 'intent')`,
+        [t.tenant, NOW],
+      ),
+  ],
+])(
+  "while a deletion of %s is being confirmed, and it cannot be settled: used for a second only",
+  async (_, confirming) => {
     await publish();
-    await registered("intent");
+    await confirming();
     expect(await seen()).toEqual(["lunch"]);
     const before = uses;
     await seen();
@@ -346,6 +368,74 @@ it(
     second();
     await seen();
     expect(uses).toBeGreaterThan(before);
+  },
+  T,
+);
+
+it(
+  "a revision saved: a second later what it took out is given no more; not counted, until the result is fifteen minutes old",
+  async () => {
+    const save = (rev: number, title: string) =>
+      artifactUpdate(call({ artifact, base_rev: `${rev}.0`, spec: { ...spec(), title } }));
+    const title = async () => ((await view.evaluate({ token })) as Loose).view?.title;
+    const generation = async () =>
+      Number(
+        (await sql("SELECT generation FROM artifact_links WHERE artifact = $1", [artifact])).rows[0]
+          ?.generation,
+      );
+    // Not public: nothing is written.
+    counts = true;
+    const was = await generation();
+    await save(1, "Before");
+    expect(await generation()).toBe(was);
+    await publish();
+    expect(await title()).toBe("Before");
+    await save(2, "After");
+    second();
+    expect(await title()).toBe("After");
+    counts = false;
+    await save(3, "Later");
+    second();
+    expect(await title()).toBe("After");
+    clock += PUBLIC_LIMITS.staleMs;
+    expect(await title()).toBe("Later");
+  },
+  T,
+);
+
+it.each([
+  // Back to what was confirmed first: that one stands as it did.
+  ["before the share is written: not resumed", 1, "confirmation_mismatch", ["lunch"]],
+  ["before the link names it again: resumed, and paused by the revision", 2, "done", "paused"],
+] as const)(
+  "a revision saved while it is being resumed, %s",
+  async (_, before, answer, shown) => {
+    await publish();
+    await artifactUpdate(call({ artifact, base_rev: "1.0", spec: spec("amount, item") }));
+    counts = true;
+    let writes = 0;
+    const { acceptance } = await publishing.state(t.tenant, artifact);
+    const own = new ArtifactPublishing({
+      db: {
+        read: db.read.bind(db),
+        write: async (f) => {
+          if (++writes === before)
+            await artifactUpdate(call({ artifact, base_rev: "2.0", spec: spec("item, amount") }));
+          return db.write(f);
+        },
+      },
+      pool: { use: (_, fn) => fn(open) },
+      keys,
+      role: DEFAULT_APP_ROLE,
+      address: (x) => x,
+    });
+    const said = await own.publish(t.tenant, artifact, acceptance ?? "").then(
+      () => "done",
+      (e: ContractError) => e.code,
+    );
+    expect(said).toBe(answer);
+    second();
+    expect(await seen()).toEqual(shown);
   },
   T,
 );

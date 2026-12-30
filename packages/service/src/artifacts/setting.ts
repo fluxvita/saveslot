@@ -22,6 +22,12 @@ export interface ArtifactSetting {
    */
   readonly deleted?: (artifact: string) => Promise<void>;
   /**
+   * Told once a new revision is saved: what is public of it is evaluated afresh. It never throws and
+   * takes a second at most; what it misses is given for as long as a result is kept. Absent as
+   * `deleted` is.
+   */
+  readonly revised?: (artifact: string) => Promise<void>;
+  /**
    * The public shares the links of its Artifacts name, paused ones too (12-artifacts/
    * 07-public-links): for the owner alone, who is told of those that stand (`publicStanding`).
    * Absent where there are no links (local mode).

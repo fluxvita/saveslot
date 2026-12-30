@@ -243,3 +243,18 @@ export async function clearPublic(
     [of.tenant, of.artifact, o.naming ?? null],
   );
 }
+
+/**
+ * A new revision of what is public, saved: the count goes up, so that a result kept from before it
+ * is not given again. Nothing is written when nothing is public.
+ */
+export async function countRevision(
+  tx: Tx,
+  of: { readonly tenant: TenantId; readonly artifact: string },
+): Promise<void> {
+  await tx.query(
+    `UPDATE artifact_links SET generation = generation + 1
+      WHERE tenant = $1 AND artifact = $2 AND public_share IS NOT NULL`,
+    [of.tenant, of.artifact],
+  );
+}

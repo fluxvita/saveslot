@@ -54,7 +54,7 @@ interface Gate {
   readonly counts: string;
   /** The tenant is being restored or imported into. */
   readonly held: boolean;
-  /** A deletion is being confirmed: what is read now may still have what it deletes. */
+  /** A deletion, of data or of an Artifact, is being confirmed: what is read now may still have it. */
   readonly intent: boolean;
 }
 
@@ -344,8 +344,10 @@ export class PublicView {
                   COALESCE(a.restore_count, 0) AS restores,
                   COALESCE(a.deletion_count, 0) AS deletions,
                   (a.restore_id IS NOT NULL OR a.import_id IS NOT NULL) AS held,
-                  EXISTS (SELECT 1 FROM anchor_deletions d
-                           WHERE d.tenant = l.tenant AND d.entry::jsonb->>'state' = 'intent') AS intent
+                  (EXISTS (SELECT 1 FROM anchor_deletions d
+                            WHERE d.tenant = l.tenant AND d.entry::jsonb->>'state' = 'intent')
+                   OR EXISTS (SELECT 1 FROM anchor_artifact_deletions d
+                               WHERE d.tenant = l.tenant AND d.state = 'intent')) AS intent
              FROM artifact_links l
              JOIN tenants t ON t.id = l.tenant AND t.state = 'active'
              LEFT JOIN anchors a ON a.tenant = l.tenant
