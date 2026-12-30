@@ -1581,8 +1581,11 @@ class Replay {
       );
       const by = this.items.filter(
         (x) =>
-          x.op <= cur &&
-          (x.op <= seen || (x.status === "applied" && !isEmpty(intersect(x.valid, res.valid)))) &&
+          // A constant is seen at every version (01-objects «The version mark ver»).
+          (x.constant === true ||
+            (x.op <= cur &&
+              (x.op <= seen ||
+                (x.status === "applied" && !isEmpty(intersect(x.valid, res.valid)))))) &&
           x.event !== o.event &&
           effective(x.status) &&
           endsAt(x, p) &&
