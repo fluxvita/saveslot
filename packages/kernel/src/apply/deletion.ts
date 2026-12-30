@@ -43,7 +43,7 @@ import type { SqlValue } from "../store/ports.ts";
 import { canonical, type Interval, type IntervalSet, meet, WHOLE } from "../time/index.ts";
 import type { RowConstant } from "./fills.ts";
 import { keyedTable } from "./key-fields.ts";
-import { askingOtherwise, gainedByDefinition } from "./loosened.ts";
+import { askingOtherwise, gainedByDefinition, gainedEmpties, lostEmpties } from "./loosened.ts";
 import { ApplyError, type Change, type PhysicalTable } from "./model.ts";
 import {
   type Cell,
@@ -114,6 +114,11 @@ export interface DeletionRow {
   readonly constants?: readonly RowConstant[];
   /** Its items in the source table but those constants, by `"<event>/<target>/<k>"`. */
   readonly stored: ReadonlyMap<string, StoredItem>;
+  /**
+   * At a cancellation, where `stored`, `contentGiven`, `lastRestated` and `constants` are of the row
+   * without the deletion it cancels: the same of the row as the event met it, that deletion counted.
+   */
+  readonly met?: Pick<DeletionRow, "stored" | "contentGiven" | "lastRestated" | "constants">;
   readonly openCells: readonly OpenCell[];
   /**
    * What the open cells hold, by `cellKey`, where `inShape` converts. A cancellation of before
@@ -876,15 +881,25 @@ function planRows(
     // a value there by the definition before as well, and the results compare with a row that had
     // one. Not in a replay with a write already cleared: that is not the row the event met.
     const earlier = askingOtherwise(row.before ?? [], row.table);
-    const gainedBy = (xs: readonly SettleItem[], s: Settled) =>
-      gainedByDefinition(earlier, row.table, xs, s, row.openCells);
-    const gainedAsMet = (): IntervalSet => {
+    // And the cells that say why it has no value there, which fields made optional alone bring, or
+    // take away, too.
+    const gainedBy = (xs: readonly SettleItem[], s: Settled) => ({
+      values: gainedByDefinition(earlier, row.table, xs, s, row.openCells),
+      empties: gainedEmpties(earlier, row.table, xs, s, row.openCells),
+      lost: lostEmpties(earlier, row.table, xs, s, row.openCells),
+    });
+    const gainedAsMet = () => {
       if (earlier.length === 0 || row.clearedLater || row.staleBefore) return [];
-      const met = registered(row, itemsAfter(seq, row, new Map(), new Set()).items);
+      const met = registered(
+        row,
+        itemsAfter(seq, { ...row, ...row.met }, new Map(), new Set()).items,
+      );
       const as = settleRowChanges(row.table, row.rowId, met, row.openCells, row.count, seq, intent);
-      return gainedBy(met, as.settled);
+      return [gainedBy(met, as.settled)];
     };
-    const gained = canonical([...gainedBy(items, settled), ...gainedAsMet()]);
+    const byDefinition = [gainedBy(items, settled), ...gainedAsMet()];
+    const gained = (field: string): IntervalSet =>
+      canonical(byDefinition.flatMap((x) => [...x.values, ...x.empties(field), ...x.lost(field)]));
     const settledChanges = withoutAddedFields(settling, row.addedSince);
     // A deletion D' confirmed after this event touches the row (only in a replay from empty
     // storage, ./apply.ts `clearedLater`): what this event recorded may rest on what D' removed, so
@@ -936,11 +951,14 @@ function planRows(
       const gone = !isState && !exists && row.count === 0;
       // Only what a definition later than its cells gives it may change, and is settled now, as a
       // replay in which the write is already cleared settles it.
+      const gainedAny = [...settled.cells, ...row.openCells].some(
+        (c) => gained(c.field).length > 0,
+      );
       if (
         !row.staleBefore &&
         !gone &&
         changed &&
-        (gained.length === 0 || movedOutside(row, settled, () => gained))
+        (!gainedAny || movedOutside(row, settled, gained))
       )
         throw inconsistent(seq, `${row.rowId} changes but the deletion does not list it`);
       if (gone || changed || opens.length > 0) changes.push(...settledChanges);
@@ -985,7 +1003,7 @@ function planRows(
       const moved = movedOutside(row, settled, (f) => [
         ...result.stretches.filter((x) => x.field === f).flatMap((x) => x.valid),
         ...(result.gaps ?? []),
-        ...gained,
+        ...gained(f),
       ]);
       if (moved !== undefined) throw inconsistent(seq, `${row.rowId}: ${moved} but is not listed`);
     }
