@@ -636,7 +636,7 @@ Neither tool takes a parameter that asks for less, so a result over the result b
 
 **The `artifact_delete` receipt**: says what was deleted (the Artifact and the number of revisions), that the data in the slot was not touched, and that this cannot be undone: to make it again, hand its Spec to `artifact_create`.
 
-**Artifacts in `deletion_preview` and `deletion_apply`**: when there are `affected_artifacts`, a separate paragraph: `These boards reference this slot; their content will not be deleted, and old revisions keep the original text; removing all revisions can only be done by deleting the board: ar_… (title)`, with the title inside a boundary. One with `shared_with` is followed by the number: `ar_… (title), shared with 2 other accounts`.
+**Artifacts in `deletion_preview` and `deletion_apply`**: when there are `affected_artifacts`, a separate paragraph: `These boards reference this slot; their content will not be deleted, and old revisions keep the original text; removing all revisions can only be done by deleting the board: ar_… (title)`, with the title inside a boundary. One with `shared_with` is followed by the number: `ar_… (title), shared with 2 other accounts`; one with `public` also says that anyone with the link can see it: `ar_… (title), public: anyone with the link can see it`.
 
 **`skill_read`**
 
@@ -1078,6 +1078,7 @@ Iterate on the number of calls, parameter errors and token usage.
 | `GET /v1/artifacts/{id}/shares` | `artifact.shares` (12-artifacts/06-sharing) | — | User session | 200 |
 | `POST /v1/artifacts/{id}/shares` | Always `insufficient_scope` (`web_session`), with the address of the sharing dialog in the viewer: people can only be added there | — | — | 403 |
 | `DELETE /v1/artifacts/{id}/shares/{share}` | `artifact.unshare` | — | User session | 200 |
+| `POST /v1/artifacts/{id}/public`, `/link`, `/link/reset` | The same: publishing, and making or resetting the link, can only be done there too | — | — | 403 |
 | `DELETE /v1/artifacts/{id}/public` | `artifact.unpublish` | — | User session | 200 |
 | `GET /v1/shared` | `shared.list` | `limit`, `cursor` | User session | 200 |
 | `POST /v1/shared/{share}/evaluate` | `shared.evaluate`; `If-None-Match` is written and answered as for `artifact.evaluate`; the response has `Cache-Control: no-store` | Request body | User session | 200 |

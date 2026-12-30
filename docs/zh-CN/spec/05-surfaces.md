@@ -636,7 +636,7 @@ expenses r_01JC… 整行删除：date、category 只来自这句话
 
 **`artifact_delete` 回执**：写删掉了什么（Artifact 与修订数），写明 slot 里的数据没有动，并写明这撤不回：要重建，把它的 Spec 交给 `artifact_create`。
 
-**`deletion_preview` 与 `deletion_apply` 里的 Artifact**：有 `affected_artifacts` 时单列一段：`以下看板引用了这个 slot，它们的内容不会被删除，旧修订保留原文；要去掉全部修订只能删除看板：ar_…（标题）`，标题放在边界里。带 `shared_with` 的在后面写明数目：`ar_…（标题），正分享给 2 个其他账户`。
+**`deletion_preview` 与 `deletion_apply` 里的 Artifact**：有 `affected_artifacts` 时单列一段：`以下看板引用了这个 slot，它们的内容不会被删除，旧修订保留原文；要去掉全部修订只能删除看板：ar_…（标题）`，标题放在边界里。带 `shared_with` 的在后面写明数目：`ar_…（标题），正分享给 2 个其他账户`；带 `public` 的另写明任何拿到链接的人都看得到：`ar_…（标题），正公开着，任何拿到链接的人都看得到`。
 
 **`skill_read`**
 
@@ -1077,6 +1077,7 @@ MCP 端点（Streamable HTTP）挂在 `/mcp`，适配器只有这一份实现；
 | `GET /v1/artifacts/{id}/shares` | `artifact.shares`（12-artifacts/06-sharing） | — | 用户会话 | 200 |
 | `POST /v1/artifacts/{id}/shares` | 一律 `insufficient_scope`（`web_session`），带查看界面里分享弹窗的地址：添加人只能在那里做 | — | — | 403 |
 | `DELETE /v1/artifacts/{id}/shares/{share}` | `artifact.unshare` | — | 用户会话 | 200 |
+| `POST /v1/artifacts/{id}/public`、`/link`、`/link/reset` | 同上：公开、建立与更换链接也只能在那里做 | — | — | 403 |
 | `DELETE /v1/artifacts/{id}/public` | `artifact.unpublish` | — | 用户会话 | 200 |
 | `GET /v1/shared` | `shared.list` | `limit`、`cursor` | 用户会话 | 200 |
 | `POST /v1/shared/{share}/evaluate` | `shared.evaluate`；`If-None-Match` 的写法与回答同 `artifact.evaluate`；响应 `Cache-Control: no-store` | 请求体 | 用户会话 | 200 |

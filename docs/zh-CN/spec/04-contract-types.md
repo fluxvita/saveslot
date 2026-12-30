@@ -3225,7 +3225,7 @@ type ValidationDetailCode =
 | `partially_shown` | — | `target: TargetRef`、`field`、`length`、`shown` |
 | `item_closed` | `resolved` / `superseded` / `expired` / `cancelled` | `resolution?` / `superseded?`（形状同事项详情）；`expired`（`deletion` 的宽限期已过；`slots.cancel_deletion` 撤回一次已过宽限期的整个 slot 的删除也报它）：已执行给 `resolution`（执行一支），尚未执行给 `expires_at`；`slots.cancel_deletion` 只给 `expires_at`；`cancelled`（只有 `slots.cancel_deletion` 报：这次删除已撤回，而日志里没有这次撤回，给不出第一次的结果）：不附别的；待确认的操作：`resolved`（执行中、已执行、失败、已拒绝）或 `expired`（已过期、已作废），不附别的 |
 | `preview_outdated` | — | `preview: DeletionPreviewResult \| SlotDeletionPreviewResult`，其中不含 `confirm` 与 `confirm_expires_at`；这两项与 `preview` 并列，是新的 `dc_` 的。这次删除现在会被拒绝时，没有新预览，这三项都不给，改给 `preview_refused`：会得到的那个错误（`code`、`reason?` 与该错误自己的字段） |
-| `unauthenticated` | `missing` / `invalid` / `revoked` / `expired` / `account_disabled`（服务器模式：租户属主的账户已停用） | — |
+| `unauthenticated` | `missing` / `invalid` / `revoked` / `expired` / `view_expired`（查看凭证到期或验不过，12-artifacts/07-public-links §8）/ `account_disabled`（服务器模式：租户属主的账户已停用） | — |
 | `artifact_outdated` | — | `current_rev`、`current_rev_token`（10 节） |
 | `action_refused` | `changed` / `not_enabled` / `unavailable` / `date_passed` / `future_date` / `row_appeared` / `row_gone` / `span_changed` | `view`（12-artifacts/05-actions §3） |
 | `insufficient_scope` | — | `required_scope: Scope \| "user_session" \| "cli_session" \| "web_session" \| "all_slots"`（`web_session`：只有网页会话能做，分享的几项，12-artifacts/06-sharing §8；另带 `url?: string`，查看界面里分享弹窗的地址，客户端把它给用户，由 TA 在浏览器里打开；没有 `url` 就是这个部署没开查看界面；`cli_session`：只有命令行登录的用户会话能做，工作台会话批准待确认的操作时报；`all_slots`：这项操作需要范围为全部 slot 的凭证——限定了 slot 范围的凭证新建 slot。只对可见的目标报，不泄露范围外的东西） |
@@ -3272,8 +3272,8 @@ type ValidationDetailCode =
 | `artifact.list` | `not_found`（`slot`：`slot` 过滤给的 slot 不存在或不可见） |
 | `artifact.create` / `update` / `restore` | `validation_failed`（`artifact`；含 `patch_test_failed`、`patch_path_missing`、`trial_budget_exceeded`）、`artifact_outdated`、`not_found`（`artifact`、`slot`；`restore` 的 `to_rev` 不在了：`revision`）、`insufficient_scope`（`saveslot.artifact`）、`invalid_argument`（含 `too_many_artifacts`；网页会话的 `update` / `restore`：`queries_need_agent`、`actions_need_agent`）、`unavailable`（`outdated`：存下的 Spec 有这个进程不认识的写法，12-artifacts/01-spec-format §7） |
 | `artifact.shares` / `unshare` / `unpublish` | `not_found`（`artifact`；`unshare` 另有 `share`）、`insufficient_scope`（`user_session`）、`not_in_this_version`（本机模式）、`unavailable` |
-| `artifact.share` / `share_preview` / `link` / `publish` / `reset_link` | `not_found`（`artifact`；`share` 另有 `share`）、`insufficient_scope`（`web_session`）、`not_in_this_version`（本机模式）、`invalid_argument`（`share_unavailable`、`share_linked_table`；`share` 另有 `malformed`、`own_email`、`no_verified_email`、`too_many_shares`；`publish` 另有 `already_public`；`share_preview` 另有 `param` 指到的不合法的参数）、`unavailable`；`share` 与 `publish` 另有 `confirmation_mismatch`（`changed`） |
-| `shared.list` / `open` / `evaluate` | `not_found`（`share`；`open` 的这个会话没有已验证邮箱时另带 `no_verified_email: true`）、`insufficient_scope`（`user_session`）、`not_in_this_version`（本机模式）、`rate_limited`；`list` 另有 `invalid_argument`（`limit`、`cursor`）；`evaluate` 另有 `invalid_argument`（`param` 指到不合法的参数）；`open` 与 `evaluate` 另有 `unavailable` |
+| `artifact.share` / `share_preview` / `link` / `publish` / `reset_link` | `not_found`（`artifact`；`share` 另有 `share`）、`insufficient_scope`（`web_session`；`share_preview` 没有，它在 `/v1` 上没有端点）、`not_in_this_version`（本机模式）、`invalid_argument`（`share_unavailable`、`share_linked_table`；`share` 另有 `malformed`、`own_email`、`no_verified_email`、`too_many_shares`；`publish` 另有 `already_public`；`share_preview` 另有 `param` 指到的不合法的参数）、`unavailable`；`share` 与 `publish` 另有 `confirmation_mismatch`（`changed`） |
+| `shared.list` / `open` / `evaluate` | `not_found`（`share`；`open` 的这个会话没有已验证邮箱时另带 `no_verified_email: true`，部署方配了验证的地址时再带 `verify_email_url: string`）、`insufficient_scope`（`user_session`）、`not_in_this_version`（本机模式）、`rate_limited`；`list` 另有 `invalid_argument`（`limit`、`cursor`）；`evaluate` 另有 `invalid_argument`（`param` 指到不合法的参数）；`evaluate` 凭查看凭证的另有 `unauthenticated`（`view_expired`）；`open` 与 `evaluate` 另有 `unavailable` |
 | `public.evaluate` | `not_found`（`share`）、`rate_limited`、`unavailable` |
 | `artifact.delete` | `artifact_outdated`、`not_found`（`artifact`）、`insufficient_scope`（`saveslot.artifact`） |
 | `artifact.action_view` / `action_enable` / `action_disable` / `action_run` / `action_undo` | 只在 `/web` 上：`action_refused`（`action_enable` 只有 `changed`、`unavailable`）、`not_found`（`artifact`；区块或记录不存在也是它）、`insufficient_scope`（`saveslot.write`）；`action_run`、`action_undo` 另有 `write` 的各种错误与 `idempotency_key_reuse` |
@@ -3563,7 +3563,7 @@ interface SharedEntry {
   unavailable?: true;                  // 所有者的租户暂时打不开
 }
 
-interface SharedEvaluateParams { share: ShareId; params?: Record<ParamName, ParamValue>; if_none_match?: string }
+type SharedEvaluateParams = ({ share: ShareId } | { view: string }) & { params?: Record<ParamName, ParamValue>; if_none_match?: string };   // view：查看凭证，沙箱页用
 type SharedEvaluateResult =
   | SharedEvaluation
   | { not_modified: true; etag: string }

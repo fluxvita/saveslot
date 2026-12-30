@@ -994,7 +994,7 @@
 
 | `code` | 什么时候 |
 |---|---|
-| `unauthenticated` | 凭证缺失（`missing`）、无效（`invalid`）、已吊销（`revoked`）、过期（`expired`）；服务器模式下租户属主的账户已停用（`account_disabled`） |
+| `unauthenticated` | 凭证缺失（`missing`）、无效（`invalid`）、已吊销（`revoked`）、过期（`expired`）；查看凭证到期或验不过（`view_expired`，[`12-artifacts/07-public-links.md`](12-artifacts/07-public-links.md) §8）；服务器模式下租户属主的账户已停用（`account_disabled`） |
 | `insufficient_scope` | 凭证没有所需 scope（含 `resolve` 用了当前凭证不可用的处理方式）；连接实例调用只给用户会话的管理类操作（`required_scope: "user_session"`）；工作台会话批准待确认的操作（`required_scope: "cli_session"`）；限定了 slot 范围的凭证新建 slot，或加外部只读表、改它的指向、调用 `channels.*`（`required_scope: "all_slots"`，见第 12 节与 data-model「外部只读表的改动」） |
 | `reverification_required` | 网页会话或工作台会话发起要确认的操作：记下了，没有执行；给出它的 ID 与过期时刻（[`13-web-viewer/08-reverification.md`](13-web-viewer/08-reverification.md) §3.4） |
 | `rate_limited` | 限流或配额（`quota`）；同一租户已有一次对拍或导入在跑，或服务器模式下这个租户在这个进程里在途的使用已到上限（[`02-architecture.md`](02-architecture.md) §5「限流与配额」）（`busy`；服务器模式下包括在另一个进程里跑的导入）；`activity` 的长轮询等待数到了某一道上限（`busy`，surfaces 第 14 节） |
@@ -1083,7 +1083,7 @@ Artifact 是 Agent 为用户做出来的、slot 数据的长期视图：一份�
 | `shared.evaluate` | 凭共享授权的 ID 求值：只给绑定的列，参数只收声明过的，不给 SQL |
 | `public.evaluate` | 凭公开的链接取结果，不带任何凭证；规则见 [`12-artifacts/07-public-links.md`](12-artifacts/07-public-links.md) |
 
-- **给出访问的**（`artifact.share`、`artifact.publish`、`artifact.reset_link`）与 `artifact.link`、`artifact.share_preview`、`shared.open` 只给网页会话；前三个用户会话来调，报 `insufficient_scope`（`web_session`），带查看界面里分享弹窗的地址（`url`；没开查看界面的没有）。为什么，见 [`12-artifacts/06-sharing.md`](12-artifacts/06-sharing.md) §8。
+- **给出访问的**（`artifact.share`、`artifact.publish`、`artifact.reset_link`）与 `artifact.link`、`artifact.share_preview`、`shared.open` 只给网页会话。前三个与 `artifact.link`，用户会话来调，报 `insufficient_scope`（`web_session`），带查看界面里分享弹窗的地址（`url`；没开查看界面的没有）；后两个在 `/v1` 上没有端点。为什么，见 [`12-artifacts/06-sharing.md`](12-artifacts/06-sharing.md) §8。
 - `artifact.shares`、`artifact.unshare`、`artifact.unpublish` 给租户的用户会话与网页会话；`shared.list`、`shared.evaluate` 给任何账户的用户会话，读的是授权给这个账户的，`shared.list` 也给网页会话，`shared.evaluate` 另收查看凭证。
 - 都不给连接实例，不进 MCP；本机模式报 `not_in_this_version`。
 
