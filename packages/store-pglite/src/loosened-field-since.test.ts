@@ -250,6 +250,29 @@ describe.each(["none", "event", "state"] as const)(
       },
       T,
     );
+    // The deletion settled the row by the definition of now, whichever kind of target its result names.
+    it(
+      "stops a rebuild where the cells the deletion settled since are gone",
+      async () => {
+        await draft([budget([AMOUNT, NOTE], kind as Kind)]);
+        const one = await w("said one", [
+          { ...op({}, "amount", "a1"), intent: "insert", evidence_by_field: undefined },
+        ]);
+        const { target, ver } = one.ops[0];
+        await w("said two", [op({ ...target, ver, intent: "update" }, "note", "n2")]);
+        await draft([budget([LOOSE, NOTE], kind as Kind)]);
+        await drop("said one");
+        const lost = await s.store.write((tx) =>
+          tx.query("DELETE FROM t_t1_v1__ver WHERE rec_to IS NULL RETURNING 1"),
+        );
+        expect(lost.rows).not.toEqual([]);
+        await draft([budget([LOOSE, NOTE, MORE], kind as Kind)]).catch(() => {});
+        expect((await rows("SELECT type FROM log_events ORDER BY seq")).at(-1)?.type).toBe(
+          "schema.migration_failed",
+        );
+      },
+      T,
+    );
     it(
       "is not found while the field is required still",
       async () => {
@@ -411,6 +434,18 @@ describe("the cells of an entity settled since its field was made optional", () 
       T,
     );
   });
+
+  // A replay finds the events after the rebuild in the log already: they settled nothing before it.
+  it.each(["executed", "cancelled"] as const)(
+    "are carried over a rebuild, a deletion after it %s, and the log replays to them",
+    async (how) => {
+      await undone(how === "cancelled");
+      expect(await rebuilt()).toBe("schema.switched");
+      await gone(how, how === "executed" ? "said one" : "said zero");
+      await same();
+    },
+    T,
+  );
 
   // The same definitions are asked by a deletion that touches the row and lists nothing of it, here
   // of a note another covers.
