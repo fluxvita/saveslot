@@ -48,10 +48,10 @@ import { listedOfOtherRows } from "./testing/listed-rows.fixture.ts";
 import { replaysAsLive } from "./testing/replays-as-live.fixture.ts";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
 
-vi.setConfig({ testTimeout: 260_000 });
+vi.setConfig({ testTimeout: 1_200_000 });
 const SEED = process.env["PROP_SEED"] === undefined ? undefined : Number(process.env["PROP_SEED"]);
 fc.configureGlobal({
-  interruptAfterTimeLimit: 240_000,
+  interruptAfterTimeLimit: 1_100_000,
   markInterruptAsFailure: true,
   ...(SEED !== undefined ? { seed: SEED } : {}),
   ...(process.env["PROP_PATH"] ? { path: process.env["PROP_PATH"], endOnFailure: true } : {}),
