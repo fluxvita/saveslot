@@ -111,6 +111,8 @@ The deletion of a whole slot is in the same row as a privacy deletion: it writes
 | One result | 1 MiB | Cut as in [`03-evaluation.md`](03-evaluation.md) §4 "Response size" |
 | All cached results together | 64 MiB | Those nobody has looked at for longest are dropped |
 
+The limits by the minute are token buckets, as the per-tenant one ([`../02-architecture.md`](../02-architecture.md) §5 "Rate limiting and quotas"): each holds at most a minute's number and is refilled evenly at that number a minute. After a quiet spell, up to a minute's number is let through at once, so within one minute at most twice the number is; over a longer time, the number a minute.
+
 The source address is counted first and the gate comes after it, so trying tokens is limited, and does not read the control database first.
 
 ## 6. Where it is stored
