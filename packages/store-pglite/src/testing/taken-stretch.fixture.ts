@@ -115,7 +115,10 @@ export async function history(steps: readonly Step[]) {
   } as never);
   for (const x of steps) {
     if ("take" in x) {
-      const [open] = await rowsOf("SELECT id FROM pending_items WHERE state = 'open'");
+      const [open] = await rowsOf(
+        // Not a write that waits for a person: it has no candidates.
+        "SELECT id FROM pending_items WHERE state = 'open' AND type = 'conflict'",
+      );
       if (open === undefined) return false;
       const item = (await pending(s.store, ctx(), { id: open.id })) as Any;
       const candidate = item.candidates.findIndex(
