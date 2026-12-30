@@ -86,6 +86,25 @@ export async function placesInLog(
 }
 
 /**
+ * For each of `entries`, the `seq` of the events of this log its lists named, on whichever timeline
+ * each list was made (`places`); by the numbers of its list alone for an entry without places.
+ */
+export async function listedSeqs(
+  tx: ReadTx,
+  entries: readonly DeletionEntry[],
+): Promise<number[][]> {
+  const at = await hashesAt(
+    tx,
+    entries.flatMap((e) => (e.places ?? []).map((x) => x.seq)),
+  );
+  return entries.map((e) =>
+    e.places === undefined
+      ? e.positions.map((p) => p.seq)
+      : e.places.flatMap((x) => (at.get(x.seq) === x.hash ? [x.seq] : [])),
+  );
+}
+
+/**
  * Of `held`, blocks holding content, those nobody gave, as `"<seq> <path>"`: releases before 0.7.0
  * listed them in a deletion, and this one does not (09-event-format §5.7). They are the interval as
  * written of an op given neither a start nor an end: two modes, no date, and a base write that has no
