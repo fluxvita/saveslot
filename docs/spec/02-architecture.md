@@ -1450,7 +1450,7 @@ The service process's operational log for the deployer: request lines and call r
   | `sql_database_error` | A statement of the restricted SQL was refused by the database (its SQLSTATE only) |
   | `linked_catalog` | A `catalog` asked a provider of linked tables for its tables' facts and the provider was at fault: `linked_problem` (`key_refused`, `answer_shape` or `provider_error`); `catalog` answered all the same, the facts unavailable |
   | `internal` | A contract call answered `internal` (its incident, the error's name and code; when what a linked table's provider gave back cannot be used, also `linked_problem`: which item is wrong, from a fixed set (`answer_shape`, `provider_error`, `key_refused`, `no_fields`, `too_many_fields`, `field_name`, `duplicate_field`, `field_type`, `description`, `enum_without_values`, `enum_values`, `aliases`, `quantity_without_unit`, `decimal_without_scale`, `scale`, `time_type`, `time_field`, `no_structure_version`, `structure_version`, `default_window`), without the provider's text, §4 "The provider of linked tables") |
-  | `not_implemented` | A contract call reached a path this version does not have, answered `not_in_this_version` (the parameter's path by structure) |
+  | `not_implemented` | A contract call reached a path this version does not have, answered `not_in_this_version` (the parameter's path by structure; the name of the error it stands for, `cause`, where there is one) |
   | `tool_result_observer_failed` | What observes the tools' results failed (only under evaluation) |
   | `oauth.authorize_failed` | The authorization page ended with an error not handled |
   | `oauth.device_verify_failed` | The device code verification page ended with an error not handled |

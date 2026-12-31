@@ -11,21 +11,21 @@ type Tx = Parameters<Parameters<PgliteTenantStore["write"]>[0]>[0];
 /** An empty cell no item gives says nothing: whether there is one is not looked at. */
 const SPEAKS = "(src_event IS NOT NULL OR no_value IS TRUE OR revoked IS TRUE)";
 
-async function held(tx: Tx, tables: readonly string[], opened: boolean) {
+async function held(tx: Tx, tables: readonly string[]) {
   const out: Record<string, string[]> = {};
   const read = async (name: string, sql: string) => {
     out[name] = (await tx.query<{ r: unknown }>(sql)).rows.map((x) => JSON.stringify(x.r)).sort();
   };
-  const at = opened ? "" : " - 'rec_from' - 'intent'";
   for (const t of tables) {
-    await read(t, `SELECT to_jsonb(x) - 'last_ver' AS r FROM "${t}" x`);
+    await read(t, `SELECT to_jsonb(x) AS r FROM "${t}" x`);
     await read(
       `${t}__ver`,
-      `SELECT to_jsonb(x)${at} AS r FROM "${t}__ver" x WHERE rec_to IS NULL AND ${SPEAKS}`,
+      `SELECT to_jsonb(x) AS r FROM "${t}__ver" x WHERE rec_to IS NULL AND ${SPEAKS}`,
     );
   }
   await read("base_sources", "SELECT to_jsonb(x) AS r FROM base_sources x");
   await read("row_origins", "SELECT to_jsonb(x) AS r FROM row_origins x");
+  await read("entity_keys", "SELECT to_jsonb(x) AS r FROM entity_keys x");
   return out;
 }
 
@@ -43,7 +43,7 @@ export async function settlesFromLog(live: PgliteTenantStore): Promise<void> {
       expect(found.filter((x) => x.damaged).map((x) => `${x.table}/${x.id}`)).toEqual([]);
       const tables = [...new Set(found.map((x) => x.row.table.physical.table))].sort();
       const trial = async (name: string, lose: boolean) => {
-        const before = await held(tx, tables, !lose);
+        const before = await held(tx, tables);
         await tx.query("SAVEPOINT from_log");
         if (lose)
           for (const { row } of found) {
@@ -55,9 +55,10 @@ export async function settlesFromLog(live: PgliteTenantStore): Promise<void> {
             ]);
             for (const x of ["base_sources", "row_origins"])
               await tx.query(`DELETE FROM ${x} WHERE row_id = $1`, [row.rowId]);
+            await tx.query("DELETE FROM entity_keys WHERE entity_id = $1", [row.rowId]);
           }
         await settleFromLog(tx, slot, rows, true);
-        const after = await held(tx, tables, !lose);
+        const after = await held(tx, tables);
         await tx.query("ROLLBACK TO SAVEPOINT from_log");
         await tx.query("RELEASE SAVEPOINT from_log");
         expect({ [name]: after }).toEqual({ [name]: before });

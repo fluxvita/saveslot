@@ -860,8 +860,9 @@ export async function appendCancellation(
         plan.rows.map((r) => ({ table: r.table.id, id: r.id })),
       );
       if (settledAgain > 0) return await done(await appendOnce(tx, plan, d), settledAgain);
-    } catch {
-      // The first error says what stopped it.
+    } catch (again) {
+      // The first error says what stopped it; why putting right did not help is its cause.
+      e.cause ??= again;
     }
     await back();
     throw e;

@@ -1155,6 +1155,34 @@ export function planRowFromLog(
   return { damaged: !may.some(isOpen), changes };
 }
 
+/**
+ * The open cells row `row`, read as for `planRowFromLog`, has by definition `t`, by `cellKey`, each
+ * with its value in canonical form.
+ */
+export function cellsFromLog(
+  seq: Seq,
+  row: DeletionRow,
+  listed: ReadonlySet<string>,
+  t: CompiledBaseTable,
+): Map<string, string> {
+  const items = registered(row, itemsAfter(seq, row, new Map(), listed).items);
+  const { settled } = settleRowChanges(
+    t,
+    row.rowId,
+    items,
+    [],
+    row.count,
+    seq,
+    "",
+    new Set(),
+    new Set(),
+    undefined,
+  );
+  return new Map(
+    settled.cells.map((c) => [cellKey(c), canonicalize((c.value ?? null) as JsonValue)]),
+  );
+}
+
 /** The complement of sorted, disjoint intervals over the whole time. */
 function complement(has: IntervalSet): IntervalSet {
   const out: Interval[] = [];
