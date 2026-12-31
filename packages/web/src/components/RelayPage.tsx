@@ -12,6 +12,7 @@ import { type Opened, readFragment, sandboxAddress } from "../sandbox/address.ts
 import { sandboxStrings } from "../sandbox/i18n.ts";
 import { useViewerTitle } from "../viewer-title.ts";
 import { WebError } from "../web-error.ts";
+import { AddressExpired } from "./SignInAgain.tsx";
 
 /** The link from the start: it may have been made public since. Only when the person asks. */
 export const openAgain = (opened: Opened) => window.location.assign(sandboxAddress({ opened }));
@@ -93,6 +94,9 @@ export function RelayPage({
       ) : (
         <>
           <p>{s.signedInAs(account)}</p>
+          {refused.body?.error["verified_email_expired"] === true && (
+            <AddressExpired locale={locale} />
+          )}
           {refused.body?.error["no_verified_email"] === true && (
             <p>
               {s.noEmail}

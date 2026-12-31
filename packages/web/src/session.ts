@@ -9,6 +9,8 @@ export interface WebSession {
   mode: "local" | "server";
   /** When it expires; in server mode it moves as the session is used (13-web-viewer/02-sessions §2.3). */
   expires_at: string;
+  /** Server mode: where to sign in, as a 401 gives it. */
+  login?: string;
   /** Server mode only: sent in `X-CSRF-Token` with every non-GET request. */
   csrf?: string;
   /** Optional capabilities this deployment turned on; empty for now. Unknown items are ignored. */

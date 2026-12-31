@@ -105,6 +105,10 @@ export interface MockStore {
   >;
   nextDeletionNum: number;
   signedOut: boolean;
+  /** Why, as the 401 says it: `missing` when not given (02-sessions §5). */
+  ended?: "expired" | "invalid";
+  /** The session's verified address counts no more, until somebody signs in (06-sharing §1). */
+  addressExpired?: boolean;
   activity: MockActivity;
   connections: Connection[];
   sharing: MockSharing;
@@ -377,7 +381,7 @@ const session = (scenario: MockScenario): WebSession => ({
   user: scenario.user ?? { id: USER.id, name: USER.name },
   mode: scenario.mode,
   expires_at: EXPIRES,
-  ...(scenario.mode === "server" ? { csrf: own(CSRF, scenario) } : {}),
+  ...(scenario.mode === "server" ? { csrf: own(CSRF, scenario), login: "/oauth/web" } : {}),
   features: [],
   ...(scenario.confirmsInBrowser === false ? { confirms_in_browser: false } : {}),
   version: MOCK_SERVICE_VERSION,
@@ -388,10 +392,14 @@ const error = (status: number, code: string, more: Record<string, unknown> = {})
   return { status, body };
 };
 
-const unauthenticated = (mode: MockScenario["mode"]): MockAnswer => ({
+const unauthenticated = ({ mode, store }: MockScenario): MockAnswer => ({
   status: 401,
   body: {
-    error: { code: "unauthenticated", message: "no web session" },
+    error: {
+      code: "unauthenticated",
+      message: "no web session",
+      reason: store?.ended ?? "missing",
+    },
     ...(mode === "server" ? { login: "/oauth/web" } : {}),
   } satisfies WebErrorBody,
 });
@@ -423,7 +431,11 @@ async function redeem(scenario: MockScenario, req: MockRequest): Promise<MockAns
     )
       return error(400, "code_invalid", { reason: "verifier_mismatch" });
     scenario.signedIn = true;
-    if (scenario.store !== undefined) scenario.store.signedOut = false;
+    if (scenario.store !== undefined) {
+      scenario.store.signedOut = false;
+      delete scenario.store.ended;
+      scenario.store.addressExpired = false;
+    }
     return { status: 200, body: { session: s } };
   }
   // `{session, token?}`, the token in local mode only (README.md, "Settled, and what may change").
@@ -1041,14 +1053,14 @@ export async function handleMock(scenario: MockScenario, req: MockRequest): Prom
     (scenario.state === "unauthenticated" && scenario.signedIn !== true) ||
     scenario.store?.signedOut === true
   ) {
-    return unauthenticated(scenario.mode);
+    return unauthenticated(scenario);
   }
   // Local mode: only the short-lived token a redemption gave, kept in the page's memory; a page
   // reloaded has none, and must be opened again with `saveslot open` (03-local-access §2 step 3).
   if (scenario.mode === "local" && req.headers["x-web-session"] !== own(TOKEN, scenario))
-    return unauthenticated(scenario.mode);
+    return unauthenticated(scenario);
   // A request with Authorization is refused on /web, always (02-sessions §3).
-  if (req.headers["authorization"] !== undefined) return unauthenticated(scenario.mode);
+  if (req.headers["authorization"] !== undefined) return unauthenticated(scenario);
   // A GET is checked when it carries the token (02-sessions §2.2).
   const csrf = req.headers["x-csrf-token"];
   if (
@@ -2083,6 +2095,7 @@ export async function handleMock(scenario: MockScenario, req: MockRequest): Prom
       method,
       body: req.body,
       etag: req.headers["if-none-match"],
+      addressExpired: scenario.store.addressExpired,
     });
     if (answer !== undefined) return answer;
   }

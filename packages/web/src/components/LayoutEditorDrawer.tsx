@@ -64,7 +64,7 @@ export function LayoutEditorDrawer({
 
   return (
     <Overlay label={s.layoutTitle}>
-      <div className="wv-drawer">
+      <div className="wv-drawer" data-unsaved="">
         <div className="wv-drawer-head">
           <h2>{s.layoutTitle}</h2>
           <button type="button" className="wv-btn wv-btn-sm" onClick={onClose}>

@@ -95,7 +95,7 @@ export function RevisionsDrawer({
 
   return (
     <Overlay label={s.revisionsTitle} onEscape={onClose}>
-      <div className="wv-drawer">
+      <div className="wv-drawer" data-unsaved={restoringRev !== null ? "" : undefined}>
         <div className="wv-drawer-head">
           <h2>{s.revisionsTitle}</h2>
           <button type="button" className="wv-btn wv-btn-sm" onClick={onClose}>
