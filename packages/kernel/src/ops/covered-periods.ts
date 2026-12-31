@@ -164,8 +164,8 @@ async function givenAgain(tx: ReadTx, table: string): Promise<(p: Pair) => Delet
   const byRow = new Map<string, Deletion[]>();
   if (cleared.size > 0) {
     const rows = await tx.query<{ seq: unknown; row_id: string }>(
-      `SELECT t.seq, t.body::jsonb ->> 'entity' AS row_id FROM ${READABLE_CONTENT} t
-       WHERE t.seq = ANY($1) AND t.path LIKE 'results/%/target' AND t.body::jsonb ->> 'table' = $2
+      `SELECT t.seq, t.body::jsonb ->> 'entity' AS row_id FROM ${readableContentOf("$1", "x.path LIKE 'results/%/target'")} t
+       WHERE t.body::jsonb ->> 'table' = $2
        ORDER BY t.seq`,
       [[...cleared.keys()], table] as never,
     );
