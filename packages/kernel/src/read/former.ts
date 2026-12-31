@@ -1,7 +1,7 @@
 // The versions whose names still resolve (03-data-model/07-schema-evolution.md «How long an old name is still recognized»):
 // besides the current version, the last 10 retired ones, by count, not by version number (numbers
 // may skip, 04-contract §2). One reading for the restricted SQL's old names and the aliases of a
-// draft.
+// draft. And the enum values the fields of a table had in any version, which a `where` takes.
 
 import type { CompiledSchema } from "@fluxvita/saveslot-contract-core";
 import type { ReadTx } from "../store/ports.ts";
@@ -29,6 +29,35 @@ export async function formerVersions(
     const list = out.get(x.slot_id) ?? [];
     if (list.length < FORMER_VERSIONS) list.push(JSON.parse(x.body) as CompiledSchema);
     out.set(x.slot_id, list);
+  }
+  return out;
+}
+
+/**
+ * The values each enum field of a table had, by the field's ID, over every version the slot was
+ * ever switched to: rows written under one can hold a value the field has no longer.
+ */
+export async function enumValuesEver(
+  tx: ReadTx,
+  slot: string,
+  table: string,
+): Promise<Map<string, Set<string>>> {
+  const r = await tx.query<{ body: string }>(
+    `SELECT c.body FROM schema_versions v
+     JOIN log_content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
+     WHERE v.slot_id = $1 AND v.state IN ('current', 'retired') AND c.body IS NOT NULL`,
+    [slot],
+  );
+  const out = new Map<string, Set<string>>();
+  for (const x of r.rows) {
+    const t = (JSON.parse(x.body) as CompiledSchema).tables.find((y) => y.id === table);
+    if (t?.kind !== "base") continue;
+    for (const f of t.fields) {
+      if (f.type !== "enum") continue;
+      const had = out.get(f.id) ?? new Set<string>();
+      for (const v of f.values) had.add(v);
+      out.set(f.id, had);
+    }
   }
   return out;
 }
