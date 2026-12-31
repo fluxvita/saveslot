@@ -1,5 +1,25 @@
 # @fluxvita/saveslot
 
+## 0.7.1
+
+### Patch Changes
+
+- 99c49f9: Server mode: 0.7.1 upgrades the control database's tables (the control plane's, the external login's and the web viewer's), so every server process has to be stopped once for the upgrade. To go back to 0.7.0 without putting a backup back, stop every process and run `saveslot server downgrade` with 0.7.1: it says what would be lost (every link to an Artifact, what is public, the shares nobody has opened yet, and the email addresses), and asks before it does anything.
+- 27f97c5: Where one of several required fields was made optional, an export could not be imported, nor a log replayed, once the table had been rebuilt (a unit or a type changed) and a write on days with an undone write was deleted. And such a rebuild did not take effect where the undone write had left days without a value. Both work now, and files exported by 0.7.0 import.
+- 99c49f9: Server mode: an Artifact is shared with people by their email address, in one step in the web viewer, and they see it once they open its link signed in with that address; nothing is accepted or confirmed elsewhere any more. This needs a sign-in service that verifies addresses, and `SAVESLOT_TRUST_VERIFIED_EMAIL=on`. Shares made before stay as they are; an invitation still open is withdrawn by the upgrade, and an operation that still waits for a confirmation can only be declined.
+- 99c49f9: An Artifact is shared in one dialog of the web viewer, and what is done there takes effect at once: add a person by email address, or let anyone with the link see it; copy the link or reset it; remove a person; see what changed when it is paused, and resume it. Nobody accepts an invitation any more, and nothing has to be confirmed a second time. The page of an Artifact says who can see it, the list marks the public ones, and `/artifacts/{id}#share` opens the dialog.
+  
+  On the command line, `saveslot artifact share` now opens that dialog instead of making an invitation: an agent can run a command too, so a command gives access to nobody. It takes `--print` in place of `--yes`, and exits with 4 on a server without the web viewer: such a deployment can no longer add shares, only list and remove them. `saveslot artifact unpublish` is new, `saveslot artifact unshare` takes a share only, and `saveslot artifact share-confirm` is gone. The client has `artifacts.unpublish`, and no longer `artifacts.invite` and `artifacts.confirmShare`; the types of an invitation to an Artifact are gone from the contract; `artifact.shares` still has `invitations`, always empty, for the command line of 0.7.0. An invitation or a confirmation of one still waiting from before the upgrade is listed by `saveslot approve`, and can only be rejected.
+- 99c49f9: Server mode: what is shared opens on a page of its own, `/s/`, for anyone with the link of a public Artifact and, once signed in, for the people it was shared with. The page runs in a sandbox: it cannot reach the visitor's session or act for them. The former page `/shared/…` is gone.
+- Updated dependencies [99c49f9]
+- Updated dependencies [99c49f9]
+- Updated dependencies [99c49f9]
+- Updated dependencies [99c49f9]
+- Updated dependencies [99c49f9]
+- Updated dependencies [99c49f9]
+  - @fluxvita/saveslot-daemon@0.7.1
+  - @fluxvita/saveslot-cli@0.7.1
+
 ## 0.7.0
 
 ### Minor Changes

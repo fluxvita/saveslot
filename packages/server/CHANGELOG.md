@@ -1,5 +1,25 @@
 # @fluxvita/saveslot-server
 
+## 0.7.1
+
+### Patch Changes
+
+- 99c49f9: The server keeps one link for each Artifact, and its owner can make the Artifact public and stop. New operations: `artifact.link`, `artifact.reset_link`, `artifact.publish` (all three from the web viewer only; another user session is answered `insufficient_scope` with `required_scope: "web_session"` and the address of the sharing dialog) and `artifact.unpublish`. `artifact.shares` also gives the link, who can open it and how the public one stands.
+- 99c49f9: The server gives what an owner made public to anyone with its link, without signing in: `POST /s/evaluate` on the viewer's origin. A result is kept for up to 15 minutes, so a visit runs no query. Stopping, resetting the link and confirming a privacy deletion take effect within a second; a new revision of the Artifact usually does.
+- b04675b: Visits to a public link with a large page no longer slow down everybody else's requests. The result was written as JSON again for every visit; it is now written once and kept so, and the 64 MiB a process keeps are what they take in memory.
+- 99c49f9: Server mode: an Artifact is shared with people by their email address, in one step in the web viewer, and they see it once they open its link signed in with that address; nothing is accepted or confirmed elsewhere any more. This needs a sign-in service that verifies addresses, and `SAVESLOT_TRUST_VERIFIED_EMAIL=on`. Shares made before stay as they are; an invitation still open is withdrawn by the upgrade, and an operation that still waits for a confirmation can only be declined.
+- 99c49f9: Server mode: what is shared opens on a page of its own, `/s/`, for anyone with the link of a public Artifact and, once signed in, for the people it was shared with. The page runs in a sandbox: it cannot reach the visitor's session or act for them. The former page `/shared/…` is gone.
+- Updated dependencies [99c49f9]
+- Updated dependencies [99c49f9]
+- Updated dependencies [99c49f9]
+- Updated dependencies [b04675b]
+- Updated dependencies [b04675b]
+- Updated dependencies [99c49f9]
+- Updated dependencies [99c49f9]
+- Updated dependencies [99c49f9]
+  - @fluxvita/saveslot-contract@0.7.1
+  - @fluxvita/saveslot-service@0.7.1
+
 ## 0.7.0
 
 ### Minor Changes

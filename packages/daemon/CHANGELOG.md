@@ -1,5 +1,27 @@
 # @fluxvita/saveslot-daemon
 
+## 0.7.1
+
+### Patch Changes
+
+- 99c49f9: The server keeps one link for each Artifact, and its owner can make the Artifact public and stop. New operations: `artifact.link`, `artifact.reset_link`, `artifact.publish` (all three from the web viewer only; another user session is answered `insufficient_scope` with `required_scope: "web_session"` and the address of the sharing dialog) and `artifact.unpublish`. `artifact.shares` also gives the link, who can open it and how the public one stands.
+- 99c49f9: The server gives what an owner made public to anyone with its link, without signing in: `POST /s/evaluate` on the viewer's origin. A result is kept for up to 15 minutes, so a visit runs no query. Stopping, resetting the link and confirming a privacy deletion take effect within a second; a new revision of the Artifact usually does.
+- 99c49f9: Server mode: 0.7.1 upgrades the control database's tables (the control plane's, the external login's and the web viewer's), so every server process has to be stopped once for the upgrade. To go back to 0.7.0 without putting a backup back, stop every process and run `saveslot server downgrade` with 0.7.1: it says what would be lost (every link to an Artifact, what is public, the shares nobody has opened yet, and the email addresses), and asks before it does anything.
+- 99c49f9: Server mode: an Artifact is shared with people by their email address, in one step in the web viewer, and they see it once they open its link signed in with that address; nothing is accepted or confirmed elsewhere any more. This needs a sign-in service that verifies addresses, and `SAVESLOT_TRUST_VERIFIED_EMAIL=on`. Shares made before stay as they are; an invitation still open is withdrawn by the upgrade, and an operation that still waits for a confirmation can only be declined.
+- 99c49f9: Server mode: what is shared opens on a page of its own, `/s/`, for anyone with the link of a public Artifact and, once signed in, for the people it was shared with. The page runs in a sandbox: it cannot reach the visitor's session or act for them. The former page `/shared/…` is gone.
+- Updated dependencies [99c49f9]
+- Updated dependencies [99c49f9]
+- Updated dependencies [99c49f9]
+- Updated dependencies [b04675b]
+- Updated dependencies [b04675b]
+- Updated dependencies [99c49f9]
+- Updated dependencies [99c49f9]
+- Updated dependencies [99c49f9]
+  - @fluxvita/saveslot-service@0.7.1
+  - @fluxvita/saveslot-server@0.7.1
+  - @fluxvita/saveslot-store-pglite@0.7.1
+  - @fluxvita/saveslot-store-postgres@0.7.1
+
 ## 0.7.0
 
 ### Minor Changes
