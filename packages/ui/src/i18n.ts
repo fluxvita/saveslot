@@ -151,6 +151,8 @@ export interface UiStrings {
   spansOngoing: string;
   /** Rows of a chart over time that have no place on it. */
   chartUndatedRows: (n: number) => string;
+  /** Bars of names, where there is no room for the names of all. */
+  chartLargestBars: (drawn: number, all: number) => string;
   /** Under the points of a line chart that has too few of them to draw a line. */
   chartTooFew: string;
   /** A reference band without a name. */
@@ -264,6 +266,7 @@ const STRINGS: Record<ViewerLocale, UiStrings> = {
     chartTooFew: "数据还不够看趋势",
     chartBand: "参考区间",
     chartUndatedRows: (n) => `有 ${n} 行没有日期，未画出`,
+    chartLargestBars: (drawn, all) => `只画了最大的 ${drawn} 个，共 ${all} 个`,
     chartEvenBars: (why) =>
       why === "same_date"
         ? "有几行是同一个日期，柱按行等距排，不按日期间隔"
@@ -379,6 +382,7 @@ const STRINGS: Record<ViewerLocale, UiStrings> = {
     spansOngoing: "Ongoing",
     chartTooFew: "Not enough data for a trend",
     chartBand: "Reference band",
+    chartLargestBars: (drawn, all) => `Only the largest ${drawn} of ${all} are drawn`,
     chartUndatedRows: (n) =>
       n === 1 ? "1 row has no date and is not drawn" : `${n} rows have no date and are not drawn`,
     chartEvenBars: (why) =>

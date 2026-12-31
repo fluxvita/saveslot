@@ -24,6 +24,7 @@ import {
   type ThemeMode,
   toFiniteNumber,
 } from "./chart-theme.ts";
+import { isOfNames } from "./names-axis.ts";
 import type { CellValue, QueryRow } from "./outcome.ts";
 import {
   inOrderOfTime,
@@ -99,8 +100,33 @@ export const bandColors = (mode: ThemeMode) =>
 /** About what the labels of the vertical axis take of a chart's width, in pixels. */
 const AXIS_ROOM = 60;
 /** About how wide a label of the horizontal axis is, in pixels. */
-const textWidth = (text: string): number =>
+export const textWidth = (text: string): number =>
   [...text].reduce((sum, c) => sum + (c > "\u2e7f" ? 12 : 7), 0);
+
+/** The names of bars that stand for one each; `undefined` where the horizontal axis is of something else. */
+export function barNames(
+  block: ChartBlockType,
+  plot: Plotted,
+  colMap: ReadonlyMap<string, ShownColumn>,
+  locale: ViewerLocale,
+): readonly string[] | undefined {
+  if (plot.time !== undefined || (block.kind !== "bar" && block.kind !== "stacked_bar"))
+    return undefined;
+  const meta = colMap.get(block.x);
+  const names = plot.rows.map((r) => formatValue(r[block.x], meta, { compact: true, locale }));
+  return isOfNames(meta, names) ? names : undefined;
+}
+
+/** How large the bar of each row is: what is stacked together, or its first number. */
+export function barSizes(block: ChartBlockType, rows: readonly QueryRow[]): (number | null)[] {
+  const columns = block.y.map((y) => normalizeYSpec(y).column);
+  return rows.map((r) => {
+    const parts = (block.kind === "stacked_bar" ? columns : columns.slice(0, 1))
+      .map((c) => toFiniteNumber(r[c]))
+      .filter((n) => n !== null);
+    return parts.length === 0 ? null : parts.reduce((sum, n) => sum + n, 0);
+  });
+}
 
 /** What ECharts draws a chart from. `even`: over time, one step for each row instead of the real distances. */
 export function cartesianOption({
@@ -113,6 +139,7 @@ export function cartesianOption({
   narrow,
   even,
   snug = false,
+  names,
 }: {
   readonly block: ChartBlockType;
   readonly plot: Plotted;
@@ -125,6 +152,8 @@ export function cartesianOption({
   readonly even: boolean;
   /** Bars side by side without room between them, where they would take more than the smallest gap. */
   readonly snug?: boolean;
+  /** What is written under each bar, on an axis of names. */
+  readonly names?: readonly string[] | undefined;
 }): Record<string, unknown> {
   const { rows, time } = plot;
   const surfaceBg = surfaceBgColor(mode);
@@ -367,7 +396,9 @@ export function cartesianOption({
     const at = (i: number, value: number | null) =>
       overTime !== undefined ? [time?.places[i] ?? null, value] : value;
 
-    const xLabels = rows.map((r) => {
+    const xLabels = rows.map((r, i) => {
+      const name = names?.[i];
+      if (name !== undefined) return name;
       const raw = r[block.x];
       if (time !== undefined) {
         return formatAxisDate(raw, xMeta?.type, locale, includeYear, xMeta?.timeZone);
@@ -385,7 +416,8 @@ export function cartesianOption({
     );
     const yAxisFmt = makeValueAxisFormatter(axisMax, primaryColMeta, locale);
 
-    const forceAllCats = time === undefined && xLabels.length > 0 && xLabels.length <= 7;
+    const forceAllCats =
+      names !== undefined || (time === undefined && xLabels.length > 0 && xLabels.length <= 7);
     const showDots = isLineOrArea && rows.length <= 60;
 
     const dataSeries: Record<string, unknown>[] = ySpecs.map((ys, idx) => {
@@ -608,7 +640,7 @@ export function cartesianOption({
       grid: {
         top: hasLegend ? (narrow ? 54 : 38) : 28,
         right: 12,
-        bottom: forceAllCats && narrow ? 34 : 22,
+        bottom: forceAllCats && narrow && names === undefined ? 34 : 22,
         left: 6,
         containLabel: true,
       },
@@ -622,7 +654,11 @@ export function cartesianOption({
               margin: 10,
               lineHeight: 14,
               formatter: (v: string) =>
-                escapeRichText(narrow && v.length > 3 ? `${v.slice(0, 3)}\n${v.slice(3)}` : v),
+                escapeRichText(
+                  names === undefined && narrow && v.length > 3
+                    ? `${v.slice(0, 3)}\n${v.slice(3)}`
+                    : v,
+                ),
             }
           : {
               hideOverlap: true,

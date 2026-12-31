@@ -12,12 +12,15 @@ import {
 } from "../i18n.ts";
 import {
   bandColors,
+  barNames,
+  barSizes,
   type ChartBlockType,
   cartesianOption,
   isDateless,
   normalizeYSpec,
   type Plotted,
   plotted,
+  textWidth,
   tooFewPoints,
 } from "./cartesian-option.ts";
 import { highlightColor, toFiniteNumber } from "./chart-theme.ts";
@@ -31,6 +34,7 @@ import {
   resolveBand,
   type ThemeMode,
 } from "./echarts-setup.ts";
+import { namesWithRoom } from "./names-axis.ts";
 import type { QueryRow } from "./outcome.ts";
 import { NARROWEST_BAR, type TimedRows } from "./time-axis.ts";
 
@@ -188,6 +192,15 @@ function barRoom(chart: echarts.ECharts, time: TimedRows): number {
   return Math.abs(x(from + time.smallestGap) - x(from));
 }
 
+/** How wide a text of the horizontal axis is drawn in `chart`. */
+function measureIn(chart: echarts.ECharts): (text: string) => number {
+  const context = document.createElement("canvas").getContext("2d");
+  if (context === null) return textWidth;
+  const { fontFamily } = (chart.getOption()["textStyle"] ?? {}) as { fontFamily?: string };
+  context.font = `11.5px ${fontFamily ?? "sans-serif"}`;
+  return (text) => context.measureText(text).width;
+}
+
 function CartesianChartBox({
   block,
   rows,
@@ -208,9 +221,13 @@ function CartesianChartBox({
   const plot = useMemo(() => plotted(block, rows, colMap), [block, rows, colMap]);
   /** Why bars over dates are evenly spaced. */
   const [even, setEven] = useState<"same_date" | "tight">();
-  /** The width a chart over time was last drawn for. */
+  /** The width a chart over time or of names was last drawn for. */
   const [timedWidth, setTimedWidth] = useState(0);
-  const timed = plot.time !== undefined;
+  const names = useMemo(() => barNames(block, plot, colMap, locale), [block, plot, colMap, locale]);
+  /** How many bars there is room for, where there is none for the names of all. */
+  const [drawn, setDrawn] = useState<number>();
+  /** What is drawn depends on the width. */
+  const timed = plot.time !== undefined || names !== undefined;
 
   useLayoutEffect(() => {
     const el = ref.current;
@@ -254,11 +271,15 @@ function CartesianChartBox({
     const el = ref.current;
     if (chart === null || el === null) return;
     const narrow = el.clientWidth > 0 ? el.clientWidth < 440 : isNarrow;
-    const draw = (even: boolean, snug = false) =>
+    const draw = (
+      even: boolean,
+      snug = false,
+      of: { readonly plot: Plotted; readonly names?: readonly string[] } = { plot },
+    ) =>
       chart.setOption(
         cartesianOption({
           block,
-          plot,
+          ...of,
           colMap,
           mode,
           locale,
@@ -270,6 +291,20 @@ function CartesianChartBox({
         true,
       );
     const { time } = plot;
+    if (names !== undefined) {
+      // Without the names, which would take from the width there is for them.
+      draw(false, false, { plot, names: names.map(() => "") });
+      const x = (i: number) => Number(chart.convertToPixel({ xAxisIndex: 0 }, i));
+      const width =
+        names.length > 1 ? Math.abs(x(1) - x(0)) * names.length : Math.max(1, el.clientWidth - 60);
+      const shown = namesWithRoom(names, barSizes(block, plot.rows), width, measureIn(chart));
+      const rows = shown.rows.map((i) => plot.rows[i] as QueryRow);
+      draw(false, false, { plot: { rows, time: undefined }, names: shown.labels });
+      setDrawn(rows.length < names.length ? rows.length : undefined);
+      setEven(undefined);
+      return;
+    }
+    setDrawn(undefined);
     if (time === undefined || !(block.kind === "bar" || block.kind === "stacked_bar")) {
       draw(false);
       setEven(undefined);
@@ -289,9 +324,24 @@ function CartesianChartBox({
     // Near the limit there is no room to leave between the bars of a date.
     else if (beside > 1 && room < 2 * NARROWEST_BAR * beside) draw(false, true);
     setEven(tight && !time.regular ? "tight" : undefined);
-  }, [block, plot, colMap, isNarrow, mode, locale, timedWidth]);
+  }, [block, plot, names, colMap, isNarrow, mode, locale, timedWidth]);
 
   const s = getStrings(locale);
+  /** Each bar's name in full, with its numbers. */
+  const spoken = (all: readonly string[]) =>
+    all
+      .map((name, i) => {
+        const numbers = block.y.map((y) => {
+          const { column, label } = normalizeYSpec(y);
+          const text = formatValue(plot.rows[i]?.[column], colMap.get(column), {
+            compact: false,
+            locale,
+          });
+          return block.y.length > 1 ? `${label} ${text}` : text;
+        });
+        return `${name}: ${numbers.join(", ")}`;
+      })
+      .join("; ");
   const resolved = resolveBand(block.band, plot.rows);
   const bandName = resolved.kind === "none" ? "" : resolved.label.trim();
   const band = bandColors(mode);
@@ -301,6 +351,7 @@ function CartesianChartBox({
       ? [s.chartUndatedRows(plot.time.undated)]
       : []),
     ...(even !== undefined ? [s.chartEvenBars(even)] : []),
+    ...(drawn !== undefined ? [s.chartLargestBars(drawn, plot.rows.length)] : []),
   ];
   return (
     <>
@@ -315,7 +366,13 @@ function CartesianChartBox({
           <span>{bandName}</span>
         </div>
       )}
-      <div ref={ref} className="ss-chart-box" style={{ minHeight }} />
+      <div
+        ref={ref}
+        className="ss-chart-box"
+        style={{ minHeight }}
+        // What is drawn cannot be read by a screen reader, and a name may be shortened or left out.
+        {...(names === undefined ? {} : { role: "img", "aria-label": spoken(names) })}
+      />
       {notes.map((note) => (
         <p key={note} className="ss-note-foot">
           {note}
