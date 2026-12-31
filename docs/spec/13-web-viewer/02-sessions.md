@@ -158,6 +158,7 @@ interface WebSession {
   features: string[];
   help_url?: string;                    // the help link the deployer configured (SAVESLOT_WEB_HELP_URL); absent when none is configured
   home_url?: string;                    // the brand links to SAVESLOT_WEB_HOME_URL when set, otherwise to the Slot list
+  confirms_in_browser?: false;          // server mode only: the confirmation page cannot carry out what this session asks for ([`08-reverification.md`](08-reverification.md) §8 "Known beforehand"); absent when it can, or when it is not known
   version: string;                      // the service's version, the same as /ready's version; the layout editor works only at the viewer's own minor version, and is read-only otherwise
 }
 ```

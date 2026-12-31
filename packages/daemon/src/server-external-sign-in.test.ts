@@ -4,11 +4,13 @@
 // consent page shows it, and its answer gives a code the token endpoint takes. Then "use another
 // account" on that page: the sign-in ends, the same request goes to the platform again, and the
 // code is the other account's; the old login's cookie and code are refused. And `prompt=login`:
-// the request comes back to the consent page only under a login made after it. The platform is the
+// the request comes back to the consent page only under a login made after it. And a confirmation
+// asked for in the web viewer, on the platforms where signing in again cannot carry it out. The platform is the
 // test's: it signs assertions with the test key. On either backend (`pnpm test:postgres` runs this
 // file on PostgreSQL). Fictional names.
 
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -16,6 +18,7 @@ import {
   initControlPlane,
   initExternalLogin,
   initOAuthTables,
+  initWebTables,
   type ServerControlPlane,
   type TenantPoolOptions,
   tokenHash,
@@ -38,6 +41,7 @@ type Store = Awaited<ReturnType<ReturnType<typeof testBackend>["open"]>>;
 const T = 120_000;
 const NOW = "2026-11-21T08:00:00.000Z";
 const PUBLIC = "http://127.0.0.1:8080";
+const VIEWER = "https://view.example";
 const PLATFORM = "https://platform.example";
 const LOGIN_URL = `${PLATFORM}/login`;
 const CELL = "main";
@@ -66,6 +70,7 @@ beforeAll(async () => {
   cp = await initControlPlane(store);
   await initOAuthTables(store);
   await initExternalLogin(store);
+  await initWebTables(store);
   const db: ControlDatabase = {
     read: store.read.bind(store),
     write: store.write.bind(store),
@@ -98,14 +103,20 @@ beforeAll(async () => {
     tenants: { maxOpen: 50, idleSeconds: 300 },
     residueRewriteLimitMb: 64,
     identity: { issuer: PLATFORM, loginUrl: LOGIN_URL, keysFile },
+    web: { origin: VIEWER },
   };
   await CursorKeys.createFile(config.handleKeyFile);
+  // The viewer's files, of which only that they are there matters.
+  const webFiles = join(root, "viewer");
+  mkdirSync(webFiles);
+  writeFileSync(join(webFiles, "index.html"), "<!doctype html><title>saveslot</title>\n");
   server = await runServer({
     config,
     version: "0.0.0-test",
     openControl: async () => db,
     backend,
     now: () => NOW,
+    webFiles,
     // The host's client document, as its address would give it: nothing goes to the network.
     fetchClient: async () => ({
       body: new TextEncoder().encode(
@@ -120,6 +131,37 @@ beforeAll(async () => {
   base = `http://${server.address.host}:${server.address.port}`;
 }, T);
 
+interface Sent {
+  readonly method?: string;
+  readonly headers?: Readonly<Record<string, string>>;
+  readonly body?: string;
+}
+
+/**
+ * A request that names the origin's host, which `fetch` cannot: with the viewer on, each host has
+ * its own paths. Redirects are not followed.
+ */
+function send(path: string, init: Sent = {}, origin = PUBLIC): Promise<Response> {
+  return new Promise((resolve, reject) => {
+    const req = request(
+      `${base}${path}`,
+      { method: init.method ?? "GET", headers: { ...init.headers, host: new URL(origin).host } },
+      (res) => {
+        const chunks: Buffer[] = [];
+        res.on("data", (c: Buffer) => chunks.push(c));
+        res.on("end", () => {
+          const headers = new Headers();
+          for (const [k, v] of Object.entries(res.headersDistinct))
+            for (const x of v ?? []) headers.append(k, x);
+          resolve(new Response(Buffer.concat(chunks), { status: res.statusCode ?? 0, headers }));
+        });
+      },
+    );
+    req.on("error", reject);
+    req.end(init.body);
+  });
+}
+
 /** A browser's cookies: what each answer sets, a cookie of age 0 taken away. */
 class Browser {
   readonly #jar = new Map<string, string>();
@@ -129,11 +171,10 @@ class Browser {
   has(name: string): boolean {
     return this.#jar.has(name);
   }
-  async fetch(path: string, init: RequestInit = {}): Promise<Response> {
-    const r = await fetch(`${base}${path}`, {
-      redirect: "manual",
+  async fetch(path: string, init: Sent = {}): Promise<Response> {
+    const r = await send(path, {
       ...init,
-      headers: { ...(init.headers ?? {}), ...(this.#jar.size > 0 ? { cookie: this.cookie } : {}) },
+      headers: { ...init.headers, ...(this.#jar.size > 0 ? { cookie: this.cookie } : {}) },
     });
     for (const c of r.headers.getSetCookie()) {
       const [pair = "", ...attrs] = c.split(";").map((x) => x.trim());
@@ -168,6 +209,7 @@ async function platformSignsIn(
   sentTo: string,
   sub: string,
   expected: { readonly prompt?: string | null; readonly loginHint?: string | null } = {},
+  claims: Readonly<Record<string, unknown>> = {},
 ): Promise<Response> {
   const at = new URL(sentTo);
   expect(`${at.origin}${at.pathname}`).toBe(LOGIN_URL);
@@ -181,6 +223,7 @@ async function platformSignsIn(
     iss: PLATFORM,
     aud: PUBLIC,
     name: `${sub}@example.com`,
+    ...claims,
   });
   return b.fetch(
     `/oauth/identity/callback?${new URLSearchParams({ state, assertion }).toString()}`,
@@ -226,7 +269,7 @@ async function allow(b: Browser, token: string): Promise<string> {
 
 /** The token endpoint's answer to the code. */
 function tokenFor(code: string): Promise<Response> {
-  return fetch(`${base}/oauth/token`, {
+  return send("/oauth/token", {
     method: "POST",
     headers: FORM,
     body: new URLSearchParams({
@@ -306,8 +349,7 @@ describe("the external login, from the authorization request to the code", () =>
       );
       // The server ended the login, not only the browser's cookie: the old cookie sent again is
       // signed in to nothing, and the code of the ended login is refused.
-      const replayed = await fetch(`${base}${PAGE}`, {
-        redirect: "manual",
+      const replayed = await send(PAGE, {
         headers: { cookie: oldLogin },
       });
       expect(replayed.status).toBe(302);
@@ -356,8 +398,7 @@ describe("the external login, from the authorization request to the code", () =>
       const sent = await b.fetch(login);
       expect(sent.status).toBe(302);
       // The old login on the request's own address, with no sign-in between: a sign-in again.
-      const bare = await fetch(`${base}${login}`, {
-        redirect: "manual",
+      const bare = await send(login, {
         headers: { cookie: oldLogin },
       });
       expect(bare.status).toBe(302);
@@ -397,7 +438,7 @@ describe("the external login, from the authorization request to the code", () =>
       expect([hintedBack.status, hintedBack.headers.get("location")]).toEqual([303, hintedPage]);
 
       // Device code verification: sign in as ext_bo, switch to ext_cy keeping user_code, approve.
-      const devStart = await fetch(`${base}/oauth/device`, {
+      const devStart = await send("/oauth/device", {
         method: "POST",
         headers: FORM,
         body: new URLSearchParams({ client_id: "saveslot-cli" }).toString(),
@@ -463,7 +504,7 @@ describe("the external login, from the authorization request to the code", () =>
       expect(approved.status).toBe(200);
       expect(await approved.text()).toContain("Signed in. You can close this page");
 
-      const poll = await fetch(`${base}/oauth/token`, {
+      const poll = await send("/oauth/token", {
         method: "POST",
         headers: FORM,
         body: new URLSearchParams({
@@ -477,6 +518,94 @@ describe("the external login, from the authorization request to the code", () =>
       const cred = await cp.credential(tokenHash(tok.access_token));
       expect(cred?.tenant).toBe(await tenantOf("ext_cy"));
       expect(cred?.tenant).not.toBe(await tenantOf("ext_bo"));
+    },
+    T,
+  );
+});
+
+/** What of the two answers is read: the session, alone or in the redemption's, and a refusal. */
+interface ViewerAnswer {
+  readonly confirms_in_browser?: false;
+  readonly session: { readonly csrf: string; readonly confirms_in_browser?: false };
+  readonly error: { readonly code: string; readonly pending: string; readonly confirm_url: string };
+}
+
+async function toViewer(
+  method: string,
+  path: string,
+  headers: Readonly<Record<string, string>>,
+  body?: unknown,
+): Promise<{ status: number; cookie: string; json: ViewerAnswer }> {
+  const r = await send(
+    path,
+    {
+      method,
+      headers: { origin: VIEWER, "content-type": "application/json", ...headers },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    },
+    VIEWER,
+  );
+  return {
+    status: r.status,
+    cookie: r.headers.getSetCookie()[0]?.split(";")[0] ?? "",
+    json: (await r.json()) as ViewerAnswer,
+  };
+}
+
+describe("asked for in the web viewer, where signing in again cannot carry it out", () => {
+  // The accounts of the cases above: one address may make only so many new ones.
+  // Signed in an hour ago, and the platform does not ask again: it cannot be told beforehand.
+  const HOUR_AGO = Math.floor(Date.parse(NOW) / 1000) - 3600;
+  it.each([
+    ["never says when the person signed in: the viewer is told at once", "ext_ada", {}, false],
+    [
+      "does not ask the person again: only the page can tell",
+      "ext_bo",
+      { auth_time: HOUR_AGO },
+      undefined,
+    ],
+  ] as const)(
+    "a platform that %s; the page then gives the command line",
+    async (_, sub, claims, told) => {
+      const b = new Browser();
+      const out = await b.fetch(`/oauth/web?code_challenge=${CHALLENGE}`);
+      const back = await platformSignsIn(b, out.headers.get("location") as string, sub, {}, claims);
+      expect(back.status).toBe(303);
+      const entry = await b.fetch(back.headers.get("location") as string);
+      const code = decodeURIComponent(
+        new URL(entry.headers.get("location") as string).hash.slice("#code=".length),
+      );
+      const made = await toViewer("POST", "/web/session", {}, { code, code_verifier: VERIFIER });
+      expect(made.status).toBe(200);
+      const own = { cookie: made.cookie, "x-csrf-token": made.json.session.csrf };
+      // The same from the code and read again, as a page loaded later does.
+      expect(made.json.session.confirms_in_browser).toBe(told);
+      const read = await toViewer("GET", "/web/session", own);
+      expect([read.status, read.json.confirms_in_browser]).toEqual([200, told]);
+
+      const asked = await toViewer("POST", "/web/connections", own, {
+        name: "helper",
+        scopes: ["saveslot.read"],
+      });
+      expect(asked.json.error.code).toBe("reverification_required");
+      const page = new URL(asked.json.error.confirm_url).pathname;
+      const shown = await (await b.fetch(page)).text();
+      const AGAIN = ">Sign in again to continue</a>";
+      expect(shown).toContain(AGAIN);
+      const link = /<a href="([^"]+)">/.exec(shown)?.[1] as string;
+      const again = await platformSignsIn(
+        b,
+        (await b.fetch(link)).headers.get("location") as string,
+        sub,
+        { prompt: "login" },
+        claims,
+      );
+      const marked = await b.fetch(again.headers.get("location") as string);
+      expect(marked.headers.get("location")).toBe(page);
+      const after = await (await b.fetch(page)).text();
+      expect(after).not.toContain(AGAIN);
+      expect(after).not.toContain('value="do"');
+      expect(after).toContain(`saveslot approve ${asked.json.error.pending}`);
     },
     T,
   );

@@ -227,9 +227,21 @@ export interface WebSessionRow {
   readonly name: string;
   /** The verified email address of its login, in the form addresses are compared in; never logged. */
   readonly email?: string;
+  /** Its external login said nothing of when the person signed in: no login of it is ever fresh. */
+  readonly noAuthTime?: true;
   readonly establishedAt: string;
   readonly expiresAt: string;
 }
+
+/**
+ * Of an external login only (`sid`): a local account's says nothing of it either, and needs not.
+ * `hasAuthTime` is null in a session made before it was recorded: not known, so not said.
+ */
+const noAuthTime = (
+  sid: string | null | undefined,
+  hasAuthTime: boolean | null,
+): Pick<WebSessionRow, "noAuthTime"> =>
+  (sid ?? null) !== null && hasAuthTime === false ? { noAuthTime: true } : {};
 
 /** The purpose the CSRF key is derived from the handle key for (02-sessions §2.2 "web CSRF"). */
 export const WEB_CSRF_PURPOSE = "web-csrf";
@@ -397,6 +409,7 @@ export class WebSessions {
             sid: login.sid,
             name: login.name,
             ...(login.email === undefined ? {} : { email: login.email }),
+            ...noAuthTime(login.sid, login.hasAuthTime ?? false),
             establishedAt: o.now,
             expiresAt,
           } satisfies WebSessionRow,
@@ -441,9 +454,10 @@ export class WebSessions {
         established_at: string;
         expires_at: string;
         email: string | null;
+        has_auth_time: boolean | null;
       }>(
-        `SELECT user_id, login, login_sid, name, established_at, expires_at, email FROM web_sessions
-           WHERE token_hash = $1`,
+        `SELECT user_id, login, login_sid, name, established_at, expires_at, email, has_auth_time
+           FROM web_sessions WHERE token_hash = $1`,
         [tokenHash(token)],
       ),
     );
@@ -456,6 +470,7 @@ export class WebSessions {
       sid: s.login_sid ?? undefined,
       name: s.name,
       ...(s.email === null ? {} : { email: s.email }),
+      ...noAuthTime(s.login_sid, s.has_auth_time),
       establishedAt: s.established_at,
       expiresAt: s.expires_at,
     };

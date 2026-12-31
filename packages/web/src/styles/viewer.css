@@ -2481,6 +2481,16 @@ textarea {
   color: var(--ssui-ink-2);
 }
 
+/* A command to copy, in the note above a dialog's fields. */
+.wv-not-here {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.wv-not-here > span {
+  flex-basis: 100%;
+}
+
 .wv-ask-note {
   flex: none;
   margin: 0;

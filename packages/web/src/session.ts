@@ -16,6 +16,11 @@ export interface WebSession {
   /** The deployer's help link, when configured. */
   help_url?: string;
   home_url?: string;
+  /**
+   * The confirmation page cannot carry out what this session asks for: it is confirmed on the
+   * command line. Absent when it can, or when the service does not know.
+   */
+  confirms_in_browser?: false;
   /** The service's version, as `/ready` gives it: the layout editor edits only at its own minor version. */
   version: string;
 }

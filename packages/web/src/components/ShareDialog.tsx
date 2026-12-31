@@ -19,6 +19,7 @@ import type { SharedStrings } from "../i18n-shared.ts";
 import { formatError } from "../pending-helpers.ts";
 import { ActionDialog } from "./ActionDialog.tsx";
 import { Fresh } from "./AskDialogs.tsx";
+import { CopyText } from "./CopyText.tsx";
 import { Overlay } from "./Overlay.tsx";
 import { Gives, WhatChanged } from "./ShareChanges.tsx";
 
@@ -235,7 +236,9 @@ export function ShareDialog({ shares, rev, seen: shown, onSeen, onClose, ...p }:
                     <div className={`wv-banner wv-banner-${told.bad ? "bad" : "good"}`}>
                       <span>{told.text}</span>
                       {told.copy && link.link !== undefined && (
-                        <CopyLink link={link.link} small t={t} />
+                        <CopyText text={link.link} small t={t}>
+                          {t.copyLink}
+                        </CopyText>
                       )}
                     </div>
                   )}
@@ -323,7 +326,9 @@ export function ShareDialog({ shares, rev, seen: shown, onSeen, onClose, ...p }:
                     {t.linkUnread}
                   </p>
                 ) : (
-                  <CopyLink link={link.link} t={t} />
+                  <CopyText text={link.link} t={t}>
+                    {t.copyLink}
+                  </CopyText>
                 )}
                 <details className="wv-share-more" open={link.lost || undefined}>
                   <summary>{t.more}</summary>
@@ -399,53 +404,6 @@ function useLink(
     failed: got.failed === true,
     take: (link: string) => setGot({ link }),
   };
-}
-
-function CopyLink({
-  link,
-  small = false,
-  t,
-}: {
-  readonly link: string | undefined;
-  readonly small?: boolean;
-  readonly t: SharedStrings;
-}) {
-  /** The link that was copied, or could not be: another one was neither. */
-  const [done, setDone] = useState<{ link: string; ok: boolean }>();
-  const of = done?.link === link ? done : undefined;
-  const copy = async () => {
-    if (link === undefined) return;
-    try {
-      await navigator.clipboard.writeText(link);
-      setDone({ link, ok: true });
-    } catch {
-      // Not allowed, or not over HTTPS: given to copy by hand.
-      setDone({ link, ok: false });
-    }
-  };
-  return (
-    <>
-      <button
-        type="button"
-        className={`wv-btn ${small ? "wv-btn-sm" : ""}`}
-        disabled={link === undefined}
-        onClick={() => void copy()}
-      >
-        <span aria-live="polite">{of?.ok ? t.copied : t.copyLink}</span>
-      </button>
-      {of?.ok === false && (
-        <label className="wv-field wv-share-link">
-          <span>{t.copyByHand}</span>
-          <input
-            className="wv-input"
-            readOnly
-            value={of.link}
-            onFocus={(e) => e.currentTarget.select()}
-          />
-        </label>
-      )}
-    </>
-  );
 }
 
 function Person({

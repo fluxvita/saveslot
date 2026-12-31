@@ -39,6 +39,7 @@ export interface WebSession {
   readonly features: readonly string[];
   readonly help_url?: string;
   readonly home_url?: string;
+  readonly confirms_in_browser?: false;
   readonly version: string;
 }
 
@@ -140,6 +141,7 @@ export function webSessionOut(
     features: [],
     ...(web.helpUrl !== undefined ? { help_url: web.helpUrl } : {}),
     ...(web.homeUrl !== undefined ? { home_url: web.homeUrl } : {}),
+    ...(s.noAuthTime ? { confirms_in_browser: false } : {}),
     version: web.version,
   };
 }

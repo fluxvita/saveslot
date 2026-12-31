@@ -235,6 +235,7 @@ In server mode only. It is the kind `operation` of the confirmation page for the
 - It is a link and not a form: a browser checks the redirects after a form's answer against `form-action`, and the platform's login page may be elsewhere. It only starts a login, one that asks the person to sign in again (`promptLogin`).
 - After the login the page is **shown again**, and only then has the button that carries the operation out; signing in carries out nothing by itself.
 - When such a login comes back and is still not fresh, or has carried one out already (the platform did not ask the person to sign in again, or the assertion has no `auth_time`), that is recorded on the operation: the link is not offered again, and the page says to approve it on the command line. The way back carries a mark only this service can make, so no other visit records it.
+- **Known beforehand**: where the assertion a web session came from had no `auth_time`, no login of that platform is fresh, and `WebSession` says so (`confirms_in_browser`, [`02-sessions.md`](02-sessions.md) §5), so that the viewer tells the person before they fill anything in. A platform that gives an `auth_time` but does not ask the person to sign in again cannot be told beforehand: only this page finds out. A local account signs in with its password here, and none of this concerns it.
 
 **Refusing** does not need a fresh login: the user the operation is of can refuse it at any time, which closes it, and nothing is done.
 
