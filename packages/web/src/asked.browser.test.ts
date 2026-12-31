@@ -496,9 +496,19 @@ it(
     await page.reload();
     const told = async () => {
       await words.waitFor();
-      const at = await words.boundingBox();
-      const first = await dialogOf(page).locator("input, fieldset, p").first().boundingBox();
-      expect(at?.y).toBeLessThan(first?.y ?? 0);
+      // What is read first moves the dialog, which is centered, when it comes: both are measured
+      // after it, and at once.
+      await dialogOf(page).getByText(s.loading, { exact: true }).waitFor({ state: "detached" });
+      const FIRST = "input, fieldset, p";
+      const [at, first] = await dialogOf(page)
+        .locator(`.wv-not-here, ${FIRST}`)
+        .evaluateAll(
+          // biome-ignore lint/suspicious/noExplicitAny: elements of the page; no DOM types here.
+          (all: any[], of) =>
+            of.map((x) => all.find((e) => e.matches(x))?.getBoundingClientRect().y as number),
+          [".wv-not-here", FIRST],
+        );
+      expect(at).toBeLessThan(first ?? 0);
       const note = dialogOf(page).locator(".wv-not-here");
       expect(await note.locator("code").innerText()).toBe("saveslot approve");
       expect(await note.getByRole("button", { name: s.pendingCopyCommand }).count()).toBe(1);
