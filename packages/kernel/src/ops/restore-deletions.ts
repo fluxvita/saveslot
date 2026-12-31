@@ -73,6 +73,7 @@ import {
   planCancellation,
   type SettledAgainListener,
 } from "./deletion-cancel.ts";
+import type { DerivedBehindListener } from "./deletion-derived.ts";
 import { appendTombstone, type ExecutionReason } from "./deletion-execute.ts";
 import { type DeletionPlan, planDeletionOf } from "./deletion-plan.ts";
 import { entryFromLog, loggedDeletions, slotInRestoredLog } from "./deletion-registry.ts";
@@ -1070,6 +1071,7 @@ export async function reapplyDeletions(o: {
   readonly order?: readonly DeletionId[] | undefined;
   readonly onPositionsLeftOut?: LeftOutListener | undefined;
   readonly onRowsSettledAgain?: SettledAgainListener | undefined;
+  readonly onDerivedBehind?: DerivedBehindListener | undefined;
 }): Promise<DeletionsReapplied> {
   // Carrying out a deletion again, or replaying, refreshes derived tables: their rules are
   // evaluated, and a host calls this without having opened the tenant to serve.
@@ -1376,6 +1378,7 @@ async function confirmAgain(
     readonly now: Instant;
     readonly restoreCount: number;
     readonly onPositionsLeftOut?: LeftOutListener | undefined;
+    readonly onDerivedBehind?: DerivedBehindListener | undefined;
   },
   entry: DeletionEntry,
   origin: "restored_unconfirmed" | "restored_pending",
@@ -1391,7 +1394,7 @@ async function confirmAgain(
       ...(origin === "restored_unconfirmed" ? { confirmedAtRestore: o.restoreCount } : {}),
     };
     await o.anchor.putDeletion(o.tenant, next);
-    await appendDeletion(tx, plan, {
+    const { behind } = await appendDeletion(tx, plan, {
       id: entry.deletion,
       dueAt,
       actor: "system",
@@ -1399,12 +1402,13 @@ async function confirmAgain(
       origin,
       newId: () => `pi_${randomCrockford(16)}`,
     });
-    return next;
+    return { next, behind: { slot: plan.slot, tables: behind } };
   });
+  tellBehind(o, written?.behind);
   // Committed: the entry is pending now, without the restore that gave its due time. A failure here is
   // left to the re-entry (`intent` × pending), or leaves that mark, which no later restore reads.
-  if (written?.confirmedAtRestore !== undefined) {
-    await o.anchor.putDeletion(o.tenant, unmarked({ ...written, state: "pending" }));
+  if (written?.next.confirmedAtRestore !== undefined) {
+    await o.anchor.putDeletion(o.tenant, unmarked({ ...written.next, state: "pending" }));
   }
 }
 
@@ -1425,26 +1429,42 @@ async function confirmExecutedAgain(
     readonly tenant: TenantId;
     readonly now: Instant;
     readonly onPositionsLeftOut?: LeftOutListener | undefined;
+    readonly onDerivedBehind?: DerivedBehindListener | undefined;
   },
   entry: DeletionEntry,
 ): Promise<void> {
-  await o.store.write(async (tx) => {
+  const behind = await o.store.write(async (tx) => {
     const plan = await planAgain(tx, entry);
-    if (plan === undefined) return;
+    if (plan === undefined) return undefined;
     tellLeftOut(o, entry, await leftOut(tx, entry, plan));
     await o.anchor.putDeletion(o.tenant, await listedAgain(tx, unmarked(entry), plan));
-    await appendExecutedAgain(tx, entry.deletion, plan, o.now);
+    return {
+      slot: plan.slot,
+      tables: await appendExecutedAgain(tx, entry.deletion, plan, o.now),
+    };
   });
+  tellBehind(o, behind);
 }
 
-/** The confirmation of `plan` an `executed` entry gets again (`restored_executed`, due at once), in `tx`. */
+/** Tells the host, once its step is committed, of the derived tables it did not compute in full. */
+function tellBehind(
+  o: { readonly onDerivedBehind?: DerivedBehindListener | undefined },
+  x: Parameters<DerivedBehindListener>[0] | undefined,
+): void {
+  if (x !== undefined && x.tables.length > 0) o.onDerivedBehind?.(x);
+}
+
+/**
+ * The confirmation of `plan` an `executed` entry gets again (`restored_executed`, due at once), in
+ * `tx`; the derived tables it did not compute in full.
+ */
 async function appendExecutedAgain(
   tx: Tx,
   id: DeletionId,
   plan: DeletionPlan,
   now: Instant,
-): Promise<void> {
-  await appendDeletion(tx, plan, {
+): Promise<readonly string[]> {
+  const { behind } = await appendDeletion(tx, plan, {
     id,
     dueAt: now,
     actor: "system",
@@ -1452,6 +1472,7 @@ async function appendExecutedAgain(
     origin: "restored_executed",
     newId: () => `pi_${randomCrockford(16)}`,
   });
+  return behind;
 }
 
 /** A confirmation or withdrawal step 4 would make that this version refuses. */
@@ -2401,6 +2422,7 @@ async function withdraw(
     readonly store: TenantStore;
     readonly now: Instant;
     readonly onRowsSettledAgain?: SettledAgainListener | undefined;
+    readonly onDerivedBehind?: DerivedBehindListener | undefined;
   },
   id: DeletionId,
 ): Promise<void> {
@@ -2409,14 +2431,15 @@ async function withdraw(
     // Withdrawn since the rows were read: nothing to append.
     if (d === undefined || d.state !== "pending") return undefined;
     await notFrozenByAnother(tx, d.slot, id);
-    const { settledAgain } = await appendCancellation(tx, await planCancellation(tx, d), {
+    const { settledAgain, behind } = await appendCancellation(tx, await planCancellation(tx, d), {
       actor: "system",
       now: o.now,
       origin: "restore_cancel",
     });
-    return { slot: d.slot, rows: settledAgain };
+    return { slot: d.slot, rows: settledAgain, tables: behind };
   });
-  if (put !== undefined && put.rows > 0) o.onRowsSettledAgain?.(put);
+  if (put !== undefined && put.rows > 0) o.onRowsSettledAgain?.({ slot: put.slot, rows: put.rows });
+  tellBehind(o, put && { slot: put.slot, tables: put.tables });
 }
 
 /**

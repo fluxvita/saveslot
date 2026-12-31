@@ -187,11 +187,19 @@ async function refreshTable(
     own.rows.map((x) => (JSON.parse(x.body) as { partition: string }).partition),
   );
   const parts = written.rows.filter((p) => !later.has(p.partition_id));
-  const now = await recomputed(tx, seq, schema, t, parts);
+  const emptiedOf = (p: { target: string }) =>
+    (JSON.parse(p.target) as { emptied: boolean }).emptied;
+  const now = await recomputed(
+    tx,
+    seq,
+    schema,
+    t,
+    parts.map((p) => ({ group_key: p.group_key, emptied: emptiedOf(p) })),
+  );
   return parts.flatMap((p): Change[] => {
     const partition = p.partition_id as PartitionId;
     const row = now.get(p.group_key);
-    const emptied = (JSON.parse(p.target) as { emptied: boolean }).emptied;
+    const emptied = emptiedOf(p);
     if (emptied !== (row === undefined))
       throw new ApplyError(
         "inconsistent",
@@ -203,32 +211,45 @@ async function refreshTable(
   });
 }
 
-/** The rule's rows for these partitions now, by group key (JCS). */
+/**
+ * The rule's rows for these partitions now, by group key (JCS). Where the rule fails on the data,
+ * each by itself: one it fails on that its last derived write emptied has no row, as a deletion or
+ * a cancellation leaves it (09-event-format §5.7); any other stops the replay.
+ */
 async function recomputed(
   tx: Tx,
   seq: Seq,
   schema: CompiledSchema,
   t: CompiledDerivedTable,
-  parts: readonly { readonly group_key: string }[],
+  parts: readonly { readonly group_key: string; readonly emptied: boolean }[],
 ): Promise<Map<string, DerivedRow>> {
   const e = evaluateRule(schema, t.id);
-  const queries =
-    parts.length > ONE_BY_ONE
-      ? [e.all]
-      : parts.map((p) => e.partition(JSON.parse(p.group_key) as readonly FieldValue[]));
   const out = new Map<string, DerivedRow>();
-  try {
-    await evaluating(async () => {
-      for (const q of queries)
+  /** Reads `q`'s rows into `out`; the rule's failure, if it fails, the statement undone. */
+  const read = async (q: ReturnType<typeof e.partition>) => {
+    await tx.query("SAVEPOINT rule_alone");
+    try {
+      await evaluating(async () => {
         for (const r of (await tx.query<Record<string, unknown>>(q.sql, q.params as never)).rows) {
           const d = e.decode(r);
           if (d !== undefined) out.set(canonicalize(d.key as unknown as JsonValue), d);
         }
-    });
-  } catch (x) {
-    if (x instanceof RuleEvaluationError)
-      throw new ApplyError("inconsistent", seq, `recomputing table ${t.id}: ${x.message}`);
-    throw x;
+      });
+      await tx.query("RELEASE SAVEPOINT rule_alone");
+      return undefined;
+    } catch (x) {
+      if (!(x instanceof RuleEvaluationError)) throw x;
+      await tx.query("ROLLBACK TO SAVEPOINT rule_alone");
+      await tx.query("RELEASE SAVEPOINT rule_alone");
+      return x;
+    }
+  };
+  if (parts.length > ONE_BY_ONE && (await read(e.all)) === undefined) return out;
+  out.clear();
+  for (const p of parts) {
+    const failed = await read(e.partition(JSON.parse(p.group_key) as readonly FieldValue[]));
+    if (failed !== undefined && !p.emptied)
+      throw new ApplyError("inconsistent", seq, `recomputing table ${t.id}: ${failed.message}`);
   }
   return out;
 }

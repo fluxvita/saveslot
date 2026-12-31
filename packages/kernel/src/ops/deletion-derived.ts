@@ -6,26 +6,41 @@
 //
 // `refreshDerivedAround` is the one entry both use: it reads the groups the affected rows are in
 // before, lets the caller append and apply its own events, then refreshes the derived tables those
-// rows reach on the state they left and appends the derived writes to that operation.
+// rows reach on the state they left and appends the derived writes to that operation. One that reads
+// a field a schema switch filled is computed whole: before 0.7.3 the switch left it as it was, with
+// what it holds under groups the rows are no longer in. A rule that fails on the data refuses a
+// deletion asked for; a cancellation, and a deletion a restore makes up, are never stopped by it:
+// the table is then computed group by group, and a group the rule fails on emptied.
 
 import type {
   CompiledDerivedTable,
   CompiledSchema,
+  FieldValue,
   PartitionId,
   PrincipalId,
   Seq,
   TableId,
 } from "@fluxvita/saveslot-contract-core";
 import { applyEvents, eventsOf } from "../apply/index.ts";
-import { type BaseChange, type DerivedWrite, derivedWrites, memberKeys } from "../derive/index.ts";
+import { slotVersions } from "../apply/shapes.ts";
+import {
+  type Attempt,
+  type BaseChange,
+  type DerivedWrite,
+  derivedWrites,
+  memberKeys,
+} from "../derive/index.ts";
 import type { BlockAddress } from "../judge/index.ts";
 import { contributionKey } from "../judge/model.ts";
 import type { BaseCitations } from "../judge/taken.ts";
 import { continueOperation, type NewEvent, type PreparedOperation } from "../log/index.ts";
-import { type RecomputedPartition, RuleEvaluationError } from "../rules/index.ts";
+import type { RecomputedPartition } from "../rules/index.ts";
 import { derivedLayout } from "../rules/rsql/index.ts";
 import type { ReadTx, Tx } from "../store/ports.ts";
 import { WriteError } from "../write/errors.ts";
+import { readsFilled } from "./filled-rows.ts";
+import { orFailed } from "./or-failed.ts";
+import { ruleFailed } from "./wrong-partitions.ts";
 
 /** A row a deletion (or its cancellation) affects, by its table's ID. */
 export interface AffectedRow {
@@ -38,7 +53,18 @@ export interface DerivedAround {
   readonly last: PreparedOperation;
   /** The derived writes appended, in order; none when no derived table reads an affected row. */
   readonly derived: readonly DerivedWrite[];
+  /**
+   * The derived tables, by ID, whose rule failed on the data and that were brought as near as they
+   * could be (`failWhole` false): `values.repair` puts them right once the rule no longer fails.
+   */
+  readonly behind: readonly TableId[];
 }
+
+/** Told of the derived tables a deletion or a cancellation went on without computing in full. */
+export type DerivedBehindListener = (x: {
+  readonly slot: string;
+  readonly tables: readonly string[];
+}) => void;
 
 /** Whether a stored derived table of `schema` reads one of `tables`. */
 export function derivedReads(schema: CompiledSchema, tables: Iterable<string>): boolean {
@@ -48,19 +74,16 @@ export function derivedReads(schema: CompiledSchema, tables: Iterable<string>): 
   );
 }
 
-/** A rule failing on the data fails the deletion as it fails a write (`rule_eval_failed`). */
-async function asWriteError<T>(step: () => Promise<T>): Promise<T> {
-  try {
-    return await step();
-  } catch (e) {
-    if (e instanceof RuleEvaluationError) {
-      throw new WriteError("validation_failed", "a derived rule failed on the data", {
-        reason: "write",
-        details: [{ code: "rule_eval_failed", sql_reason: "runtime" }],
-      });
-    }
-    throw e;
-  }
+/** A rule failing on the data refuses the deletion (`rule_eval_failed`), saying of which table. */
+function refusedByRule(t: CompiledDerivedTable): WriteError {
+  return new WriteError(
+    "validation_failed",
+    `the rule of derived table ${t.name} fails on the data, so what is deleted could stay in it: correct the value it fails on, or change the rule, then delete`,
+    {
+      reason: "write",
+      details: [{ table: t.name, code: "rule_eval_failed", sql_reason: "runtime" }],
+    },
+  );
 }
 
 /**
@@ -77,6 +100,12 @@ export async function refreshDerivedAround(
     readonly rows: readonly AffectedRow[];
     readonly actor: PrincipalId;
     readonly newPartitionId: () => PartitionId;
+    /**
+     * Where a rule fails on the data: fail, so that nothing deleted stays in a group not computed;
+     * otherwise (a cancellation, a deletion a restore makes up, neither of which may be stopped by
+     * it) compute group by group, and empty each group the rule fails on.
+     */
+    readonly failWhole: boolean;
   },
   append: () => Promise<PreparedOperation>,
 ): Promise<DerivedAround> {
@@ -88,27 +117,69 @@ export async function refreshDerivedAround(
       input.rows.map((r) => r.table),
     )
   ) {
-    return { last: await append(), derived: [] };
+    return { last: await append(), derived: [], behind: [] };
   }
   const query = async (sql: string, params: readonly unknown[]) =>
     tx.query<Record<string, unknown>>(sql, params as never);
-  // The groups the rows are in before: read before the caller's events are applied.
-  const before = await asWriteError(() => memberKeys({ query, schema: input.schema, changes }));
+  // `part`, a derived table's; undefined where its rule fails on the data and it may not stop this.
+  const attempt = async <R>(t: CompiledDerivedTable, part: () => Promise<R>) => {
+    if (!input.failWhole) {
+      const r = await orFailed(tx, async () => ({ is: await part() }), ruleFailed);
+      return "failed" in r ? undefined : r.is;
+    }
+    try {
+      return await part();
+    } catch (e) {
+      if (ruleFailed(e)) throw refusedByRule(t);
+      throw e;
+    }
+  };
+  const tables = input.schema.tables.filter((t) => t.kind === "derived");
+  // The groups the rows are in before: read before the caller's events are applied. A table without
+  // them is computed whole.
+  const before = new Map<TableId, ReadonlyMap<string, readonly FieldValue[]>>();
+  for (const t of tables) {
+    const keys = await attempt(t, () =>
+      memberKeys({ query, schema: input.schema, changes, tables: new Set([t.id]) }),
+    );
+    for (const [id, x] of keys ?? []) before.set(id, x);
+  }
   const appended = await append();
-  const recomputed = new Map<PartitionId, RecomputedPartition>();
-  const derived = await asWriteError(() =>
-    derivedWrites({
-      query,
-      schema: input.schema,
-      changes,
-      before,
-      newPartitionId: input.newPartitionId,
-      readPos: appended.events.at(-1)?.seq as Seq,
-      recomputed,
-      everyPartition: true,
-    }),
+  const whole = readsFilled(
+    input.schema,
+    await slotVersions(tx, input.schema.slot),
+    new Set(input.rows.map((r) => r.table)),
   );
-  if (derived.length === 0) return { last: appended, derived };
+  const recomputed = new Map<PartitionId, RecomputedPartition>();
+  const derived: DerivedWrite[] = [];
+  const behind: TableId[] = [];
+  for (const t of tables) {
+    const compute = async (alone?: Attempt) => {
+      const of = new Map<PartitionId, RecomputedPartition>();
+      const writes = await derivedWrites({
+        query,
+        schema: input.schema,
+        changes,
+        before,
+        newPartitionId: input.newPartitionId,
+        readPos: appended.events.at(-1)?.seq as Seq,
+        recomputed: of,
+        everyPartition: true,
+        whole,
+        tables: new Set([t.id]),
+        ...(alone !== undefined ? { alone } : {}),
+      });
+      return { writes, of };
+    };
+    let r = await attempt(t, () => compute());
+    if (r === undefined) {
+      behind.push(t.id);
+      r = await compute((part) => attempt(t, part));
+    }
+    derived.push(...r.writes);
+    for (const [id, x] of r.of) recomputed.set(id, x);
+  }
+  if (derived.length === 0) return { last: appended, derived, behind };
   const more = await continueOperation(
     tx,
     appended,
@@ -125,7 +196,7 @@ export async function refreshDerivedAround(
     ),
   );
   await applyEvents(tx, eventsOf(more), { recomputed });
-  return { last: more, derived };
+  return { last: more, derived, behind };
 }
 
 /** What a deletion lists of the derived writes, and the groups whose key it clears. */

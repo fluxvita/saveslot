@@ -58,7 +58,7 @@ export async function wrongPartitions(
 }
 
 /** Those of one derived table; none of one computed when read. */
-export async function wrongIn(
+async function wrongIn(
   tx: ReadTx,
   schema: CompiledSchema,
   t: CompiledDerivedTable,
