@@ -250,6 +250,75 @@ describe.each(["none", "event", "state"] as const)(
       },
       T,
     );
+    // Each deletion records its change against the last mark, not against what the definition of now
+    // makes of the row before it (03-deletion «First-creation mark (recomputed)»).
+    it.each([
+      ["executed", false],
+      ["cancelled", false],
+      ["executed", true],
+      ["cancelled", true],
+    ] as const)(
+      "registers no write that later deletions took as the first creation (%s, one left by an earlier version: %s)",
+      async (how, earlier) => {
+        const register = async () =>
+          (await rows("SELECT origin_seq FROM row_origins")).map((x) => Number(x.origin_seq));
+        const wrote = async (words: string) => {
+          const [x] = await rows(
+            `SELECT b.seq FROM log_content c JOIN log_events e ON e.seq = c.seq
+             JOIN log_events b ON b.op = e.op AND b.type = 'write.base'
+             WHERE c.path = 'text' AND c.body LIKE $1`,
+            [`%${words}%`],
+          );
+          return Number(x.seq);
+        };
+        await draft([budget([AMOUNT, NOTE], kind as Kind)]);
+        const one = await w("said one", [
+          { ...op({}, "amount", "a1"), intent: "insert", evidence_by_field: undefined },
+        ]);
+        const { target, ver } = one.ops[0];
+        const two = await w("said two", [op({ ...target, ver, intent: "update" }, "note", "n2")]);
+        const at = { ...target, ver: two.ops[0].ver, intent: "update" };
+        await w("said three", [op(at, "amount", "a3")]);
+        const [first, second, third] = [
+          await wrote("said one"),
+          await wrote("said two"),
+          await wrote("said three"),
+        ];
+        expect(await register()).toEqual([first]);
+        const deletions = [await drop("said one")];
+        expect(await register()).toEqual([third]);
+        await draft([budget([LOOSE, NOTE], kind as Kind)]);
+        deletions.push(await drop("said three"));
+        expect(await register()).toEqual([second]);
+        if (earlier) {
+          // Earlier versions recorded no change here, and the register stayed at the write taken.
+          await s.store.write(async (tx) => {
+            await tx.query(
+              `DELETE FROM log_content WHERE path LIKE 'recreated/%'
+               AND seq = (SELECT max(seq) FROM log_events WHERE type = 'deletion.confirmed')`,
+            );
+            await tx.query("UPDATE row_origins SET origin_seq = $1", [third]);
+          });
+          await same();
+        }
+        deletions.push(await drop("said two"));
+        expect(await register()).toEqual([]);
+        await same();
+        if (how === "cancelled") {
+          await end(how, (deletions[2] as Any).id);
+          expect(await register()).toEqual([second]);
+          await end(how, (deletions[1] as Any).id);
+          expect(await register()).toEqual([second]);
+          await end(how, (deletions[0] as Any).id);
+          expect(await register()).toEqual([first]);
+        } else {
+          for (const d of deletions) await end(how, d.id);
+          expect(await register()).toEqual([]);
+        }
+        await same();
+      },
+      T,
+    );
     // The deletion settled the row by the definition of now, whichever kind of target its result names.
     it(
       "stops a rebuild where the cells the deletion settled since are gone",

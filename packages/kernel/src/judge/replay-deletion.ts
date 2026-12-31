@@ -37,7 +37,7 @@
 // a table that could be referred to when it was written, an awaiting revoke whose item lists no referrer that would take
 // effect (`revoke_awaiting_now_effective`).
 
-import type { BizPoint, FieldId, FieldValue } from "@fluxvita/saveslot-contract-core";
+import type { BizPoint, FieldId, FieldValue, Seq } from "@fluxvita/saveslot-contract-core";
 import {
   bounds,
   canonical,
@@ -1102,6 +1102,8 @@ export function* deletionSteps(
   given?: RowState,
   /** The fields the tables read otherwise than the log gives (`rowResultSteps`). */
   misread?: ReadonlySet<FieldId>,
+  /** The first creation the log last recorded (`rowResultSteps`). */
+  marked?: { readonly origin: Seq | undefined },
 ): Steps<DeletionResult> {
   // The state before it: the records as written, unless a pending deletion or a cancellation's
   // keeping in effect makes it otherwise.
@@ -1132,7 +1134,18 @@ export function* deletionSteps(
     others,
   );
   const changed = [...deleted].filter((k) => !pendingBefore.has(k));
-  return yield* resultOf(table, records, before, replay, changed, items, latest, [], misread);
+  return yield* resultOf(
+    table,
+    records,
+    before,
+    replay,
+    changed,
+    items,
+    latest,
+    [],
+    misread,
+    marked,
+  );
 }
 
 /** `deletionSteps` in one go. */
@@ -1165,6 +1178,7 @@ function* resultOf(
   /** Items put back that no contribution put back gives and the event does not restate. */
   back: readonly ItemRef[] = [],
   misread?: ReadonlySet<FieldId>,
+  marked?: { readonly origin: Seq | undefined },
 ): Steps<DeletionResult> {
   // The intervals of existence items deleted, put back or restated, and of write-backs that only
   // register restated, before (as last given) and after.
@@ -1205,6 +1219,7 @@ function* resultOf(
     replay.restated,
     existenceTouched,
     misread,
+    marked,
   );
   yield;
   return {
@@ -1289,6 +1304,8 @@ export function* cancellationSteps(
   replayOthers?: ReplayOthers,
   /** The row as stored, where that is not the replay with the deletion: what the results change. */
   stored?: RowState,
+  /** The first creation the log last recorded (`rowResultSteps`). */
+  marked?: { readonly origin: Seq | undefined },
 ): Steps<CancellationResult> {
   const pendingBefore = new Set([...others, ...cancelled]);
   const kept0 = log.keptEffective;
@@ -1386,7 +1403,18 @@ export function* cancellationSteps(
     )
     .map((x) => ({ event: x.event, target: x.target, k: x.k }));
   return {
-    ...(yield* resultOf(table, records, stored ?? before, replay, changed, items, latest, back)),
+    ...(yield* resultOf(
+      table,
+      records,
+      stored ?? before,
+      replay,
+      changed,
+      items,
+      latest,
+      back,
+      undefined,
+      marked,
+    )),
     keptEffective,
   };
 }

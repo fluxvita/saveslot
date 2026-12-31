@@ -106,6 +106,7 @@ import { droppedIn, replayShape } from "../write/plan.ts";
 import { everConfirmsOthers, proposalPolicies, readSlots, rowEvents } from "../write/reads.ts";
 import { actorsOf, type Interval, intervalOut } from "../write/receipt.ts";
 import {
+  creationInLog,
   decodeDeletionRecords,
   type RowContext,
   refIn,
@@ -1480,6 +1481,7 @@ export async function planDeletionOf(
           replayOthers,
           state,
           await misreadFields(tx, slot, slotShapes, table, id),
+          { origin: creationInLog(events, prior.events) },
         ),
       );
       if (ctx.dropped === true) result = { ...result, items: noItems(result.items) };
