@@ -297,14 +297,14 @@ async function asOpened(tx: Tx, slot: string, d: RowFromLog, c: Cells): Promise<
   const now = cellsFromLog(d.seq, d.row, d.listed, lastOf(d).by);
   const opened = new Map(c.rows.map((r) => [cell(r).key, lastOf(d)]));
   const looking = new Set(opened.keys());
-  // One operation may settle the row more than once: only what its last event left is in the tables.
-  const ends = d.settlers.filter((x, i) => d.settlers[i + 1]?.op !== x.op).reverse();
+  // One operation may settle the row more than once: a cell has the intent of the event that opened it.
+  const back = d.settlers.toReversed();
   const erased = (await erasedStretches(tx, d.table, [d.id])).get(d.id) ?? [];
   const anew = (s: Settler, key: string) =>
     erased.some((x) => x.to === s.op) ||
     s.fields?.includes((JSON.parse(key) as string[])[0] as string) === true;
-  for (const [i, s] of ends.slice(1).entries()) {
-    for (const k of looking) if (anew(ends[i] as Settler, k)) looking.delete(k);
+  for (const [i, s] of back.slice(1).entries()) {
+    for (const k of looking) if (anew(back[i] as Settler, k)) looking.delete(k);
     if (looking.size === 0) break;
     let then: ReadonlyMap<string, string>;
     try {
