@@ -7,12 +7,13 @@ import {
   importIntoStaging,
   loadRsql,
   type PassedGroup,
+  query,
   reconcileLog,
   repairValues,
   writeExport,
 } from "@fluxvita/saveslot-kernel";
-import { fillsNotFollowedForTests } from "@fluxvita/saveslot-kernel/testing";
-import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { filledRowsForTests, fillsNotFollowedForTests } from "@fluxvita/saveslot-kernel/testing";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { bodyOf } from "./testing/export-file.fixture.ts";
 import {
   AMOUNT,
@@ -36,11 +37,25 @@ import {
   w,
 } from "./testing/filled-constants.fixture.ts";
 
+// A switch goes ahead of a deletion still pending on the table, as 0.6.0 let it.
+const goesAhead = vi.hoisted(() => ({ on: false }));
+vi.mock("../../kernel/src/pending/switch-block.ts", async (original) => {
+  const real = await original<{ switchBlock: (...a: unknown[]) => Promise<unknown> }>();
+  return {
+    ...real,
+    switchBlock: async (...a: unknown[]) => (goesAhead.on ? undefined : real.switchBlock(...a)),
+  };
+});
+
 useFilledConstants(false);
 beforeAll(async () => {
   await loadRsql();
 }, T);
-afterEach(() => fillsNotFollowedForTests(false));
+afterEach(() => {
+  fillsNotFollowedForTests(false);
+  filledRowsForTests(false);
+  goesAhead.on = false;
+});
 
 const tally = (sql: string) => ({
   name: "tally",
@@ -53,6 +68,16 @@ const BY_OWNER = tally("SELECT owner AS k, count(*) AS n FROM budget GROUP BY ow
 /** A group by two fields, so that a row filled can leave one another row stays in. */
 const BY_EITHER = tally(
   "SELECT coalesce(owner, note) AS k, count(*) AS n FROM budget GROUP BY coalesce(owner, note)",
+);
+const LAST = tally(
+  "SELECT coalesce(owner, note) AS k, max(amount) AS n FROM budget GROUP BY coalesce(owner, note)",
+);
+/** Two fields that can each be filled, one after the other. */
+const BY_THREE = tally(
+  "SELECT coalesce(owner, place, note) AS k, count(*) AS n FROM budget GROUP BY coalesce(owner, place, note)",
+);
+const THREE = tally(
+  "SELECT coalesce(owner, note) AS k, count(*) AS n FROM budget GROUP BY coalesce(owner, note) HAVING count(*) >= 3",
 );
 const HAVING = tally(
   "SELECT note AS k, count(*) AS n FROM budget GROUP BY note HAVING count(owner) = 0",
@@ -293,6 +318,174 @@ describe.each(["none", "event"] as const)("a table of kind %s", (kind) => {
         derived_groups_passed: [{ table: "t2", reason: "cannot_tell" }],
         derived_groups_passed_total: 1,
       });
+    },
+    T,
+  );
+
+  it(
+    "the row that stayed lost only a value the rule sums up: it is still in the group, so without the write that emptied it later, stops",
+    async () => {
+      fillsNotFollowedForTests(true);
+      await draft([budget([AMOUNT, text("owner"), text("note")], kind), LAST]);
+      const put = async (word: string, set: Any) =>
+        (
+          await w(`we said ${word}`, [
+            { table: "budget", intent: "insert", set: { ...set, ...on } },
+          ])
+        ).ops[0];
+      const stays = await put("stays", { amount: "a", owner: "x" });
+      const correct = async (word: string, ver: string, set: Any) =>
+        (await w(word, [{ table: "budget", ...stays.target, ver, intent: "correct", set }])).ops[0];
+      const summed = await correct("goneword", stays.ver, { amount: "b" });
+      await put("filled", { amount: "c", note: "x" });
+      await draft([budget([AMOUNT, FILLED, text("note")], kind), LAST]);
+      await correct("we said moved", summed.ver, { owner: "cid" });
+      const emptied = await lastOf('["x"]');
+      await gone();
+      expect((await reconciled()).passed).toEqual([]);
+      await without(emptied);
+      await expect(reconciled()).rejects.toThrow(/gives no row, its last derived write one/);
+    },
+    T,
+  );
+
+  it(
+    "a group another row stayed in, too small for its HAVING since the switch: gone past",
+    async () => {
+      fillsNotFollowedForTests(true);
+      await draft([budget([AMOUNT, text("owner"), text("note")], kind), THREE]);
+      const put = (word: string, set: Any) =>
+        w(`we said ${word}`, [{ table: "budget", intent: "insert", set: { ...set, ...on } }]);
+      await put("goneword", { amount: "g", owner: "y" });
+      await put("stays", { amount: "a", owner: "x" });
+      await put("filled", { amount: "b", note: "x" });
+      await put("filled too", { amount: "c", note: "x" });
+      await draft([budget([AMOUNT, FILLED, text("note")], kind), THREE]);
+      await gone();
+      expect(await imported()).toEqual(['["x"]']);
+      expect((await reconciled()).passed).toEqual(['["x"]']);
+    },
+    T,
+  );
+
+  const one = async (word: string, set: Any) =>
+    (await w(`we said ${word}`, [{ table: "budget", intent: "insert", set: { ...set, ...on } }]))
+      .ops[0];
+  const correct = async (word: string, was: Any, set: Any) =>
+    (
+      await w(`we said ${word}`, [
+        { table: "budget", ...was.target, ver: was.ver, intent: "correct", set },
+      ])
+    ).ops[0];
+  const OPTIONAL = [AMOUNT, text("owner"), text("note")];
+  const REQUIRED = [AMOUNT, FILLED, text("note")];
+
+  it.each([BY_EITHER, THREE])(
+    "a row filled is deleted by this version, which computes the table whole: nothing to go past",
+    async (rule) => {
+      fillsNotFollowedForTests(true);
+      await draft([budget(OPTIONAL, kind), rule]);
+      await one("stays", { amount: "a", owner: "x" });
+      await one("filled", { amount: "b", note: "x" });
+      await one("goneword", { amount: "c", note: "x" });
+      await draft([budget(REQUIRED, kind), rule]);
+      fillsNotFollowedForTests(false);
+      filledRowsForTests(true);
+      await gone();
+      expect(await imported()).toEqual([]);
+      expect(await reconciled()).toEqual({ passed: [], different: 0 });
+    },
+    T,
+  );
+
+  it.each(["executed", "cancelled"] as const)(
+    "a deletion pending at the switch, %s after it, and another confirmed after it: the group left is gone past",
+    async (how) => {
+      fillsNotFollowedForTests(true);
+      await draft([budget(OPTIONAL, kind), BY_EITHER]);
+      await one("early", { amount: "a", owner: "y" });
+      await one("firstword", { amount: "b", owner: "y" });
+      await one("goneword", { amount: "c", owner: "z" });
+      await one("filled", { amount: "d", note: "x" });
+      const d = await confirm(await preview("firstword"), "dc_first");
+      goesAhead.on = true;
+      await draft([budget(REQUIRED, kind), BY_EITHER]);
+      const last = await confirm(await preview("goneword"), "dc_last");
+      await end(how, d.deletion.id);
+      await end("executed", last.deletion.id);
+      fillsNotFollowedForTests(false);
+      expect(await imported()).toEqual(['["x"]']);
+      expect((await reconciled()).passed).toEqual(['["x"]']);
+    },
+    T,
+  );
+
+  it(
+    "deleted, cancelled and deleted again: a group it came back to is not one the switch left",
+    async () => {
+      fillsNotFollowedForTests(true);
+      await draft([budget(OPTIONAL, kind), BY_EITHER]);
+      await one("early", { amount: "a", owner: "ann" });
+      await one("goneword", { amount: "b", owner: "ann" });
+      await one("filled", { amount: "c", note: "x" });
+      await draft([budget(REQUIRED, kind), BY_EITHER]);
+      const d = await confirm(await preview("goneword"), "dc_first");
+      await end("cancelled", d.deletion.id);
+      const again = await confirm(await preview("goneword"), "dc_again");
+      await end("executed", again.deletion.id);
+      fillsNotFollowedForTests(false);
+      expect(await imported()).toEqual(['["x"]']);
+      expect((await reconciled()).passed).toEqual(['["x"]']);
+    },
+    T,
+  );
+
+  const PLACE = text("place", { required: true, backfill: { const: "p" } });
+  /** The second of two switches fills `owner` with `into`. */
+  const twice = async (into: string, more: () => Promise<unknown>) => {
+    fillsNotFollowedForTests(true);
+    const [owner, note] = [text("owner"), text("note")];
+    await draft([budget([AMOUNT, owner, text("place"), note], kind), BY_THREE]);
+    await one("early", { amount: "a", owner: "ann", place: "p" });
+    // Gives the group its key before what is deleted is written, and moves on.
+    const key = await one("key", { amount: "k", owner: "x", place: "p" });
+    await one("goneword", { amount: "b", owner: "ann", place: "p" });
+    const filled = await one("filled", { amount: "c", note: "x" });
+    await correct("moved on", key, { owner: "ann" });
+    await more();
+    await draft([budget([AMOUNT, owner, PLACE, note], kind), BY_THREE]);
+    const second = text("owner", { required: true, backfill: { const: into } });
+    await draft([
+      budget([AMOUNT, second, text("place", { required: true }), note], kind),
+      BY_THREE,
+    ]);
+    return filled;
+  };
+
+  it(
+    "two switches, the second taking the last row out: the group is gone past",
+    async () => {
+      await twice("cid", () => one("placed", { amount: "d", place: "x" }));
+      await gone();
+      expect(await imported()).toEqual(['["x"]']);
+      expect((await reconciled()).passed).toEqual(['["x"]']);
+    },
+    T,
+  );
+
+  it(
+    "two switches, the second putting a row into the group the first left: without the write that emptied it later, stops",
+    async () => {
+      const filled = await twice("x", async () => {});
+      const [row] = (
+        (await query(s.store, ctx(), { table: "budget" } as never)) as Any
+      ).rows.filter((r: Any) => r.row === filled.target.row);
+      await correct("moved", { target: filled.target, ver: row.ver }, { owner: "dan" });
+      const emptied = await lastOf('["x"]');
+      await gone();
+      expect((await reconciled()).passed).toEqual([]);
+      await without(emptied);
+      await expect(reconciled()).rejects.toThrow(/gives no row, its last derived write one/);
     },
     T,
   );

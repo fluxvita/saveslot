@@ -7,15 +7,15 @@
 //
 // Nothing in the log marks such a switch, and nothing has to: its operation has no derived write of
 // the table at all, where a switch that computes it records each partition whose result changed.
-// Which groups it left is worked out as it is replayed, with the table's rows before it and after:
-// - the group a row the switch filled was in, and is in no more, where no row whose content is all
-//   there is in it: with one there the group stayed, and what emptied it later is in the log;
-// - a group that had a row, and has none (a rule with `HAVING` or `WHERE`).
-// A row that lost some of what the rule reads to a deletion since may be in another group in the
-// replay than it was in the store: it may still count in one that had no row left there, or have
-// kept one that has none here. With such a row in the table it cannot be told for sure that the
-// switch left a group. The replay goes past it all the same, or the log of a sound store could not
-// be replayed, and says that it cannot tell (`PassedGroup.reason`).
+// Which groups it left is worked out as it is replayed: of those a row the switch filled was in before
+// it or is in after it (no other changed), the ones the rule gives no row for after it.
+//
+// A row that lost something to a deletion confirmed after the switch, of what decides its group, may
+// be in another group in the replay than it was in the store. It is left out of what the rule is asked of:
+// had it been in the group in the store, its next change, that deletion at the latest, would have
+// computed the group again, and the group's last derived write would come after the switch. That a
+// log without this write reads the same cannot be told here, so a group is said to be left behind
+// for sure only where there is no such row (`PassedGroup.reason`).
 // A log whose switch computed the table, all of those writes then taken out, reads the same: the
 // chain of the event headers tells, not this.
 //
@@ -63,9 +63,16 @@ export const passedGroups = (all: readonly PassedGroup[]): PassedGroups =>
         derived_groups_passed_total: all.length,
       };
 
-/** The groups a switch left, by key (JCS); whether for sure. */
+/** What a switch did to the groups, by key (JCS): it left those of `touched` but those of `given`. */
 interface Left {
-  readonly groups: ReadonlySet<string>;
+  /**
+   * Those a row filled was in, before or after; undefined: not known for the rule, any may be. What
+   * says which it was in is there: the releases that left tables behind delete nothing of a row
+   * filled, and a deletion that does computes the table whole.
+   */
+  readonly touched: ReadonlySet<string> | undefined;
+  /** Those the rule gives a row after it. */
+  readonly given: ReadonlySet<string>;
   readonly sure: boolean;
 }
 
@@ -94,9 +101,14 @@ export class LeftBehind {
   by(table: string, key: string, last: Seq): LeftAt | undefined {
     const from = Math.max(last, ...(this.#computed.get(table) ?? []));
     const since = [...(this.#left.get(table) ?? [])].filter(([seq]) => seq > from);
-    const known = since.filter(([, x]) => x?.groups.has(key) === true);
-    const [at, x] = known.find(([, x]) => x?.sure === true) ?? known[0] ?? [];
-    if (at !== undefined) return { at, how: x?.sure === true ? "left_behind" : "cannot_tell" };
+    const known = since.flatMap(([at, x]) => (x === undefined ? [] : [{ at, ...x }]));
+    // The last to touch it left it, unless one after gave it a row again: that row's leaving is a
+    // write of its own.
+    const at = known.findLast((x) => x.touched?.has(key) !== false)?.at;
+    if (at !== undefined && known.at(-1)?.given.has(key) === false) {
+      const sure = known.length === since.length && known.every((x) => x.sure);
+      return { at, how: sure ? "left_behind" : "cannot_tell" };
+    }
     const failed = since.find(([, x]) => x === undefined);
     return failed === undefined ? undefined : { at: failed[0], how: "rule_fails" };
   }
@@ -113,18 +125,11 @@ export async function currentSchema(tx: ReadTx, slot: string): Promise<CompiledS
   return body == null ? undefined : (JSON.parse(body) as CompiledSchema);
 }
 
-interface Groups {
-  /** Those with a row. */
-  readonly rows: ReadonlySet<string>;
-  /** By row of the base table, the group it is in, if any; empty where the rule is not narrowable. */
-  readonly of: ReadonlyMap<string, string>;
-}
-
 interface Before {
   readonly table: CompiledDerivedTable;
   readonly filled: readonly string[];
-  /** Undefined: the rule fails on the rows as the replay has them. */
-  readonly groups: Groups | undefined;
+  /** The groups they are in; undefined: not known for the rule. */
+  readonly groups: ReadonlySet<string> | undefined | "rule_fails";
 }
 
 /** The derived tables an operation has a derived write of. */
@@ -168,7 +173,7 @@ export async function beforeSwitch(
       ...new Set(t.rule.depends_on.flatMap((d) => filled.get(d.table)?.get(d.field) ?? [])),
     ];
     if (rows.length > 0)
-      out.push({ table: t, filled: rows, groups: await groupsOf(tx, schema, t) });
+      out.push({ table: t, filled: rows, groups: await groupsOf(tx, schema, t, rows) });
   }
   return out;
 }
@@ -188,54 +193,44 @@ export async function afterSwitch(
     const t = schema.tables.find((x) => x.id === was.id);
     // Dropped, or another rule: what it held went with the switch.
     if (t?.kind !== "derived" || t.rule.version !== was.rule.version) continue;
-    const now = then === undefined ? undefined : await groupsOf(tx, schema, t);
-    if (then === undefined || now === undefined) {
+    const now = then === "rule_fails" ? then : await groupsOf(tx, schema, t, filled);
+    const cleared = await clearedRows(tx, seq, schema, t);
+    const given = now === "rule_fails" ? now : await givenOn(tx, schema, t, cleared);
+    if (then === "rule_fails" || now === "rule_fails" || given === "rule_fails") {
       left.note(t.id, seq, undefined);
       continue;
     }
-    left.note(t.id, seq, leftOf(filled, then, now, await clearedRows(tx, seq, schema, t)));
+    left.note(t.id, seq, {
+      touched: then === undefined || now === undefined ? undefined : new Set([...then, ...now]),
+      given,
+      sure: cleared.length === 0,
+    });
   }
 }
 
-/** The groups left by a switch that filled the rows `filled`; `cleared`: see `clearedRows`. */
-function leftOf(
-  filled: readonly string[],
-  then: Groups,
-  now: Groups,
-  cleared: ReadonlySet<string>,
-): Left {
-  const kept = new Set([...now.of].flatMap(([row, key]) => (cleared.has(row) ? [] : [key])));
-  const moved = filled.flatMap((row) => {
-    const key = then.of.get(row);
-    return key === undefined || now.of.get(row) === key || kept.has(key) ? [] : [key];
-  });
-  return {
-    groups: new Set([...moved, ...[...then.rows].filter((key) => !now.rows.has(key))]),
-    sure: cleared.size === 0,
-  };
-}
-
 /**
- * The rows of `t`'s base table with a contribution before `seq`, on a field the rule reads or on
- * the row's existence, that was deleted since: in the replay they may be in another group than they
- * were in the store. By addresses only.
+ * The rows of `t`'s base table with a contribution before the switch at `seq`, on the row's existence
+ * or a field that decides which groups have a row (`placing`), that a deletion confirmed after it
+ * took: what one confirmed before took was not there in the store either (0.6.0 let a switch go ahead
+ * of a deletion still pending). By addresses only.
  */
 async function clearedRows(
   tx: ReadTx,
   seq: Seq,
   schema: CompiledSchema,
   t: CompiledDerivedTable,
-): Promise<ReadonlySet<string>> {
-  const { base } = evaluateRule(schema, t.id);
-  const read = t.rule.depends_on.filter((d) => d.table === base).map((d) => d.field);
+): Promise<readonly string[]> {
+  const { base, placing } = evaluateRule(schema, t.id);
+  const read = placing ?? t.rule.depends_on.filter((d) => d.table === base).map((d) => d.field);
   const r = await tx.query<{ row: string }>(
     `SELECT DISTINCT e.target_row AS row FROM log_content c JOIN log_events e ON e.seq = c.seq
-     WHERE (c.removed_by IS NOT NULL OR c.placeholder_of IS NOT NULL) AND e.type = 'write.base'
+     WHERE (c.placeholder_of > $2 OR c.removed_by > $2) AND e.type = 'write.base'
        AND e.target_table = $1 AND e.seq < $2 AND c.path ~ $3
-       AND split_part(c.path, '/', 2) = ANY($4)`,
+       AND split_part(c.path, '/', 2) = ANY($4)
+       AND NOT EXISTS (SELECT 1 FROM pending_blocks p WHERE p.seq = c.seq AND p.path = c.path)`,
     [base, seq, CONTRIBUTION.source, ["existence", ...read]] as never,
   );
-  return new Set(r.rows.map((x) => x.row));
+  return r.rows.map((x) => x.row);
 }
 
 /** Notes the derived tables an operation that computes one whole (a switch, a repair) has writes of. */
@@ -243,35 +238,52 @@ export async function noteComputed(tx: ReadTx, op: Seq, seq: Seq, left: LeftBehi
   for (const t of await writtenIn(tx, op)) left.computed(t, seq);
 }
 
+const text = (key: unknown) => canonicalize(key as JsonValue);
+
+/** The groups `rows` are in, by key; undefined where a row's groups are not known for the rule. */
 async function groupsOf(
   tx: ReadTx,
   schema: CompiledSchema,
   t: CompiledDerivedTable,
-): Promise<Groups | undefined> {
+  rows: readonly string[],
+): Promise<ReadonlySet<string> | undefined | "rule_fails"> {
   const e = evaluateRule(schema, t.id);
-  const text = (key: unknown) => canonicalize(key as JsonValue);
+  if (!e.narrowable) return undefined;
+  const found = await orFails(tx, e.membersAmong(rows));
+  return found === "rule_fails" ? found : new Set(found.map((r) => text(e.decodeMember(r).key)));
+}
+
+/** The groups the rule gives a row on the rows of the base table but `cleared`, by key. */
+async function givenOn(
+  tx: ReadTx,
+  schema: CompiledSchema,
+  t: CompiledDerivedTable,
+  cleared: readonly string[],
+): Promise<ReadonlySet<string> | "rule_fails"> {
+  const e = evaluateRule(schema, t.id);
+  const found = await orFails(tx, cleared.length === 0 ? e.all : e.without(cleared));
+  if (found === "rule_fails") return found;
+  return new Set(
+    found.flatMap((r) => {
+      const d = e.decode(r);
+      return d === undefined ? [] : [text(d.key)];
+    }),
+  );
+}
+
+/** The rows of `q`; where the rule fails on the data, the statement undone. */
+async function orFails(
+  tx: ReadTx,
+  q: { readonly sql: string; readonly params: readonly unknown[] },
+): Promise<readonly Record<string, unknown>[] | "rule_fails"> {
   await tx.query("SAVEPOINT groups_left");
   try {
-    return await evaluating(async () => {
-      const rows = new Set<string>();
-      for (const r of (await tx.query<Record<string, unknown>>(e.all.sql, e.all.params as never))
-        .rows) {
-        const d = e.decode(r);
-        if (d !== undefined) rows.add(text(d.key));
-      }
-      const of = new Map<string, string>();
-      if (e.narrowable) {
-        const q = e.members;
-        for (const r of (await tx.query<Record<string, unknown>>(q.sql, q.params as never)).rows) {
-          const m = e.decodeMember(r);
-          of.set(m.row, text(m.key));
-        }
-      }
-      return { rows, of };
-    });
+    return await evaluating(
+      async () => (await tx.query<Record<string, unknown>>(q.sql, q.params as never)).rows,
+    );
   } catch (x) {
     await tx.query("ROLLBACK TO SAVEPOINT groups_left");
-    if (x instanceof RuleEvaluationError) return undefined;
+    if (x instanceof RuleEvaluationError) return "rule_fails";
     throw x;
   } finally {
     await tx.query("RELEASE SAVEPOINT groups_left");
