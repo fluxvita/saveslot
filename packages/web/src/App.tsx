@@ -294,6 +294,7 @@ export function App({
     back,
     pending: toReadAgain,
     signingOut: personSignsOut,
+    notSignedOut,
   } = again;
 
   // Another tab signed in as another user: this page's requests are refused from then on, and it
@@ -377,12 +378,13 @@ export function App({
         setState({ kind: "signed_out", login: err.login });
       } else {
         // Keep the current active session intact and surface the error instead of faking signed_out.
+        notSignedOut();
         setSignOutError(err instanceof WebError ? `${err.message} (${err.code})` : String(err));
       }
     } finally {
       setSigningOut(false);
     }
-  }, [client, signingOut, personSignsOut]);
+  }, [client, signingOut, personSignsOut, notSignedOut]);
 
   const s = getStrings(locale);
   const route = parseRoute(pathname);

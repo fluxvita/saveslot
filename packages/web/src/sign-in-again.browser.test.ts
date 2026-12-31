@@ -233,6 +233,36 @@ it(
 );
 
 it(
+  "signing out failed and the page is used on: what is typed when the session expires stays",
+  async (ctx) => {
+    if (skipped()) return ctx.skip();
+    const page = await open("/connections");
+    const went = wentToSignIn(page);
+    await page.route("**/web/logout", (r) => r.fulfill({ status: 503, body: "" }));
+    await button(page, s.signOut).click();
+    await page.getByRole("alert").waitFor();
+    await button(page, s.asked.issue).click();
+    const name = page.getByRole("dialog", { name: s.asked.issue }).getByLabel(s.asked.issueName);
+    await name.fill("Script");
+    end("expired");
+    await restored(page);
+    await expired(page).waitFor();
+    await button(page, a.later).click();
+    expect(await name.inputValue()).toBe("Script");
+    // With nothing to lose it is signed out, as the person wanted, and does not sign in by itself.
+    await name.fill("");
+    await page.keyboard.press("Escape");
+    await restored(page);
+    await leftByPerson(page).waitFor();
+    expect(went).toEqual([]);
+    end();
+    store().signedOut = false;
+    await page.context().close();
+  },
+  T,
+);
+
+it(
   "after signing out, a reload and a new tab stay signed out, until the person signs in",
   async (ctx) => {
     if (skipped()) return ctx.skip();

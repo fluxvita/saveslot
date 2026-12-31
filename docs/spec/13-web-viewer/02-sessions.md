@@ -61,7 +61,7 @@ When the viewer finds it has no web session:
 - Only while the page is visible. One that learned it in the background reads `GET /web/session` again when it comes to the foreground, and leaves only when it is still refused as `expired`; another tab may have signed in, or the session may have been voided.
 - Not while something typed is not saved, or an operation is being asked for or waits for confirmation: it says that the session expired, keeps what was typed on the page, and leaves the button to the person; once the same account is signed in in another tab, the page goes on.
 - Once: refused again when it comes back, it shows the button.
-- Not after the person signed out: the page stays signed out, whatever the answer to `POST /web/logout` was.
+- Not after the person signed out: the page stays signed out, whatever the answer to `POST /web/logout` was. Where signing out failed and the page is used on, what is not saved when the session expires is still kept, and asked about as above.
 
 It does the same, by the same rules, where the session is good and only its address counts no more (`verified_email_expired`).
 

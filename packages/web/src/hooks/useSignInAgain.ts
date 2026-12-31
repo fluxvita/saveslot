@@ -42,6 +42,8 @@ export interface SignInAgain {
   readonly dismiss: () => void;
   /** The person signs out: whatever is refused from now on, the page does not sign in by itself. */
   readonly signingOut: () => void;
+  /** It failed: the session is still there, and the page goes on. */
+  readonly notSignedOut: () => void;
   readonly renew: RenewAddress | undefined;
   /** Changes when the page is to be read anew: its session came back, and nothing is lost by it. */
   readonly epoch: number;
@@ -131,10 +133,10 @@ export function useSignInAgain(
   const refused = useCallback(
     (login: string | undefined, reason: string | undefined) => {
       if (leaving.current) return;
-      const what =
-        login === undefined || reason !== "expired" || signedOut.current || hasSignedOut()
-          ? "stop"
-          : next();
+      const mends = login !== undefined && reason === "expired" && !signedOut.current;
+      const would = mends ? next() : "stop";
+      // Signing out failed earlier, and the page was used on: what is not saved is still asked about.
+      const what = would !== "ask" && hasSignedOut() ? "stop" : would;
       if (what === "wait") {
         expired.current = true;
         return;
@@ -198,6 +200,9 @@ export function useSignInAgain(
     // Before the service is told: a reload meanwhile, or another tab, does not sign in again.
     keepSignedOut();
   }, []);
+  const notSignedOut = useCallback(() => {
+    signedOut.current = false;
+  }, []);
 
   const login = client.session?.login;
   const renew = useMemo<RenewAddress | undefined>(
@@ -215,5 +220,16 @@ export function useSignInAgain(
     [login, renewAddress, forPerson, waits],
   );
 
-  return { refused, back, pending, asking, goNow: forPerson, dismiss, signingOut, renew, epoch };
+  return {
+    refused,
+    back,
+    pending,
+    asking,
+    goNow: forPerson,
+    dismiss,
+    signingOut,
+    notSignedOut,
+    renew,
+    epoch,
+  };
 }
