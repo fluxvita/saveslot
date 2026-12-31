@@ -486,9 +486,14 @@ jobs:
       PGDG_SHA256: 0144068502a1eddd2a0280ede10ef607d1ec592ce819940991203941564e8e76
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # The client and libpq are in PostgreSQL's own archive, and what else they need is on the
+      # runner: its list alone is read first, so that an Ubuntu mirror that does not answer holds
+      # nothing up. Where that is not enough, all the lists are. Every try has a limit: apt can wait
+      # on a mirror without an end, until the whole job is stopped.
       - name: postgresql-client-18
+        timeout-minutes: 3
         run: |
-          curl --fail --retry 3 -sSL -o "$RUNNER_TEMP/pgdg.asc" \
+          curl --fail --retry 3 --connect-timeout 5 --max-time 15 -sSL -o "$RUNNER_TEMP/pgdg.asc" \
             https://www.postgresql.org/media/keys/ACCC4CF8.asc
           echo "${PGDG_SHA256}  $RUNNER_TEMP/pgdg.asc" | sha256sum -c -
           sudo install -d /usr/share/postgresql-common/pgdg
@@ -496,8 +501,18 @@ jobs:
           . /etc/os-release
           printf 'Types: deb\nURIs: https://apt.postgresql.org/pub/repos/apt\nSuites: %s-pgdg\nComponents: main\nSigned-By: /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc\n' \
             "$VERSION_CODENAME" | sudo tee /etc/apt/sources.list.d/pgdg.sources > /dev/null
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends postgresql-client-18
+          printf 'Acquire::Retries "1";\nAcquire::http::Timeout "8";\nAcquire::https::Timeout "8";\n' |
+            sudo tee /etc/apt/apt.conf.d/99-in-time > /dev/null
+          own="-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/pgdg.sources -o Dir::Etc::sourceparts=-"
+          installed=
+          for lists in "$own" "" "$own"; do
+            # shellcheck disable=SC2086 # the options are words of their own
+            if sudo timeout -k 2 20 apt-get $lists update &&
+              sudo timeout -k 2 30 apt-get $lists install -y --no-install-recommends postgresql-client-18
+            then installed=1; break; fi
+            echo "::warning::postgresql-client-18 was not installed with ${lists:-all the lists}"
+          done
+          [ -n "$installed" ]
           echo "/usr/lib/postgresql/18/bin" >> "$GITHUB_PATH"
           /usr/lib/postgresql/18/bin/pg_dump --version
       # The in-place residue clean-up needs `wal_recycle = off` (02-architecture §7), which the
