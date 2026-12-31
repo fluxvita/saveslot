@@ -222,6 +222,93 @@ describe("a handle is bound to the dependent rows its preview tells of", () => {
   );
 });
 
+describe("a field declared was dropped since: the mark stays", () => {
+  const dropWord = async (): Promise<number> => {
+    const [slot] = await rows("SELECT current_sv::int AS sv FROM slots");
+    const r: Any = await schemaDraft(s.store, ctx(), {
+      document: {
+        slot: "home",
+        base_version: slot.sv,
+        timezone: "UTC",
+        tables: tables(["note", "memo"]).map((x) =>
+          x.name === "plans" || x.name === "spans"
+            ? x
+            : {
+                ...x,
+                fields: x.fields.filter((f) => f.name !== "word"),
+                drop_fields: ["word"],
+              },
+        ),
+      },
+    } as never);
+    if (r.outcome === "pending")
+      await resolve(s.store, ctx(), {
+        id: r.item.id,
+        decision: "confirm",
+        item_ver: r.item.item_ver,
+      } as never);
+    const [e] = await rows(
+      "SELECT max(op)::int AS op FROM log_events WHERE type = 'schema.switched'",
+    );
+    return e.op;
+  };
+  const STATE = { valid_from: "2026-10-01" };
+  describe.each(["items", "things"])("on %s", (table) => {
+    const target = (set: Any) => insert(table, set, table === "things" ? STATE : {});
+    const update = (t: Written, set: Any) =>
+      change(table, t, set, table === "things" ? NOVEMBER : undefined);
+
+    it.each([[["word"]], [["word", "note"]]])(
+      "its value changed before, %j declared: a write, a deletion and its cancellation after",
+      async (fields) => {
+        const t = await target({ word: "a", note: "n" });
+        const p = await insert("plans", {}, on(table, t, t.ver, { fields }));
+        const x = await update(t, { word: "b" });
+        const was = { state: "changed", since: x.op };
+        await dropWord();
+        expect(await mark(p)).toMatchObject(was);
+        const y = await update(t, { memo: "m" });
+        expect(await mark(p)).toMatchObject(was);
+        await same();
+        const d = await remove(y);
+        expect(await mark(p)).toMatchObject(was);
+        await cancel(d);
+        expect(await mark(p)).toMatchObject(was);
+        await same();
+      },
+      T,
+    );
+    it(
+      "marked by the drop itself: a write after",
+      async () => {
+        const t = await target({ word: "a", note: "n" });
+        const p = await insert("plans", {}, on(table, t, t.ver, { fields: ["word"] }));
+        const to = await dropWord();
+        const was = { state: "changed", reason: "schema_switched", since: to };
+        expect(await mark(p)).toEqual(was);
+        await update(t, { note: "o" });
+        expect(await mark(p)).toEqual(was);
+        await same();
+      },
+      T,
+    );
+    it(
+      "every field declared is still there: taken back as before",
+      async () => {
+        const t = await target({ word: "a", note: "n" });
+        const p = await insert("plans", {}, on(table, t, t.ver, { fields: ["note"] }));
+        await update(t, { note: "o" });
+        await dropWord();
+        expect(await mark(p)).toMatchObject({ state: "changed" });
+        await update(t, { note: "n" });
+        expect(await mark(p)).toMatchObject({ state: "current" });
+        await same();
+      },
+      T,
+    );
+  });
+});
+
 describe("marks after cancellations", () => {
   it(
     "declared since a deletion was cancelled: its mark is since what still counts, and comes back",
