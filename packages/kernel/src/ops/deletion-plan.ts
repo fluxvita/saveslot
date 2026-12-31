@@ -28,7 +28,10 @@
 // - `premise`: a premise declaration names an affected row, as its target or its dependent row
 //   (premises with deletion: the forecast and `premise.changed`);
 // - `schema_const`: a schema switch filled a constant `backfill` into an affected row (the whole of it
-//   is written, and is reached by the tests alone: `filledRowsForTests`);
+//   is written, and is reached by the tests alone: `filledRowsForTests`); or a derived table reads
+//   what it filled in an affected row's table and was not computed again (`derivedBehindFill`; only
+//   a deletion asked for now: a cancellation, which lets the log replay again, and a deletion a
+//   restore makes up are not refused for this);
 // - `item_numbered_anew`: a restatement gives an (event, target) an item index it did not have
 //   (apply does not number items anew);
 // - `day_without_source`: on a row a switch filled a constant into, a day would stay in a block that
@@ -117,7 +120,7 @@ import { crossingsOf, withFills } from "../write/switched.ts";
 import { type NowOverridden, nowOverridden } from "./choice-covers.ts";
 import { type DaysInput, leftAt, type OtherDeletion, unsaidAt } from "./deletion-days.ts";
 import { type ItemEventsOut, itemEventsOf, itemsFromLog, type LogItem } from "./deletion-items.ts";
-import { refusedForConstant } from "./filled-rows.ts";
+import { derivedBehindFill, refusedForConstant } from "./filled-rows.ts";
 import { gapsClosed, type RevertedTo, revertedTo } from "./reverted-to.ts";
 import { misreadFields } from "./wrong-rows.ts";
 
@@ -1203,7 +1206,13 @@ export async function planDeletion(
   input: { readonly sourceIds: readonly string[]; readonly visibility?: Visibility },
 ): Promise<DeletionPlan> {
   const { slot, seqs, states } = await sourcesOf(tx, input.sourceIds, input.visibility);
-  return planDeletionOf(tx, { slot, sources: seqs, states, sourceIds: input.sourceIds });
+  return planDeletionOf(tx, {
+    slot,
+    sources: seqs,
+    states,
+    sourceIds: input.sourceIds,
+    asked: true,
+  });
 }
 
 /**
@@ -1218,6 +1227,11 @@ export async function planDeletionOf(
     readonly sources: readonly Seq[];
     readonly states?: ReadonlyMap<Seq, string>;
     readonly sourceIds?: readonly string[];
+    /**
+     * Asked for now, by someone who can put a derived table right first (`derivedBehindFill`); not
+     * one a restore makes up, which goes through: refused, the backup could not be restored at all.
+     */
+    readonly asked?: boolean;
   },
 ): Promise<DeletionPlan> {
   const slot = input.slot;
@@ -1705,6 +1719,18 @@ export async function planDeletionOf(
     };
   });
   const listed = new Set(positions.map((p) => `${p.seq} ${p.path}`));
+  const behind =
+    input.asked === true
+      ? await derivedBehindFill(tx, compiled, slotShapes, new Set(byRow.values()))
+      : undefined;
+  if (behind !== undefined) {
+    throw refuse(
+      "schema_const",
+      `from a table that derived table "${behind.name}" reads, while that one is behind it,`,
+      { table: behind.id },
+      ": a schema change filled a constant into a field its rule reads, and it was not computed again. Nothing was deleted; saveslot verify --repair puts it right",
+    );
+  }
   const otherPending = withDays.length === 0 ? [] : await otherDeletions(tx, prior);
   for (const days of withDays)
     if (leftAt(days, listed, otherPending).length > 0)
