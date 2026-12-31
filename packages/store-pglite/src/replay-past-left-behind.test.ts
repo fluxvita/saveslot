@@ -50,6 +50,10 @@ const tally = (sql: string) => ({
   fields: ["k", "n"].map((name) => ({ name, description: name })),
 });
 const BY_OWNER = tally("SELECT owner AS k, count(*) AS n FROM budget GROUP BY owner");
+/** A group by two fields, so that a row filled can leave one another row stays in. */
+const BY_EITHER = tally(
+  "SELECT coalesce(owner, note) AS k, count(*) AS n FROM budget GROUP BY coalesce(owner, note)",
+);
 const HAVING = tally(
   "SELECT note AS k, count(*) AS n FROM budget GROUP BY note HAVING count(owner) = 0",
 );
@@ -227,6 +231,114 @@ describe.each(["none", "event"] as const)("a table of kind %s", (kind) => {
       await gone();
       await without(seq);
       await expect(reconciled()).rejects.toThrow(/gives no row, its last derived write one/);
+    },
+    T,
+  );
+
+  /** Row `stays` keeps group x when the switch takes the row filled out of it, and moves on after. */
+  const shared = async (o: { left: boolean; stays: string }) => {
+    fillsNotFollowedForTests(o.left);
+    await draft([budget([AMOUNT, text("owner"), text("note")], kind), BY_EITHER]);
+    const put = async (word: string, set: Any) =>
+      (await w(`we said ${word}`, [{ table: "budget", intent: "insert", set: { ...set, ...on } }]))
+        .ops[0];
+    const filled = () => put("filled", { amount: "c", note: "x" });
+    const stay = () => put(o.stays, { amount: "a", note: "q", owner: "x" });
+    // The group's key is first given by a row not deleted, so that it is not cleared with what is;
+    // and the group is written after the first row deleted: only then is it held to the rule.
+    let stays: Any;
+    if (o.stays === "goneword") {
+      await filled();
+      stays = await stay();
+    } else {
+      stays = await stay();
+      await put("goneword", { amount: "b", note: "r", owner: "r" });
+      await filled();
+    }
+    await draft([budget([AMOUNT, FILLED, text("note")], kind), BY_EITHER]);
+    await w("we said moved", [
+      {
+        table: "budget",
+        ...stays.target,
+        ver: stays.ver,
+        intent: "correct",
+        set: { owner: "cid" },
+      },
+    ]);
+    const emptied = await lastOf('["x"]');
+    await gone();
+    return emptied;
+  };
+
+  it.each([true, false])(
+    "a group another row stayed in, the table left behind %s: nothing to go past; without the write that emptied it later, stops",
+    async (left) => {
+      const emptied = await shared({ left, stays: "stays" });
+      expect((await reconciled()).passed).toEqual([]);
+      await without(emptied);
+      await expect(reconciled()).rejects.toThrow(/gives no row, its last derived write one/);
+    },
+    T,
+  );
+
+  it(
+    "the row that stayed is the one deleted: whether the switch left the group cannot be told, and the results say so",
+    async () => {
+      const emptied = await shared({ left: true, stays: "goneword" });
+      expect((await reconciled()).passed).toEqual([]);
+      await without(emptied);
+      await rb.reset();
+      const r = await reconcileLog({ live: s.store, scratch: rb.store });
+      expect(r).toMatchObject({
+        derived_groups_passed: [{ table: "t2", reason: "cannot_tell" }],
+        derived_groups_passed_total: 1,
+      });
+    },
+    T,
+  );
+
+  it(
+    "nothing the rule reads deleted: the switch left the group for sure",
+    async () => {
+      fillsNotFollowedForTests(true);
+      await draft([budget([AMOUNT, text("owner"), text("note")], kind), BY_OWNER]);
+      const put = async (word: string, set: Any) =>
+        (
+          await w(`we said ${word}`, [
+            { table: "budget", intent: "insert", set: { ...set, ...on } },
+          ])
+        ).ops[0];
+      await put("filled", { amount: "a", note: "x" });
+      const ann = await put("ann", { amount: "b", owner: "ann" });
+      await w("goneword", [
+        { table: "budget", ...ann.target, ver: ann.ver, intent: "update", set: { note: "n" } },
+      ]);
+      await put("filled too", { amount: "c", note: "y" });
+      await draft([budget([AMOUNT, FILLED, text("note")], kind), BY_OWNER]);
+      await gone();
+      await rb.reset();
+      const r = await reconcileLog({ live: s.store, scratch: rb.store });
+      expect(r.derived_groups_passed?.map((x) => x.reason) ?? []).toEqual(["left_behind"]);
+    },
+    T,
+  );
+
+  it(
+    "an export without one of its events is not imported: the chain of headers tells, before any replay",
+    async () => {
+      const emptied = await shared({ left: true, stays: "goneword" });
+      const lines: string[] = [];
+      await s.store.read((tx) =>
+        writeExport(tx, { exportedAt: now() as never }, async (l) => {
+          lines.push(l.replace(/\n$/, ""));
+        }),
+      );
+      const cut = lines.filter((l) => !l.includes(`"seq":${emptied},`));
+      expect(cut.length).toBe(lines.length - 1);
+      await ra.reset();
+      await expect(importIntoStaging({ staging: ra.store, body: bodyOf(cut) })).rejects.toThrow(
+        "the header does not link to the one before",
+      );
     },
     T,
   );

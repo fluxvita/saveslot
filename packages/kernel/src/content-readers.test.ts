@@ -198,8 +198,8 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
       readers: { clearedStretches: 2, refreshTable: 2 },
     },
     "apply/left-behind.ts": {
-      why: "a replay of a log with content removed, at a schema switch: the derived writes' own `target` (metadata), and the current version's compiled definition, as apply/apply.ts reads it",
-      readers: { currentSchema: 1, writtenIn: 1 },
+      why: "a replay of a log with content removed, at a schema switch: the derived writes' own `target` (metadata), the rows of which a `write.base` block was cleared or left as a placeholder (addresses, `removed_by` and `placeholder_of` only), and the current version's compiled definition, as apply/apply.ts reads it",
+      readers: { clearedRows: 1, currentSchema: 1, writtenIn: 1 },
     },
     "apply/unchecked-rebuilds.ts": {
       why: "where a rebuilt table does not agree with its switch's checksum: which blocks that went into it a later deletion cleared (addresses, `removed_by` and `placeholder_of` only), and the table a deletion event's `results/<k>/target` or a `rows/<k>` names (metadata)",

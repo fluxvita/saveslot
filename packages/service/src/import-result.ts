@@ -5,6 +5,7 @@
 import type { ImportResult } from "@fluxvita/saveslot-contract";
 import {
   appendImportEvent,
+  passedGroups,
   type ReadTx,
   type StagedImport,
   type TenantStore,
@@ -64,6 +65,7 @@ export async function appendImportEventCounted(
       exported_at: o.staged.manifest.exported_at,
       not_imported: NOT_IMPORTED,
       ...unregistered,
+      ...passedGroups(o.staged.passed),
     },
   };
 }

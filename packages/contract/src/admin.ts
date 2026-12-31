@@ -352,6 +352,21 @@ export interface LeftValue {
 // §8.4 `log.reconcile` (no parameters)
 
 /**
+ * A group of a derived table the log says has a row and the rule gives none: the replay took it as
+ * empty rather than stop (09-event-format §5.7 «`apply`»). IDs only.
+ */
+export interface DerivedGroupPassed {
+  /** The derived table's ID. */
+  table: string;
+  partition: string;
+  /** The `seq` of the schema change, and of the deletion's confirmation at which it was compared. */
+  switch: number;
+  seq: number;
+  /** `cannot_tell`: content deleted since leaves open whether the schema change left it behind. */
+  reason: "left_behind" | "cannot_tell";
+}
+
+/**
  * 04-contract-types §8.4 `LogReconcileResult`: the log replayed from an empty storage, set against
  * the live tables §8 of the architecture marks as compared. IDs only, never values.
  */
@@ -375,6 +390,10 @@ export interface LogReconcileResult {
   unregistered_actors?: Array<{ principal: string; events: number }>;
   /** How many there are. Not given when none. */
   unregistered_actors_total?: number;
+  /** The groups of derived tables the replay went past; at most 100. Not given when none. */
+  derived_groups_passed?: DerivedGroupPassed[];
+  /** How many there are. Not given when none. */
+  derived_groups_passed_total?: number;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -487,6 +506,10 @@ export interface ImportResult {
   unregistered_actors?: Array<{ principal: string; events: number }>;
   /** How many there are. Not given when none. */
   unregistered_actors_total?: number;
+  /** The groups of derived tables the replay went past; at most 100. Not given when none. */
+  derived_groups_passed?: DerivedGroupPassed[];
+  /** How many there are. Not given when none. */
+  derived_groups_passed_total?: number;
 }
 
 /** The state of an operation a web session asked for (13-web-viewer/08-reverification «Endpoints»). */

@@ -59,6 +59,8 @@ export interface StagedImport {
   readonly placeholders: readonly Seq[];
   /** The slots deleted whole, whose events the replay did not apply (§8 `slot_deletions`). */
   readonly deletedSlots: ReadonlySet<string>;
+  /** The groups of derived tables the replay went past (../apply/left-behind.ts). */
+  readonly passed: readonly PassedGroup[];
   /** The events of each `actor` in the file (`unregisteredOf` says which it never registered). */
   readonly actors: ReadonlyMap<string, number>;
 }
@@ -134,6 +136,7 @@ export async function importIntoStaging(o: {
   }
   const actors = new Map<string, number>();
   const left = new LeftBehind();
+  const passed: PassedGroup[] = [];
   for (let from = 1; from <= s.upto; from += size)
     await replay(
       o.staging,
@@ -144,7 +147,10 @@ export async function importIntoStaging(o: {
       actors,
       left,
       o.onUnchecked,
-      o.onPassed,
+      (x) => {
+        passed.push(x);
+        o.onPassed?.(x);
+      },
     );
   return {
     manifest: s.manifest,
@@ -154,6 +160,7 @@ export async function importIntoStaging(o: {
     placeholders: s.placeholders,
     deletedSlots: s.deletedSlots,
     actors,
+    passed,
   };
 }
 

@@ -14,11 +14,11 @@ export const logUnchecked =
 
 /**
  * The service log's line for a group of a derived table a replay went past (09-event-format §5.7):
- * an earlier release's schema change had left it behind. IDs only.
+ * an earlier release's schema change had left it behind, or may have. IDs only.
  */
 export const logPassed =
   (what: "import" | "log.reconcile", tenant: TenantId) =>
   (x: PassedGroup): void =>
     console.error(
-      `saveslot ${what}: ${tenant}: derived table ${x.table}, partition ${x.partition}: left behind by the schema change at ${x.switch}, taken as empty at the deletion confirmed at ${x.seq}`,
+      `saveslot ${what}: ${tenant}: derived table ${x.table}, partition ${x.partition}: ${x.reason === "left_behind" ? "left behind" : "perhaps left behind (content deleted since: it cannot be told)"} by the schema change at ${x.switch}, taken as empty at the deletion confirmed at ${x.seq}`,
     );

@@ -40,7 +40,12 @@
 import type { Seq } from "@fluxvita/saveslot-contract-core";
 import { applyEvents } from "../apply/apply.ts";
 import { type ClearedStretches, clearedStretches } from "../apply/derived-ahead.ts";
-import { LeftBehind, type PassedGroup } from "../apply/left-behind.ts";
+import {
+  LeftBehind,
+  type PassedGroup,
+  type PassedGroups,
+  passedGroups,
+} from "../apply/left-behind.ts";
 import type { UncheckedRebuild } from "../apply/unchecked-rebuilds.ts";
 import {
   readEvents,
@@ -64,7 +69,7 @@ export interface ReconcileMismatch {
 }
 
 /** 04-contract-types §8.4 `LogReconcileResult`. */
-export interface ReconcileResult extends UnregisteredActors {
+export interface ReconcileResult extends UnregisteredActors, PassedGroups {
   readonly compared_to: Seq;
   readonly tables: readonly {
     readonly name: string;
@@ -143,6 +148,14 @@ export async function reconcileLog(o: ReconcileOptions): Promise<ReconcileResult
   };
   const actors = new Map<string, number>();
   const left = new LeftBehind();
+  const passed: PassedGroup[] = [];
+  const told = {
+    ...o,
+    onPassed: (x: PassedGroup) => {
+      passed.push(x);
+      o.onPassed?.(x);
+    },
+  };
   let done = 0;
   o.onPhase?.("replay", done);
   for (;;) {
@@ -157,7 +170,7 @@ export async function reconcileLog(o: ReconcileOptions): Promise<ReconcileResult
         await same(tx);
         return { ...(await batchOf(tx, done, end, batch)), cleared: await stretches(tx) };
       });
-      done = await copy(o.scratch, rows, deleted, rows.cleared, actors, left, o);
+      done = await copy(o.scratch, rows, deleted, rows.cleared, actors, left, told);
     }
   }
   return o.live.read(async (live) => {
@@ -172,12 +185,13 @@ export async function reconcileLog(o: ReconcileOptions): Promise<ReconcileResult
         await stretches(live),
         actors,
         left,
-        o,
+        told,
       );
     o.onPhase?.("compare", end);
     return o.scratch.read(async (scratch) => ({
       ...(await compare(live, scratch, end, o.page ?? 1000)),
       ...(await unregisteredOf(scratch, actors)),
+      ...passedGroups(passed),
     }));
   });
 }

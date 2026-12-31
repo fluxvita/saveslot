@@ -203,9 +203,10 @@ async function refreshTable(
     const row = now.get(p.group_key);
     const emptied = emptiedOf(p);
     if (emptied !== (row === undefined)) {
-      // A group a switch left behind had no row left in the store's base data either.
+      // A group a switch left behind had no row left in the store's base data either; one of which it
+      // cannot be told is gone past too, and reported so (./left-behind.ts).
       const by = emptied ? undefined : left.by(t.id, p.group_key, Number(p.last) as Seq);
-      if (by === undefined || by.unknown)
+      if (by === undefined || by.how === "rule_fails")
         throw new ApplyError(
           "inconsistent",
           seq,
@@ -215,7 +216,7 @@ async function refreshTable(
               : `; the schema change at ${by.at} filled a constant into a field its rule reads and did not compute the table again, and whether it left this group cannot be worked out, as the rule fails on what the log still holds. The store itself is not concerned; if the deletion confirmed here is still pending, cancelling it lets the log be replayed again`
           }`,
         );
-      onPassed?.({ seq, switch: by.at, table: t.id, partition });
+      onPassed?.({ seq, switch: by.at, table: t.id, partition, reason: by.how });
     }
     if (row !== undefined) return [derivedSet(t, partition, row, Number(p.op) as Seq)];
     return p.there ? [{ kind: "derived_delete", table: t.physical.table, partition }] : [];

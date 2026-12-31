@@ -21,7 +21,7 @@ export {
   type WriteBaseInput,
 } from "./apply.ts";
 export * from "./confirmation.ts";
-export type { PassedGroup } from "./left-behind.ts";
+export { type PassedGroup, type PassedGroups, passedGroups } from "./left-behind.ts";
 export * from "./model.ts";
 export { fold } from "./names.ts";
 export type { UncheckedRebuild } from "./unchecked-rebuilds.ts";
