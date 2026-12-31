@@ -202,15 +202,6 @@ textarea {
 
 /* Buttons */
 
-.wv-btn-subtle {
-  border: 1px solid var(--ssui-glass-border);
-  background: var(--ssui-glass);
-  border-radius: 6px;
-  color: var(--ssui-ink-2);
-  height: 29px;
-  padding: 0 11px;
-}
-
 .wv-btn-danger-solid {
   background: var(--ssui-bad);
   border-color: transparent;
@@ -701,20 +692,76 @@ textarea {
   position: relative;
 }
 
-.wv-menu-popover {
+.wv-detail-actions .wv-btn-subtle,
+.wv-detail-actions .wv-menu-anchor > .wv-icon-btn {
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: var(--ssui-glass-action);
+  backdrop-filter: blur(14px) saturate(1.4);
+  -webkit-backdrop-filter: blur(14px) saturate(1.4);
+  box-shadow: var(--ssui-glass-shadow);
+  color: var(--ssui-ink-2);
+  transition:
+    background 0.15s ease,
+    box-shadow 0.15s ease,
+    color 0.15s ease;
+}
+
+.wv-detail-actions .wv-btn-subtle {
+  height: 32px;
+  padding: 0 13px;
+}
+
+.wv-detail-actions .wv-btn-subtle:hover:not(:disabled),
+.wv-detail-actions .wv-menu-anchor > .wv-icon-btn:hover:not(:disabled),
+.wv-detail-actions .wv-menu-anchor > .wv-icon-btn.is-open {
+  border-color: transparent;
+  background: var(--ssui-glass-action-hover);
+  box-shadow: var(--ssui-glass-shadow-hover);
+  color: var(--ssui-ink);
+}
+
+.wv-detail-actions .wv-menu-popover {
   position: absolute;
   top: calc(100% + 6px);
   right: 0;
   z-index: 45;
   width: 244px;
   max-width: calc(100vw - 28px);
-  background: var(--ssui-card);
+  background: var(--ssui-popover-bg);
+  backdrop-filter: blur(20px) saturate(1.5);
+  -webkit-backdrop-filter: blur(20px) saturate(1.5);
+  border: 1px solid transparent;
   border-radius: 12px;
   box-shadow: var(--ssui-popover-shadow);
   padding: 6px;
   display: flex;
   flex-direction: column;
   gap: 2px;
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .wv-detail-actions .wv-btn-subtle,
+  .wv-detail-actions .wv-menu-anchor > .wv-icon-btn {
+    background: var(--ssui-card);
+    border-color: var(--ssui-line-2);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+
+  .wv-detail-actions .wv-btn-subtle:hover:not(:disabled),
+  .wv-detail-actions .wv-menu-anchor > .wv-icon-btn:hover:not(:disabled),
+  .wv-detail-actions .wv-menu-anchor > .wv-icon-btn.is-open {
+    background: var(--ssui-row-hover);
+    border-color: var(--ssui-line-3);
+  }
+
+  .wv-detail-actions .wv-menu-popover {
+    background: var(--ssui-card);
+    border-color: var(--ssui-line-2);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
 }
 
 .wv-menu-status {
