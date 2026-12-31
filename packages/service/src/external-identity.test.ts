@@ -1291,7 +1291,10 @@ describe("a user session issued by the external login", () => {
       expect(await sessionCode(issue(p, user, fromAssertion()))).toBe("account_inactive");
       expect(await sessionCode(issue(p, user, { login: "nothing" }))).toBe("account_inactive");
       await enableExternalUser(logins, { issuer: TEST_ISSUER, subject: sub });
-      expect(await issue(p, user, { login })).toMatch(/^sls_/);
+      // The disable ended that login; a new one is issued from.
+      expect(await sessionCode(issue(p, user, { login }))).toBe("login_ended");
+      const again = await signedIn(p, sub);
+      expect(await issue(p, user, { login: again.login })).toMatch(/^sls_/);
       expect(await sessionsOf(user)).toBe(1);
     },
     T,
@@ -1309,7 +1312,8 @@ describe("a user session issued by the external login", () => {
       expect(await sessionCode(issue(p, user, granted))).toBe("account_inactive");
       await enableExternalUser(logins, { issuer: TEST_ISSUER, subject: sub });
       expect(await issue(p, user, granted)).toMatch(/^sls_/);
-      expect(await sessionsOf(user)).toBe(2);
+      // The one from before was ended by the disable.
+      expect(await sessionsOf(user)).toBe(1);
       expect(await sessionCode(issue(p, `u_${"0".repeat(26)}` as UserId, granted))).toBe(
         "login_ended",
       );

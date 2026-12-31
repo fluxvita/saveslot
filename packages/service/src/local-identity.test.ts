@@ -1715,7 +1715,9 @@ describe("a user session issued by the local accounts", () => {
       expect(await sessionCode(issue(a.user, login))).toBe("account_inactive");
       expect(await sessionCode(issue(a.user, "l_none"))).toBe("account_inactive");
       await enableLocalUser(accounts, { name: a.name });
-      expect(await issue(a.user, login)).toMatch(/^sls_/);
+      // The disable ended that login; a new one is issued from.
+      expect(await sessionCode(issue(a.user, login))).toBe("login_ended");
+      expect(await issue(a.user, await webLogin(a.user))).toMatch(/^sls_/);
       expect(await sessionsOf(a.user)).toBe(1);
       const tenantless = await account();
       expect(await sessionCode(issue(tenantless.user, await webLogin(tenantless.user)))).toBe(
