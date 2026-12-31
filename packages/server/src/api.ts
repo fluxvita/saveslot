@@ -101,6 +101,7 @@ import {
   type WebApi,
   webCookie,
   webLogout,
+  webLogoutExpired,
 } from "./web.ts";
 
 export {
@@ -1176,6 +1177,19 @@ export function handleApi(api: Api, req: IncomingMessage, res: ServerResponse): 
           return;
         }
         const found = await resolveWeb(sent.token);
+        // Signing out where the session has expired signs out all the same: refused as expired, the
+        // page or another tab would sign in again by itself (02-sessions §2.3).
+        if (
+          !("principal" in found) &&
+          found.reason === "expired" &&
+          url.pathname === "/web/logout" &&
+          req.method === "POST" &&
+          csrfGood(req, viewer, sent.token as string)
+        ) {
+          name = "web.logout";
+          finish(await webLogoutExpired(res, viewer, sent.token as string, now));
+          return;
+        }
         if (!("principal" in found)) {
           name = url.pathname === "/web/session" ? "web.session" : "web";
           finish(sendWebUnauthenticated(req, res, found, viewer));

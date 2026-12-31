@@ -165,7 +165,7 @@ SELECT pg_reload_conf();
 
 **对外开放时，在反向代理上给 `/oauth/` 下的端点和登录页加按来源的限流。** `SAVESLOT_RATE_LIMIT` 按租户计，只管得到带令牌的请求；这些地址不用令牌就能访问，它管不到。
 
-自部署用内置的本地账户登录，`SAVESLOT_IDENTITY_ISSUER`、`SAVESLOT_IDENTITY_LOGIN_URL`、`SAVESLOT_IDENTITY_KEYS_FILE` 这三个变量不用设：它们是我们的云服务接自己的账户系统用的（外部登录）。三个要么全设、要么全不设；只设了一部分，SaveSlot 拒绝启动，不会悄悄回到本地账户。
+自部署用内置的本地账户登录，`SAVESLOT_IDENTITY_ISSUER`、`SAVESLOT_IDENTITY_LOGIN_URL`、`SAVESLOT_IDENTITY_KEYS_FILE` 这三个变量不用设：它们是我们的云服务接自己的账户系统用的（外部登录）。三个要么全设、要么全不设；只设了一部分，SaveSlot 拒绝启动，不会悄悄回到本地账户。用外部登录时，网页查看界面的登录只要在用，最长可以持续 180 天；账户在平台上停用或退出，SaveSlot 只从平台的退出通知得知。平台不发通知的，要在这里也停用这个用户：`saveslot server user disable --subject <账户 ID>`。
 
 连接串里的口令最好经 PostgreSQL 的口令文件（`.pgpass`）或容器的 secret 提供，不写进变量本身。
 

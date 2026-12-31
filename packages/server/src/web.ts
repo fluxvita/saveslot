@@ -37,6 +37,7 @@ export interface WebSession {
   readonly mode: "local" | "server";
   readonly expires_at: string;
   readonly csrf?: string;
+  readonly login?: string;
   readonly features: readonly string[];
   readonly help_url?: string;
   readonly home_url?: string;
@@ -55,9 +56,9 @@ export interface ServerWebApi {
   readonly mode?: "server";
   /** The viewer origin, as a browser writes it in `Origin`. */
   readonly origin: string;
-  /** The login entry a 401 names (`<service origin>/oauth/web`). */
+  /** The login entry a 401 and the session name (`<service origin>/oauth/web`). */
   readonly login: string;
-  readonly sessions: Pick<WebSessions, "redeem" | "renew">;
+  readonly sessions: Pick<WebSessions, "redeem" | "renew" | "forget">;
   readonly identity: Pick<IdentityProvider, "inLogin" | "endLoginById">;
   /** The key for the CSRF token, derived from the handle key (`WEB_CSRF_PURPOSE`). */
   readonly csrf: DerivedKeys;
@@ -130,7 +131,7 @@ export function csrfGood(
 
 /** The session as the page is given it (02-sessions §5 `WebSession`). */
 export function webSessionOut(
-  web: Pick<ServerWebApi, "csrf" | "helpUrl" | "homeUrl" | "version">,
+  web: Pick<ServerWebApi, "csrf" | "login" | "helpUrl" | "homeUrl" | "version">,
   token: string,
   s: WebSessionRow,
 ): WebSession {
@@ -139,6 +140,7 @@ export function webSessionOut(
     mode: "server",
     expires_at: s.expiresAt,
     csrf: csrfOf(web.csrf, token),
+    login: web.login,
     features: [],
     ...(web.helpUrl !== undefined ? { help_url: web.helpUrl } : {}),
     ...(web.homeUrl !== undefined ? { home_url: web.homeUrl } : {}),
@@ -227,6 +229,21 @@ export async function webLogout(
   now: string,
 ): Promise<number> {
   await web.identity.endLoginById(s.user, s.login, now);
+  return signedOut(res);
+}
+
+/** The same, of a session that has expired, its login long gone: the session alone. */
+export async function webLogoutExpired(
+  res: ServerResponse,
+  web: ServerWebApi,
+  token: string,
+  now: string,
+): Promise<number> {
+  await web.sessions.forget(token, now);
+  return signedOut(res);
+}
+
+function signedOut(res: ServerResponse): number {
   res.writeHead(204, {
     "cache-control": "no-store",
     "set-cookie": [setCookieHeader(sessionCookie("", 0))],

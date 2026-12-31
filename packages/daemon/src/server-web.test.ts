@@ -380,6 +380,7 @@ describe("the web viewer's routes, server mode", () => {
         mode: "server",
         expires_at: "2027-01-13T09:00:00.000Z",
         csrf: expect.stringMatching(/^k[0-9a-f]{16}\.[A-Za-z0-9_-]{43}$/),
+        login: `${PUBLIC}/oauth/web`,
         features: [],
         help_url: "https://help.saveslot.example/viewer",
         home_url: "https://app.saveslot.example/",
@@ -2377,7 +2378,21 @@ describe("the web viewer's routes, server mode", () => {
         return [r.status, json(r).error.reason];
       };
       expect(await why({ cookie: w.cookie })).toEqual([401, "expired"]);
-      await store.write((tx) => tx.query("DELETE FROM web_sessions WHERE token_hash = $1", [hash]));
+      // Signed out of all the same: the cookie cleared, and no tab told `expired` any more.
+      const out = (headers: Record<string, string>) =>
+        send(s, {
+          method: "POST",
+          path: "/web/logout",
+          headers: { cookie: w.cookie, origin: VIEWER, ...headers },
+        });
+      expect((await out({})).status).toBe(401);
+      expect((await out({ ...token, origin: "https://elsewhere.example" })).status).toBe(403);
+      expect(await end()).toBe(NOW);
+      const left = await out(token);
+      expect(left.status).toBe(204);
+      expect((left.headers["set-cookie"] as string[])[0]).toMatch(
+        /^__Host-saveslot-web=; .*Max-Age=0/,
+      );
       expect(await why({ cookie: w.cookie })).toEqual([401, "invalid"]);
       expect(await why({})).toEqual([401, "missing"]);
     },

@@ -533,6 +533,14 @@ export class WebSessions {
     );
   }
 
+  /** The expired session of `token` signed out of: deleted, and what it asked for voided. */
+  async forget(token: string, now: string): Promise<void> {
+    checkNow(now);
+    await this.#db.write((tx) =>
+      endSessions(tx, "token_hash = $1 AND expires_at <= $2", [tokenHash(token), now]),
+    );
+  }
+
   /** What `sweepWebSessions` does: how many codes and sessions deleted. */
   sweep(now: string): Promise<{ readonly codes: number; readonly sessions: number }> {
     return sweepWebSessions(this.#db, now);

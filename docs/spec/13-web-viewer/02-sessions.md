@@ -59,15 +59,16 @@ When the viewer finds it has no web session:
 
 - Only for `expired`. Refused for any other `reason`, or one it does not know, it stays signed out, with the button to log in: the person may have signed out, in this tab or another.
 - Only while the page is visible. One that learned it in the background reads `GET /web/session` again when it comes to the foreground, and leaves only when it is still refused as `expired`; another tab may have signed in, or the session may have been voided.
-- Not while something typed is not saved, or an operation is being asked for or waits for confirmation: it says that the session expired, and leaves the button to the person.
+- Not while something typed is not saved, or an operation is being asked for or waits for confirmation: it says that the session expired, keeps what was typed on the page, and leaves the button to the person; once the same account is signed in in another tab, the page goes on.
 - Once: refused again when it comes back, it shows the button.
+- Not after the person signed out: the page stays signed out, whatever the answer to `POST /web/logout` was.
 
 It does the same, by the same rules, where the session is good and only its address counts no more (`verified_email_expired`).
 
 **Voiding**: a web session is voided together with the login it was derived from, by the same operation as the authorization server's "signing out" ([`../02-architecture.md`](../02-architecture.md) §12):
 
-- **Signing out on the web** (`POST /web/logout`, with the CSRF token): voids this web session and ends that login on the service origin; by §12, the command line user sessions obtained from this login end with it.
-- **The platform's sign-out notice** (external login): the web sessions and one-time codes to void are found by (user, platform session ID). A web session records the platform session ID of the login it was derived from, so after that login expires and its row is deleted, the platform's sign-out notice still reaches it.
+- **Signing out on the web** (`POST /web/logout`, with the CSRF token): voids this web session and ends that login on the service origin; by §12, the command line user sessions obtained from this login end with it. Of a session that has expired, whose login is no longer there to end, it voids the session alone and clears the cookie, so that a reload and the other tabs are signed out too.
+- **The platform's sign-out notice** (external login): the web sessions and one-time codes to void are found by (user, platform session ID). A web session records the platform session ID of the login it was derived from, so after that login expires and its row is deleted, the platform's sign-out notice still reaches it. **Without that notice nothing else tells SaveSlot**: an account closed on the platform, or signed out there, keeps the sessions it has until they end by themselves, at most 180 days after they were redeemed. A deployer whose platform sends no notice for it disables the user here (`saveslot server user disable --subject <account ID>`).
 - **A password change**: voids all of this user's web sessions and one-time codes.
 - **An account disable**: nothing is deleted, and they are refused at authentication; once the account is enabled again they can be used as before, as with a user session ([`../06-cli.md`](../06-cli.md) 4.1 `server user disable`).
 - **After the control database is restored from a backup**: the control database cannot detect by itself that it was restored, so the deployer has to run `saveslot server web revoke-all`, which voids all web sessions and one-time codes, and every operation waiting for confirmation, and stops every public Artifact ([`../06-cli.md`](../06-cli.md) 4.1); otherwise sessions that already signed out, and public links already stopped, come back with the backup.
@@ -169,6 +170,7 @@ interface WebSession {
   mode: "local" | "server";
   expires_at: Instant;                  // the expiry instant; in server mode it moves as the session is used (§2.3)
   csrf?: string;                        // server mode only: put in the X-CSRF-Token request header of every non-GET request
+  login?: string;                       // server mode only: the login address, the same as a 401's, to sign in again while the session is good (§2.3)
   /** The optional capabilities this deployment has turned on. Each item is added by the spec that defines it (such as sharing or public links); for now the array is empty. The viewer decides what to show only from this and mode, and ignores items it does not know. */
   features: string[];
   help_url?: string;                    // the help link the deployer configured (SAVESLOT_WEB_HELP_URL); absent when none is configured

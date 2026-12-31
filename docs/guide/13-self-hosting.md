@@ -166,7 +166,7 @@ Rate limiting is off by default in self-hosting. To limit by user, set `SAVESLOT
 
 **When exposed publicly, add a per-source rate limit on the reverse proxy for the endpoints under `/oauth/` and for the login page.** `SAVESLOT_RATE_LIMIT` counts per tenant and only covers requests that carry a token; these addresses can be reached without a token, so it does not cover them.
 
-Self-hosting logs in with the built-in local accounts, and the three variables `SAVESLOT_IDENTITY_ISSUER`, `SAVESLOT_IDENTITY_LOGIN_URL` and `SAVESLOT_IDENTITY_KEYS_FILE` do not need to be set: they are for our cloud service to connect to its own account system (external login). Either all three are set or none is; if only some are set, SaveSlot refuses to start and does not quietly fall back to local accounts.
+Self-hosting logs in with the built-in local accounts, and the three variables `SAVESLOT_IDENTITY_ISSUER`, `SAVESLOT_IDENTITY_LOGIN_URL` and `SAVESLOT_IDENTITY_KEYS_FILE` do not need to be set: they are for our cloud service to connect to its own account system (external login). Either all three are set or none is; if only some are set, SaveSlot refuses to start and does not quietly fall back to local accounts. With external login, signing in to the web viewer lasts up to 180 days while it is used, and SaveSlot learns of an account closed or signed out on the platform only from the platform's sign-out notice. If yours sends none, disable the user here too: `saveslot server user disable --subject <account ID>`.
 
 It is best to supply the password in the connection string through the PostgreSQL password file (`.pgpass`) or a container secret, rather than writing it into the variable itself.
 
