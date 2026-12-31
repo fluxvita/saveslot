@@ -334,18 +334,42 @@ it.each([390, 360])(
   T,
 );
 
-it.each([390, 360])(
-  "a table whose labels are what is wide, %i wide: the first three columns are in sight, each label whole",
-  async (width) => {
+it.each([
+  [390, "the font as it is"],
+  [360, "the font as it is"],
+  // As wide as DejaVu Sans, which a browser on Linux takes; its labels fit only as they are broken.
+  [360, "a wide font"],
+] as const)(
+  "a table whose labels are what is wide, %i wide, %s: the first three columns are in sight, each label whole",
+  async (width, font) => {
     if (skip) return;
-    const page = await show("table_labels", width);
+    const page = await show("table_labels", font === "a wide font" ? width + 40 : width);
+    if (font === "a wide font") {
+      const letters = await page
+        .locator(".ss-tbl th")
+        .first()
+        .evaluate((e) => {
+          const c = (e as El).ownerDocument.createElement("canvas").getContext("2d");
+          const css = (e as El).ownerDocument.defaultView.getComputedStyle(e);
+          c.font = `${css.fontWeight} ${css.fontSize} ${css.fontFamily}`;
+          return (121 - c.measureText("Amount paid in yuan").width) / 19;
+        });
+      await page.addStyleTag({ content: `.ss-tbl th { letter-spacing: ${letters}px }` });
+      await page.setViewportSize({ width, height: 900 });
+    }
     await expect.poll(() => page.locator(".ss-tbl.is-fitted").count()).toBe(1);
-    const { room, all, columns } = await columnsOf(page);
+    // All four fit once the labels take two lines, and they take the whole width. The table is laid out
+    // again after its block has the new width.
+    await expect
+      .poll(async () => {
+        const { room, all } = await columnsOf(page);
+        return [room, all];
+      })
+      .toEqual([width - 32, width - 32]);
+    const { room, columns } = await columnsOf(page);
     expect(columns[2]?.ends).toBeLessThanOrEqual(room);
     expect(columns.map((c) => c.label)).toEqual([true, true, true, true]);
     expect(columns.flatMap((c) => c.cut)).toEqual([false, false, false, false]);
-    // All four fit once the labels take two lines, and they take the whole width.
-    expect(all).toBe(room);
     expect(Math.abs((columns[3]?.ends as number) - room)).toBeLessThanOrEqual(1);
     await page.close();
   },

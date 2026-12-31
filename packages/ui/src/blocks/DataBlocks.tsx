@@ -28,7 +28,13 @@ import {
 import { paletteColor, type ThemeMode } from "./chart-theme.ts";
 import { type GoalProgress, goalKind, goalProgress } from "./goal-progress.ts";
 import { type QueryRow, rowKey, sortTimelineRows } from "./StateParts.tsx";
-import { type ColumnSize, labelWidth, PHONE, phoneWidths } from "./table-widths.ts";
+import {
+  brokenLabelWidth,
+  type ColumnSize,
+  labelWidth,
+  PHONE,
+  phoneWidths,
+} from "./table-widths.ts";
 
 type TableBlock = Extract<Block, { type: "table" }>;
 type CardsBlock = Extract<Block, { type: "cards" }>;
@@ -51,16 +57,48 @@ function estimateTextWidthPx(text: string, fontPx = 10.5): number {
 const wraps = (c: ShownColumn | undefined) =>
   c === undefined || c.type === "text" || c.type === "enum" || c.type === "unknown";
 
+/** The widths of the lines `el`'s text is laid out on. */
+function lineWidths(el: Element): number[] {
+  const range = document.createRange();
+  range.selectNodeContents(el);
+  const lines = new Map<number, { left: number; right: number }>();
+  for (const { top, left, right } of range.getClientRects()) {
+    const line = lines.get(Math.round(top));
+    lines.set(Math.round(top), {
+      left: Math.min(left, line?.left ?? left),
+      right: Math.max(right, line?.right ?? right),
+    });
+  }
+  return [...lines.values()].map((l) => l.right - l.left);
+}
+
+/** What each label asks for, with it broken as the browser breaks it. */
+function labelWidths(table: HTMLTableElement): Map<Element, number> {
+  const labels = [...table.querySelectorAll<HTMLElement>("th > .ss-trunc")];
+  const whole = labels.map((l) => l.getBoundingClientRect().width);
+  // All are written before any is read, so that the page is laid out once.
+  for (const [i, l] of labels.entries()) l.style.width = `${labelWidth(whole[i] as number)}px`;
+  table.classList.add("is-breaking");
+  const widths = new Map(
+    labels.map((l, i) => [l, brokenLabelWidth(whole[i] as number, lineWidths(l))]),
+  );
+  table.classList.remove("is-breaking");
+  for (const l of labels) l.style.width = "";
+  return widths;
+}
+
 /** The width of each column, its label on two lines and on one. */
 function columnSizes(table: HTMLTableElement, wrapping: readonly boolean[]): ColumnSize[] {
   table.classList.add("is-measured");
+  const labels = labelWidths(table);
   const sizes = wrapping.map((w) => ({ width: 0, whole: 0, wraps: w }));
   for (const row of table.rows)
     for (const [i, cell] of [...row.cells].entries()) {
-      const content = cell.lastElementChild?.getBoundingClientRect().width ?? 0;
+      const held = cell.lastElementChild;
+      const content = held?.getBoundingClientRect().width ?? 0;
       const { paddingLeft, paddingRight } = getComputedStyle(cell);
       const padding = Number.parseFloat(paddingLeft) + Number.parseFloat(paddingRight);
-      const width = cell.tagName === "TH" ? labelWidth(content) : content;
+      const width = (held && labels.get(held)) ?? content;
       const size = sizes[i];
       if (size === undefined) continue;
       size.width = Math.max(size.width, Math.ceil(width + padding));
