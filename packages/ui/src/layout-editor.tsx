@@ -6,7 +6,7 @@
 // minor version as the components; against any other it is read-only and asks for an upgrade.
 
 import type { ArtifactPatchOp } from "@fluxvita/saveslot-contract";
-import { useId, useMemo, useState } from "react";
+import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { getStrings, normalizeLocale, type ViewerLocale } from "./i18n.ts";
 import {
   type BlockWidth,
@@ -74,13 +74,25 @@ export function LayoutEditor({
   const locked = (b: number, k: "width" | "title" | "note" | "hidden") =>
     readOnly || original.blocks[b]?.unreadable.includes(k) === true;
 
-  const moveBlock = (index: number, delta: -1 | 1) => {
+  // A card moved to an end disables the button pressed, and a browser takes the focus off it: it goes
+  // to the card's other move button. After the render, as that one may have been disabled till then.
+  const pressed = useRef<HTMLButtonElement | undefined>(undefined);
+  useLayoutEffect(() => {
+    const button = pressed.current;
+    pressed.current = undefined;
+    if (button?.disabled)
+      button.parentElement?.querySelector<HTMLButtonElement>("button:enabled")?.focus();
+  });
+
+  const moveBlock = (index: number, delta: -1 | 1, button: HTMLButtonElement) => {
     const target = index + delta;
     if (target < 0 || target >= draft.blocks.length) return;
     const next = [...draft.blocks];
     const [moved] = next.splice(index, 1);
     if (moved !== undefined) {
       next.splice(target, 0, moved);
+      // Not when a click left the focus elsewhere, as in Safari.
+      if (button.matches(":focus")) pressed.current = button;
       setDraft({ ...draft, blocks: next });
     }
   };
@@ -172,7 +184,7 @@ export function LayoutEditor({
                     type="button"
                     className="wv-btn wv-btn-sm"
                     disabled={readOnly || idx === 0}
-                    onClick={() => moveBlock(idx, -1)}
+                    onClick={(e) => moveBlock(idx, -1, e.currentTarget)}
                   >
                     {s.moveUp}
                   </button>
@@ -180,7 +192,7 @@ export function LayoutEditor({
                     type="button"
                     className="wv-btn wv-btn-sm"
                     disabled={readOnly || idx === draft.blocks.length - 1}
-                    onClick={() => moveBlock(idx, 1)}
+                    onClick={(e) => moveBlock(idx, 1, e.currentTarget)}
                   >
                     {s.moveDown}
                   </button>
