@@ -94,6 +94,16 @@ export const fillingSwitches = (
     ),
   );
 
+/** The fields of `table` a switch among `versions` gave a constant, whether or not a row took one. */
+export const filledFields = (versions: readonly SlotVersion[], table: string): Set<FieldId> =>
+  new Set(
+    fillingSwitches(versions, table).flatMap(({ at, from }) =>
+      mapsBetween(versions, table, from.sv, at.sv).flatMap((m) =>
+        [...m.added, ...m.tightened].flatMap((f) => (f.backfill !== undefined ? [f.field] : [])),
+      ),
+    ),
+  );
+
 /** A constant of a switch on a row, with its value as that switch's version has it. */
 export interface RowConstant {
   readonly event: Seq;
