@@ -1173,8 +1173,6 @@ button.ss-mark-item-tag:hover {
   min-width: 0;
 }
 .ss-text-body {
-  position: relative;
-  isolation: isolate;
   font-size: 13.5px;
   line-height: 1.6;
   color: var(--ssui-ink-2);
@@ -1828,8 +1826,12 @@ button.ss-mark-item-tag:hover {
   animation: ssui-arrival-by 2.6s linear;
 }
 @keyframes ssui-arrival-by {
-  12%,
-  60% {
+  0%,
+  14% {
+    opacity: 0;
+  }
+  24%,
+  64% {
     opacity: 1;
   }
 }
@@ -1846,6 +1848,52 @@ button.ss-mark-item-tag:hover {
   inset: 0;
   text-align: center;
   animation: ssui-arrival-out 0.45s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+/* The old characters past the new number: outside of its width. */
+.ss-arrival-gone {
+  position: absolute;
+  top: 0;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.ss-arrival-gone.is-start {
+  left: 100%;
+}
+.ss-arrival-gone.is-end {
+  right: 100%;
+}
+.ss-arrival-gone > span::before {
+  content: attr(data-old);
+  animation: ssui-arrival-fade 0.45s linear both;
+}
+@keyframes ssui-arrival-fade {
+  from {
+    opacity: 0.6;
+  }
+  to {
+    opacity: 0;
+  }
+}
+/* As wide as the text, line by line. */
+.ss-arrival-text {
+  padding: 2px 0;
+  border-radius: 3px;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+  animation:
+    ssui-arrival-text 2.6s linear,
+    ssui-arrival-in-text 0.3s linear;
+}
+@keyframes ssui-arrival-text {
+  0%,
+  19% {
+    background-color: color-mix(in srgb, var(--ssui-arrival) 26%, transparent);
+  }
+}
+@keyframes ssui-arrival-in-text {
+  from {
+    opacity: 0.3;
+  }
 }
 .ss-arrival-ch > span {
   display: inline-block;
@@ -1875,6 +1923,12 @@ button.ss-mark-item-tag:hover {
   .ss-arrival-by {
     animation: ssui-arrival-shown 4s;
   }
+  .ss-arrival-text {
+    animation: ssui-arrival-still-text 4s;
+  }
+  .ss-arrival-gone {
+    display: none;
+  }
   .ss-arrival-ch::before {
     content: none;
     animation: none;
@@ -1890,6 +1944,12 @@ button.ss-mark-item-tag:hover {
   0%,
   100% {
     opacity: 0.15;
+  }
+}
+@keyframes ssui-arrival-still-text {
+  0%,
+  100% {
+    background-color: color-mix(in srgb, var(--ssui-arrival) 15%, transparent);
   }
 }
 @keyframes ssui-arrival-shown {

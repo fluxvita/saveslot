@@ -31,11 +31,11 @@ import {
 } from "../i18n.ts";
 import {
   Arrivals,
+  ArrivedBody,
   ArrivedBy,
   ArrivedText,
   type Shown,
   useShown,
-  useTextArrival,
   ValueTint,
 } from "./ArrivalMarks.tsx";
 import { shownColumns } from "./arrival.ts";
@@ -212,7 +212,6 @@ function InsightBlockCard({
 }) {
   const s = getStrings(locale);
   const bodyRef = useRef<HTMLDivElement>(null);
-  useTextArrival(bodyRef, body);
   const [expanded, setExpanded] = useOpened(id);
   const [canExpand, setCanExpand] = useState(false);
 
@@ -269,8 +268,7 @@ function InsightBlockCard({
         ref={bodyRef}
         className={`ss-text-body ss-insight-body ${expanded ? "is-expanded" : ""}`}
       >
-        {body}
-        <ValueTint of={body} />
+        <ArrivedBody text={body} />
       </div>
       <MarksBanner
         marks={mergeQueryMarks(refQueries, evaluation)}
@@ -284,18 +282,6 @@ function InsightBlockCard({
       />
       {note !== undefined && note !== "" && <div className="ss-note-foot">{note}</div>}
     </section>
-  );
-}
-
-/** Text with values of the result in it. */
-function BodyText({ text }: { readonly text: string }) {
-  const ref = useRef<HTMLDivElement>(null);
-  useTextArrival(ref, text);
-  return (
-    <div ref={ref} className="ss-text-body">
-      {text}
-      <ValueTint of={text} />
-    </div>
   );
 }
 
@@ -470,7 +456,7 @@ function Blocks({
               return (
                 <div className={`ss-kpi-val num ${isNull ? "is-null" : ""}`}>
                   <span className="ss-kpi-num">
-                    <ArrivedText raw={heroRaw} format={(raw) => partsOf(raw).main} />
+                    <ArrivedText raw={heroRaw} format={(raw) => partsOf(raw).main} from="end" />
                     {unit !== undefined && <span className="ss-kpi-unit">{unit}</span>}
                     <ValueTint of={heroRaw} />
                   </span>
@@ -526,7 +512,9 @@ function Blocks({
                 {b.title !== undefined && b.title !== "" && (
                   <div className="ss-callout-title">{b.title}</div>
                 )}
-                <BodyText text={interpolateText(b.body, evaluation, locale)} />
+                <div className="ss-text-body">
+                  <ArrivedBody text={interpolateText(b.body, evaluation, locale)} />
+                </div>
                 <MarksBanner
                   marks={mergeQueryMarks(refQueries, evaluation)}
                   locale={locale}
@@ -576,7 +564,9 @@ function Blocks({
                     <h3 className="ss-card-title">{b.title}</h3>
                   </div>
                 )}
-                <BodyText text={interpolateText(b.body, evaluation, locale)} />
+                <div className="ss-text-body">
+                  <ArrivedBody text={interpolateText(b.body, evaluation, locale)} />
+                </div>
                 <MarksBanner
                   marks={mergeQueryMarks(refQueries, evaluation)}
                   locale={locale}

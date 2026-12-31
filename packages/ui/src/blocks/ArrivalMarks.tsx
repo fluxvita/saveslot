@@ -4,7 +4,6 @@
 import {
   createContext,
   type ReactNode,
-  type RefObject,
   useContext,
   useEffect,
   useLayoutEffect,
@@ -175,36 +174,61 @@ const OF_A_NUMBER = /^[0-9.,%+\-−]$/;
 type Cell = string | number | boolean | null | undefined;
 
 /**
- * `format(raw)`, where the characters that changed move. The text is the new one from the first moment:
- * what is read, copied or found is never a number in between. The style sheet draws the old characters.
+ * `format(raw)`, where the characters that changed move. The text is the new one from the first moment,
+ * and as wide: what is read, copied or found is never a number in between, and nothing shifts. The style
+ * sheet draws the old characters, each at its place from the side the number is aligned to (`from`); those
+ * the new number has no place for fade beside it.
  */
 export function ArrivedText({
   raw,
   format,
+  from = "start",
 }: {
   readonly raw: Cell;
   readonly format: (raw: Cell) => string;
+  readonly from?: "start" | "end";
 }) {
   const before = useBefore(raw);
   const moving = useMoving();
   const text = format(raw);
   const old = before !== undefined && moving ? format(before.value) : text;
   if (old === text) return text;
-  const width = Math.max(old.length, text.length);
-  const [o, t] = [old.padStart(width), text.padStart(width)];
-  return [...t].map((ch, i) => {
-    const was = o[i] ?? "";
-    if (was === ch || !OF_A_NUMBER.test(was)) return ch.trim();
-    return (
-      // biome-ignore lint/suspicious/noArrayIndexKey: a character is its place from the right
-      <span key={width - i} className="ss-arrival-ch" data-old={was}>
-        <span>{ch.trim()}</span>
-      </span>
-    );
-  });
+  const [o, t] = [[...old], [...text]];
+  const shift = from === "end" ? o.length - t.length : 0;
+  const gone = (from === "end" ? o.slice(0, Math.max(0, shift)) : o.slice(t.length)).filter((ch) =>
+    OF_A_NUMBER.test(ch),
+  );
+  return (
+    <>
+      {t.map((ch, i) => {
+        const was = o[i + shift] ?? "";
+        if (was === ch || (was !== "" && !OF_A_NUMBER.test(was))) return ch;
+        return (
+          // biome-ignore lint/suspicious/noArrayIndexKey: a character is its place
+          <span key={i} className="ss-arrival-ch" data-old={was}>
+            <span>{ch}</span>
+          </span>
+        );
+      })}
+      {gone.length > 0 && (
+        <span className={`ss-arrival-gone is-${from}`} aria-hidden="true">
+          {gone.map((ch, i) => (
+            // biome-ignore lint/suspicious/noArrayIndexKey: a character is its place
+            <span key={i} data-old={ch} />
+          ))}
+        </span>
+      )}
+    </>
+  );
 }
 
-/** By how much a number changed: `by` writes the difference, `undefined` for what is no number. */
+/** Between a number and by how much it changed. */
+const BY_GAP = 9;
+
+/**
+ * By how much a number changed: `by` writes the difference, `undefined` for what is no number. It stands
+ * beside the number, and at the end of the label's line (where it is in the document) without room there.
+ */
 export function ArrivedBy({
   raw,
   by,
@@ -215,22 +239,54 @@ export function ArrivedBy({
   const { n } = useContext(Arrival);
   const before = useBefore(raw);
   const text = before === undefined ? undefined : by(before.value, raw);
+  const ref = useRef<HTMLSpanElement>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: another text is another element, with another width
+  useLayoutEffect(() => {
+    const el = ref.current;
+    const line = el?.parentElement;
+    const area = line?.closest<HTMLElement>(".ss-kpi-card, .ss-hero-top");
+    const number = area?.querySelector<HTMLElement>(".ss-kpi-num");
+    if (el == null || line == null || area == null || number == null) return;
+    const place = () => {
+      const [l, a, v] = [line, area, number].map((e) => e.getBoundingClientRect()) as [
+        DOMRect,
+        DOMRect,
+        DOMRect,
+      ];
+      const width = el.offsetWidth + BY_GAP;
+      // The number of a hero is at the right edge, and has its title before it.
+      const title = area.matches(".ss-hero-top") ? area.firstElementChild : null;
+      const apart = title?.getBoundingClientRect();
+      const taken = apart !== undefined && apart.bottom > v.top ? apart.right : a.left;
+      const left = title !== null ? v.left - width : v.right + BY_GAP;
+      const fits = title !== null ? left > taken : left + el.offsetWidth <= l.right;
+      el.style.left = fits ? `${left - l.left}px` : "";
+      el.style.right = fits ? "auto" : "";
+      el.style.top = fits ? `${v.bottom - l.top - el.offsetHeight - 3}px` : "";
+    };
+    // The number may take a smaller size after this, and the card another width.
+    const ro = new ResizeObserver(place);
+    ro.observe(area);
+    if (number.parentElement !== null) ro.observe(number.parentElement);
+    place();
+    return () => ro.disconnect();
+  }, [n, text]);
   return text === undefined ? null : (
-    <span key={n} className="ss-arrival-by num" aria-hidden="true">
+    <span ref={ref} key={n} className="ss-arrival-by num" aria-hidden="true">
       {text}
     </span>
   );
 }
 
-/** Text that changed fades in, short, and is there to read from the start. */
-export function useTextArrival(ref: RefObject<HTMLElement | null>, text: string): void {
-  const changed = useBefore(text) !== undefined;
+/** Text that is tinted, as wide as it is written, and fades in when new data changed it. */
+export function ArrivedBody({ text }: { readonly text: string }) {
   const { n } = useContext(Arrival);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: once for each result that changed the text
-  useLayoutEffect(() => {
-    if (!changed || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    ref.current?.animate?.([{ opacity: 0.3 }, { opacity: 1 }], { duration: 300 });
-  }, [n, changed]);
+  const changed = useBefore(text) !== undefined;
+  return (
+    <span key={changed ? n : "still"} className={changed ? "ss-arrival-text" : undefined}>
+      {text}
+    </span>
+  );
 }
 
 export interface KeyedRow {

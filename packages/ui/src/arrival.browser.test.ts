@@ -86,7 +86,7 @@ const arrive = (page: Page, data: Data) =>
   );
 const HERO = ".ss-hero .ss-kpi-val";
 const told = (page: Page) => page.locator(".ss-arrival-told").textContent();
-const marks = (page: Page) => page.locator(".ss-arrival-tint").count();
+const marks = (page: Page) => page.locator(".ss-arrival-tint, .ss-arrival-text").count();
 
 it(
   "a number that changed is marked where it is, by how much, and told once; the rest keeps still",
@@ -113,7 +113,7 @@ it(
     // The hero's number and the same number in the stats; not the runs, the goals or the text.
     expect(await marks(page)).toBe(2);
     expect(
-      await page.locator(".ss-goals .ss-arrival-tint, .ss-insight-card .ss-arrival-tint").count(),
+      await page.locator(".ss-goals .ss-arrival-tint, .ss-insight-card .ss-arrival-text").count(),
     ).toBe(0);
     expect(await page.locator(".wv-freshness-meta").textContent()).toContain("Just updated");
     // The marks go, and the text was the new number all along.
@@ -198,10 +198,94 @@ it(
         .getAnimations()
         .map((a) => a.animationName ?? "a transition"),
     );
-    expect(new Set(names)).toEqual(new Set(["ssui-arrival-still", "ssui-arrival-shown"]));
+    expect(new Set(names)).toEqual(
+      new Set(["ssui-arrival-still", "ssui-arrival-still-text", "ssui-arrival-shown"]),
+    );
     await page.waitForTimeout(2_800);
     expect(await marks(page)).toBeGreaterThan(0);
     await expect.poll(() => marks(page), { timeout: 4_000 }).toBe(0);
+    await page.close();
+  },
+  T,
+);
+
+it(
+  "a number with fewer characters keeps the side it is aligned to, and by how much stands beside it",
+  async (ctx) => {
+    if (skip) return ctx.skip();
+    for (const [width, beside] of [
+      [900, true],
+      [330, false],
+    ] as const) {
+      const page = await open({ viewport: { width, height: 900 } });
+      // The edges of both numbers in every frame, from before the change to after the movement.
+      const seen = page.evaluate(async () => {
+        // biome-ignore lint/suspicious/noExplicitAny: the page's globals
+        const g = globalThis as any;
+        const edges: number[][] = [];
+        const until = g.performance.now() + 1_100;
+        while (g.performance.now() < until) {
+          await new Promise((r) => g.requestAnimationFrame(r));
+          const num = (sel: string) => g.document.querySelector(sel).getBoundingClientRect();
+          edges.push([num(".ss-kpi-card .ss-kpi-num").left, num(".ss-hero .ss-kpi-num").right]);
+        }
+        return edges.map((e) => e.map(Math.round).join());
+      });
+      const long = await page.locator(HERO).textContent();
+      await arrive(page, { spent: "1390.00" });
+      await page.locator(".ss-kpi-card .ss-arrival-gone").first().waitFor({ state: "attached" });
+      // Drawn, and no text; the first and last characters are in place at once.
+      expect((await page.locator(HERO).textContent())?.length).toBeLessThan((long ?? "").length);
+      expect(new Set(await seen).size).toBe(1);
+      const at = await page.evaluate(() => {
+        // biome-ignore lint/suspicious/noExplicitAny: the page's globals
+        const d = (globalThis as any).document;
+        const card = d.querySelector(".ss-kpi-card");
+        const [num, by] = [".ss-kpi-num", ".ss-arrival-by"].map((q) =>
+          card.querySelector(q).getBoundingClientRect(),
+        );
+        return { gap: Math.round(by.left - num.right), above: by.bottom <= num.top + 4 };
+      });
+      if (beside) expect(at).toEqual({ gap: 9, above: false });
+      else expect(at.above || at.gap === 9).toBe(true);
+      await page.close();
+    }
+  },
+  T,
+);
+
+it(
+  "what came while the page was hidden is shown once it is seen again, as one, and marked",
+  async (ctx) => {
+    if (skip) return ctx.skip();
+    const page = await open();
+    // A page of Playwright's is never hidden, so the page is told so.
+    const see = (state: "hidden" | "visible") =>
+      page.evaluate((v) => {
+        // biome-ignore lint/suspicious/noExplicitAny: the page's globals
+        const g = globalThis as any;
+        g.Object.defineProperty(g.document, "visibilityState", { configurable: true, value: v });
+        g.document.dispatchEvent(new g.Event("visibilitychange"));
+      }, state);
+    const before = await page.locator(HERO).textContent();
+    await see("hidden");
+    await arrive(page, { spent: "1300.00" });
+    await page.waitForTimeout(600);
+    await arrive(page, { spent: "1390.00", runs: 13 });
+    await page.waitForTimeout(600);
+    expect(await page.locator(HERO).textContent()).toBe(before);
+    expect([await marks(page), await told(page)]).toEqual([0, ""]);
+    await see("visible");
+    await expect.poll(() => told(page)).toBe("New data: 3 blocks changed");
+    // From what was on the screen, not from the result in between.
+    expect(await page.locator(".ss-hero .ss-arrival-by").textContent()).toBe("+¥155.5");
+    // The tint of a text is as wide as the text.
+    const wide = await page.locator(".ss-insight-body").evaluate((e) => {
+      // biome-ignore lint/suspicious/noExplicitAny: the page's globals
+      const el = e as any;
+      return el.querySelector(".ss-arrival-text").getBoundingClientRect().width / el.clientWidth;
+    });
+    expect(wide).toBeLessThan(0.6);
     await page.close();
   },
   T,

@@ -318,7 +318,7 @@ An open page takes in new data by itself ([`../13-web-viewer/02-sessions.md`](..
 
 | What changed | How it shows |
 |---|---|
-| A number of `hero` or `stats` | The characters that differ move to the new ones, the number is tinted, and by how much it changed stands beside its label for a moment |
+| A number of `hero` or `stats` | The characters that differ move to the new ones, the number is tinted, and by how much it changed stands beside it for a moment, or on the line of its label where there is no room |
 | A row of `goals` | The bar moves to its new length and the row is tinted |
 | The body of `text`, `callout` or `insight`, through a value in it | The new text fades in, tinted |
 | The evaluation instant | It says "Just updated" while the marks are there |
