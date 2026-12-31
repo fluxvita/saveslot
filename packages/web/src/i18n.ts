@@ -1086,9 +1086,6 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
       "自上次预览后数据已发生变化。上方已刷新为最新影响预览，系统不会自动提交——请核对变更并勾选下方确认框后再确认。",
     privacyDeleteReviewAck: "我已核对更新后的删除影响",
     privacyDeleteRefusedBanner: (code, reason, kind) => {
-      if (kind === "premise") {
-        return "当前版本暂不支持删除此源数据，因为这次删除涉及写入的前提：它产生的记录被另一条记录作为前提引用，或自己声明过前提，或某条前提的日期出自它。";
-      }
       if (kind === "pending_items_touched") {
         return "当前版本暂不支持在受影响记录存在未处理异常项时删除此源数据。请先处理下方关联事项，再重新尝试删除。";
       }
@@ -1099,9 +1096,6 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     },
     privacyDeleteRefusedDeletionsLabel: "关联删除事项",
     privacyDeleteUnsupportedBanner: (kind) => {
-      if (kind === "premise") {
-        return "当前版本暂不支持删除此源数据，因为这次删除涉及写入的前提：它产生的记录被另一条记录作为前提引用，或自己声明过前提，或某条前提的日期出自它。";
-      }
       if (kind === "pending_items_touched") {
         return "当前版本暂不支持在受影响记录存在未处理异常项（如疑似重复标记）时删除此源数据。请先处理下方关联事项，再重新尝试删除。";
       }
@@ -1778,9 +1772,6 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
       "Slot data changed since this preview was generated. The updated impact is shown above — nothing was submitted automatically. Review the updated preview and check the box below before confirming.",
     privacyDeleteReviewAck: "I have reviewed the updated deletion impact",
     privacyDeleteRefusedBanner: (code, reason, kind) => {
-      if (kind === "premise") {
-        return "This source cannot be deleted in this version because the deletion touches a premise: a record it produced is referenced as a premise by another record or declared one itself, or the date of a premise came from it.";
-      }
       if (kind === "pending_items_touched") {
         return "This source cannot be deleted in this version while an affected record has an open pending item. Resolve the linked item(s) first, then try deleting again.";
       }
@@ -1791,9 +1782,6 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     },
     privacyDeleteRefusedDeletionsLabel: "Related deletion items",
     privacyDeleteUnsupportedBanner: (kind) => {
-      if (kind === "premise") {
-        return "This source cannot be deleted in this version because the deletion touches a premise: a record it produced is referenced as a premise by another record or declared one itself, or the date of a premise came from it.";
-      }
       if (kind === "pending_items_touched") {
         return "This source cannot be deleted in this version while an affected record has an open pending item (such as a flagged duplicate). Resolve the linked item(s) first, then try deleting again.";
       }

@@ -187,14 +187,13 @@ describe.each([
       T,
     );
 
-    it(
-      "what its own row was filled for: refused for the premise",
-      async () => {
+    it.each(HOW)(
+      "what its own row was filled for is deleted, none of its days left once carried out, the deletion %s",
+      async (how) => {
         await made();
-        await expect(preview("onegap")).rejects.toMatchObject({
-          detail: { reason: "not_implemented", kind: "premise" },
-        });
-        expect(await days()).toEqual(as);
+        const d = await drop("onegap");
+        await finish(how, d.id, ["onegap", "2026-03-02", "2026-04-03"]);
+        if (how === "cancelled") expect(await days()).toEqual(as);
       },
       T,
     );

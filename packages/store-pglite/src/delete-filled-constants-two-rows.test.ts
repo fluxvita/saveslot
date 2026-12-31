@@ -209,11 +209,10 @@ it(
        WHERE d.path LIKE 'ops/%/premise_valid/%' AND e.type = 'schema.switched'`,
     );
     expect(named).toHaveLength(1);
-    await expect(preview("said two")).rejects.toMatchObject({
-      detail: { reason: "not_implemented", kind: "premise" },
-    });
     const { id } = await drop("said other");
     await finish("executed", id, ["said other", "quince", "2026-01-05"]);
+    const own = await drop("said two");
+    await finish("executed", own.id, ["said two", "2026-05-13", "2026-07-12"]);
   },
   T,
 );

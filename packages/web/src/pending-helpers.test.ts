@@ -267,17 +267,17 @@ describe("viewer decision eligibility & error payload extractors", () => {
       itemIds: [],
     });
 
-    // 501 not_in_this_version (premise & pending_items_touched) extractor.
-    const premiseErr = new WebError(501, {
+    // 501 not_in_this_version (external_key & pending_items_touched) extractor.
+    const keyErr = new WebError(501, {
       error: {
         code: "not_in_this_version",
         reason: "not_implemented",
-        kind: "premise",
+        kind: "external_key",
         row: "r_0000000000000001",
       },
     });
-    expect(extractDeletionUnsupported(premiseErr)).toEqual({
-      kind: "premise",
+    expect(extractDeletionUnsupported(keyErr)).toEqual({
+      kind: "external_key",
       itemIds: [],
     });
 

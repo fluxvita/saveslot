@@ -1,0 +1,437 @@
+// Premises of writes while deletions are pending, through the kernel's operations: a declaration's
+// cleared days in an export made in the grace period (09-event-format §3.3), what a preview's handle
+// is bound to (03-deletion «When the preview expires»), and marks after cancellations that the
+// single-field histories of premises-under-deletion.prop.test.ts do not reach. Fictional text.
+
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  type AnchorStore,
+  cancelDeletion,
+  confirmDeletion,
+  createOpsContext,
+  createTenant,
+  executeDeletion,
+  previewDeletion,
+  query,
+  resolve,
+  schemaDraft,
+  write,
+} from "@fluxvita/saveslot-kernel";
+import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { replaysAsLive } from "./testing/replays-as-live.fixture.ts";
+import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
+
+const T = 120_000;
+const TENANT = `tn_${"3".repeat(26)}`;
+const USER = `u_${"4".repeat(26)}`;
+const NOVEMBER = ["2026-11-01", "2026-12-01"] as const;
+// biome-ignore lint/suspicious/noExplicitAny: results read as JSON
+type Any = any;
+
+let s: ReusableStore;
+let a: ReusableStore;
+let b: ReusableStore;
+let dir: string;
+let anchor: AnchorStore;
+let clock = 0;
+let n = 0;
+const instant = () => new Date(clock).toISOString();
+const ctx = () => {
+  clock += 60_000;
+  return createOpsContext({
+    tenant: TENANT,
+    actor: USER,
+    trigger: null,
+    task: null,
+    visibility: { kind: "all" },
+    idempotency_key_window: 86_400_000,
+    idempotency_window: 600_000,
+    now: instant(),
+    confirmation: null,
+  });
+};
+const rows = (sql: string, p: unknown[] = []): Promise<Any[]> =>
+  s.store.read(async (tx) => (await tx.query(sql, p as never)).rows as Any[]);
+
+beforeAll(async () => {
+  s = await openReusable("saveslot-premises-pending-");
+  a = await openReusable("saveslot-premises-pending-a-");
+  b = await openReusable("saveslot-premises-pending-b-");
+}, T);
+afterAll(async () => {
+  for (const x of [s, a, b]) await x?.close();
+}, T);
+
+const text = (name: string, required = false) => ({
+  name,
+  type: "text",
+  description: name,
+  ...(required ? { required: true } : {}),
+});
+/** The tables but `without`, the state table `things` with `fields`. */
+const tables = (fields = ["word", "note", "memo"], without?: string) => {
+  const state = { type: "state", granularity: "date" };
+  const none = { type: "none" };
+  return [
+    { name: "things", time: state, fields },
+    { name: "items", time: none, fields: ["word", "note", "memo"] },
+    { name: "plans", time: none, fields: [] },
+    { name: "spans", time: state, fields: [] },
+  ]
+    .filter((x) => x.name !== without)
+    .map((x) => ({
+      ...x,
+      kind: "base",
+      description: x.name,
+      fields: [text("title", true), ...x.fields.map((y) => text(y))],
+    }));
+};
+beforeEach(async () => {
+  await s.reset();
+  clock = Date.UTC(2026, 10, 5, 8);
+  dir = mkdtempSync(join(tmpdir(), "saveslot-premises-pending-"));
+  anchor = openFileAnchorStore(join(dir, "anchor.json"));
+  await createTenant(s.store, ctx());
+  await schemaDraft(s.store, ctx(), {
+    document: { slot: "home", base_version: null, timezone: "UTC", tables: tables() },
+  } as never);
+}, T);
+afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+interface Written {
+  readonly op: number;
+  readonly source: string;
+  readonly ver: string;
+  readonly on: Any;
+}
+const send = async (op: Any): Promise<Written> => {
+  const r: Any = await write(s.store, ctx(), {
+    sv: 1,
+    evidence: [{ kind: "user_message", text: `said ${++n}` }],
+    ops: [op],
+  } as never);
+  expect(r.pending ?? []).toEqual([]);
+  const [x] = await rows(
+    "SELECT s.source_id AS id FROM sources s JOIN log_events e ON e.seq = s.seq WHERE e.op = $1",
+    [r.seq],
+  );
+  const { entity, row } = r.ops[0].target;
+  return { op: r.seq, source: x.id, ver: r.ops[0].ver, on: entity ? { entity } : { row } };
+};
+const insert = (table: string, set: Any = {}, more: Any = {}) =>
+  send({ table, intent: "insert", set: { title: "t", ...set }, ...more });
+const change = async (table: string, x: Written, set: Any, days?: readonly [string, string]) => {
+  const now: Any = await query(s.store, ctx(), { table, ...x.on } as never);
+  return send({
+    table,
+    ...x.on,
+    ver: now.rows[0].ver,
+    intent: "update",
+    set,
+    ...(days === undefined ? {} : { valid_from: days[0], valid_to: days[1] }),
+    acknowledge: ["overwrite"],
+  });
+};
+const on = (table: string, x: Written, ver: string, more: Any = {}) => ({
+  premises: [{ table, ...x.on, ver, ...more }],
+});
+const preview = (x: Written) => previewDeletion(s.store, { sources: [x.source] }) as Promise<Any>;
+const confirm = async (p: Any): Promise<Any> =>
+  confirmDeletion(s.store, anchor, ctx(), { binding: p.binding, handle: `dc_${++n}` });
+const remove = async (x: Written) => confirm(await preview(x));
+const cancel = async (d: Any): Promise<number> => {
+  await cancelDeletion(s.store, anchor, ctx(), {
+    id: d.deletion.id,
+    request: { content: JSON.stringify({ id: d.deletion.id, decision: "cancel" }) },
+  } as never);
+  return (
+    await rows("SELECT max(seq)::int AS seq FROM log_events WHERE type = 'deletion.cancelled'")
+  )[0].seq;
+};
+const mark = async (x: Written) =>
+  (await rows("SELECT state, reason, since::int FROM premise_decls WHERE op = $1", [x.op]))[0];
+const same = () => replaysAsLive(s.store, a, b, { exportedAt: instant() });
+
+describe("an export in the grace period of a deletion that took a premise's days", () => {
+  it.each(["given", "the row's own"])(
+    "days %s: imported",
+    async (whose) => {
+      const t = await insert("things", { word: "a" }, { valid_from: "2026-10-01" });
+      const p =
+        whose === "given"
+          ? await insert("plans", {}, on("things", t, t.ver, { valid_during: NOVEMBER }))
+          : await insert(
+              "spans",
+              {},
+              { ...on("things", t, t.ver), valid_from: "2026-11-03", valid_to: "2026-11-29" },
+            );
+      const d = await remove(p);
+      const [listed] = await rows(
+        "SELECT count(*)::int AS n FROM pending_blocks WHERE path LIKE 'ops/%/premise_valid/%'",
+      );
+      expect(listed.n).toBe(1);
+      await same();
+      await cancel(d);
+      await same();
+    },
+    T,
+  );
+});
+
+describe("a handle is bound to the dependent rows its preview tells of", () => {
+  const resting = async () => {
+    const t = await insert("items", { word: "a" });
+    const x = await change("items", t, { word: "b" });
+    return { x, q: await insert("plans", {}, on("items", t, x.ver, { fields: ["word"] })) };
+  };
+  it(
+    "one rewritten since: outdated, and the new preview goes",
+    async () => {
+      const { x, q } = await resting();
+      const p = await preview(x);
+      expect(p.preview.premise_affected).toMatchObject({ count: 1 });
+      await change("plans", q, { title: "rewritten" });
+      await expect(confirm(p)).rejects.toMatchObject({ code: "preview_outdated" });
+      await confirm(await preview(x));
+    },
+    T,
+  );
+  it(
+    "one another deletion took since: outdated",
+    async () => {
+      const { x, q } = await resting();
+      const p = await preview(x);
+      await remove(q);
+      await expect(confirm(p)).rejects.toMatchObject({ code: "preview_outdated" });
+    },
+    T,
+  );
+  it(
+    "another row written since: as it was",
+    async () => {
+      const { x } = await resting();
+      const p = await preview(x);
+      await insert("plans");
+      await confirm(p);
+    },
+    T,
+  );
+});
+
+describe("marks after cancellations", () => {
+  it(
+    "declared since a deletion was cancelled: its mark is since what still counts, and comes back",
+    async () => {
+      const t = await insert("items");
+      const f = await change("items", t, { word: "a" });
+      const g = await change("items", t, { note: "b" });
+      const h = await change("items", t, { memo: "c" });
+      const d1 = await remove(f);
+      const d2 = await remove(g);
+      await cancel(d1);
+      const p = await insert(
+        "plans",
+        {},
+        on("items", t, h.ver, { fields: ["word", "note", "memo"] }),
+      );
+      expect(await mark(p)).toEqual({ state: "changed", reason: "deleted", since: d2.seq });
+      const d3 = await remove(h);
+      expect(await mark(p)).toEqual({ state: "changed", reason: "deleted", since: d3.seq });
+      await cancel(d3);
+      expect(await mark(p)).toEqual({ state: "changed", reason: "deleted", since: d2.seq });
+      await same();
+    },
+    T,
+  );
+  it(
+    "an operation walked over whose values were erased since: refused, nothing changed",
+    async () => {
+      const t = await insert("things", { word: "a" }, { valid_from: "2026-10-01" });
+      const p = await insert(
+        "plans",
+        {},
+        on("things", t, t.ver, { fields: ["word"], valid_during: NOVEMBER }),
+      );
+      const d1 = await remove(p);
+      const x = await change("things", t, { note: "n" }, NOVEMBER);
+      const y = await change("things", t, { word: "c" }, NOVEMBER);
+      const dk = await remove(x);
+      expect(await mark(p)).toMatchObject({ since: y.op });
+      const was = await mark(p);
+      // Carried out ahead of the first one's time: its values are gone while that one is pending.
+      await s.store.write((tx) =>
+        tx.query("UPDATE deletions SET due_at = $1 WHERE id = $2", [instant(), dk.deletion.id]),
+      );
+      await executeDeletion(s.store, anchor, {
+        tenant: TENANT,
+        id: dk.deletion.id,
+        now: instant(),
+      } as never);
+      await expect(cancel(d1)).rejects.toMatchObject({ detail: { kind: "premise" } });
+      expect(await mark(p)).toEqual(was);
+    },
+    T,
+  );
+  it(
+    "another declaration's days taken meanwhile: not walked back to for this one",
+    async () => {
+      const t = await insert("things", { word: "a" }, { valid_from: "2026-10-01" });
+      const days = { fields: ["word"], valid_during: NOVEMBER };
+      const other = await insert("plans", {}, on("things", t, t.ver, days));
+      const p = await insert("plans", {}, on("things", t, t.ver, days));
+      const d1 = await remove(other);
+      const x = await change("things", t, { note: "n" }, NOVEMBER);
+      const y = await change("things", t, { word: "c" }, NOVEMBER);
+      const dk = await remove(x);
+      clock += 20 * 3_600_000;
+      const d2 = await remove(p);
+      await cancel(d1);
+      clock += 5 * 3_600_000;
+      await executeDeletion(s.store, anchor, {
+        tenant: TENANT,
+        id: dk.deletion.id,
+        now: instant(),
+      } as never);
+      await cancel(d2);
+      expect(await mark(p)).toEqual({ state: "changed", reason: "retroactive", since: y.op });
+      await same();
+    },
+    T,
+  );
+
+  describe.each(["the table", "the field"])("%s it is about dropped since", (what) => {
+    /** The operation that switched. */
+    const drop = async (): Promise<number> => {
+      const [slot] = await rows("SELECT current_sv::int AS sv FROM slots");
+      const r: Any = await schemaDraft(s.store, ctx(), {
+        document: {
+          slot: "home",
+          base_version: slot.sv,
+          timezone: "UTC",
+          ...(what === "the table"
+            ? { tables: tables([], "things"), drop_tables: ["things"] }
+            : {
+                tables: tables(["note", "memo"]).map((x) =>
+                  x.name === "things" ? { ...x, drop_fields: ["word"] } : x,
+                ),
+              }),
+        },
+      } as never);
+      if (r.outcome === "pending")
+        await resolve(s.store, ctx(), {
+          id: r.item.id,
+          decision: "confirm",
+          item_ver: r.item.item_ver,
+        } as never);
+      const [e] = await rows(
+        "SELECT max(op)::int AS op FROM log_events WHERE type = 'schema.switched'",
+      );
+      return e.op;
+    };
+    const days = { fields: ["word"], valid_during: NOVEMBER };
+
+    it(
+      "its days taken and a write before the switch: which range that write changed is not told, refused",
+      async () => {
+        const t = await insert("things", { word: "a" }, { valid_from: "2026-10-01" });
+        const p = await insert("plans", {}, on("things", t, t.ver, days));
+        const d = await remove(p);
+        const x = await change("things", t, { word: "b" }, NOVEMBER);
+        await drop();
+        await expect(cancel(d)).rejects.toMatchObject({ detail: { kind: "premise" } });
+        expect(await mark(p)).toEqual({ state: "changed", reason: "retroactive", since: x.op });
+        await same();
+      },
+      T,
+    );
+    it(
+      "marked before the deletion that takes its days: the mark stays",
+      async () => {
+        const t = await insert("things", { word: "a" }, { valid_from: "2026-10-01" });
+        const p = await insert("plans", {}, on("things", t, t.ver, days));
+        const x = await change("things", t, { word: "b" }, NOVEMBER);
+        const d = await remove(p);
+        await drop();
+        await cancel(d);
+        expect(await mark(p)).toEqual({ state: "changed", reason: "retroactive", since: x.op });
+        await same();
+      },
+      T,
+    );
+    it(
+      "marked by the deletion alone: since the switch",
+      async () => {
+        const t = await insert("things", { word: "a" }, { valid_from: "2026-10-01" });
+        const v = await change("things", t, { word: "b" }, ["2026-12-01", "2027-01-01"]);
+        const p = await insert("plans", {}, on("things", t, v.ver, days));
+        await change("things", t, { word: "c" }, ["2026-12-01", "2027-01-01"]);
+        const d = await remove(p);
+        expect(await mark(p)).toMatchObject({ since: d.seq });
+        const to = await drop();
+        await cancel(d);
+        expect(await mark(p)).toEqual({ state: "changed", reason: "schema_switched", since: to });
+        await same();
+      },
+      T,
+    );
+    it.each(["the value it took", "the value it brought back"])(
+      "declared under a deletion cancelled since, on a version before it, with %s: refused",
+      async (which) => {
+        const t = await insert("things", { word: "a" }, { valid_from: "2026-10-01" });
+        const x = await change("things", t, { word: "b" }, NOVEMBER);
+        const d1 = await remove(x);
+        const seen = which === "the value it took" ? x.ver : t.ver;
+        const p = await insert("plans", {}, on("things", t, seen, days));
+        const d2 = await remove(p);
+        await cancel(d1);
+        await drop();
+        const was = await mark(p);
+        await expect(cancel(d2)).rejects.toMatchObject({ detail: { kind: "premise" } });
+        expect(await mark(p)).toEqual(was);
+        await same();
+      },
+      T,
+    );
+    // Dropping a field waits for the deletions on its table's rows; a table does not.
+    if (what === "the field") return;
+    it.each([false, true])(
+      "the write its mark was since deleted, the value seen with it: %s; the mark is back",
+      async (both) => {
+        const t = await insert("things", { word: "z" }, { valid_from: "2026-10-01" });
+        const saw = await change("things", t, { word: "a" }, NOVEMBER);
+        const p = await insert("plans", {}, on("things", t, saw.ver, days));
+        const x = await change("things", t, { word: "b" }, NOVEMBER);
+        const d = await confirm(
+          await previewDeletion(s.store, { sources: [x.source, ...(both ? [saw.source] : [])] }),
+        );
+        await drop();
+        await cancel(d);
+        expect(await mark(p)).toEqual({ state: "changed", reason: "retroactive", since: x.op });
+        await same();
+      },
+      T,
+    );
+    it(
+      "another deletion of the row between: refused until that one is cancelled",
+      async () => {
+        const t = await insert("things", { word: "z" }, { valid_from: "2026-10-01" });
+        const saw = await change("things", t, { word: "a" }, NOVEMBER);
+        const p = await insert("plans", {}, on("things", t, saw.ver, days));
+        const x = await change("things", t, { word: "b" }, NOVEMBER);
+        const d1 = await remove(x);
+        const d2 = await remove(saw);
+        const to = await drop();
+        await expect(cancel(d1)).rejects.toMatchObject({ detail: { kind: "premise" } });
+        await cancel(d2);
+        expect(await mark(p)).toEqual({ state: "changed", reason: "schema_switched", since: to });
+        await cancel(d1);
+        expect(await mark(p)).toEqual({ state: "changed", reason: "retroactive", since: x.op });
+        await same();
+      },
+      T,
+    );
+  });
+});

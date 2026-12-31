@@ -133,15 +133,22 @@ export async function priorDeletions(tx: ReadTx, slot: string, before?: Seq): Pr
       before === undefined
         ? (d.state as PriorDeletion["state"])
         : (ended.get(d.id) ?? ("pending" as const));
-    let deleted: ReadonlySet<string> = new Set();
-    if (state === "pending") {
-      const sources = ((by.get(seq)?.["target"] as { sources?: Seq[] } | undefined)?.sources ??
-        []) as Seq[];
-      deleted = takenAway(await readCitations(tx, slot, sources), new Set(sources));
-    }
+    const deleted: ReadonlySet<string> =
+      state === "pending" ? await takenBy(tx, slot, by.get(seq)) : new Set();
     deletions.push({ id: d.id, seq, state, deleted });
   }
   return { deletions, events };
+}
+
+/** The contributions the deletion with these blocks in its `deletion.confirmed` takes away. */
+export async function takenBy(
+  tx: ReadTx,
+  slot: string,
+  confirmed: Readonly<Record<string, unknown>> | undefined,
+): Promise<ReadonlySet<string>> {
+  const sources = ((confirmed?.["target"] as { sources?: Seq[] } | undefined)?.sources ??
+    []) as Seq[];
+  return takenAway(await readCitations(tx, slot, sources), new Set(sources));
 }
 
 /**

@@ -103,10 +103,7 @@ export interface ErrorDetails {
   example?: Record<string, unknown>;
   /** A parameter of a few values: those this version takes. */
   allowed_values?: string[];
-  /**
-   * `duplicate_external_key`: indexes of the two ops with the same key. `not_in_this_version` with
-   * `kind` `premise`: the operations declaring the premises the deletion meets.
-   */
+  /** `duplicate_external_key`: indexes of the two ops with the same key. */
   ops?: number[];
   /** `external_key_*`: the row holding the key. */
   holder?: RowId;
@@ -139,11 +136,8 @@ export interface ErrorDetails {
    */
   dropped?: { seq: Seq };
 
-  // not_found; not_in_this_version (`kind` `premise`)
-  /**
-   * `not_found`: each source not there to delete, with its `state`. `premise`: those of the sources
-   * asked for that meet a premise, without `state`; the others can be deleted without them.
-   */
+  // not_found
+  /** Each source not there to delete, with its `state`. */
   sources?: Array<{
     id: SourceId;
     state?: "unknown" | "pending_deletion" | "removed";

@@ -10,11 +10,7 @@ import {
   applyEvents,
   createOpsContext,
   createTenant,
-  deletionRow,
   eventsOf,
-  planCancellation,
-  planDeletionOf,
-  planWithDerived,
   readBufferOf,
   readTail,
   reconcileLog,
@@ -403,35 +399,6 @@ describe("a deletion listing a premise declaration's business time", () => {
       expect(await stops(() => confirmation(x, undefined, 1))).toContain("at v = 1, not 3");
       await confirmation(x);
       expect(await stops(() => cancellation(x, undefined, 1))).toContain("at v = 1, not 2");
-    },
-    T,
-  );
-});
-
-describe("no such deletion is written by this version", () => {
-  it(
-    "its preview is refused, and so is the cancellation of one confirmed by another version",
-    async () => {
-      const x = await declared();
-      const refused = { code: "internal", detail: { reason: "not_implemented", kind: "premise" } };
-      await expect(
-        s.store.write(async (tx) =>
-          planWithDerived(
-            tx,
-            await planDeletionOf(tx, { slot: SLOT, sources: [x.evidence as never] }),
-          ),
-        ),
-      ).rejects.toMatchObject({
-        ...refused,
-        detail: { ...refused.detail, row: expect.any(String), ops: [x.ref.op] },
-      });
-      await confirmation(x);
-      await expect(
-        s.store.read(async (tx) => planCancellation(tx, (await deletionRow(tx, D1)) as never)),
-      ).rejects.toMatchObject({
-        ...refused,
-        detail: { ...refused.detail, row: expect.any(String) },
-      });
     },
     T,
   );

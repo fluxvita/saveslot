@@ -30,6 +30,12 @@ describe("the step to format 6's own copies", () => {
       "(SELECT min(p.deletion_seq) FROM pending_blocks p WHERE p.seq = rc.seq AND p.path = rc.path)";
     expect(pendingBy("rc").startsWith(`LEAST(${listed},`)).toBe(true);
     expect(READABLE_CONTENT.includes(pendingBy("rc"))).toBe(true);
-    expect(FILTERED_LOG_CONTENT).toBe(READABLE_CONTENT.replace(pendingBy("rc"), listed));
+    // `placeholder_of` came to the kernel's reader later; the step's copy, which asks only for a
+    // body, stays as it was.
+    const later = " AS held, rc.placeholder_of\n";
+    expect(READABLE_CONTENT.split(later)).toHaveLength(2);
+    expect(FILTERED_LOG_CONTENT).toBe(
+      READABLE_CONTENT.replace(pendingBy("rc"), listed).replace(later, " AS held\n"),
+    );
   });
 });

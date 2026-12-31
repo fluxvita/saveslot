@@ -100,7 +100,7 @@ it(
     const said = wrote.split("\n").filter((l) => l.includes(id));
     expect(said).toHaveLength(1);
     expect(said[0]).toContain(
-      `a row written to or named as a premise is affected by a deletion in its grace period (${id}, due ${due}): after this write, that deletion can no longer be cancelled`,
+      `a row written to is affected by a deletion in its grace period (${id}, due ${due}): after this write, that deletion can no longer be cancelled`,
     );
     const cancel = (await http(session, "resolve", { id, decision: "cancel" })) as Any;
     expect(cancel.error).toMatchObject({ kind: "ops_after_deletion" });

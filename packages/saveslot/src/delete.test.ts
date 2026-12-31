@@ -241,7 +241,7 @@ describe("saveslot delete", () => {
     const said = `${w.out}${w.err}`.split("\n").filter((l) => l.includes(deletion.id));
     expect(said).toHaveLength(1);
     expect(said[0]).toContain(
-      `op 1: a row written to or named as a premise is affected by a deletion in its grace period (${deletion.id}, due ${deletion.expires_at}): after this write, that deletion can no longer be cancelled`,
+      `op 1: a row written to is affected by a deletion in its grace period (${deletion.id}, due ${deletion.expires_at}): after this write, that deletion can no longer be cancelled`,
     );
     const cancel = await saveslot(["deletion", "cancel", deletion.id, "--yes", "--json"]);
     expect(cancel.code).not.toBe(0);
@@ -292,7 +292,7 @@ describe("saveslot delete", () => {
     expect(r.err).toContain(`  source ${missing}: not there, or not visible to this connection`);
   });
 
-  it("a deletion this version refuses (a premise names the row): 5, the kind said, nothing deleted", async () => {
+  it("a row another names as a premise: deleted, and the one resting on it told of", async () => {
     const m = await meal("a tea to forget", "2026-11-15");
     const other = await meal("a coffee to keep", "2026-11-15");
     await write({
@@ -309,16 +309,15 @@ describe("saveslot delete", () => {
         },
       ],
     });
-    const r = await saveslot(["delete", "--source", m.source, "--json"], []);
-    expect(r.code).toBe(5);
-    const e = JSON.parse(r.out) as { error: { code: string; reason: string; kind: string } };
-    expect(e.error.code).toBe("not_in_this_version");
-    expect(e.error).toMatchObject({ reason: "not_implemented", kind: "premise" });
-    expect(r.asked).toEqual([]);
+    const r = await saveslot(["delete", "--source", m.source], ["delete"]);
+    expect(r.code, r.err).toBe(0);
+    expect(r.out).toMatch(/^Deleted: pi_/m);
+    expect(`${r.out}${r.err}`).toContain(other.row);
     const q = JSON.parse((await saveslot(["query", "food.meals", "--json"])).out) as {
       rows: { row: string }[];
     };
-    expect(q.rows.map((x) => x.row)).toContain(m.row);
+    expect(q.rows.map((x) => x.row)).not.toContain(m.row);
+    expect(q.rows.map((x) => x.row)).toContain(other.row);
   });
 
   it("apply, asked: the preview again by its handle, shown, then confirmed", async () => {

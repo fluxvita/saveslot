@@ -39,6 +39,7 @@ import {
   type CompiledBaseTable,
   canonicalize,
   type JsonValue,
+  type OpNumber,
   type PartitionId,
   type Seq,
   type TableId,
@@ -51,7 +52,7 @@ import { encodeDeletion } from "../delete/index.ts";
 import type { DerivedWrite } from "../derive/index.ts";
 import type { NewEvent } from "../log/build.ts";
 import { type CallEffect, noteEffect } from "../log/effect.ts";
-import { appendOperation, readEvents, readTail } from "../log/log.ts";
+import { appendOperation, continueOperation, readEvents, readTail } from "../log/log.ts";
 import {
   actorsNow,
   type Blocks,
@@ -65,12 +66,19 @@ import { seesWhole } from "../read/sources.ts";
 import type { AnchorStore, DeletionEntry } from "../store/anchor.ts";
 import { touchedByDeletion } from "../store/erased.ts";
 import type { ReadTx, TenantStore, Tx } from "../store/ports.ts";
+import { READABLE_CONTENT } from "../store/readable-content.ts";
 import { restoreCount } from "../store/restore-point.ts";
 import { eachRowsCells, rowVer } from "../store/version-ops.ts";
 import { valueOut } from "../time/index.ts";
 import { baseTargetsOf, compareMarks } from "../write/affected-reads.ts";
+import { premisesOfConfirmation } from "../write/confirm-premises.ts";
 import { WriteError } from "../write/errors.ts";
-import { readSlots } from "../write/reads.ts";
+import {
+  PREMISE_AFFECTED_BY_DELETION_SHOWN,
+  type PremiseAffected,
+  premiseAffected,
+} from "../write/premise-affected.ts";
+import { readSlots, rowVersions } from "../write/reads.ts";
 import {
   DERIVED_SHOWN,
   type DerivedChange,
@@ -268,6 +276,11 @@ export interface DeletionPreview {
   readonly history_erased_total?: number;
   readonly history_erased_tables?: readonly (NamedTable & { readonly count: number })[];
   readonly not_deleted: readonly NotDeleted[];
+  /**
+   * The dependent rows whose premises the deletion changes (04-contract-types `PremiseAffected`):
+   * a preview's is the forecast. Absent when none.
+   */
+  readonly premise_affected?: PremiseAffected;
   /** Local mode: the erasure falls to the next start when the service is not running at expiry. */
   readonly local_deferred?: true;
 }
@@ -515,6 +528,7 @@ function previewOf(
     ...(overridden.length > 0 ? { now_overridden: overridden } : {}),
     ...historyErasedOf(plan),
     not_deleted: notDeleted,
+    ...(plan.premiseAffected !== undefined ? { premise_affected: plan.premiseAffected } : {}),
   };
 }
 
@@ -681,6 +695,32 @@ export async function repreviewDeletion(
     // The same impact: the preview as it is now, under the handle's own binding (its deletion ID,
     // seq and restore count), so that the handle given back is the one the caller holds.
     return { preview: now.preview, binding: input.binding };
+  });
+}
+
+/**
+ * The dependent rows whose premises operation `seq`, a deletion's confirmation or its cancellation,
+ * changed: the same for the preview's trial, the first receipt and a replayed one. The caller sees
+ * the slot whole.
+ */
+export async function premisesAffectedBy(
+  tx: ReadTx,
+  slot: string,
+  seq: Seq,
+  cancelled = false,
+): Promise<PremiseAffected | undefined> {
+  // The definition in effect at the operation, whose physical tables hold its cells.
+  const at = (await slotVersions(tx, slot)).filter((v) => v.switchedSeq <= seq).at(-1);
+  const slotName = (await readSlots(tx)).find((x) => x.slot === slot)?.name ?? slot;
+  return premiseAffected(tx, seq as unknown as OpNumber, {
+    tableOf: (id) =>
+      at?.compiled.tables.find((t) => t.id === id && t.kind === "base") as
+        | CompiledBaseTable
+        | undefined,
+    slotName,
+    ...(cancelled
+      ? { notBroughtBack: true as const }
+      : { limit: PREMISE_AFFECTED_BY_DELETION_SHOWN }),
   });
 }
 
@@ -1139,12 +1179,14 @@ export async function confirmDeletion(
         // in the log, so neither the first receipt's count of them nor `derived` is rebuilt.
         const derivedWritten = await derivedWritesOf(tx, was.seq);
         const lostHistory = (await touchedByDeletion(tx, was.seq)).rows.length > 0;
+        const premises = await premisesAffectedBy(tx, input.binding.slot, was.seq);
         const preview: DeletionPreview = {
           ...replayedPreview(input.binding, await notDeletedOf(tx, input.binding.sources)),
           totals: { sources: was.sources, rows: rows.length, derived: derivedWritten },
           rows,
           superseded: lists.superseded.slice(0, LIST_LIMIT),
           superseded_total: lists.superseded.length,
+          ...(premises !== undefined ? { premise_affected: premises } : {}),
         };
         return {
           receipt: {
@@ -1399,7 +1441,20 @@ export async function appendDeletion(
       // The marks on what it touches, compared (02-integrity «Querying the reads a correction
       // affects»): one whose value holds again is set aside for it. A confirmation adds no mark.
       await compareMarks(tx, op.op, baseTargetsOf(plan.schema, plan.rows));
-      return op;
+      // After the deletion and its items, before the derived writes (09 §4.4): at most one.
+      const premises = await premisesOfConfirmation(
+        tx,
+        seq,
+        plan.slot,
+        (id) =>
+          plan.schema.tables.find((t) => t.id === id && t.kind === "base") as
+            | CompiledBaseTable
+            | undefined,
+      );
+      if (premises === undefined) return op;
+      const more = await continueOperation(tx, op, [premises]);
+      await applyEvents(tx, eventsOf(more));
+      return more;
     },
   );
   return { seq: seq as Seq, items, derived, behind };
@@ -1408,12 +1463,11 @@ export async function appendDeletion(
 /** The deletion ID of a trial, rolled back: never in the log. */
 const TRIAL_ID = `pi_${"0".repeat(16)}`;
 
-/** A plan that needs its derived writes worked out in a write transaction (`planWithDerived`). */
+/** A plan that needs its derived writes or premises worked out in a write transaction (`planWithDerived`). */
 class NeedsTrial extends Error {
   override readonly name = "NeedsTrial";
 }
 
-/** Whether a derived table of the plan's slot reads an affected row's table. */
 /**
  * Whether a derived table reads an affected row's table: one of the current version (it is
  * refreshed), or one whose derived writes read it, as the log has them (`derived_reads`): a derived
@@ -1431,8 +1485,64 @@ async function touchesDerived(tx: ReadTx, plan: DeletionPlan): Promise<boolean> 
 }
 
 /**
- * `plan` with its derived side (03-deletion «How the result lands in the log»; 09 §5.7): when a derived table reads
- * an affected row's table, the deletion is appended and applied under a savepoint, its derived
+ * Whether a declaration of a premise names an affected row, or the deletion lists the business time
+ * of one: its state is judged again (02-integrity «The premises of a write»).
+ */
+async function touchesPremises(tx: ReadTx, plan: DeletionPlan): Promise<boolean> {
+  const times = plan.positions.flatMap((p) => {
+    const m = /^ops\/(\d+)\/premise_valid\/(\d+)$/.exec(p.path);
+    return m === null ? [] : [`${p.seq}/${m[1]}/${m[2]}`];
+  });
+  if (times.length > 0) return true;
+  if (plan.rows.length === 0) return false;
+  const r = await tx.query("SELECT 1 FROM premise_decls WHERE target_row = ANY($1) LIMIT 1", [
+    plan.rows.map((x) => x.id),
+  ] as never);
+  return r.rows.length > 0;
+}
+
+/** The rows declarations `keys` (`<op>/<op index>/<index>`) are of, each with its latest version. */
+async function dependentsOf(
+  tx: ReadTx,
+  plan: DeletionPlan,
+  keys: readonly string[],
+): Promise<{ id: string; last: number }[]> {
+  const r = await tx.query<{ id: string; table: string }>(
+    `SELECT DISTINCT dep_row AS id, dep_table AS table FROM premise_decls
+     WHERE op::text || '/' || op_index::text || '/' || decl_index::text = ANY($1) ORDER BY 1`,
+    [keys] as never,
+  );
+  const out: { id: string; last: number }[] = [];
+  for (const x of r.rows) {
+    const t = plan.schema.tables.find((y) => y.id === x.table);
+    const versions =
+      t?.kind === "base" ? await rowVersions(tx, `${t.physical.table}__ver`, x.id) : [];
+    out.push({ id: x.id, last: Math.max(0, ...versions) });
+  }
+  return out;
+}
+
+/** The declarations whose state operation `seq` changed, its `premise.changed` (09 §5.10). */
+async function declarationsChangedBy(tx: ReadTx, seq: Seq): Promise<string[]> {
+  const r = await tx.query<{ body: string }>(
+    `SELECT c.body FROM log_events e JOIN ${READABLE_CONTENT} c ON c.seq = e.seq
+     WHERE e.op = $1 AND e.type = 'premise.changed' AND c.path LIKE 'targets/%'
+       AND c.body IS NOT NULL`,
+    [seq],
+  );
+  type Ref = { op: number; i: number; j: number };
+  return r.rows
+    .flatMap((x) => {
+      const t = JSON.parse(x.body) as { changed?: Ref[]; matched?: Ref[] };
+      return [...(t.changed ?? []), ...(t.matched ?? [])];
+    })
+    .map((d) => `${d.op}/${d.i}/${d.j}`)
+    .sort();
+}
+
+/**
+ * `plan` with what only carrying it out tells: the premises it changes, and its derived side (03-deletion «How the result lands in the log»; 09 §5.7): when a derived table reads
+ * an affected row's table, or a premise rests on an affected row, the deletion is appended and applied under a savepoint, its derived
  * writes worked out by the confirmation's own code (`appendDeletion`), and all of it rolled back:
  * the log's tail, its rows and every table as they were. The positions then gain the derived
  * blocks it lists (./deletion-derived.ts `derivedPositions`), and the impact summary what the
@@ -1440,7 +1550,8 @@ async function touchesDerived(tx: ReadTx, plan: DeletionPlan): Promise<boolean> 
  * `preview_outdated`. Any other plan is returned as it is.
  */
 export async function planWithDerived(tx: Tx, plan: DeletionPlan): Promise<DeletionPlan> {
-  if (!(await touchesDerived(tx, plan))) return plan;
+  const derives = await touchesDerived(tx, plan);
+  if (!derives && !(await touchesPremises(tx, plan))) return plan;
   const tail = await readTail(tx);
   // Who appends the trial: the tenant's user as it is now (an import disables those
   // before it); when: the log's last time. Neither stays.
@@ -1455,19 +1566,35 @@ export async function planWithDerived(tx: Tx, plan: DeletionPlan): Promise<Delet
     });
   }
   let n = 0;
-  await tx.query("SAVEPOINT deletion_derived_trial");
+  await tx.query("SAVEPOINT deletion_trial");
   let derived: readonly DerivedWrite[];
+  let premises: PremiseAffected | undefined;
+  let declarations: readonly string[];
   try {
-    ({ derived } = await appendDeletion(tx, plan, {
+    let seq: Seq;
+    ({ derived, seq } = await appendDeletion(tx, plan, {
       id: TRIAL_ID,
       dueAt: tail.at,
       actor: user as OpsContext["actor"],
       now: tail.at as OpsContext["now"],
       newId: () => `pi_${String(++n).padStart(16, "0")}`,
     }));
+    premises = await premisesAffectedBy(tx, plan.slot, seq);
+    declarations = await declarationsChangedBy(tx, seq);
   } finally {
-    await tx.query("ROLLBACK TO SAVEPOINT deletion_derived_trial");
-    await tx.query("RELEASE SAVEPOINT deletion_derived_trial");
+    await tx.query("ROLLBACK TO SAVEPOINT deletion_trial");
+    await tx.query("RELEASE SAVEPOINT deletion_trial");
+  }
+  const told = {
+    ...(premises !== undefined ? { premiseAffected: premises } : {}),
+  };
+  const judged =
+    declarations.length > 0
+      ? { premises: declarations, dependents: await dependentsOf(tx, plan, declarations) }
+      : {};
+  if (!derives) {
+    const affected = { ...plan.affected, ...judged };
+    return { ...plan, ...told, affected, hash: affectedHash(affected) };
   }
   const extra = await derivedPositions(tx, {
     bases: plan.bases,
@@ -1482,6 +1609,7 @@ export async function planWithDerived(tx: Tx, plan: DeletionPlan): Promise<Delet
   ].sort((a, b) => a.seq - b.seq || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
   const affected = {
     ...plan.affected,
+    ...judged,
     // By table and group key: the writes come in the order of the partitions' IDs, and a group with
     // no partition yet draws a new one in each trial.
     derived: derived
@@ -1505,6 +1633,7 @@ export async function planWithDerived(tx: Tx, plan: DeletionPlan): Promise<Delet
   };
   return {
     ...plan,
+    ...told,
     positions,
     derived,
     keysCleared: extra.cleared,
@@ -1525,7 +1654,7 @@ async function withPlan<T>(
   try {
     return await store.read((tx) =>
       body(tx, async (p) => {
-        if (await touchesDerived(tx, p)) throw new NeedsTrial();
+        if ((await touchesDerived(tx, p)) || (await touchesPremises(tx, p))) throw new NeedsTrial();
         return p;
       }),
     );

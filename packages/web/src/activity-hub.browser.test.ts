@@ -1473,7 +1473,7 @@ describe("the activity hub in a browser", () => {
             ...(kind === "pending_items_touched" ? { items: [`pi_${"5".repeat(16)}`] } : {}),
           },
         });
-        const kinds = ["premise", "pending_items_touched", "external_key"];
+        const kinds = ["pending_items_touched", "external_key"];
         for (const [locale, status, body, kind] of [
           ["en", 409, refused, undefined],
           ["en", 410, expired, undefined],

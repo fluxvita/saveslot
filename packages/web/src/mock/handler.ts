@@ -67,7 +67,6 @@ import {
   MOCK_SLOTS,
   MOCK_SOURCE_FLAGGED_ID,
   MOCK_SOURCE_PENDING_DEL_ID,
-  MOCK_SOURCE_PREMISE_ID,
   MOCK_SOURCES,
   MOCK_TABLE_ROWS,
   mockAsOfFor,
@@ -1645,13 +1644,6 @@ export async function handleMock(scenario: MockScenario, req: MockRequest): Prom
           ],
         });
       }
-    }
-    if (sources.includes(MOCK_SOURCE_PREMISE_ID)) {
-      return error(501, "not_in_this_version", {
-        reason: "not_implemented",
-        kind: "premise",
-        row: `r_${"1".padStart(16, "0")}`,
-      });
     }
     if (sources.includes(MOCK_SOURCE_FLAGGED_ID)) {
       return error(501, "not_in_this_version", {

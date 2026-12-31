@@ -28,6 +28,7 @@ export {
   setRecheckRecomputed,
   takeRecomputed,
 } from "./apply/recomputed.ts";
+export { slotVersions } from "./apply/shapes.ts";
 export * from "./apply/slot.fixture.ts";
 // What a replay takes for cleared since a switch, asked of a log directly (store-pglite
 // delete-omitted-checksum.test).
@@ -45,7 +46,7 @@ export {
   deletionReplayForTests,
   ListedUnknownForTests,
 } from "./delete/replay.fixture.ts";
-export { stateAt, targetDelta } from "./delta/index.ts";
+export { premiseDelta, stateAt, targetDelta } from "./delta/index.ts";
 // One judgement on a state, for a test asking what a decision would do now.
 // A row's state as a reader sees it, apart from what the preview works out of it.
 export { judgeOp, view } from "./judge/index.ts";
@@ -117,6 +118,7 @@ export {
   rawContentOf,
   readableContentOf,
 } from "./store/readable-content.ts";
+export { restoreHistory } from "./store/restore-point.ts";
 export { versionOps } from "./store/version-ops.ts";
 // A store of format 6 taken back to the shape of format 5, for the step from 5 to 6 on either
 // backend (store-pglite, store-postgres).
@@ -168,6 +170,7 @@ export { premiseAffected } from "./write/premise-affected.ts";
 export { premiseFanInLimitForTests } from "./write/premises.ts";
 export { BLOCKS_OF_EVENTS_SQL, rowEvents } from "./write/reads.ts";
 export { operationEvents } from "./write/receipt.ts";
+export { replayedReader, targetStateOf } from "./write/replayed-state.ts";
 export { resolveInTx, revertEntriesOf } from "./write/resolve.ts";
 export { readRowRecords } from "./write/row-as-given.ts";
 export { judgeAsWrittenForTests, rowRecords } from "./write/row-replay.ts";

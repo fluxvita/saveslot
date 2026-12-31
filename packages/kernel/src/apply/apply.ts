@@ -468,7 +468,7 @@ function planBase(
   }
   return [
     ...planWriteBase(seq, op, present, inputs.writeBase, removed),
-    ...planBasePremises(seq, op, present, inputs.premises ?? []),
+    ...planBasePremises(seq, op, present, inputs.premises ?? [], removed),
   ];
 }
 
