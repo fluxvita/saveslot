@@ -64,14 +64,18 @@ export const unusable = (x: { readonly state: string }) =>
 /** What the head of the page says: who can see it now, and what the owner has to see to. */
 export function seenBy({ shares, public: link }: ArtifactSharesResult) {
   const all = [...shares, ...(link !== undefined ? [link] : [])];
+  const pausedCount = all.filter((x) => x.state === "paused").length;
+  const restoredCount = all.filter((x) => x.state === "restored").length;
   return {
     anyone: link?.state === "active",
     ...(link?.state === "active" && link.text_changed_at !== undefined
       ? { textChangedAt: link.text_changed_at }
       : {}),
     people: shares.filter((x) => x.state === "active" || x.state === "not_opened").length,
-    paused: all.some((x) => x.state === "paused"),
-    restored: all.some((x) => x.state === "restored"),
+    paused: pausedCount > 0,
+    pausedCount,
+    restored: restoredCount > 0,
+    restoredCount,
   };
 }
 

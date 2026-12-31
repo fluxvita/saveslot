@@ -6,6 +6,8 @@ import { useCallback } from "react";
 import type { WebClient } from "../client.ts";
 import { useCursorList } from "../hooks/useCursorList.ts";
 import { formatInstantFull, formatInstantShort, getStrings, type ViewerLocale } from "../i18n.ts";
+import { artifactsPath } from "../routes.ts";
+import { Breadcrumb } from "./Breadcrumb.tsx";
 import { CursorListBody } from "./CursorListBody.tsx";
 import { ChevronRightIcon, PageDocIcon, RefreshIcon } from "./Icons.tsx";
 
@@ -38,15 +40,11 @@ export function SharedListPage({
   const entries = list.pages.flatMap((p) => p.shared);
   return (
     <div className="wv-list-page">
-      <nav className="wv-breadcrumb" aria-label="Breadcrumb">
-        <button type="button" className="wv-crumb-link" onClick={onGoArtifacts}>
-          {s.navArtifacts}
-        </button>
-        <span className="wv-crumb-sep" aria-hidden="true">
-          /
-        </span>
-        <span className="wv-crumb-current">{t.heading}</span>
-      </nav>
+      <Breadcrumb
+        above={[{ label: s.navArtifacts, href: artifactsPath(), onOpen: onGoArtifacts }]}
+        current={t.heading}
+        locale={locale}
+      />
       <div className="wv-list-head">
         <div>
           <h1>{t.heading}</h1>
@@ -91,22 +89,39 @@ function SharedCard({
 }) {
   const t = getStrings(locale).shared;
   const who = x.from !== undefined ? t.from(x.from) : t.fromNone;
+  const unavailable = x.available === false || x.unavailable === true;
   const why = x.available === false ? t.notAvailable : x.unavailable ? t.unread : undefined;
+  const badge =
+    x.available === false ? t.notAvailableBadge : x.unavailable ? t.unreadBadge : undefined;
   return (
-    <button type="button" className="wv-artifact-card" onClick={() => onOpen(x.share)}>
+    <button
+      type="button"
+      className={`wv-artifact-card wv-shared-card${unavailable ? " is-unavailable" : ""}`}
+      onClick={() => onOpen(x.share)}
+    >
       <span className="wv-artifact-icon" aria-hidden="true">
         <PageDocIcon />
       </span>
       <div className="wv-artifact-body">
         <div className="wv-artifact-card-top">
-          <h2 className="wv-artifact-card-title">{x.title ?? why ?? who}</h2>
+          {x.title !== undefined ? (
+            <h2 className="wv-artifact-card-title">{x.title}</h2>
+          ) : (
+            <div className="wv-shared-card-unavailable">
+              {badge !== undefined && <span className="wv-shared-card-badge">{badge}</span>}
+              <span className="wv-shared-card-reason">{why ?? who}</span>
+            </div>
+          )}
         </div>
-        <div className="wv-artifact-card-meta">
+        <div className="wv-artifact-card-meta wv-shared-card-meta">
           <span>{who}</span>
           {x.added_at !== undefined && (
-            <span className="num" title={formatInstantFull(x.added_at, locale)}>
-              {t.since(formatInstantShort(x.added_at, locale))}
-            </span>
+            <>
+              <span aria-hidden="true">·</span>
+              <span className="num" title={formatInstantFull(x.added_at, locale)}>
+                {t.since(formatInstantShort(x.added_at, locale))}
+              </span>
+            </>
           )}
         </div>
       </div>

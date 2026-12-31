@@ -5,13 +5,7 @@ import type { Page } from "playwright";
 import { expect, it } from "vitest";
 import { getStrings } from "./i18n.ts";
 import { ARTIFACTS } from "./mock/fixtures.ts";
-import {
-  MOCK_ACCEPTANCE,
-  MOCK_NOT_OPENED,
-  MOCK_PAUSED,
-  MOCK_RESTORED,
-  MOCK_SHARED,
-} from "./mock/sharing.ts";
+import { MOCK_ACCEPTANCE, MOCK_NOT_OPENED, MOCK_PAUSED, MOCK_RESTORED } from "./mock/sharing.ts";
 import { T, viewerOnMock } from "./viewer-on-mock.fixture.ts";
 
 const { open, skipped, store } = viewerOnMock();
@@ -49,7 +43,7 @@ async function openSharing(page: Page) {
   const read = page.waitForResponse((r) => r.url().endsWith("/shares"));
   await button(page, t.share).click();
   await read;
-  await sharing(page).getByText(t.people, { exact: true }).waitFor();
+  await sharing(page).getByText(t.access, { exact: true }).waitFor();
 }
 
 it(
@@ -133,10 +127,23 @@ it(
     const only = d.getByRole("radio", { name: t.accessAdded });
     await anyone.click();
     const ask = dialog(page, t.publishTitle);
-    for (const words of t.publishWhat) await ask.getByText(words).waitFor();
-    await ask.getByText(t.gives).click();
-    // By the title of the block that shows it, and the real names of the columns.
-    await ask.getByText("By category: category, total").waitFor();
+    for (const words of [...t.publishKey, t.publishSameLink, t.publishSummary])
+      await ask.getByText(words).waitFor();
+    await ask.getByText(t.publishCacheTitle, { exact: true }).click();
+    await ask.getByText(t.publishCacheNote).waitFor();
+    await ask.locator(".wv-share-gives > summary").click();
+    // Block-first view shows visible blocks and page display labels.
+    await ask.locator(".wv-share-block-title", { hasText: "Recent entries" }).waitFor();
+    await ask.locator(".wv-share-col", { hasText: /^Merchant$/ }).waitFor();
+    await ask
+      .locator(".wv-share-block-title", { hasText: t.blockTypes["stats"] as string })
+      .waitFor();
+    // Real underlying field names stay one step further in, under the explicit toggle.
+    expect(await ask.locator(".wv-share-raw-col", { hasText: "limit_amount" }).isVisible()).toBe(
+      false,
+    );
+    await ask.getByText(t.givesRawToggle, { exact: true }).click();
+    await ask.locator(".wv-share-raw-col", { hasText: "limit_amount" }).waitFor();
     // Whoever has the link switches no parameter.
     expect(await ask.getByText(t.params).count()).toBe(0);
     await ask.getByRole("button", { name: s.cancel }).click();
@@ -148,6 +155,13 @@ it(
     await ask.getByRole("button", { name: t.publish }).click();
     await told(page, t.published);
     await expect.poll(() => anyone.isChecked()).toBe(true);
+    // No redundant third "anyone with the link" paragraph below the radio when active.
+    expect(await d.locator(".wv-share-public-note").count()).toBe(0);
+    // When public, specific people stay folded until expanded; expanding shows sharer identity for adding.
+    const peopleFold = d.locator(".wv-share-people-fold");
+    expect(await peopleFold.getAttribute("open")).toBeNull();
+    await peopleFold.locator("> summary").click();
+    await peopleFold.getByText(t.shownAs("al***@example.com")).waitFor();
     // One removed can see it all the same, and that is said.
     await person(page, "robin@")
       .getByRole("button", { name: t.removeWho("robin@example.com") })
@@ -170,24 +184,40 @@ it(
     ]);
     await d.getByRole("button", { name: s.close }).click();
     await expect.poll(() => page.getByText(t.seenByAnyone).count()).toBe(0);
+
+    // When no link or prior share existed, publishing does not warn about reusing an old link.
+    await page.route(`**${SHARES}`, async (r) => {
+      if (r.request().method() !== "GET") return r.fallback();
+      const body = await (await r.fetch()).json();
+      const { link: _l, public: _p, ...rest } = body;
+      await r.fulfill({ json: { ...rest, shares: [] } });
+    });
+    await openSharing(page);
+    await d.getByRole("radio", { name: t.accessAnyone }).click();
+    const freshAsk = dialog(page, t.publishTitle);
+    await freshAsk.getByText(t.publishSummary).waitFor();
+    expect(await freshAsk.getByText(t.publishSameLink).count()).toBe(0);
+    await freshAsk.getByRole("button", { name: s.cancel }).click();
     await page.context().close();
   },
   T,
 );
 
 it(
-  "the head of the page says what is paused; resuming shows all that changed, and one that ended is only taken off the list",
+  "the head of the page merges sharing status cleanly; resuming is inline on the paused share, and one that ended is only taken off the list",
   async (ctx) => {
     if (skipped()) return ctx.skip();
     const page = await open(HOME);
     const line = page.locator(".wv-share-line");
-    await line.getByText(t.paused(false)).waitFor();
-    await line.getByText(t.restored).waitFor();
-    await line.getByRole("button", { name: t.seeChanges }).click();
-    const d = sharing(page);
+    await line.getByText(t.seenByPeople(1)).waitFor();
+    await line.getByText(t.seenAttention(2)).waitFor();
+    expect(await line.locator("button").count()).toBe(1);
+    await line.locator("button").click();
     await person(page, "kim@example.com").getByText(t.shareStates.restored).waitFor();
+    const sam = person(page, "sam@example.com");
+    await sam.getByText(t.shareStates.paused).waitFor();
     const sent = sentBy(page);
-    await d.getByRole("button", { name: t.seeChanges }).click();
+    await sam.getByRole("button", { name: t.resumeWhoAction("sam@example.com") }).click();
     const ask = dialog(page, t.resumeTitle);
     await ask.getByText(t.queryChanged("By category")).waitFor();
     await ask.getByText(t.resumeWho("sam@example.com")).waitFor();
@@ -205,7 +235,7 @@ it(
       expect(words).toContain(x);
     await ask.getByRole("button", { name: t.resume }).click();
     await told(page, t.resumed);
-    await person(page, "sam@example.com").getByText(t.shareStates.active).waitFor();
+    await sam.getByText(t.shareStates.active).waitFor();
 
     const kim = person(page, "kim@example.com");
     expect(await kim.getByRole("button", { name: t.removeWho("kim@example.com") }).count()).toBe(0);
@@ -235,7 +265,10 @@ it(
     const d = sharing(page);
     const notice = d.getByRole("alert").getByText(t.changedSince(t.preview));
     const add = d.getByRole("button", { name: t.add, exact: true });
-    for (const words of t.sharedWhat) await d.getByText(words).waitFor();
+    // Notes about adding a person stay hidden until someone starts adding.
+    expect(await d.locator(".wv-share-add-note").count()).toBe(0);
+    await d.getByLabel(t.email).fill("ivy@example.com");
+    await d.getByText(t.sharedNote).waitFor();
     expect(await notice.count()).toBe(0);
     await d.getByRole("button", { name: s.close }).click();
 
@@ -243,7 +276,7 @@ it(
     mock.content = 2;
     await openSharing(page);
     await notice.waitFor();
-    await d.getByText("By category: category, total").waitFor();
+    await d.locator(".wv-share-block-title", { hasText: "By category" }).waitFor();
     // And once more, after that was read: refused, and what there is now is shown.
     mock.content = 3;
     await d.getByLabel(t.email).fill("ivy@example.com");
@@ -386,7 +419,9 @@ it(
       return r.fulfill({ json: { ...now, shares: two } });
     });
     await openSharing(page);
-    await sharing(page).getByRole("button", { name: t.seeChanges }).click();
+    await sharing(page)
+      .getByRole("button", { name: t.resumeAll(2) })
+      .click();
     const ask = dialog(page, t.resumeTitle);
     await ask.getByText(t.resumeWho("ada@example.com, max@example.com")).waitFor();
     await ask.getByRole("button", { name: t.resume }).click();
@@ -458,7 +493,7 @@ it(
     const page = await open(`${HOME}#share&email=eve@example.com&access=anyone`);
     const sent = sentBy(page);
     const d = sharing(page);
-    await d.getByText(t.people, { exact: true }).waitFor();
+    await d.getByText(t.access, { exact: true }).waitFor();
     expect(await d.getByLabel(t.email).inputValue()).toBe("");
     expect(await d.getByRole("radio", { name: t.accessAdded }).isChecked()).toBe(true);
     expect(await page.getByRole("dialog").count()).toBe(1);

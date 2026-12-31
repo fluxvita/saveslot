@@ -1,14 +1,19 @@
 // What the others see of a shared Artifact, and what changed since that was last agreed to
-// (docs/spec/13-web-viewer/05-browsing.md «Sharing one's own Artifact»). The names of queries and
-// columns are inside what is folded, or beside the title a person knows them by.
+// (docs/spec/13-web-viewer/05-browsing.md «Sharing one's own Artifact»). Shows visible blocks by
+// their page titles and display labels first, while keeping every underlying query and field name
+// accessible one step further in.
 
-import type { ShareChanges, ShareGives } from "@fluxvita/saveslot-contract";
+import type { ArtifactEvaluation, ShareChanges, ShareGives } from "@fluxvita/saveslot-contract";
+import type { ViewerLocale } from "../i18n.ts";
 import type { SharedStrings } from "../i18n-shared.ts";
-import { titlesOf } from "../share-titles.ts";
+import { givesByBlock, paramLabels, titlesOf } from "../share-titles.ts";
 
 export function Gives({
   gives,
   blocks,
+  specParams,
+  evaluation,
+  locale,
   t,
   open = false,
 }: {
@@ -17,31 +22,102 @@ export function Gives({
     readonly params: ShareGives["params"] | undefined;
   };
   readonly blocks: readonly unknown[];
+  readonly specParams?: unknown;
+  readonly evaluation?: ArtifactEvaluation | undefined;
+  readonly locale: ViewerLocale;
   readonly t: SharedStrings;
   readonly open?: boolean;
 }) {
-  const queries = Object.entries(gives.columns);
+  const view = givesByBlock(gives, blocks, {
+    evaluation,
+    locale,
+    blockTypes: t.blockTypes,
+  });
+  const params = gives.params === undefined ? undefined : paramLabels(gives.params, specParams);
+  const summaryLabel = view.blocks.length > 0 ? t.givesCount(view.blocks.length) : t.gives;
+
   return (
-    <details className="wv-share-fold" open={open || undefined}>
-      <summary>{t.gives}</summary>
-      <p className="wv-hint-text">{t.givesNames}</p>
-      <dl className="wv-share-facts">
-        {queries.length === 0 && <dd>{t.none}</dd>}
-        {queries.map(([query, columns]) => {
-          const titles = titlesOf(query, blocks);
-          return (
-            <dd key={query}>
-              {titles.length > 0 ? titles.join(", ") : <code>{query}</code>}: {columns.join(", ")}
-            </dd>
-          );
-        })}
-        {gives.params !== undefined && (
-          <>
-            <dt>{t.params}</dt>
-            <dd>{gives.params.length === 0 ? t.none : gives.params.join(", ")}</dd>
-          </>
+    <details className="wv-share-fold wv-share-gives" open={open || undefined}>
+      <summary>{summaryLabel}</summary>
+      <div className="wv-share-gives-body">
+        {view.blocks.length === 0 ? (
+          <p className="wv-hint-text">{t.none}</p>
+        ) : (
+          <ul className="wv-share-blocks">
+            {view.blocks.map((b) => (
+              <li key={b.key} className="wv-share-block-row">
+                <div className={`wv-share-block-title${b.untitled ? " is-untitled" : ""}`}>
+                  {b.fallbackQuery ? <code>{b.title}</code> : b.title}
+                </div>
+                {b.labels.length > 0 && (
+                  <div className="wv-share-cols">
+                    {b.labels.map((label) => (
+                      <span key={label} className="wv-share-col">
+                        {label}
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </li>
+            ))}
+          </ul>
         )}
-      </dl>
+
+        {params !== undefined && (
+          <div className="wv-share-params">
+            <span className="wv-share-params-label">{t.params}</span>
+            {params.length === 0 ? (
+              <span className="wv-hint-text">{t.none}</span>
+            ) : (
+              <div className="wv-share-cols">
+                {params.map((p) => (
+                  <span key={p.name} className="wv-share-col">
+                    {p.label}
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {(view.rawQueries.length > 0 || (params !== undefined && params.length > 0)) && (
+          <details className="wv-share-raw">
+            <summary>{t.givesRawToggle}</summary>
+            <p className="wv-hint-text wv-share-raw-note">{t.givesNames}</p>
+            <dl className="wv-share-raw-list">
+              {view.rawQueries.map((q) => (
+                <div key={q.query} className="wv-share-raw-item">
+                  <dt>
+                    <code>{q.query}</code>
+                    {q.blockTitles.length > 0 && (
+                      <span className="wv-share-raw-blocks">{q.blockTitles.join(" · ")}</span>
+                    )}
+                  </dt>
+                  <dd>
+                    {q.columns.map((col) => (
+                      <code key={col} className="wv-share-raw-col">
+                        {col}
+                      </code>
+                    ))}
+                  </dd>
+                </div>
+              ))}
+              {params !== undefined && params.length > 0 && (
+                <div className="wv-share-raw-item">
+                  <dt>{t.params}</dt>
+                  <dd>
+                    {params.map((p) => (
+                      <code key={p.name} className="wv-share-raw-col">
+                        {p.name}
+                      </code>
+                    ))}
+                  </dd>
+                </div>
+              )}
+            </dl>
+          </details>
+        )}
+      </div>
     </details>
   );
 }
@@ -75,7 +151,7 @@ export function WhatChanged({
         })}
         {other && <li>{t.otherChanged}</li>}
       </ul>
-      <details className="wv-share-fold">
+      <details className="wv-share-fold wv-share-diff-fold">
         <summary>{t.changes}</summary>
         <div className="wv-share-changes">
           {c.queries.map((x) => (

@@ -415,6 +415,10 @@ describe.skipIf(!RUN)("what someone else shares, in a browser", () => {
       await heading(page, title).waitFor({ timeout: 30_000 });
       await shows(page, "plum jam of August");
       await shows(page, "does not speak for this site");
+      // Public pages include a direct Copy link action in the header.
+      const copyBtn = page.getByRole("button", { name: "Copy link" });
+      await copyBtn.waitFor();
+      await copyBtn.click();
       expect(errors).toEqual([]);
       expect(sent.length).toBeGreaterThan(0);
       expect(new Set(sent.map((x) => `${x.cookie} ${x.origin}`))).toEqual(
@@ -428,7 +432,7 @@ describe.skipIf(!RUN)("what someone else shares, in a browser", () => {
       await v1("DELETE", `/v1/artifacts/${id}/public`);
       await new Promise((r) => setTimeout(r, 1_100));
       await page.reload();
-      await shows(page, "not shared with the account you are signed in with");
+      await shows(page, "Not shared with this account");
       expect(new URL(page.url()).pathname).toBe("/shared/open");
       expect(await page.getByText(title).count()).toBe(0);
       await owner.close();
@@ -522,6 +526,8 @@ describe.skipIf(!RUN)("what someone else shares, in a browser", () => {
       await page.reload();
       await heading(page, title).waitFor({ timeout: 30_000 });
       await shows(page, "plum jam of August");
+      // Private recipient pages do not show a public Copy link button.
+      expect(await page.getByRole("button", { name: "Copy link" }).count()).toBe(0);
       const shown = new URL(page.url());
       expect([shown.pathname, shown.hash]).toEqual(["/s/", expect.stringMatching(/^#s=sh_\w+$/)]);
       expect(await reach(page)).toEqual(NOTHING);
@@ -587,7 +593,7 @@ describe.skipIf(!RUN)("what someone else shares, in a browser", () => {
       const [share] = (await v1("GET", `/v1/artifacts/${id}/shares`)).shares;
       await v1("DELETE", `/v1/artifacts/${id}/shares/${share.id ?? share.share}`);
       await page.reload();
-      await shows(page, "not shared with the account you are signed in with");
+      await shows(page, "Not shared with this account");
       expect(await page.getByText(title).count()).toBe(0);
       await owner.close();
     },

@@ -12,6 +12,7 @@ import { Words } from "./Words.tsx";
 export function ActionDialog({
   title,
   confirm,
+  className,
   danger = false,
   ready = true,
   run,
@@ -26,6 +27,8 @@ export function ActionDialog({
   readonly title: string;
   /** The button's words. */
   readonly confirm: string;
+  /** Optional modifier class on the modal shell. */
+  readonly className?: string;
   /** What it does cannot be undone. */
   readonly danger?: boolean;
   /** Whether there is something to send. */
@@ -70,7 +73,7 @@ export function ActionDialog({
   return (
     <Overlay label={title} centered onEscape={close}>
       <form
-        className="wv-modal"
+        className={className ? `wv-modal ${className}` : "wv-modal"}
         onSubmit={(e) => {
           e.preventDefault();
           if (ready && !sending) void send();

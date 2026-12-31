@@ -1,16 +1,20 @@
 // A button that copies a text, and gives it to copy by hand where the browser does not allow that.
 
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import type { SharedStrings } from "../i18n-shared.ts";
 
 export function CopyText({
   text,
   small = false,
+  primary = false,
+  icon,
   t,
   children,
 }: {
   readonly text: string | undefined;
   readonly small?: boolean;
+  readonly primary?: boolean;
+  readonly icon?: ReactNode;
   readonly t: Pick<SharedStrings, "copied" | "copyByHand">;
   /** The button's words. */
   readonly children: string;
@@ -28,14 +32,18 @@ export function CopyText({
       setDone({ text, ok: false });
     }
   };
+  const cls = ["wv-btn", primary ? "wv-btn-primary" : "", small ? "wv-btn-sm" : ""]
+    .filter(Boolean)
+    .join(" ");
   return (
     <>
       <button
         type="button"
-        className={`wv-btn ${small ? "wv-btn-sm" : ""}`}
+        className={cls}
         disabled={text === undefined}
         onClick={() => void copy()}
       >
+        {icon}
         <span aria-live="polite">{of?.ok ? t.copied : children}</span>
       </button>
       {of?.ok === false && (

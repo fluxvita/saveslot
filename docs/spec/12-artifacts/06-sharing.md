@@ -192,9 +192,9 @@ What was already seen cannot be taken back.
 
 Adding, removing and resuming start from the dialog in the viewer and run directly, without the confirmation of [`../13-web-viewer/08-reverification.md`](../13-web-viewer/08-reverification.md). How the dialog works is in [`../13-web-viewer/05-browsing.md`](../13-web-viewer/05-browsing.md) §13. It has to say:
 
-- That the other person sees live results, data written later included; that titles and text an Agent changes later are shown to them at once; that what was seen cannot be taken back.
-- The name they see for the sharer (`shown_as`).
-- When resuming, everything in `changes`; when a query changed, that the other person may see more rows, also when it cannot be told whether they do.
+- Before adding (shown while an address is being entered) and when resuming: that the other person sees live results, data written later included; that titles and text an Agent changes later are shown to them at once; that what was seen cannot be taken back.
+- Wherever a person can be added (in the private view, and inside the specific-people fold when public): the name they see for the sharer (`shown_as`).
+- When resuming, everything in `changes` (with the technical diff folded right below the summary); when a query changed, that the other person may see more rows, also when it cannot be told whether they do.
 
 **Why a user session cannot give new access**: on a computer where the command line is signed in, an Agent running the same command acts with the person's session; by a mistake, or led by content it read, one command would give the data to someone else. The token of a console session is in the deployer's own front end, and works anywhere once taken out of it. This is what the rule stops, and not everything: an Agent that can use that computer can read the data already. A deployer's front end that offers "Share" opens `/artifacts/{artifact_id}#share` of the viewer.
 

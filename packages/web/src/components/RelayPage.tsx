@@ -82,10 +82,16 @@ export function RelayPage({
           : s.opening;
   useViewerTitle(locale, title);
   if (opened !== undefined && failed === undefined)
-    return <div className="ss-empty-compact">{s.opening}</div>;
+    return (
+      <section className="wv-center-stage wv-relay-stage" role="status">
+        <h1>{s.opening}</h1>
+      </section>
+    );
   const verify = refused?.body?.error["verify_email_url"];
+  const verifyUrl =
+    typeof verify === "string" && verify.startsWith("https://") ? verify : undefined;
   return (
-    <section className="wv-center-stage" role="status">
+    <section className="wv-center-stage wv-relay-stage" role="status">
       <h1>{title}</h1>
       {opened === undefined ? (
         <p>{s.noLinkWhat}</p>
@@ -93,22 +99,27 @@ export function RelayPage({
         <p>{s.unread}</p>
       ) : (
         <>
-          <p>{s.signedInAs(account)}</p>
+          <div className="wv-relay-account">
+            <span className="wv-relay-account-label">{s.signedInLabel}</span>
+            <strong className="wv-relay-account-name">{account}</strong>
+          </div>
           {refused.body?.error["verified_email_expired"] === true && (
             <AddressExpired locale={locale} />
           )}
           {refused.body?.error["no_verified_email"] === true && (
-            <p>
-              {s.noEmail}
-              {typeof verify === "string" && verify.startsWith("https://") && (
-                <>
-                  {" "}
-                  <a href={verify} rel="noreferrer">
-                    {verify}
-                  </a>
-                </>
+            <div className="wv-relay-verify">
+              <p>{s.noEmail}</p>
+              {verifyUrl !== undefined && (
+                <a
+                  className="wv-btn wv-btn-sm wv-relay-verify-link"
+                  href={verifyUrl}
+                  title={verifyUrl}
+                  rel="noreferrer"
+                >
+                  {s.verifyEmail} ↗
+                </a>
               )}
-            </p>
+            </div>
           )}
         </>
       )}
@@ -120,13 +131,17 @@ export function RelayPage({
             </button>
             {opened !== undefined && "token" in opened && (
               <button type="button" className="wv-btn" onClick={() => openAgain(opened)}>
-                {s.again}
+                {s.tryLinkAgain}
               </button>
             )}
           </>
         ) : (
           opened !== undefined && (
-            <button type="button" className="wv-btn" onClick={() => void open(() => true)}>
+            <button
+              type="button"
+              className="wv-btn wv-btn-primary"
+              onClick={() => void open(() => true)}
+            >
               {s.again}
             </button>
           )
