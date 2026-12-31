@@ -108,7 +108,7 @@ The deletion of a whole slot is in the same row as a privacy deletion: it writes
 | Requests of one source address ([`../02-architecture.md`](../02-architecture.md) §5), those with a wrong token included | 60 a minute | `rate_limited` |
 | Requests of one link | 600 a minute | `rate_limited` |
 | Requests of one source address with a view credential (§8), those that do not verify included | 60 a minute | `rate_limited` |
-| Refreshes in progress, of all links together | 4 | They wait for at most 10 seconds, and then it is as when a refresh fails |
+| Refreshes in progress, of all links together | 4, and 2 of the links of one tenant: one owner's many links do not hold up everybody else's | They wait for at most 10 seconds, and then it is as when a refresh fails |
 | One result | 1 MiB | Cut as in [`03-evaluation.md`](03-evaluation.md) §4 "Response size" |
 | All cached results together, by those bytes (§4) | 64 MiB | Those nobody has looked at for longest are dropped |
 

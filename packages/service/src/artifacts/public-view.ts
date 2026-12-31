@@ -21,6 +21,7 @@ import { sharedEvaluate } from "./share-evaluate.ts";
 import { BUSY_RETRY_AFTER, noShare } from "./share-owner.ts";
 import { PUBLIC_VIEWER } from "./share-storage.ts";
 import { tenantUnread } from "./shared.ts";
+import { Turns } from "./turns.ts";
 
 /** The limits and times of the chapter; tests shorten none of them, they move the clock. */
 export const PUBLIC_LIMITS = {
@@ -34,7 +35,9 @@ export const PUBLIC_LIMITS = {
   intentMs: 1_000,
   /** How long a request waits in all; and a refresh, for a place. */
   waitMs: 10_000,
+  /** Refreshes at once: in all, and of the links of one tenant. */
   refreshes: 4,
+  tenantRefreshes: 2,
   perMinute: 600,
   resultBytes: 1024 * 1024,
   cacheBytes: 64 * 1024 * 1024,
@@ -119,8 +122,12 @@ export class PublicView {
   readonly #shown = new Map<string, { readonly etag: string; readonly at: string }>();
   /** The refresh in progress of each link, by its token's hash: one, whatever changes meanwhile. */
   readonly #refreshing = new Map<string, Promise<Cached>>();
-  #running = 0;
-  readonly #waiting: (() => void)[] = [];
+  readonly #turns = new Turns({
+    all: PUBLIC_LIMITS.refreshes,
+    each: PUBLIC_LIMITS.tenantRefreshes,
+    waitMs: PUBLIC_LIMITS.waitMs,
+    late: unread,
+  });
 
   constructor(deps: PublicViewDeps) {
     this.#d = deps;
@@ -196,7 +203,8 @@ export class PublicView {
   #refresh(hash: string, gate: Gate): Promise<Cached> {
     const running = this.#refreshing.get(hash);
     if (running !== undefined) return running;
-    const made = this.#inTurn(() => this.#evaluated(hash))
+    const made = this.#turns
+      .run(gate.tenant, () => this.#evaluated(hash))
       .catch((e: unknown) => {
         if (e instanceof ContractError && e.code === "not_found") throw e;
         this.#d.warn("public_refresh_failed", {
@@ -208,33 +216,6 @@ export class PublicView {
       .finally(() => this.#refreshing.delete(hash));
     this.#refreshing.set(hash, made);
     return made;
-  }
-
-  /** Runs `f` when fewer than the refreshes allowed are running; refused when that takes long. */
-  async #inTurn<T>(f: () => Promise<T>): Promise<T> {
-    if (this.#running < PUBLIC_LIMITS.refreshes) this.#running++;
-    else {
-      // The place is handed over by the one that leaves it: `#running` stays.
-      await new Promise<void>((go, no) => {
-        const turn = () => {
-          clearTimeout(timer);
-          go();
-        };
-        const timer = setTimeout(() => {
-          this.#waiting.splice(this.#waiting.indexOf(turn), 1);
-          no(unread());
-        }, PUBLIC_LIMITS.waitMs);
-        timer.unref();
-        this.#waiting.push(turn);
-      });
-    }
-    try {
-      return await f();
-    } finally {
-      const next = this.#waiting.shift();
-      if (next !== undefined) next();
-      else this.#running--;
-    }
   }
 
   /**

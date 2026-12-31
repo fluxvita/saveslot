@@ -617,7 +617,7 @@ it(
 );
 
 it(
-  "four refreshes at once, of all links together; the others wait their turn, and nobody longer than ten seconds",
+  "two refreshes at once of one tenant's links; the others wait their turn, and nobody longer than ten seconds",
   async () => {
     const tokens: string[] = [];
     for (let i = 0; i < 5; i++) {
@@ -634,10 +634,10 @@ it(
         (e: ContractError) => e.code,
       ),
     );
-    await expect.poll(() => uses).toBe(4);
+    await expect.poll(() => uses).toBe(PUBLIC_LIMITS.tenantRefreshes);
     expect(await Promise.all(visits)).toEqual(Array(5).fill("unavailable"));
     expect(performance.now() - from).toBeLessThan(PUBLIC_LIMITS.waitMs + 5_000);
-    expect(uses).toBe(4);
+    expect(uses).toBe(PUBLIC_LIMITS.tenantRefreshes);
     go.resolve();
     second();
     for (const x of tokens) expect(await visit({ token: x })).toHaveProperty("view");
