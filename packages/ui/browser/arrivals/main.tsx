@@ -17,6 +17,8 @@ interface Data {
   readonly read: number;
   /** A parameter's value: another one is another view. */
   readonly month?: string;
+  /** Another Artifact, given to the same view. */
+  readonly artifact?: string;
 }
 const FIRST: Data = { spent: "1234.50", runs: 12, saved: 3200, read: 7 };
 
@@ -65,7 +67,7 @@ const spec = {
 };
 let etag = 0;
 const evaluate = (d: Data) => ({
-  artifact: "ar_0000000000000001",
+  artifact: d.artifact ?? "ar_0000000000000001",
   rev: 1,
   at: "2026-12-27T06:00:00Z",
   params: { month: d.month ?? "2026-12" },

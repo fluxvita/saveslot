@@ -15,11 +15,11 @@ import { changedColumns, createGate, type Gate, MARK_MS, MOVE_MS, matchRows } fr
 import type { QueryRow, ShownEvaluation } from "./outcome.ts";
 
 /**
- * What is shown a result of: another revision or other parameters are another view, and no news of this
- * one. A shared Artifact's evaluation has no revision: the blocks drawn from it stand for it.
+ * What is shown a result of: another Artifact, another revision or other parameters are another view, and
+ * no news of this one. A shared Artifact's evaluation has no revision: the blocks drawn from it stand for it.
  */
 const viewOf = (e: ShownEvaluation, blocks: readonly unknown[] | undefined) =>
-  JSON.stringify([e.params, "rev" in e ? e.rev : blocks]);
+  JSON.stringify(["artifact" in e ? e.artifact : null, e.params, "rev" in e ? e.rev : blocks]);
 
 export interface Shown {
   readonly evaluation: ShownEvaluation;

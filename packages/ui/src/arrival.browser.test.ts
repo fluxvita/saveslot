@@ -68,7 +68,9 @@ afterAll(async () => {
   if (out !== "") rmSync(out, { recursive: true, force: true });
 }, T);
 
-type Data = Partial<Record<"spent" | "month", string> & Record<"runs" | "saved" | "read", number>>;
+type Data = Partial<
+  Record<"spent" | "month" | "artifact", string> & Record<"runs" | "saved" | "read", number>
+>;
 
 async function open(more: Parameters<Browser["newPage"]>[0] = {}): Promise<Page> {
   const page = await (browser as Browser).newPage({
@@ -146,6 +148,57 @@ it(
     // And news of that view is news again, for the two blocks that show the runs.
     await arrive(page, { runs: 4 });
     await expect.poll(() => told(page)).toBe("New data: 2 blocks changed");
+    await page.close();
+  },
+  T,
+);
+
+it(
+  "another Artifact given to the same view is drawn at once with its own values, and is no news",
+  async (ctx) => {
+    if (skip) return ctx.skip();
+    const page = await open();
+    // Two frames after the change: new data would still wait for more.
+    const drawn = await page.evaluate(async () => {
+      const g = globalThis as unknown as {
+        __arrive: (d: unknown) => void;
+        requestAnimationFrame: (f: () => void) => void;
+        document: { querySelector(s: string): { textContent: string } | null };
+      };
+      g.__arrive({ artifact: "ar_0000000000000002", spent: "999.00" });
+      await new Promise<void>((r) => g.requestAnimationFrame(() => g.requestAnimationFrame(r)));
+      return g.document.querySelector(".ss-hero .ss-kpi-val")?.textContent;
+    });
+    expect(drawn).toContain("999");
+    await page.waitForTimeout(600);
+    expect(await marks(page)).toBe(0);
+    expect(await told(page)).toBe("");
+    await page.close();
+  },
+  T,
+);
+
+it(
+  "the label of a hero's number ends where the number does, with new data and without",
+  async (ctx) => {
+    if (skip) return ctx.skip();
+    const page = await open();
+    const apart = () =>
+      page.locator(".ss-hero").evaluate((e) => {
+        const right = (s: string) =>
+          (
+            e as unknown as {
+              querySelector(s: string): { getBoundingClientRect(): { right: number } };
+            }
+          )
+            .querySelector(s)
+            .getBoundingClientRect().right;
+        return Math.abs(right(".ss-kpi-lbl") - right(".ss-kpi-num"));
+      });
+    expect(await apart()).toBeLessThan(1);
+    await arrive(page, { spent: "1362.50" });
+    await expect.poll(() => marks(page)).toBeGreaterThan(0);
+    expect(await apart()).toBeLessThan(1);
     await page.close();
   },
   T,

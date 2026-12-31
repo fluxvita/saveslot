@@ -312,7 +312,7 @@ The block catalog (MCP's `artifact_blocks`) gives Agents the following. They are
 
 An open page takes in new data by itself ([`../13-web-viewer/02-sessions.md`](../13-web-viewer/02-sessions.md) §3.1; a page shared with somebody, [`../13-web-viewer/05-browsing.md`](../13-web-viewer/05-browsing.md) §13). The blocks show what it changed, wherever they are drawn.
 
-- **What counts as new data**: a result with other values for the same revision and the same parameters. Opening the page, choosing another parameter and another revision show their result at once, without marks. The same values again show nothing, whatever else of the evaluation is different; a refresh by hand still says that it checked.
+- **What counts as new data**: a result with other values for the same Artifact, the same revision and the same parameters. Opening the page, choosing another parameter, another revision and another Artifact show their result at once, without marks. The same values again show nothing, whatever else of the evaluation is different; a refresh by hand still says that it checked.
 - **Only what changed is marked**, compared with what was on the screen. The other blocks and values keep still.
 - **When it is shown**: only while the page is looked at. What came while it was in the background is shown, and marked, once the page is looked at again. Results within a quarter of a second are shown as one, and none begins while another moves.
 
