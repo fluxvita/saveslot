@@ -5,8 +5,10 @@
 // "the saveslot service" in a sentence.
 
 import {
+  ALL_TOOLS,
   type CredentialError,
   commandHelp,
+  commandOf,
   type ErrorCode,
   renderAgentRules,
   type Scope,
@@ -16,6 +18,9 @@ import {
 
 /** Each command that has a tool: its fixed lines, from the tools' descriptions (#789). */
 const TOOL_HELP = commandHelp();
+
+/** Those this version has: a tool it does not offer has no command either. */
+const HAS_COMMAND: ReadonlySet<string> = new Set([...ALL_TOOLS].map(commandOf));
 
 declare const brand: unique symbol;
 /**
@@ -1891,7 +1896,7 @@ function ownUsage(command: string): Static | undefined {
   if (own.length === 0) return undefined;
   // The commands of this word that are a tool's: what each does, in the tool's fixed lines.
   const described = Object.entries(TOOL_HELP)
-    .filter(([c]) => c.split(" ")[0] === command)
+    .filter(([c]) => c.split(" ")[0] === command && HAS_COMMAND.has(`saveslot ${c}`))
     .flatMap(([c, ls]) => [`saveslot ${c}:`, ...ls.map((l) => `    ${l}`), ""]);
   return s(["usage:", ...own, "", ...described, ...lines.slice(options)].join("\n"));
 }

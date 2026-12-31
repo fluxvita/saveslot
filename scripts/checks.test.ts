@@ -1026,6 +1026,11 @@ describe("changesets", () => {
     expect(check("fix: x", [src, { ...added, status: "M" }])).toBeDefined();
     expect(check("fix: x", [src, { path: ".changeset/README.md", status: "A" }])).toBeDefined();
     expect(check("fix: x", [src, { path: ".changeset/pre/a.md", status: "A" }])).toBeDefined();
+    // One kept back for the next patch release, with the others of that version.
+    expect(check("fix: x", [src, { path: ".changeset/0.7.1/a.md", status: "A" }])).toBeUndefined();
+    expect(
+      check("fix: x", [src, { path: ".changeset/0.7.1/README.md", status: "A" }]),
+    ).toBeDefined();
   });
 
   it("passes with a line in the description that begins `No changeset:` and gives a reason", () => {
