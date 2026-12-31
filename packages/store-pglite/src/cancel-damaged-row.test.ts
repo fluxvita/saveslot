@@ -23,6 +23,7 @@ import {
   draft,
   drop,
   end,
+  FILLED,
   holding,
   type Kind,
   now,
@@ -384,6 +385,24 @@ it(
     expect((await held())["keys"]).toHaveLength(1);
     expect(await held()).toEqual(await replayed());
     expect(await differing()).toEqual([]);
+  },
+  T,
+);
+
+// The rebuild opens no cell for the field it adds, on a row it does not fill: the write after it does.
+it(
+  "a cell without a value of a field added since is that of the write after the rebuild",
+  async () => {
+    await draft([budget([AMOUNT, NOTE], "none")]);
+    const { target, ver } = (
+      await w("said one", [{ table: "budget", set: { amount: "a" }, intent: "insert" }])
+    ).ops[0];
+    await w("said two", [{ table: "budget", ...target, ver, intent: "revoke" }]);
+    await draft([budget([AMOUNT, NOTE, FILLED], "none")]);
+    await w("said three", [
+      { table: "budget", ...target, ver, set: { amount: "b" }, intent: "update" },
+    ]);
+    await same();
   },
   T,
 );

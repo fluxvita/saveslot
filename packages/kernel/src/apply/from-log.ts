@@ -259,6 +259,12 @@ async function readRowAsOf(tx: Tx, slot: string, d: RowOf, seq: Seq) {
   }
 }
 
+/** Whether the cell of `cellKey` `key` is one without a value that no item gives. */
+function saysNothing(key: string): boolean {
+  const [, , , src, noValue, revoked] = JSON.parse(key) as unknown[];
+  return src === null && noValue === false && revoked === false;
+}
+
 type Cells = Extract<Change, { readonly kind: "cells" }>;
 
 /**
@@ -317,6 +323,8 @@ async function asOpened(tx: Tx, slot: string, d: RowFromLog, c: Cells): Promise<
       break;
     }
     for (const k of looking) {
+      // A rebuild opens no cell that says nothing: it carries those there are (./rebuild.ts).
+      if (s.intent === SWITCH && saysNothing(k)) continue;
       if (then.get(k) !== undefined && then.get(k) === now.get(k)) opened.set(k, s);
       else looking.delete(k);
     }
