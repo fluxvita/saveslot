@@ -3,7 +3,10 @@
 // real letters: names-axis.browser.test.ts.
 
 import { describe, expect, it } from "vitest";
+import { barNames, barSizes, type ChartBlockType, plotted } from "./blocks/cartesian-option.ts";
 import { isOfNames, namesWithRoom } from "./blocks/names-axis.ts";
+import type { QueryRow } from "./blocks/outcome.ts";
+import type { ShownColumn } from "./i18n.ts";
 
 const measure = (text: string) => [...text].reduce((n, c) => n + (c > "\u2e7f" ? 12 : 7), 0);
 const shown = (names: readonly string[], width: number, sizes?: readonly (number | null)[]) =>
@@ -27,12 +30,42 @@ describe("isOfNames", () => {
       ["08:00", "9"],
       ["Jan", "Dec 2026", "September"],
       ["2026-12-03T10:00Z"],
+      ["29 Nov", "1 Dec 2026", "30-Nov"],
+      ["Dec 3, 2026", "Dec 4"],
+      ["Week 14", "week 15"],
+      ["8 AM", "12:30 pm"],
+      ["H1 2026", "2026 H2"],
+      ["12-01 周一", "12月2日（周二）"],
+      ["十二月", "一月"],
     ])
       expect(isOfNames(text, period), period.join()).toBe(false);
     // One that is none is enough; and names that only begin as a month does.
     expect(isOfNames(text, ["2026-12", "Other"])).toBe(true);
     expect(isOfNames(text, ["Maria", "Augustin", "Junko"])).toBe(true);
     expect(isOfNames(text, ["3M", "7-Eleven"])).toBe(true);
+    expect(isOfNames(text, ["Weekly", "May Lin", "2 March Street"])).toBe(true);
+  });
+});
+
+describe("the bars of a chart", () => {
+  const chart = (kind: "bar" | "stacked_bar", y: string[]) =>
+    ({ id: "b1", type: "chart", kind, query: "q", x: "x", y }) as ChartBlockType;
+  const columns = new Map<string, ShownColumn>([["x", { name: "x", type: "text" }]]);
+  const names = (rows: readonly QueryRow[]) => {
+    const block = chart("bar", ["v"]);
+    return barNames(block, plotted(block, rows, columns), columns, "en");
+  };
+
+  it("an empty value among months does not make them names, nor is it left without its text", () => {
+    expect(names([{ x: "2026-11" }, { x: null }, { x: "2026-12" }])).toBeUndefined();
+    expect(names([{ x: null }])).toBeUndefined();
+    expect(names([{ x: "Ann" }, { x: null }])).toEqual(["Ann", "No record yet"]);
+  });
+
+  it("are as large as they reach from zero, up or down; what is stacked does not cancel out", () => {
+    const rows = [{ v: "-900", w: "1" }, { v: "100", w: "-100" }, { v: null, w: "3" }, {}];
+    expect(barSizes(chart("bar", ["v", "w"]), rows)).toEqual([900, 100, null, null]);
+    expect(barSizes(chart("stacked_bar", ["v", "w"]), rows)).toEqual([901, 200, 3, null]);
   });
 });
 
@@ -73,6 +106,22 @@ describe("namesWithRoom", () => {
     expect(some.rows).toEqual([0, 2, 4, 6, 8]);
     expect(some.labels).toHaveLength(5);
     expect(shown(names, 240, sizes).rows).toEqual([0, 2, 4, 6, 8, 10]);
+  });
+
+  it("measures each name a few times, however many rows there are", () => {
+    const names = Array.from({ length: 500 }, (_, i) => `Category number ${i} of the ledger`);
+    let measured = 0;
+    const some = namesWithRoom(
+      names,
+      names.map((_, i) => i),
+      330,
+      (text) => {
+        measured++;
+        return measure(text);
+      },
+    );
+    expect(some.rows).toHaveLength(8);
+    expect(measured).toBeLessThan(500 * 10);
   });
 
   it("all of them where whole names fit in less, and one at the least", () => {

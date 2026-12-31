@@ -114,17 +114,21 @@ export function barNames(
     return undefined;
   const meta = colMap.get(block.x);
   const names = plot.rows.map((r) => formatValue(r[block.x], meta, { compact: true, locale }));
-  return isOfNames(meta, names) ? names : undefined;
+  const present = names.filter((_, i) => (plot.rows[i]?.[block.x] ?? null) !== null);
+  return isOfNames(meta, present) ? names : undefined;
 }
 
-/** How large the bar of each row is: what is stacked together, or its first number. */
+/**
+ * How far the bar of each row reaches from zero: its first number, or all that is stacked, up and down,
+ * without their signs.
+ */
 export function barSizes(block: ChartBlockType, rows: readonly QueryRow[]): (number | null)[] {
   const columns = block.y.map((y) => normalizeYSpec(y).column);
   return rows.map((r) => {
     const parts = (block.kind === "stacked_bar" ? columns : columns.slice(0, 1))
       .map((c) => toFiniteNumber(r[c]))
       .filter((n) => n !== null);
-    return parts.length === 0 ? null : parts.reduce((sum, n) => sum + n, 0);
+    return parts.length === 0 ? null : parts.reduce((sum, n) => sum + Math.abs(n), 0);
   });
 }
 
