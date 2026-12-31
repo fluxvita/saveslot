@@ -1007,7 +1007,7 @@ export const TEXTS = {
             : `error: content of these deletions, which the deletion registry has as carried out, is in the restored database: ${deletions.join(", ")}. ${beforeWriting ? POSITIONS_WAY_ON : `${RESTORE_BEGUN}. ${RESTORE_AGAIN}`}`,
         import_in_progress:
           "error: an import into this tenant is in progress; it must finish first. Nothing was done",
-        log_empty: `error: the tenant's database has no log: put back the backup first. ${beforeWriting ? "Nothing was done" : `${RESTORE_BEGUN}. The way on: ${SAME_BACKUP}, then run this command again`}`,
+        log_empty: `error: the tenant's database is missing or has no log: put back the backup first. ${beforeWriting ? "Nothing was done" : `${RESTORE_BEGUN}. The way on: ${SAME_BACKUP}, then run this command again`}`,
       })[code],
     /**
      * `restoreFlowRefusedBase`, and where the search on orders stopped at its bound with another
