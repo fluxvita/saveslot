@@ -48,8 +48,14 @@ export function ExpiredDialog({
 
 /** Goes to sign in again with a session that is good: by itself when it may, or for the person. */
 export interface RenewAddress {
-  /** True when the page is leaving; `open`: what it opens once it is back, by its fragment. */
+  /**
+   * True when the page is leaving; `open`: what it opens once it is back, by its fragment. In the
+   * background it does not: when the page is seen, its session is read again, and it goes if that
+   * is still good.
+   */
   readonly byItself: (open?: string) => boolean;
+  /** What needed the address is gone from the page. */
+  readonly notNeeded: () => void;
   readonly forPerson: (open?: string) => void;
   /** An operation waits for confirmation: signing in again voids it (§2.3). */
   readonly waits: () => boolean;
@@ -77,13 +83,8 @@ export function AddressExpired({
   const renew = useContext(Renew);
   const [leaving, setLeaving] = useState(false);
   useEffect(() => {
-    // In the background it may not: asked again when the page is seen.
-    const go = () => {
-      if (renew?.byItself(open) === true) setLeaving(true);
-    };
-    go();
-    document.addEventListener("visibilitychange", go);
-    return () => document.removeEventListener("visibilitychange", go);
+    if (renew?.byItself(open) === true) setLeaving(true);
+    return renew?.notNeeded;
   }, [renew, open]);
   return (
     <div className="wv-banner wv-banner-neutral" role="status">

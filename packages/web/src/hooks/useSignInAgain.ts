@@ -62,6 +62,11 @@ export function useSignInAgain(
   const expired = useRef(false);
   /** Its session came back while something was not saved: what it stopped is still stopped. */
   const stale = useRef(false);
+  /**
+   * Said in the background that the address counts no more: what to open after signing in, and the
+   * session it was said of. Read again first when the page is seen, as for one that expired.
+   */
+  const address = useRef<{ open: string | undefined; csrf: string | undefined }>(undefined);
   const leaving = useRef(false);
   const signedOut = useRef(false);
   const [asking, setAsking] = useState<string>();
@@ -72,6 +77,7 @@ export function useSignInAgain(
   useEffect(() => {
     expired.current = false;
     stale.current = false;
+    address.current = undefined;
     signedOut.current = false;
     setAsking(undefined);
   }, [client]);
@@ -127,27 +133,53 @@ export function useSignInAgain(
         return;
       }
       if (what === "leave" && login !== undefined && keepLeft(window.sessionStorage, Date.now())) {
-        goNow(login);
+        goNow(login, address.current?.open);
         return;
       }
       expired.current = false;
+      address.current = undefined;
       setAsking(undefined);
       told.current.onSignedOut(login);
     },
     [next, goNow],
   );
 
+  const renewAddress = useCallback(
+    (open: string | undefined) => {
+      if (leaving.current) return true;
+      address.current = undefined;
+      const session = current.current.session;
+      if (session?.login === undefined || signedOut.current) return false;
+      const what = next();
+      if (what === "wait") address.current = { open, csrf: session.csrf };
+      if (what !== "leave" || !keepLeft(window.sessionStorage, Date.now())) return false;
+      goNow(session.login, open);
+      return true;
+    },
+    [next, goNow],
+  );
+
   const back = useCallback(() => {
-    if (!expired.current && !stale.current) return;
+    const said = address.current;
+    address.current = undefined;
+    if (said !== undefined && said.csrf === current.current.session?.csrf) {
+      renewAddress(said.open);
+      return;
+    }
+    // Another session of the same person's has a newer address: the page is read anew with it.
+    if (said === undefined && !expired.current && !stale.current) return;
     expired.current = false;
     setAsking(undefined);
     // What was refused meanwhile stopped (the long poll, a page's refresh): read anew, unless that
     // would lose something; then the next time the page is seen.
     stale.current = unsaved();
     if (!stale.current) setEpoch((n) => n + 1);
-  }, [unsaved]);
+  }, [unsaved, renewAddress]);
 
-  const pending = useCallback(() => expired.current || stale.current, []);
+  const pending = useCallback(
+    () => expired.current || stale.current || address.current !== undefined,
+    [],
+  );
   const dismiss = useCallback(() => setAsking(undefined), []);
   const signingOut = useCallback(() => {
     signedOut.current = true;
@@ -159,16 +191,14 @@ export function useSignInAgain(
       login === undefined
         ? undefined
         : {
-            byItself: (open) => {
-              if (leaving.current) return true;
-              if (next() !== "leave" || !keepLeft(window.sessionStorage, Date.now())) return false;
-              goNow(login, open);
-              return true;
+            byItself: renewAddress,
+            notNeeded: () => {
+              address.current = undefined;
             },
             forPerson: (open) => goNow(login, open),
             waits,
           },
-    [login, next, goNow, waits],
+    [login, renewAddress, goNow, waits],
   );
 
   return { refused, back, pending, asking, goNow, dismiss, signingOut, renew, epoch };

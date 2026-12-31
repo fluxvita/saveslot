@@ -46,6 +46,24 @@ const show = (page: Page, state: "hidden" | "visible") =>
 const restored = (page: Page) =>
   page.evaluate('dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }))');
 
+const ownSession = (page: Page) =>
+  page.waitForResponse(
+    (r) => new URL(r.url()).pathname === "/web/session" && r.request().method() === "GET",
+  );
+/**
+ * The session expires while the page is in the background, and the page has dealt with it: nothing
+ * shows that, so another round trip of the page's is waited for, which ends after it.
+ */
+async function expiresHidden(page: Page) {
+  await show(page, "hidden");
+  end("expired");
+  const answer = ownSession(page);
+  await restored(page);
+  expect((await answer).status()).toBe(401);
+  await (await answer).finished();
+  await page.evaluate("fetch('/index.html', { cache: 'no-store' }).then((r) => r.text())");
+}
+
 it(
   "an expired session: signs in by itself, back at the same address with its fragment, once",
   async (ctx) => {
@@ -98,38 +116,29 @@ it(
     const page = await open(HOME);
     await heading(page).waitFor();
     const went = wentToSignIn(page);
-    const refused = () => page.waitForResponse((r) => r.status() === 401);
-    await show(page, "hidden");
-    end("expired");
-    let answer = refused();
-    await button(page, s.refreshNow).click();
-    await answer;
-    await heading(page).waitFor();
-    // Another tab signed in meanwhile.
+    // Signed in in another tab meanwhile: it reads its session, then the Artifact anew.
+    await expiresHidden(page);
     store().signedOut = false;
-    const read = page.waitForResponse((r) => r.url().includes(`/web${HOME}`) && r.ok());
+    let session = ownSession(page);
+    const read = page.waitForResponse((r) => new URL(r.url()).pathname === `/web${HOME}` && r.ok());
     await show(page, "visible");
+    expect((await session).status()).toBe(200);
     await read;
+    await heading(page).waitFor();
     expect(went).toEqual([]);
     // Nobody did, this time.
-    await show(page, "hidden");
-    end("expired");
-    answer = refused();
-    await button(page, s.refreshNow).click();
-    await answer;
+    await expiresHidden(page);
     expect(went).toEqual([]);
     await show(page, "visible");
     await expect.poll(() => went.length, { timeout: 20_000 }).toBe(1);
     await heading(page).waitFor();
     // Voided while it was in the background: it stays signed out.
-    await show(page, "hidden");
     await page.evaluate(() => sessionStorage.clear());
-    end("expired");
-    answer = refused();
-    await button(page, s.refreshNow).click();
-    await answer;
+    await expiresHidden(page);
     end("invalid");
+    session = ownSession(page);
     await show(page, "visible");
+    expect((await session).status()).toBe(401);
     await signedOut(page).waitFor();
     expect(went).toHaveLength(1);
     store().signedOut = false;
@@ -289,6 +298,21 @@ it(
     expect(went).toHaveLength(1);
     await show(page, "visible");
     await expect.poll(() => [went.length, asked.length], { timeout: 20_000 }).toEqual([2, 4]);
+    await page.getByText(a.address).waitFor({ state: "detached" });
+    // The same, and the person signs out in another tab meanwhile: it stays signed out.
+    store().addressExpired = true;
+    await page.evaluate(() => sessionStorage.clear());
+    await page.reload();
+    await page.getByText(a.address).waitFor();
+    const other = await page.context().newPage();
+    await other.goto(new URL("/slots", page.url()).href);
+    await button(other, s.signOut).click();
+    await signedOut(other).waitFor();
+    await show(page, "visible");
+    await signedOut(page).waitFor();
+    expect(went).toHaveLength(2);
+    store().addressExpired = false;
+    store().signedOut = false;
     await page.context().close();
   },
   T,
