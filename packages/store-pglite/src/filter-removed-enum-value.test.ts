@@ -44,7 +44,12 @@ const TIME = {
 type Kind = keyof typeof TIME;
 const text = (name: string, more: Op = {}) => ({ name, type: "text", description: name, ...more });
 
-async function draft(kind: Kind, fields: readonly Op[], more: readonly Op[] = []) {
+/** Drafts the table; when the draft waits for a person, `decide` answers it. */
+async function draft(
+  kind: Kind,
+  fields: readonly Op[],
+  decide: "confirm" | "reject" | "wait" = "confirm",
+) {
   const d: Any = await schemaDraft(s.store, ctx(), {
     document: {
       slot: "home",
@@ -63,16 +68,16 @@ async function draft(kind: Kind, fields: readonly Op[], more: readonly Op[] = []
             ...fields,
           ],
         },
-        ...more,
       ],
     },
   } as never);
-  if (d.outcome === "pending") {
+  if (d.outcome === "pending" && decide !== "wait") {
     const [o] = await rows("SELECT id FROM pending_items WHERE state = 'open'");
     const i: Any = await pending(s.store, ctx(), { id: o.id } as never);
-    await resolve(s.store, ctx(), { id: o.id, item_ver: i.item_ver, decision: "confirm" } as never);
+    await resolve(s.store, ctx(), { id: o.id, item_ver: i.item_ver, decision: decide } as never);
   }
   sv = Number((await rows("SELECT current_sv FROM slots"))[0]?.current_sv);
+  return d.outcome;
 }
 const w = async (op: Op): Promise<Any> =>
   write(s.store, ctx(), {
@@ -206,4 +211,31 @@ describe.each(["none", "event", "state"] as const)("%s table", (kind) => {
     expect(e.code).toBe("validation_failed");
     expect(JSON.stringify(e)).toContain("enum_value");
   });
+});
+
+it("refuses a value only a draft had: one that was rejected, and one that still waits", async () => {
+  await removed("none");
+  const now = sv;
+  // Taking "none" out is what a person has to confirm.
+  const proposed = (value: string) => [
+    text("a", { required: true }),
+    status(["new", value], { backfill: { const: "new" } }),
+  ];
+  expect(await draft("none", proposed("rejected"), "reject")).toBe("pending");
+  expect(await draft("none", proposed("waiting"), "wait")).toBe("pending");
+  expect(sv).toBe(now);
+  // Both versions are there, with their definitions, and the slot was switched to neither.
+  expect(
+    await rows(
+      "SELECT v.state FROM schema_versions v JOIN log_content c ON c.seq = v.compiled_seq AND c.path = 'compiled' WHERE v.state NOT IN ('current', 'retired') ORDER BY v.state",
+    ),
+  ).toEqual([{ state: "pending" }, { state: "rejected" }]);
+  for (const value of ["rejected", "waiting"])
+    expect(await refusal(ask([{ field: "status", op: "=", value }]))).toMatchObject({
+      code: "invalid_argument",
+      reason: "malformed",
+      param: "where/0/value",
+      allowed_values: ["new", "none"],
+    });
+  expect(held(await ask([{ field: "status", op: "=", value: "old" }]))).toEqual([["one", "old"]]);
 });
