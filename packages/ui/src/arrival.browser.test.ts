@@ -72,6 +72,7 @@ type Data = Partial<
   Record<"spent" | "month" | "artifact", string> & Record<"runs" | "saved" | "read", number>
 > & {
   readonly rows?: readonly Row[];
+  readonly days?: Days;
 };
 type Row = readonly [string, string, string, string];
 const ROWS: readonly Row[] = [
@@ -785,6 +786,96 @@ it.each([
     // The row did come.
     expect(got.higher).toBeGreaterThan(20);
     expect(got.off).toBeLessThanOrEqual(1);
+    await page.close();
+  },
+  T,
+);
+
+type Days = readonly (readonly [string, number])[];
+const DAYS: Days = [40, 60, 30, 80, 55, 90].map((v, i) => [`2026-12-${i + 21}`, v] as const);
+/** What a chart has on its canvas for `ms`, frame by frame: where its line ends, and how many marks. */
+const drawn = (page: Page, days: Days, ms: number) =>
+  page.evaluate(
+    async ([data, time]) => {
+      // biome-ignore lint/suspicious/noExplicitAny: the page's globals
+      const g = globalThis as any;
+      const chart = g.__echarts.getInstanceByDom(g.document.querySelector(".ss-chart-box"));
+      const look = () => {
+        // biome-ignore lint/suspicious/noExplicitAny: zrender's elements
+        const all = chart.getZr().storage.getDisplayList(true) as any[];
+        const line = [...(all.find((e) => e.type === "ec-polyline")?.shape.points ?? [])];
+        const color = g
+          .getComputedStyle(g.document.querySelector(".ss-chart-box"))
+          .getPropertyValue("--ssui-arrival")
+          .trim();
+        const marks = all.filter((e) => e.style.stroke === color || e.style.fill === color);
+        return { end: line.slice(-2).map(Math.round).join(), marks: marks.length };
+      };
+      const frames = [look()];
+      g.__arrive({ days: data });
+      const until = g.performance.now() + time;
+      while (g.performance.now() < until) {
+        await new Promise((r) => g.requestAnimationFrame(r));
+        frames.push(look());
+      }
+      return { ends: [...new Set(frames.map((f) => f.end))], marks: frames.map((f) => f.marks) };
+    },
+    [days, ms] as const,
+  );
+const MORE: Days = [
+  ...DAYS.map((d, i) => (i === 2 ? ([d[0], 70] as const) : d)),
+  ["2026-12-27", 45],
+];
+
+it(
+  "a line goes from its old shape to the new one, its two new points are marked, and the marks go",
+  async (ctx) => {
+    if (skip) return ctx.skip();
+    const page = await open({}, "line,bar");
+    await page.locator(".ss-chart-box canvas").nth(1).waitFor();
+    const got = await drawn(page, MORE, 1_200);
+    // In between, not from one to the other.
+    expect(got.ends.length).toBeGreaterThan(4);
+    expect(Math.max(...got.marks)).toBe(2);
+    // The same again draws nothing.
+    await page.waitForTimeout(3_600);
+    const again = await drawn(page, MORE, 700);
+    expect(again.ends).toEqual([got.ends.at(-1)]);
+    expect(Math.max(...again.marks)).toBe(0);
+    await page.close();
+  },
+  T,
+);
+
+it(
+  "with reduced motion a chart has its new shape at once, with still marks",
+  async (ctx) => {
+    if (skip) return ctx.skip();
+    const page = await open({ reducedMotion: "reduce" }, "line,bar");
+    await page.locator(".ss-chart-box canvas").nth(1).waitFor();
+    const got = await drawn(page, MORE, 1_000);
+    expect(got.ends).toHaveLength(2);
+    expect(got.marks.at(-1)).toBe(2);
+    await page.close();
+  },
+  T,
+);
+
+it(
+  "a donut, bars across, a funnel and a calendar mark what changed, and nothing else",
+  async (ctx) => {
+    if (skip) return ctx.skip();
+    const page = await open(
+      { viewport: { width: 1000, height: 1400 } },
+      "donut,hbar,funnel,calendar",
+    );
+    await page.locator(".ss-donut-canvas canvas").waitFor();
+    await arrive(page, { days: DAYS.map((d, i) => (i === 2 ? ([d[0], 70] as const) : d)) });
+    const on = (sel: string) => page.locator(`${sel} .ss-arrival-tint`).count();
+    await expect.poll(() => on(".ss-donut-list")).toBe(1);
+    expect([await on(".ss-hbar-list"), await on(".ss-funnel"), await on(".ss-cal-weeks")]).toEqual([
+      1, 1, 1,
+    ]);
     await page.close();
   },
   T,

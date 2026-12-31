@@ -10,6 +10,7 @@ import {
   TooltipComponent,
 } from "echarts/components";
 import * as echarts from "echarts/core";
+import { graphic } from "echarts/core";
 import { CanvasRenderer } from "echarts/renderers";
 
 echarts.use([
@@ -41,7 +42,7 @@ export {
   surfaceBgColor,
   type ThemeMode,
 } from "./chart-theme.ts";
-export { echarts };
+export { echarts, graphic };
 
 /**
  * A chart in `host`. ECharts' painter (zrender) empties its container with `innerHTML = ""` when it

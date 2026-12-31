@@ -155,6 +155,25 @@ function useBefore<T extends string | number | boolean | null | undefined>(
   return phase === undefined ? undefined : now.before;
 }
 
+const NO_KEYS: ReadonlySet<string> = new Set();
+
+/** Which keys of `values` new data brought or gave another value, while that is marked. */
+export function useChangedKeys(values: Iterable<readonly [string, unknown]>): ReadonlySet<string> {
+  const now = [...values].map(([key, value]) => [key, JSON.stringify(value)] as const);
+  const before = useBefore(JSON.stringify(now));
+  if (before === undefined) return NO_KEYS;
+  const was = new Map(JSON.parse(before.value) as [string, string][]);
+  return new Set(now.filter(([key, value]) => was.get(key) !== value).map(([key]) => key));
+}
+
+/** `value` as long as `key` is the same: a result that says the same draws nothing anew. */
+export function useSame<T>(value: T, key: string): T {
+  const [kept, setKept] = useState({ key, value });
+  if (kept.key === key) return kept.value;
+  setKept({ key, value });
+  return value;
+}
+
 /** The tint over what changed. Its box is the nearest positioned element around it. */
 export function Tint({ on }: { readonly on: boolean }) {
   const { n, phase } = useContext(Arrival);

@@ -2,7 +2,7 @@
 // Strictly honors CSP (`style-src 'self'`, Canvas + richText tooltips, zero HTML tooltip strings)
 // and escapes `{`, `}`, `|` before any user/data string reaches ECharts richText.
 
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useContext, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   formatValue,
   getStrings,
@@ -10,6 +10,9 @@ import {
   type ShownColumn,
   type ViewerLocale,
 } from "../i18n.ts";
+import { Arrival, ArrivedText, Tint, useChangedKeys, useSame } from "./ArrivalMarks.tsx";
+import { MOVE_MS } from "./arrival.ts";
+import { markOnChart } from "./arrival-on-chart.ts";
 import {
   bandColors,
   type ChartBlockType,
@@ -33,6 +36,28 @@ import {
 } from "./echarts-setup.ts";
 import type { QueryRow } from "./outcome.ts";
 import { NARROWEST_BAR, type TimedRows } from "./time-axis.ts";
+
+/** Whether new data is to move the chart, once for each time it came. */
+function useMoves(): () => boolean {
+  const { n, phase } = useContext(Arrival);
+  const last = useRef(n);
+  return () => {
+    const moves = last.current !== n && phase === "moving" && !stillness();
+    last.current = n;
+    return moves;
+  };
+}
+const stillness = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+/** The options of a chart that goes from the shape it has to the new one, or is there at once. */
+const motion = (moves: boolean) =>
+  moves
+    ? {
+        animation: true,
+        animationDuration: MOVE_MS,
+        animationDurationUpdate: MOVE_MS,
+        animationEasingUpdate: "cubicOut" as const,
+      }
+    : { animation: false };
 
 function DonutBlockView({
   block,
@@ -85,9 +110,12 @@ function DonutBlockView({
     }
     return { items: top, total: top.reduce((sum, x) => sum + x.value, 0) };
   }, [rows, block.x, xMeta, ySpec.column, mode, s, locale]);
+  const changed = useChangedKeys(items.map((x) => [x.name, x.value]));
+  const moves = useMoves();
 
+  const empty = items.length === 0;
   useLayoutEffect(() => {
-    if (truncated || items.length === 0) return;
+    if (truncated || empty) return;
     const el = ref.current;
     if (el === null) return;
     const themeName = `ss-editorial-${mode}`;
@@ -101,15 +129,16 @@ function DonutBlockView({
       if (chartRef.current === chart) chartRef.current = null;
       chart.dispose();
     };
-  }, [mode, truncated, items.length]);
+  }, [mode, truncated, empty]);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: whether it moves is asked at the time it is drawn
   useLayoutEffect(() => {
     if (truncated || items.length === 0) return;
     const chart = chartRef.current;
     if (chart === null) return;
     chart.setOption(
       {
-        animation: false,
+        ...motion(moves()),
         tooltip: {
           trigger: "item",
           renderMode: "richText",
@@ -154,7 +183,13 @@ function DonutBlockView({
       <div className="ss-donut-canvas">
         <div ref={ref} className="ss-donut-canvas-inner" />
         <div className="ss-donut-center">
-          <div className="ss-donut-total num">{formatValue(total, valMeta, { locale })}</div>
+          <div className="ss-donut-total num">
+            <ArrivedText
+              raw={total}
+              format={(v) => formatValue(v, valMeta, { locale })}
+              from="end"
+            />
+          </div>
           <div className="ss-donut-sub">{s.totalLabel}</div>
         </div>
       </div>
@@ -170,6 +205,7 @@ function DonutBlockView({
                 </span>
               </span>
               <span className="ss-donut-val num">
+                <Tint on={changed.has(it.name)} />
                 {formatValue(it.value, valMeta, { compact: false, locale })}
               </span>
               <span className="ss-donut-pct num">{pct}%</span>
@@ -203,9 +239,20 @@ function CartesianChartBox({
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const chartRef = useRef<echarts.ECharts | null>(null);
+  const clearMarks = useRef(() => {});
+  const placeMarks = useRef(() => {});
   const lastSizeRef = useRef<{ w: number; h: number }>({ w: 0, h: 0 });
   const [isNarrow, setIsNarrow] = useState(false);
   const plot = useMemo(() => plotted(block, rows, colMap), [block, rows, colMap]);
+  const series = block.y.map((y) => normalizeYSpec(y).column);
+  /** Each row by what is on the horizontal axis, and which of those with the same it is. */
+  const keys = keysOf(plot.rows.map((r) => String(r[block.x])));
+  const changed = useChangedKeys(
+    plot.rows.map((r, i) => [keys[i] ?? "", series.map((c) => r[c] ?? null)]),
+  );
+  const moves = useMoves();
+  const { n } = useContext(Arrival);
+  const arrivedAt = useRef(n);
   /** Why bars over dates are evenly spaced. */
   const [even, setEven] = useState<"same_date" | "tight">();
   /** The width a chart over time was last drawn for. */
@@ -226,6 +273,8 @@ function CartesianChartBox({
       if (w > 0 && h > 0 && (w !== lastSizeRef.current.w || h !== lastSizeRef.current.h)) {
         lastSizeRef.current = { w, h };
         chartRef.current?.resize();
+        // They are where the chart had them before: new data may have made the block beside it higher.
+        placeMarks.current();
       }
     };
     syncSize();
@@ -244,40 +293,89 @@ function CartesianChartBox({
     lastSizeRef.current = { w: Math.round(el.clientWidth), h: Math.round(el.clientHeight) };
     return () => {
       if (chartRef.current === chart) chartRef.current = null;
+      clearMarks.current();
       chart.dispose();
     };
   }, [mode]);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: timedWidth is not read: at another width the ticks are chosen and the bars judged anew.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: timedWidth is not read: at another width the ticks are chosen and the bars judged anew. What came is asked for when it is drawn.
   useLayoutEffect(() => {
     const chart = chartRef.current;
     const el = ref.current;
     if (chart === null || el === null) return;
     const narrow = el.clientWidth > 0 ? el.clientWidth < 440 : isNarrow;
+    clearMarks.current();
+    const came = arrivedAt.current !== n;
+    arrivedAt.current = n;
+    const moving = moves();
+    /** The marks, once the chart has its place for everything. */
+    const at = performance.now();
+    placeMarks.current = () => clearMarks.current();
+    const mark = (even: boolean) => {
+      clearMarks.current();
+      if (!came || changed.size === 0) return;
+      placeMarks.current = () =>
+        performance.now() - at < MOVE_MS ? mark(even) : clearMarks.current();
+      const bars = block.kind === "bar" || block.kind === "stacked_bar";
+      const places = plot.rows.flatMap((r, i) => {
+        if (!changed.has(keys[i] ?? "")) return [];
+        const x =
+          plot.time !== undefined && !even
+            ? plot.time.places[i]
+            : block.kind === "scatter"
+              ? toFiniteNumber(r[block.x])
+              : i;
+        if (x === undefined || x === null) return [];
+        const ys = series.map((c) => toFiniteNumber(r[c])).filter((y) => y !== null);
+        return ys.length > 0 ? [{ x, ys }] : [];
+      });
+      const step = (at: number) => Number(chart.convertToPixel({ xAxisIndex: 0 }, at));
+      const room =
+        plot.time !== undefined && !even
+          ? plot.time.smallestGap > 0
+            ? barRoom(chart, plot.time)
+            : 40
+          : plot.rows.length > 1
+            ? Math.abs(step(1) - step(0))
+            : 40;
+      const most = 36 * (block.kind === "bar" ? block.y.length : 1);
+      clearMarks.current = markOnChart(
+        el,
+        chart,
+        places,
+        bars ? Math.min(room, most) : undefined,
+        stillness(),
+      );
+    };
     const draw = (even: boolean, snug = false) =>
       chart.setOption(
-        cartesianOption({
-          block,
-          plot,
-          colMap,
-          mode,
-          locale,
-          width: el.clientWidth,
-          narrow,
-          even,
-          snug,
-        }),
+        {
+          ...cartesianOption({
+            block,
+            plot,
+            colMap,
+            mode,
+            locale,
+            width: el.clientWidth,
+            narrow,
+            even,
+            snug,
+          }),
+          ...motion(moving),
+        },
         true,
       );
     const { time } = plot;
     if (time === undefined || !(block.kind === "bar" || block.kind === "stacked_bar")) {
       draw(false);
+      mark(false);
       setEven(undefined);
       return;
     }
     // Bars a few minutes apart would be too thin to see: over instants they are evenly spaced.
     if (time.kind === "instant" || time.sameTime) {
       draw(true);
+      mark(true);
       setEven(time.sameTime && time.kind === "date" ? "same_date" : undefined);
       return;
     }
@@ -288,6 +386,7 @@ function CartesianChartBox({
     if (tight) draw(true);
     // Near the limit there is no room to leave between the bars of a date.
     else if (beside > 1 && room < 2 * NARROWEST_BAR * beside) draw(false, true);
+    mark(tight);
     setEven(tight && !time.regular ? "tight" : undefined);
   }, [block, plot, colMap, isNarrow, mode, locale, timedWidth]);
 
@@ -323,6 +422,16 @@ function CartesianChartBox({
       ))}
     </>
   );
+}
+
+/** A key for each of `names`, those of the same name apart. */
+function keysOf(names: readonly string[]): string[] {
+  const seen = new Map<string, number>();
+  return names.map((name) => {
+    const n = (seen.get(name) ?? 0) + 1;
+    seen.set(name, n);
+    return `${n}:${name}`;
+  });
 }
 
 /** The points of a chart that has no line to draw (`tooFewPoints`), written out. */
@@ -370,6 +479,14 @@ function FewPoints({
     );
   };
   const undated = plot.time?.undated ?? 0;
+  const changed = useChangedKeys(
+    points.flatMap((i) =>
+      series.map((y) => {
+        const r = plot.rows[i] as QueryRow;
+        return [`${r[block.x]}:${y.column}`, r[y.column] ?? null] as const;
+      }),
+    ),
+  );
   return (
     <>
       <ul className="ss-few">
@@ -393,6 +510,7 @@ function FewPoints({
                     />
                     <span className="ss-few-name">{y.label}</span>
                     <span className="ss-few-val num">
+                      <Tint on={changed.has(`${r[block.x]}:${y.column}`)} />
                       {formatValue(r[y.column], colMap.get(y.column), { compact: false, locale })}
                     </span>
                   </div>
@@ -416,8 +534,8 @@ function FewPoints({
 
 export default function EChartsBlockView({
   block,
-  rows,
-  colMap,
+  rows: given,
+  colMap: columns,
   truncated,
   mode,
   locale,
@@ -429,6 +547,10 @@ export default function EChartsBlockView({
   readonly mode: ThemeMode;
   readonly locale: ViewerLocale;
 }) {
+  // Made anew at every render of the blocks: a chart is drawn again only for other ones, or a movement
+  // would be cut short.
+  const rows = useSame(given, JSON.stringify(given));
+  const colMap = useSame(columns, JSON.stringify([...columns]));
   if (block.kind === "donut") {
     return (
       <DonutBlockView

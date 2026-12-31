@@ -26,7 +26,14 @@ import {
   toLocalDateKey,
   type ViewerLocale,
 } from "../i18n.ts";
-import { ArrivedText, Tint, useMoving, useRows, ValueTint } from "./ArrivalMarks.tsx";
+import {
+  ArrivedText,
+  Tint,
+  useChangedKeys,
+  useMoving,
+  useRows,
+  ValueTint,
+} from "./ArrivalMarks.tsx";
 import { type ArrivingRow, RowMark, useArrivingRows, WaitingRows } from "./ArrivingRows.tsx";
 import { paletteColor, type ThemeMode } from "./chart-theme.ts";
 import { type GoalProgress, goalKind, goalProgress } from "./goal-progress.ts";
@@ -845,6 +852,10 @@ export function CalendarBlockView({
     }
   }
 
+  const changed = useChangedKeys(
+    [...byDate].map(([day, r]) => [day, r[block.value_column] ?? null]),
+  );
+
   const weeks: CalendarWeek[] = [];
   const days = [...byDate.keys()].sort();
   const [firstDay, lastDay] = [days[0], days.at(-1)];
@@ -1023,7 +1034,9 @@ export function CalendarBlockView({
                 <div key={w.key} className="ss-cal-week-col">
                   {w.days.map((d) =>
                     !d.isPad ? (
-                      <div key={d.key} className={`ss-cal-cell ${d.lv}`} title={d.tip} />
+                      <div key={d.key} className={`ss-cal-cell ${d.lv}`} title={d.tip}>
+                        <Tint on={changed.has(d.dateStr)} />
+                      </div>
                     ) : (
                       <div key={d.key} className="ss-cal-cell lv-pad" />
                     ),
@@ -1273,6 +1286,12 @@ export function SpansBlockView({
   const trackWidth = isNarrow ? containerWidth : Math.max(120, containerWidth - 178);
   const minDateStr = validTimes.length > 0 ? new Date(minT).toISOString().slice(0, 10) : "";
   const maxDateStr = validTimes.length > 0 ? new Date(maxT).toISOString().slice(0, 10) : "";
+  const changed = useChangedKeys(
+    [...byLabel].map(([key, segs]) => [
+      key,
+      segs.map((g) => [g[block.start_column], g[block.end_column], g[block.stage_column]]),
+    ]),
+  );
 
   return (
     <div ref={containerRef} className={`ss-spans ${isNarrow ? "is-narrow" : ""}`}>
@@ -1298,6 +1317,7 @@ export function SpansBlockView({
               aria-expanded={isOpen}
               onClick={() => setExpandedLabel((prev) => (prev === key ? null : key))}
             >
+              <Tint on={changed.has(key)} />
               <span
                 className={isNarrow ? "ss-span-lbl-full td-main" : "ss-trunc td-main"}
                 title={lbl}

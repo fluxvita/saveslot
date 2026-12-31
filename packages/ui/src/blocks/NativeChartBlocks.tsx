@@ -5,8 +5,9 @@ import type { Block } from "@fluxvita/saveslot-artifact";
 import type { ArtifactColumn } from "@fluxvita/saveslot-contract";
 import { useMemo } from "react";
 import { formatValue, getStrings, labelText, type ViewerLocale } from "../i18n.ts";
+import { Tint, useChangedKeys, useMoving, useRows } from "./ArrivalMarks.tsx";
 import { highlightColor, rankedBarColor, type ThemeMode } from "./chart-theme.ts";
-import { type CellValue, type QueryRow, rowKey } from "./StateParts.tsx";
+import type { CellValue, QueryRow } from "./StateParts.tsx";
 
 type ChartBlockType = Extract<Block, { type: "chart" }>;
 type FunnelBlockType = Extract<Block, { type: "funnel" }>;
@@ -101,6 +102,8 @@ export function HbarBlockView({
     ...entries.map((e) => (e.numValue !== null && e.numValue > 0 ? e.numValue : 0)),
   );
   const hlColor = highlightColor(mode);
+  const changed = useChangedKeys(entries.map((e) => [e.key, e.rawValue]));
+  const moving = useMoving();
 
   return (
     <>
@@ -121,13 +124,14 @@ export function HbarBlockView({
                 <span
                   className={`ss-hbar-val num ${entry.highlighted ? "is-highlight" : ""} ${isNull ? "td-null" : ""}`}
                 >
+                  <Tint on={changed.has(entry.key)} />
                   {valText}
                 </span>
               </div>
               <div className="ss-hbar-track">
                 {pct > 0 && (
                   <div
-                    className="ss-hbar-fill"
+                    className={`ss-hbar-fill ${moving ? "is-moving" : ""}`}
                     style={{ width: `${pct}%`, background: fillColor }}
                   />
                 )}
@@ -161,11 +165,13 @@ export function FunnelBlockView({
   const nums = rows.map((r) => toFiniteOrNull(r[block.value_column]));
   const maxVal = Math.max(1, ...nums.filter((n): n is number => n !== null && n > 0));
   const sep = locale === "en" ? ": " : "：";
+  const keyed = useRows(rows);
+  const moving = useMoving();
   const lastPosIdx = nums.reduce<number>((acc, n, idx) => (n !== null && n > 0 ? idx : acc), -1);
 
   return (
     <div className="ss-funnel">
-      {rows.map((r, i) => {
+      {keyed.map(({ id, row: r, fresh }, i) => {
         const name = labelText(r[block.stage_column], stageMeta, "", locale);
         const rawVal = r[block.value_column] ?? null;
         const realVal = toFiniteOrNull(rawVal);
@@ -174,12 +180,13 @@ export function FunnelBlockView({
 
         if (isNonPos) {
           return (
-            <div key={rowKey(r)} className="ss-funnel-row" title={`${name}${sep}${valText}`}>
+            <div key={id} className="ss-funnel-row" title={`${name}${sep}${valText}`}>
               <span className="ss-funnel-lbl" title={name}>
                 {name}
               </span>
               <div className="ss-funnel-track is-empty" />
               <span className={`ss-funnel-val num ${rawVal === null ? "td-null" : ""}`}>
+                <Tint on={fresh} />
                 {valText}
               </span>
             </div>
@@ -195,14 +202,18 @@ export function FunnelBlockView({
           : rankedBarColor(mode, i);
 
         return (
-          <div key={rowKey(r)} className="ss-funnel-row" title={`${name}${sep}${valText}`}>
+          <div key={id} className="ss-funnel-row" title={`${name}${sep}${valText}`}>
             <span className="ss-funnel-lbl" title={name}>
               {name}
             </span>
             <div className="ss-funnel-track">
-              <div className="ss-funnel-fill" style={{ width: `${pct}%`, background: color }} />
+              <div
+                className={`ss-funnel-fill ${moving ? "is-moving" : ""}`}
+                style={{ width: `${pct}%`, background: color }}
+              />
             </div>
             <span className={`ss-funnel-val num ${isTerminal ? "is-terminal" : ""}`}>
+              <Tint on={fresh} />
               {valText}
             </span>
           </div>
