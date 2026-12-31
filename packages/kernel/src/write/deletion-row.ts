@@ -259,6 +259,19 @@ export interface RowInputs {
   };
 }
 
+/** The `deletion.executed` of a deletion carried out on the row of `events` (`rowEvents`), if any. */
+export function executedOn(
+  events: readonly StoredEvent[],
+  prior: PriorLog,
+): StoredEvent | undefined {
+  const rowSeqs = new Set(events.map((e) => e.header.seq as number));
+  return prior.events.find((e) => {
+    if (e.header.type !== "deletion.executed") return false;
+    const positions = (e.blocks["positions"] ?? []) as { seq: number }[];
+    return positions.some((p) => rowSeqs.has(p.seq));
+  });
+}
+
 /**
  * The deletion replay's inputs for one row: `events`, the row's own (`rowEvents`); `prior`, the
  * slot's deletions. Refused (`PriorRefusal`) where this version does not read the row.
@@ -279,11 +292,7 @@ export function rowInputs(
   const rowSeqs = new Set(events.map((e) => e.header.seq as number));
   // A deletion carried out on the row: refused before anything is decoded, as a block its
   // tombstone cleared can no longer be read.
-  const executed = prior.events.find((e) => {
-    if (e.header.type !== "deletion.executed") return false;
-    const positions = (e.blocks["positions"] ?? []) as { seq: number }[];
-    return positions.some((p) => rowSeqs.has(p.seq));
-  });
+  const executed = executedOn(events, prior);
   if (executed !== undefined) {
     const t = executed.blocks["target"] as { deletion?: string } | undefined;
     return { kind: "executed_deletion_on_row", deletion: t?.deletion ?? "" };
