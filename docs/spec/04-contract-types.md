@@ -940,7 +940,7 @@ interface SourcesGetResult extends CommonResult {
 
 /** pending: within the grace period, the content cannot be read and the deletion can be cancelled. removed: physically erased. */
 type SourceDeletion =
-  | { state: "pending"; item: ItemId; expires_at: Instant }
+  | ({ state: "pending"; item: ItemId; expires_at: Instant } & CancelLimit)   // CancelLimit: section 4.8
   | { state: "removed"; at: Instant; reason: TombstoneReason };
 
 /** expiry: the grace period expired. restore_backfill: re-applied from the deletion register after restoring a backup. import_placeholder: a tombstone added at import for an item that was a pending-deletion placeholder in the export. */
@@ -988,6 +988,9 @@ interface DeletionPreviewResult extends CommonResult, PageResult {   // paging a
   /** When the grace period would end if confirmed now (the confirmation instant plus the grace period), as for a whole slot's preview; at confirmation DeleteResult.deletion.expires_at gives the instant it ends.
    *  Worked out at the moment the preview is produced, also when it is produced again by {confirm}; it is not part of the impact summary the dc_ is bound to. */
   grace_until: Instant;
+  /** As in CancelLimit (section 4.8), if confirmed now; worked out and left out of what the dc_ is bound to as grace_until is. */
+  cancellable_until?: Instant;
+  cancellable_until_by?: ItemId;
   slot: SlotName;
   kind: "privacy" | "evidence" /* @later */;
   totals: { sources: number; rows: number; derived: number };
@@ -1182,7 +1185,7 @@ interface PendingListResult extends CommonResult, PageResult {
     target?: ItemTarget;
     reason: ItemReason;
     opened_at: Instant; opened_by: Actor;
-    overdue?: true;              // deletion: past its expiry but not yet physically erased
+    overdue?: true;              // deletion: past its expiry but not yet physically erased; until when it can be cancelled is in the details only (CancelLimit)
     blocked?: true;              // the target is affected by a deletion that is still waiting to be executed, so the item cannot be handled now (schema_change: cannot be confirmed now, can still be rejected); the cause and the expiry time are in blocked in the details
     /** Given only with summary: true, also for closed items. A one-line summary without field values: values are only in the details, and only reading the details counts as reading them (ItemBase.item_ver).
      *  fields: by their names in the item's sv, in the order of the table's fields: of awaiting_confirmation, the fields of its proposal; of conflict, the fields of its conflict unit
@@ -1358,7 +1361,18 @@ interface SchemaChangeDetail extends ItemBase {
   migration?: MigrationStatus;   // after confirmation, while the migration is in progress or when it fails. A resolved item can always be looked up by ID
 }
 
-interface DeletionDetail extends ItemBase {
+/** What limits cancelling a deletion besides its own grace period, as things stand when it is given (data-model 03-deletion "Cancelling a deletion and the grace period"). Empty for one not pending. */
+interface CancelLimit {
+  /** Given only when sooner than its own expiry: another deletion of one of its rows (cancellable_until_by) is carried out then, and this one can no longer be cancelled after it. */
+  cancellable_until?: Instant;
+  cancellable_until_by?: ItemId;
+  /** It can no longer be cancelled though still pending: decisions is empty and cancellable_until is not given. Later versions may add reasons; a client reads one it does not know as "it can no longer be cancelled". */
+  uncancellable?:
+    | { reason: "row_erased"; deletion: ItemId }   // this deletion was carried out on one of its rows
+    | { reason: "row_written"; op: Seq };          // the first operation that wrote to one of its rows, or to an item on it, after its confirmation
+}
+
+interface DeletionDetail extends ItemBase, CancelLimit {
   type: "deletion";
   kind: "privacy" | "evidence" /* @later */;
   expires_at: Instant;
@@ -2341,7 +2355,7 @@ interface DeleteParams extends WriteCommonParams {
 
 interface DeleteResult extends CommonResult {
   /** The deletion ID and the deletion item during the grace period are the same object. */
-  deletion: {
+  deletion: CancelLimit & {   // a receipt sent again gives CancelLimit as things stand then
     id: ItemId; item_ver: ItemVer; expires_at: Instant;
     cancel_with: { op: "resolve"; id: ItemId; decision: "cancel" };
   };

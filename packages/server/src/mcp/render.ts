@@ -1480,11 +1480,37 @@ const kindOf = (s: R): Part[] =>
 const fileRef = (f: R): Part[] =>
   t`file ${stored(String(f["name"] ?? ""))} (${stored(String(f["mime"] ?? ""))}, ${num(Number(f["size"] ?? 0))} bytes)`;
 
+/**
+ * Until when a pending deletion can be cancelled, or why it no longer can (04-contract-types
+ * `CancelLimit`). `due`: when it is carried out itself.
+ */
+function cancelWhen(x: R, due: unknown): Part[] {
+  if (!isObj(x["uncancellable"]))
+    return t`can be cancelled until ${timeOf(x["cancellable_until"] ?? due)}, unless a row it changes is written to`;
+  const u = x["uncancellable"];
+  // A reason of a later version is not known here: said without one.
+  const why =
+    u["reason"] === "row_erased"
+      ? t`: another deletion of the same row (${idOf(u["deletion"])}) was carried out`
+      : u["reason"] === "row_written"
+        ? t`: ${op(u["op"])} wrote to a row it changes`
+        : [];
+  return t`can no longer be cancelled${why}; what it deletes is erased at ${timeOf(due)}`;
+}
+
+/** The other deletion that ends it sooner, where one does. */
+function cancelSooner(x: R, indent: Part[] = []): Line[] {
+  if (x["cancellable_until"] === undefined) return [];
+  return [
+    t`${indent}Another deletion of the same row (${idOf(x["cancellable_until_by"])}) is carried out at ${timeOf(x["cancellable_until"])}, and this one can no longer be cancelled after it. To keep this content, cancel before that.`,
+  ];
+}
+
 /** A source pending deletion or removed: its state, in place of its content. */
 function deletionOf(d: unknown): Part[] | undefined {
   if (!isObj(d)) return undefined;
   if (d["state"] === "pending")
-    return t`pending deletion (${idOf(d["item"])}, can be cancelled until ${timeOf(d["expires_at"])}, unless a row it changes is written to)`;
+    return t`pending deletion (${idOf(d["item"])}, ${cancelWhen(d, d["expires_at"])})`;
   const why = said(REMOVED_WHY, d["reason"]);
   return t`deleted (${timeOf(d["at"])}${why !== undefined ? t`, ${why}` : d["reason"] !== undefined ? t`, ${untrusted(String(d["reason"]))}` : []})`;
 }
@@ -2610,7 +2636,7 @@ function deletionItem(r: R, now: Date, who?: RenderFor): Line[] {
   const when = open
     ? r["overdue"] === true
       ? t` · overdue: its grace period ended ${until}, not carried out yet; it will be tried again`
-      : t` · it can be cancelled until ${until}, unless a row it changes is written to`
+      : t` · it ${cancelWhen(r, r["expires_at"])}`
     : obj(r["resolution"])["decision"] === "cancel"
       ? []
       : t` · its grace period ended ${until}`;
@@ -2622,14 +2648,16 @@ function deletionItem(r: R, now: Date, who?: RenderFor): Line[] {
     ...deletionStates(r["states"], true),
     ...closedLines(r),
   ];
-  // Past its grace period nothing is left to decide, whatever the scope.
+  if (open) out.push(...cancelSooner(r, t`  `));
+  // Past its grace period, or when it can no longer be cancelled, nothing is left to decide,
+  // whatever the scope.
   if (open && arr(r["decisions"]).includes("cancel")) {
     out.push(
       mayDecide("deletion", who)
         ? t`  Cancelling brings back what was deleted; do it only if the user asks: pending_resolve ${idOf(r["id"])} cancel`
         : t`  Cancelling brings back what was deleted and is only for the user to ask for; this connection cannot cancel it (needs saveslot.delete): tell the user that they, or a connection allowed to, do it.`,
     );
-  } else if (r["overdue"] !== true) out.push(...choicesOf(r, who));
+  } else if (r["overdue"] !== true && !isObj(r["uncancellable"])) out.push(...choicesOf(r, who));
   const first = arr(r["cancel_first"]);
   if (first.length > 0) {
     out.push(
@@ -4615,7 +4643,8 @@ function deletionPreview(r: R, now: Date, who?: RenderFor): Line[] {
   }
   out.push(...deletionSections(r, false), ...remindersOf(r, now));
   out.push(
-    t`If confirmed now, it can be cancelled until ${timeOf(r["grace_until"])}, unless a row it changes is written to.`,
+    t`If confirmed now, it ${cancelWhen(r, r["grace_until"])}.`,
+    ...cancelSooner(r),
     CANCEL_BEFORE_WRITING,
   );
   const dc = t`${as(String(r["confirm"] ?? ""), confirmHandle)} (valid until ${timeOf(r["confirm_expires_at"])})`;
@@ -4707,8 +4736,9 @@ function deleteReceipt(r: R, now: Date): Line[] {
   const w = obj(d["cancel_with"]);
   need(w["op"] === "resolve" && w["decision"] === "cancel");
   out.push(
-    t`Deletion confirmed · ${idOf(d["id"])} (version ${idOf(d["item_ver"])}) · ${op(r["seq"])} · it can be cancelled until ${timeOf(d["expires_at"])}, unless a row it changes is written to: pending_resolve ${idOf(w["id"])} cancel`,
-    CANCEL_BEFORE_WRITING,
+    t`Deletion confirmed · ${idOf(d["id"])} (version ${idOf(d["item_ver"])}) · ${op(r["seq"])} · it ${cancelWhen(d, d["expires_at"])}${isObj(d["uncancellable"]) ? [] : t`: pending_resolve ${idOf(w["id"])} cancel`}`,
+    ...cancelSooner(d),
+    ...(isObj(d["uncancellable"]) ? [] : [CANCEL_BEFORE_WRITING]),
   );
   const totals = obj(r["totals"]);
   const rowsN = int(totals["rows"]) ?? 0;

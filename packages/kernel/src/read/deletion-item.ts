@@ -2,8 +2,8 @@
 // itself (the deletion table and its events), not a row of `pending_items`. About its slot as a
 // whole, so within the visible range only with every table of the slot in it, as a
 // `schema_change` item.
-// - open while pending: `cancel` while in its grace period; past it and not carried out, no
-//   decision and `overdue`;
+// - open while pending: `cancel` while in its grace period, unless it can no longer be cancelled
+//   (`uncancellable`); past it and not carried out, no decision and `overdue`;
 // - resolved once cancelled (`resolution` by the decision `cancel`) or carried out (`resolution`
 //   `executed`, the tombstone's seq, time and reason; no actor);
 // - its version: the latest of its confirmation, cancellation and tombstone (as the cancellation's
@@ -26,6 +26,7 @@ import type {
   TableId,
   TombstoneReason,
 } from "@fluxvita/saveslot-contract-core";
+import { type CancelLimit, cancelLimit } from "../pending/cancellable-until.ts";
 import { itemVer } from "../pending/detail.ts";
 import { slotVersions } from "../schema/index.ts";
 import type { ReadTx } from "../store/ports.ts";
@@ -72,7 +73,7 @@ export interface DeletionItemOut {
 }
 
 /** A deletion item's details: with what it deletes (`extent`). */
-export interface DeletionDetailOut extends DeletionItemOut {
+export interface DeletionDetailOut extends DeletionItemOut, CancelLimit {
   /** The sources in the order of its confirmation's `target`; at most 50. */
   readonly sources: readonly SourceId[];
   /** The rows by `results/<k>`, `k` ascending as numbers; at most 50. */
@@ -203,8 +204,10 @@ export async function deletionItemOf<E extends boolean = false>(
             at: c.at as Instant,
             reason: (JSON.parse(c.body) as { reason: TombstoneReason }).reason,
           };
+  // A list says nothing of until when.
+  const limit = o.extent === true && open && inGrace ? await cancelLimit(tx, o.id) : {};
   const first =
-    o.extent === true && open && inGrace
+    o.extent === true && open && inGrace && limit.uncancellable === undefined
       ? await cancelFirst(tx, { confirmed, slot: slot.slot, now: o.now })
       : undefined;
   const out: DeletionItemOut | DeletionDetailOut = {
@@ -217,10 +220,11 @@ export async function deletionItemOf<E extends boolean = false>(
     reason: "request",
     opened_at: d.at as Instant,
     opened_by: actorOf(d.actor),
-    decisions: open && inGrace ? ["cancel"] : [],
+    decisions: open && inGrace && limit.uncancellable === undefined ? ["cancel"] : [],
     ...(resolution !== undefined ? { resolution } : {}),
     kind: "privacy",
     expires_at: d.due_at as Instant,
+    ...limit,
     ...(open && !inGrace ? { overdue: true as const } : {}),
     totals: { sources, rows, derived: await derivedWritesOf(tx, confirmed) },
     ...(o.extent === true

@@ -37,6 +37,7 @@
 import type { ItemId, SlotId, SourceId } from "@fluxvita/saveslot-contract-core";
 import { canonicalize, isId, SOURCE_KINDS } from "@fluxvita/saveslot-contract-core";
 import type { ReadEntry } from "../audit/index.ts";
+import { type CancelLimit, cancelLimits } from "../pending/cancellable-until.ts";
 import { actorsNow } from "../pending/index.ts";
 import {
   fold,
@@ -97,7 +98,11 @@ export interface SourcesListItem {
 
 /** 04-contract-types `SourceDeletion`: pending (in the grace period) or removed. */
 export type SourceDeletion =
-  | { readonly state: "pending"; readonly item: ItemId; readonly expires_at: string }
+  | ({
+      readonly state: "pending";
+      readonly item: ItemId;
+      readonly expires_at: string;
+    } & CancelLimit)
   | {
       readonly state: "removed";
       readonly at: string;
@@ -272,6 +277,7 @@ export async function pendingDeletions(
 
 const deletionOf = (
   pendingBy: ReadonlyMap<number, { item: string; expiresAt: string }>,
+  limits: ReadonlyMap<string, CancelLimit>,
   removedBy: ReadonlyMap<number, { at: string; reason: string }>,
   seq: number,
 ): { deletion?: SourceDeletion } => {
@@ -281,7 +287,14 @@ const deletionOf = (
   const d = pendingBy.get(seq);
   return d === undefined
     ? {}
-    : { deletion: { state: "pending", item: d.item as ItemId, expires_at: d.expiresAt } };
+    : {
+        deletion: {
+          state: "pending",
+          item: d.item as ItemId,
+          expires_at: d.expiresAt,
+          ...limits.get(d.item),
+        },
+      };
 };
 
 /** Which of these sources a write whose intent is `correct` took a value from. */
@@ -616,6 +629,10 @@ export async function sourcesInTx(
     taken.map((x) => x.row.seq),
   );
   for (const { row } of taken) pendingKnown(row, pendingBy);
+  const limits = await cancelLimits(
+    tx,
+    [...pendingBy.values()].map((x) => x.item),
+  );
   const fixes = await corrections(
     tx,
     taken.map((x) => x.row.seq),
@@ -640,7 +657,7 @@ export async function sourcesInTx(
       ...(f !== undefined
         ? { file: { name: String(f["name"]), mime: String(f["mime"]), size: Number(f["size"]) } }
         : {}),
-      ...deletionOf(pendingBy, removedBy, row.seq),
+      ...deletionOf(pendingBy, limits, removedBy, row.seq),
     };
   });
   // The next page starts after the last given; a search cut by its scan, after the last looked at.
@@ -709,6 +726,10 @@ async function getOne(
   const removedBy = await removals(tx, [row]);
   const pendingBy = await pendingDeletions(tx, [row.seq]);
   pendingKnown(row, pendingBy);
+  const limits = await cancelLimits(
+    tx,
+    [...pendingBy.values()].map((x) => x.item),
+  );
   // A source not present gives none of its own blocks, whatever they say.
   const blocks =
     row.state === "present" ? (await contentOf(tx, [row.seq])).get(row.seq) : undefined;
@@ -798,7 +819,7 @@ async function getOne(
     ...(groups.size > 0 && row.state === "present"
       ? { produced: [...groups.values()].slice(0, PRODUCED_LIMIT), produced_total: groups.size }
       : {}),
-    ...deletionOf(pendingBy, removedBy, row.seq),
+    ...deletionOf(pendingBy, limits, removedBy, row.seq),
   };
   return { result, entry: entryOf({ pos: latest, slot: slot.slot, source: row.id as SourceId }) };
 }

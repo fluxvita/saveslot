@@ -23,7 +23,14 @@ import {
 } from "@fluxvita/saveslot-client";
 import { TEXTS } from "../texts.ts";
 import { artifactsReferencing, sharedWith } from "./artifacts.ts";
-import { deletionStateLine, deletionsDue, impactOf, premiseAffectedLines } from "./pending.ts";
+import {
+  cancelSooner,
+  cancelWhen,
+  deletionStateLine,
+  deletionsDue,
+  impactOf,
+  premiseAffectedLines,
+} from "./pending.ts";
 import { warningsAndNotices } from "./results.ts";
 import {
   code,
@@ -446,7 +453,8 @@ export function deletionPreview(p: DeletionPreviewResult, o: { handle: boolean }
   // An older service does not give it.
   if (r["grace_until"] !== undefined) {
     out.push(
-      t`If confirmed now, it can be cancelled until ${time(String(r["grace_until"] ?? ""))}, unless a row it changes is written to. ${words(TEXTS.cancelBeforeWriting)}`,
+      t`If confirmed now, it ${cancelWhen(r, r["grace_until"])}. ${words(TEXTS.cancelBeforeWriting)}`,
+      ...cancelSooner(r),
     );
   }
   if (o.handle) {
@@ -509,8 +517,13 @@ export function deleteReceipt(d: DeleteResult): Line[] {
     t`Deleted: ${idOf(del["id"])} (${op(r["seq"])}) · its grace period ends ${time(String(del["expires_at"] ?? ""))}`,
   );
   out.push(
-    t`It can be cancelled until ${time(String(del["expires_at"] ?? ""))}, unless a row it changes is written to: saveslot deletion cancel ${idOf(del["id"])}`,
-    [words(TEXTS.cancelBeforeWriting)],
+    ...(isObj(del["uncancellable"])
+      ? [t`It ${cancelWhen(del, del["expires_at"])}`]
+      : [
+          t`It ${cancelWhen(del, del["expires_at"])}: saveslot deletion cancel ${idOf(del["id"])}`,
+          ...cancelSooner(del),
+          [words(TEXTS.cancelBeforeWriting)],
+        ]),
   );
   out.push(
     t`Deleted ${sources(totalOf(r, "sources"))}; ${rowCount(totalOf(r, "rows"))} affected; ${derived(totalOf(r, "derived"))} recomputed`,

@@ -491,6 +491,37 @@ describe("the receipt's states (05 §6 deletion_apply)", () => {
 });
 
 describe("the receipt's text (06 §5.3)", () => {
+  it("until when it can be cancelled: sooner where another deletion of the row is; no command where it no longer can", () => {
+    const other = `pi_${"B".repeat(16)}`;
+    const until = "2026-11-12T09:00:00.000Z";
+    const due = "2026-11-12T13:05:00.000Z";
+    const said = (limit: object) => {
+      const r = receipt({}) as { deletion: object };
+      const with_ = { ...r, deletion: { ...r.deletion, ...limit } };
+      return render(deleteReceipt(with_ as never), terminal).split("\n");
+    };
+    expect(said({ cancellable_until: until, cancellable_until_by: other }).slice(0, 4)).toEqual([
+      `Deleted: ${DELETION} (#42) · its grace period ends ${due}`,
+      `It can be cancelled until ${until}, unless a row it changes is written to: saveslot deletion cancel ${DELETION}`,
+      `Another deletion of the same row (${other}) is carried out at ${until}, and this one can no longer be cancelled after it. To keep this content, cancel before that`,
+      TEXTS.cancelBeforeWriting,
+    ]);
+    for (const [uncancellable, why] of [
+      [
+        { reason: "row_erased", deletion: other },
+        `: another deletion of the same row (${other}) was carried out`,
+      ],
+      [{ reason: "row_written", op: 61 }, ": #61 wrote to a row it changes"],
+      [{ reason: "something_else" }, ""],
+    ] as const) {
+      const lines = said({ uncancellable });
+      expect(lines[1]).toBe(
+        `It can no longer be cancelled${why}; what it deletes is erased at ${due}`,
+      );
+      expect(lines.join("\n")).not.toContain("saveslot deletion cancel");
+    }
+  });
+
   it("the deletion, when its grace period ends, how to cancel it, the totals, each row with its ver", () => {
     const r = receipt({
       rows: [

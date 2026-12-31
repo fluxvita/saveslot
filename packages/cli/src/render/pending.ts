@@ -79,6 +79,32 @@ export const deletionsDue = (xs: readonly unknown[]): Part[] =>
     t`, `,
   );
 
+/**
+ * Until when a pending deletion can be cancelled, or why it no longer can (04-contract-types
+ * `CancelLimit`). `due`: when it is carried out itself.
+ */
+export function cancelWhen(x: R, due: unknown): Part[] {
+  if (!isObj(x["uncancellable"]))
+    return t`can be cancelled until ${time(String(x["cancellable_until"] ?? due))}, unless a row it changes is written to`;
+  const u = x["uncancellable"];
+  // A reason of a later version is not known here: said without one.
+  const why =
+    u["reason"] === "row_erased"
+      ? t`: another deletion of the same row (${idOf(u["deletion"])}) was carried out`
+      : u["reason"] === "row_written"
+        ? t`: ${op(u["op"])} wrote to a row it changes`
+        : [];
+  return t`can no longer be cancelled${why}; what it deletes is erased at ${time(String(due ?? ""))}`;
+}
+
+/** The other deletion that ends it sooner, where one does. */
+export function cancelSooner(x: R, indent: Part[] = []): Line[] {
+  if (x["cancellable_until"] === undefined) return [];
+  return [
+    t`${indent}Another deletion of the same row (${idOf(x["cancellable_until_by"])}) is carried out at ${time(String(x["cancellable_until"] ?? ""))}, and this one can no longer be cancelled after it. To keep this content, cancel before that`,
+  ];
+}
+
 /** The deletions to cancel before this one (04-contract-types `DeletionDetail.cancel_first`). */
 export function cancelFirstLines(detail: unknown): Line[] {
   const first = arr(obj(detail)["cancel_first"]);
@@ -382,7 +408,7 @@ export function pendingDetail(r: PendingDetailResult, now: Date): Line[] {
       x["status"] === "open"
         ? x["overdue"] === true
           ? t` · its grace period ended ${until}; not carried out yet`
-          : t` · can be cancelled until ${until}, unless a row it changes is written to`
+          : t` · ${cancelWhen(x, x["expires_at"])}`
         : resolution["decision"] === "cancel"
           ? []
           : t` · its grace period ended ${until}`;
@@ -390,6 +416,7 @@ export function pendingDetail(r: PendingDetailResult, now: Date): Line[] {
       t`  deletes ${count(totals["sources"])} sources, ${rowCount(totals["rows"])}, ${count(totals["derived"])} derived values${when}`,
     );
     for (const st of arr(x["states"])) out.push(deletionStateLine(st));
+    if (x["status"] === "open") out.push(...cancelSooner(x, t`  `));
     out.push(...cancelFirstLines(x));
   }
   out.push(...closedLines(x));
