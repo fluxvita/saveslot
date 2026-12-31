@@ -116,6 +116,15 @@ export interface PremiseContext {
    * (`fanInAfter`, with what this request recorded before it): counted toward the limit.
    */
   readonly fanIn: (target: string) => Promise<number>;
+  /** The mark a declaration is written with, given the one the recorded versions give. */
+  readonly markWhenDeclared: (o: {
+    readonly t: CompiledBaseTable;
+    readonly id: string;
+    readonly ver: { readonly op: number; readonly restore_count: number };
+    readonly seen: number;
+    readonly scope: PremiseScope;
+    readonly mark: { readonly reason: string; readonly since: OpNumber };
+  }) => Promise<{ readonly reason: string; readonly since: OpNumber } | undefined>;
   /** What the earlier ops of this request left of the entities they wrote: a key several hold. */
   readonly writtenHere: WrittenHere;
   /** The entity an earlier op of this request created with the key, if any. */
@@ -549,6 +558,26 @@ async function stateWhenWritten(
   // Where the ver reads (04-contract §15): its own operation, or the restore point.
   const from =
     seenOfVer({ op: r.ver.op, restoreCount: r.ver.restore_count }, ctx.current)?.seen ?? r.ver.op;
+  const scope = scopeOf(r, t, ctx);
+  const mark = await changedSince(tx, t, id, from, versions, scope);
+  if (mark === undefined) return r;
+  const counted = await ctx.markWhenDeclared({ t, id, ver: r.ver, seen: from, scope, mark });
+  return counted === undefined ? r : { ...r, state: "changed", ...counted };
+}
+
+/**
+ * What changed the target on `scope` since the version read at `from` (09 §5.7 `reason`, `since`),
+ * as of operation `until` when given: only what came before it counts. None: it is as seen.
+ */
+export async function changedSince(
+  tx: ReadTx,
+  t: CompiledBaseTable,
+  id: string,
+  from: number,
+  versions: ReadonlySet<number>,
+  scope: PremiseScope,
+  until: number = Number.MAX_SAFE_INTEGER,
+): Promise<{ readonly reason: string; readonly since: OpNumber } | undefined> {
   // Seen in one of the row's erased stretches (the decision on the version table after erasure,
   // §7, fifth point): its values there are not readable to compare. Current (nothing changed the
   // row after it): current; else changed, from the stretch's end, the confirmation.
@@ -556,15 +585,15 @@ async function stateWhenWritten(
   const stretch = stretchOf(stretches, from);
   if (stretch !== undefined) {
     const now = await rowVersions(tx, verTableOf(t), id);
-    if (!(await rowChangedAfter(tx, t.id, id, now, stretches, from))) return r;
+    if (!(await rowChangedAfter(tx, t.id, id, now, stretches, from))) return undefined;
     const since = readableAfter(stretches, from) as number;
-    return { ...r, state: "changed", reason: "deleted", since: since as OpNumber };
+    return { reason: "deleted", since: since as OpNumber };
   }
   // Seen before a stretch: the row's versions inside one have no cells to read the values at
   // (01-objects «The version mark ver»: changes outside the stretch are told from the cells as before);
   // the values after it are read at the versions after it, its end c one of them when it is.
   const later = [...versions]
-    .filter((v) => v > from && stretchOf(stretches, v) === undefined)
+    .filter((v) => v > from && v < until && stretchOf(stretches, v) === undefined)
     .sort((a, b) => a - b);
   // A deletion confirmation or cancellation that lists the row only as `sources_changed` is not a
   // change of it (01-objects «The version mark ver»), even where the values left on a row revoked before
@@ -594,24 +623,30 @@ async function stateWhenWritten(
   // «A version seen inside a stretch an executed deletion erased»).
   for (const op of await changesIn(tx, t.id, id, stretches, from)) {
     const end = readableAfter(stretches, op);
-    if (end !== undefined && !later.includes(end)) later.push(end);
+    if (end !== undefined && end < until && !later.includes(end)) later.push(end);
   }
   later.sort((a, b) => a - b);
-  if (later.length === 0) return r;
-  const scope = scopeOf(r, t, ctx);
+  if (later.length === 0) return undefined;
   const read = (v: number) => stateAt(tx, t, id, v, { decode: decodeColumns });
   const seen = await read(await seenThroughSwitches(tx, t, id, from, stretches));
   // Each later version against the one seen: the last stretch all differing starts at `since`.
   const states: TargetState[] = [];
   for (const v of later) states.push(await read(v));
   const differs = states.map((s) => premiseDelta(seen, s, scope).length > 0);
-  if (!differs.at(-1)) return r;
+  if (!differs.at(-1)) return undefined;
   let k = differs.length - 1;
   while (k > 0 && differs[k - 1]) k--;
   const since = later[k] as OpNumber;
-  const before = k === 0 ? seen : (states[k - 1] as TargetState);
+  // The row right before it, a constant a switch filled in since the version before it included: that
+  // is no part of what the operation changed.
+  const before =
+    stretchOf(stretches, since - 1) === undefined
+      ? await read(since - 1)
+      : k === 0
+        ? seen
+        : (states[k - 1] as TargetState);
   const reason = await reasonOf(tx, t, id, since, before, states[k] as TargetState, scope);
-  return { ...r, state: "changed", reason, since };
+  return { reason, since };
 }
 
 /**

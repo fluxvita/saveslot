@@ -336,6 +336,24 @@ export async function rowEvents(
   return [...all.values()].sort((a, b) => a.header.seq - b.header.seq);
 }
 
+/**
+ * The heads of the operations that declared a premise for the row and are not among `events`: a
+ * restatement of premises writes nothing to its row (09 §5.7), so `rowEvents` has not its head.
+ */
+export async function declaringHeads(
+  tx: ReadTx,
+  row: string,
+  events: readonly StoredEvent[],
+  o: RowEventsOptions = {},
+): Promise<StoredEvent[]> {
+  return eventsAt(
+    tx,
+    "seq IN (SELECT op FROM premise_decls WHERE dep_row = $1) AND seq <> ALL($2)",
+    [row, events.map((e) => e.header.seq)],
+    o,
+  );
+}
+
 /** The table a row or entity was created in, if it was (`row_origins`). */
 export async function rowTable(tx: ReadTx, row: string): Promise<string | undefined> {
   const r = await tx.query<{ table_id: string }>(

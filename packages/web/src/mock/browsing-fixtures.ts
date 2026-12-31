@@ -634,7 +634,6 @@ export const MOCK_SOURCE_RECEIPT_ID: SourceId = `s_${"1".repeat(16)}`;
 export const MOCK_SOURCE_BULK_ID: SourceId = `s_${"2".repeat(16)}`;
 export const MOCK_SOURCE_PENDING_DEL_ID: SourceId = `s_${"3".repeat(16)}`;
 export const MOCK_SOURCE_REMOVED_ID: SourceId = `s_${"4".repeat(16)}`;
-export const MOCK_SOURCE_PREMISE_ID: SourceId = `s_${"5".repeat(16)}`;
 export const MOCK_SOURCE_FLAGGED_ID: SourceId = `s_${"6".repeat(16)}`;
 
 const PENDING_1: ItemId = `pi_${"1".repeat(16)}`;
@@ -1011,24 +1010,6 @@ export const MOCK_SOURCES: Readonly<Record<string, SourcesGetResult>> = {
       at: "2026-12-05T10:00:00.000Z",
       reason: "expiry",
     },
-  },
-  [MOCK_SOURCE_PREMISE_ID]: {
-    mode: "get",
-    id: MOCK_SOURCE_PREMISE_ID,
-    kind: "user_message",
-    level: "user_stated",
-    slot: "ledger",
-    recorded_at: "2026-12-12T10:00:00.000Z",
-    actor: DESKTOP_AGENT,
-    text: "Monthly grocery budget cap confirmed at 950.00 USD.",
-    produced: [
-      {
-        target: { table: "ledger.monthly_budgets", entity: padId("e", 1) as EntityId },
-        seq: 94,
-        fields: ["limit_amount"],
-        role: "value",
-      },
-    ],
   },
   [MOCK_SOURCE_FLAGGED_ID]: {
     mode: "get",

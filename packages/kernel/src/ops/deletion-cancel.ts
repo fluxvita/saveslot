@@ -29,6 +29,7 @@
 // (`cancellation_opens_item`).
 
 import type {
+  CompiledBaseTable,
   CompiledSchema,
   Instant,
   JsonValue,
@@ -55,7 +56,7 @@ import {
 import { onlyCancelledGave } from "../judge/restate.ts";
 import type { NewEvent } from "../log/build.ts";
 import { type CallEffect, noteEffect } from "../log/effect.ts";
-import { appendOperation, readEvents, readTail } from "../log/log.ts";
+import { appendOperation, continueOperation, readEvents, readTail } from "../log/log.ts";
 import { type PendingDeletionRef, stillPending } from "../read/deletion-order.ts";
 import { privacyDeletionSeen } from "../read/sources.ts";
 import type { AnchorStore, TenantId } from "../store/anchor.ts";
@@ -66,11 +67,13 @@ import { restoreCount, restoreHistory } from "../store/restore-point.ts";
 import { takingTurns } from "../store/turns.ts";
 import { canonical } from "../time/index.ts";
 import { baseTargetsOf, compareMarks, liftedTargets } from "../write/affected-reads.ts";
+import { premisesOfCancellation } from "../write/cancel-premises.ts";
 import { readCitations } from "../write/citations.ts";
 import { othersOf, type PriorLog, priorDeletions, rowInputs } from "../write/deletion-row.ts";
 import { WriteError } from "../write/errors.ts";
 import { type SameKey, sameKeysOf } from "../write/keys.ts";
 import { droppedIn, replayShape } from "../write/plan.ts";
+import type { PremiseAffected } from "../write/premise-affected.ts";
 import { everConfirmsOthers, readSlots, rowEvents } from "../write/reads.ts";
 import { type DerivedChange, derivedChangesOf } from "../write/receipt.ts";
 import { creationInLog, type RowContext, type StoredEvent } from "../write/record.ts";
@@ -79,20 +82,14 @@ import type { ResolveReceipt } from "../write/resolve.ts";
 import { recordsAsGiven } from "../write/row-as-given.ts";
 import { crossingsOf, withFills } from "../write/switched.ts";
 import type { OpsContext } from "./context.ts";
-import { itemVerOf, verOf, versionsAt } from "./deletion.ts";
+import { itemVerOf, premisesAffectedBy, verOf, versionsAt } from "./deletion.ts";
 import { type DerivedBehindListener, refreshDerivedAround } from "./deletion-derived.ts";
 import {
   type CancellationItemsOut,
   cancellationItemEventsOf,
   itemsFromLog,
 } from "./deletion-items.ts";
-import {
-  type DeletionTarget,
-  refusePremiseTime,
-  refuseRowShapes,
-  rowOfOp,
-  targetOf,
-} from "./deletion-plan.ts";
+import { type DeletionTarget, refuseRowShapes, targetOf } from "./deletion-plan.ts";
 import {
   type RegistryRefusal,
   refuseClosedInRegister,
@@ -133,6 +130,8 @@ export interface CancelledOut {
   readonly rejudged: readonly never[];
   /** The derived values the cancellation changes (first receipt; a replayed one: none). */
   readonly derived: readonly DerivedChange[];
+  /** The dependent rows whose premises it changed (04-contract-types); absent: none. */
+  readonly premise_affected?: PremiseAffected;
   /** The deletions left on its rows, when one confirmed after it is among them; absent: none. */
   readonly still_pending?: readonly PendingDeletionRef[];
 }
@@ -265,13 +264,6 @@ export async function planCancellation(tx: ReadTx, d: DeletionRow): Promise<Canc
       reason: "inconsistent",
     });
   }
-  await refusePremiseTime(
-    (head.blocks["positions"] ?? []) as { seq: number; path: string }[],
-    async (p) => {
-      const row = await rowOfOp(tx, p.seq, p.path.split("/")[1] as string);
-      return row !== undefined ? { row } : {};
-    },
-  );
   const byRow = await rowsTakenFrom(tx, d.slot, prior, mine);
   const slotShapes = await slotVersions(tx, d.slot);
   const versions = slotShapes.map((v) => v.compiled);
@@ -953,7 +945,21 @@ async function appendOnce(
         ...baseTargetsOf(plan.schema, plan.rows),
         ...(await liftedTargets(tx, plan.deletion.id)),
       ]);
-      return op;
+      // After the cancellation and its items, before the derived writes (09 §4.4): at most one.
+      const premises = await premisesOfCancellation(
+        tx,
+        seq,
+        plan.deletion.confirmed,
+        plan.slot,
+        (id) =>
+          plan.schema.tables.find((t) => t.id === id && t.kind === "base") as
+            | CompiledBaseTable
+            | undefined,
+      );
+      if (premises === undefined) return op;
+      const more = await continueOperation(tx, op, [premises]);
+      await applyEvents(tx, eventsOf(more));
+      return more;
     },
   );
   return { seq: seq as Seq, derived, behind };
@@ -1135,6 +1141,7 @@ async function replayedReceipt(
     ]),
   ].sort();
   const left = await stillPending(tx, { ...d, now });
+  const premises = await premisesAffectedBy(tx, d.slot, seq, true);
   return {
     seq,
     receipt: {
@@ -1153,6 +1160,7 @@ async function replayedReceipt(
         derived: [],
         // As they stand now, not when it was cancelled.
         ...(left !== undefined ? { still_pending: left } : {}),
+        ...(premises !== undefined ? { premise_affected: premises } : {}),
       },
       replayed: true,
       omitted: ["lists", "derived_values"],
@@ -1265,6 +1273,7 @@ export async function cancelDeletion(
       const slotName = (await readSlots(tx)).find((x) => x.slot === plan.slot)?.name ?? plan.slot;
       const sameKey = await sameKeysAfter(tx, plan);
       const left = await stillPending(tx, { ...d, now: ctx.now });
+      const premises = await premisesAffectedBy(tx, plan.slot, seq, true);
       return {
         receipt: {
           id: d.id as never,
@@ -1282,6 +1291,7 @@ export async function cancelDeletion(
             rejudged: [],
             derived: derivedChangesOf(derived, plan.schema, slotName),
             ...(left !== undefined ? { still_pending: left } : {}),
+            ...(premises !== undefined ? { premise_affected: premises } : {}),
           },
         },
         cancelled: d,

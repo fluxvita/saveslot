@@ -351,8 +351,9 @@ export async function readEvents(tx: ReadTx, from: Seq, to: Seq): Promise<Stored
     removed_by: unknown;
     pending_by: unknown;
     held: boolean;
+    placeholder_of: unknown;
   }>(
-    `SELECT c.seq, c.path, c.body, c.removed_by, c.pending_by, c.held
+    `SELECT c.seq, c.path, c.body, c.removed_by, c.pending_by, c.held, c.placeholder_of
      FROM ${READABLE_CONTENT} c WHERE c.seq BETWEEN $1 AND $2 ORDER BY c.seq, c.path COLLATE "C"`,
     [from, to],
   );
@@ -360,7 +361,10 @@ export async function readEvents(tx: ReadTx, from: Seq, to: Seq): Promise<Stored
   for (const b of blocks.rows) {
     const m = bySeq.get(n(b.seq)) ?? new Map<string, BlockState>();
     bySeq.set(n(b.seq), m);
-    if (b.removed_by !== null) m.set(b.path, { state: "removed", by: n(b.removed_by) });
+    // A placeholder an import has not made a removed block yet is one all the same (09 §3.3), as
+    // `readAppended` gives it: left out, the event would seem to lack a block it has.
+    const removed = b.removed_by ?? b.placeholder_of;
+    if (removed !== null) m.set(b.path, { state: "removed", by: n(removed) });
     else if (b.pending_by !== null && b.held)
       m.set(b.path, { state: "pending", by: n(b.pending_by) });
     else if (b.body !== null)

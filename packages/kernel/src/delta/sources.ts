@@ -10,7 +10,12 @@ import type {
 } from "@fluxvita/saveslot-contract-core";
 import { INSTANT_TEXT, physical, selectOf } from "../store/layout.ts";
 import type { ReadTx } from "../store/ports.ts";
-import { cellWithheld, READABLE_CONTENT, withholdingIn } from "../store/readable-content.ts";
+import {
+  cellGiver,
+  cellWithheld,
+  READABLE_CONTENT,
+  withholdingIn,
+} from "../store/readable-content.ts";
 import { sameValue } from "./same-value.ts";
 
 /** A cell of one row or entity: field, business interval, revoke, `no_value`, raw value columns. */
@@ -52,6 +57,14 @@ export const cellValue = (f: CompiledBaseField, c: StateCell, decode: Decode): F
     selectOf(f).map((_, i) => c[`c_${f.id}_${i}`]),
   );
 
+/** The columns `vf` and `vt`: a cell's stretch as text, `NULL` on a table without valid time. */
+const stretchOfCell = (t: CompiledBaseTable): string =>
+  t.time.type === "state"
+    ? t.time.granularity === "date"
+      ? "valid_from::text AS vf, valid_to::text AS vt"
+      : `to_char(valid_from, ${INSTANT_TEXT}) AS vf, to_char(valid_to, ${INSTANT_TEXT}) AS vt`
+    : "NULL AS vf, NULL AS vt";
+
 /** The cells of a row or entity in effect at version position `ver` (`rec_from ≤ ver < rec_to`). */
 export async function cellsAt(
   tx: ReadTx,
@@ -60,12 +73,7 @@ export async function cellsAt(
   ver: number,
 ): Promise<StateCell[]> {
   const { versions } = physical(t);
-  const interval =
-    t.time.type === "state"
-      ? t.time.granularity === "date"
-        ? "valid_from::text AS vf, valid_to::text AS vt"
-        : `to_char(valid_from, ${INSTANT_TEXT}) AS vf, to_char(valid_to, ${INSTANT_TEXT}) AS vt`
-      : "NULL AS vf, NULL AS vt";
+  const interval = stretchOfCell(t);
   const cols = t.fields.flatMap((f) => selectOf(f).map((x, i) => `${x} AS c_${f.id}_${i}`));
   const r = await tx.query<StateCell>(
     `SELECT field_id, ${interval}, revoked, no_value, src_event, src_field, src_k, ${cols.join(", ")}
@@ -87,19 +95,16 @@ export async function cellsOfRows(
      * `cellWithheld`), for a read by record time.
      */
     readonly withheld?: boolean;
+    /** Each cell's `rec_from`, the operation that recorded it, and `giver` (`cellGiver`). */
+    readonly givers?: boolean;
   } = {},
 ): Promise<Map<string, (StateCell & { readonly withheld?: boolean | null })[]>> {
   const { versions } = physical(t);
-  const interval =
-    t.time.type === "state"
-      ? t.time.granularity === "date"
-        ? "valid_from::text AS vf, valid_to::text AS vt"
-        : `to_char(valid_from, ${INSTANT_TEXT}) AS vf, to_char(valid_to, ${INSTANT_TEXT}) AS vt`
-      : "NULL AS vf, NULL AS vt";
+  const interval = stretchOfCell(t);
   const cols = t.fields.flatMap((f) => selectOf(f).map((x, i) => `${x} AS c_${f.id}_${i}`));
   const r = await tx.query<StateCell & { row_id: string }>(
     `SELECT row_id, field_id, ${interval}, revoked, no_value, src_event, src_field, src_k,
-       ${o.withheld === true ? `${cellWithheld("v", await withholdingIn(tx), t, "$2")} AS withheld, ` : ""}${cols.join(", ")}
+       ${o.withheld === true ? `${cellWithheld("v", await withholdingIn(tx), t, "$2")} AS withheld, ` : ""}${o.givers === true ? `rec_from, ${cellGiver("v", true)} AS giver, ` : ""}${cols.join(", ")}
      FROM ${versions} v
      WHERE row_id = ANY($1) AND rec_from <= $2 AND (rec_to IS NULL OR rec_to > $2)`,
     [[...rowIds], ver] as never,
@@ -111,6 +116,32 @@ export async function cellsOfRows(
     out.set(c.row_id, list);
   }
   return out;
+}
+
+/**
+ * The stretches fields `fields` of a row had a value on that ended by operation `ver`, not revoked,
+ * with the operation that ended each, the last first.
+ */
+export async function valuesEnded(
+  tx: ReadTx,
+  t: CompiledBaseTable,
+  rowId: string,
+  ver: number,
+  fields: readonly string[],
+): Promise<{ field_id: string; vf: string | null; vt: string | null; ended: number }[]> {
+  const r = await tx.query<StateCell>(
+    `SELECT field_id, ${stretchOfCell(t)}, rec_to FROM ${physical(t).versions}
+     WHERE row_id = $1 AND rec_to <= $2 AND field_id = ANY($3) AND src_event IS NOT NULL
+       AND revoked IS NOT TRUE AND no_value IS NOT TRUE
+     ORDER BY rec_to DESC`,
+    [rowId, ver, fields] as never,
+  );
+  return r.rows.map((x) => ({
+    field_id: x.field_id,
+    vf: x.vf,
+    vt: x.vt,
+    ended: Number(x["rec_to"]),
+  }));
 }
 
 type SourceRow = {

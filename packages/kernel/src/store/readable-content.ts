@@ -29,15 +29,16 @@ export const pendingBy = (a: string): string =>
 /**
  * The `log_content` table as everything but its few allowed readers reads it. Use it in SQL where
  * `log_content` would go (`FROM ${READABLE_CONTENT} c`); it has the columns `seq`, `path`, `body`,
- * `removed_by`, `pending_by` and `held`:
+ * `removed_by`, `pending_by`, `held` and `placeholder_of`:
  * - `body` is NULL for a pending block, as for a removed one or a placeholder;
  * - `pending_by` is `pendingBy` of the block;
- * - `held` is whether the store still holds a body (pending or present).
+ * - `held` is whether the store still holds a body (pending or present);
+ * - `placeholder_of`, set in an import only, is the deletion the file left the block out for.
  * Reading `log_content` itself is allowed only where the gate test (`content-readers.test.ts`) lists
  * the file.
  */
 export const READABLE_CONTENT = `(SELECT rc.seq, rc.path, rc.removed_by, pb.deletion AS pending_by,
-     CASE WHEN pb.deletion IS NULL THEN rc.body END AS body, (rc.body IS NOT NULL) AS held
+     CASE WHEN pb.deletion IS NULL THEN rc.body END AS body, (rc.body IS NOT NULL) AS held, rc.placeholder_of
    FROM log_content rc LEFT JOIN LATERAL (SELECT ${pendingBy("rc")} AS deletion) pb ON TRUE)`;
 
 /**

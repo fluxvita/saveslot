@@ -11,8 +11,8 @@
 //   the version it saw again.
 //
 // The result is at most one `premise.changed`, a block a target, put into the same operation after
-// its base and item events and before its derived writes. Repointing, and judging a declaration
-// again as a deletion makes its range the whole time line, are deletion's (P3).
+// its base and item events and before its derived writes. What a deletion's confirmation
+// does to them is ./confirm-premises.ts.
 
 import type {
   BizPoint,
@@ -27,34 +27,42 @@ import { decodeColumns } from "../request/index.ts";
 import { inErasedStretch } from "../store/erased.ts";
 import type { ReadTx } from "../store/ports.ts";
 import { type RestorePoint, restoreAt, restoreHistory, seenOfVer } from "../store/restore-point.ts";
+import { comparable } from "./comparable-premise.ts";
 import { stretchesOf } from "./erased-versions.ts";
 import { reasonOf } from "./premises.ts";
 import { seenThroughSwitches } from "./seen-state.ts";
 
 /** A declaration as `premise_decls` has it. */
-interface StoredDecl {
+export interface StoredDecl {
   readonly op: number;
   readonly op_index: number;
   readonly decl_index: number;
   readonly fields: string | null;
   readonly range_kind: string;
   readonly valid: string | null;
+  /** `valid` as stored, whatever a pending deletion lists. */
+  readonly own: string | null;
   readonly seen_op: number;
   readonly seen_restore_count: number;
   readonly state: "current" | "changed";
+  readonly reason: string | null;
+  readonly since: number | null;
 }
 
 /**
  * The declarations in force on `target`: some item covered by them, not by a later declaration
  * on the same target (edges are written over) nor cleared after them.
  */
-async function inForce(tx: ReadTx, targets: readonly string[]): Promise<Map<string, StoredDecl[]>> {
+export async function inForce(
+  tx: ReadTx,
+  targets: readonly string[],
+): Promise<Map<string, StoredDecl[]>> {
   // Every target's in one statement, each target's in the order one target's alone is read.
   const out = new Map<string, StoredDecl[]>();
   if (targets.length === 0) return out;
   const r = await tx.query<Record<string, unknown>>(
     `SELECT d.target_row, d.op, d.op_index, d.decl_index, d.fields, d.range_kind, d.valid, d.seen_op,
-       d.seen_restore_count, d.state,
+       d.seen_restore_count, d.state, d.reason, d.since,
        EXISTS (SELECT 1 FROM pending_blocks p WHERE p.seq = d.op
          AND p.path = 'ops/' || d.op_index || '/premise_valid/' || d.decl_index) AS taken
      FROM premise_decls d
@@ -81,16 +89,23 @@ async function inForce(tx: ReadTx, targets: readonly string[]): Promise<Map<stri
       range_kind: x["range_kind"] as string,
       // Listed by a pending deletion: read no more, as one carried out leaves it.
       valid: x["taken"] === true ? null : ((x["valid"] as string | null) ?? null),
+      own: (x["valid"] as string | null) ?? null,
       seen_op: Number(x["seen_op"]),
       seen_restore_count: Number(x["seen_restore_count"]),
       state: x["state"] as "current" | "changed",
+      reason: (x["reason"] as string | null) ?? null,
+      since: x["since"] == null ? null : Number(x["since"]),
     });
   }
   return out;
 }
 
 /** The scope a stored declaration declared: its fields and, on a state table, its business time. */
-async function scopeOf(tx: ReadTx, d: StoredDecl, t: CompiledBaseTable): Promise<PremiseScope> {
+export async function scopeOf(
+  tx: ReadTx,
+  d: StoredDecl,
+  t: CompiledBaseTable,
+): Promise<PremiseScope> {
   const fields = d.fields !== null ? { fields: JSON.parse(d.fields) as never } : {};
   if (t.time.type !== "state") return fields;
   if (d.valid !== null) {
@@ -168,13 +183,14 @@ export async function detectPremises(
     const read = (v: number) => stateAt(tx, t, id, v, { decode: decodeColumns });
     const stretches = await stretchesOf(tx, t.id, id);
     // The row as seen, by the version seen: many declarations can have seen the same.
-    const seenStates = new Map<number, Awaited<ReturnType<typeof read>>>();
-    const seenState = async (at: number) => {
-      const known = seenStates.get(at);
+    const seen = new Map<number, { at: number; state: Awaited<ReturnType<typeof read>> }>();
+    const asSeen = async (ver: number) => {
+      const known = seen.get(ver);
       if (known !== undefined) return known;
-      const state = await read(await seenThroughSwitches(tx, t, id, at, stretches));
-      seenStates.set(at, state);
-      return state;
+      const at = await seenThroughSwitches(tx, t, id, ver, stretches);
+      const found = { at, state: await read(at) };
+      seen.set(ver, found);
+      return found;
     };
     const before = await read(op - 1);
     const after = await read(op);
@@ -183,18 +199,20 @@ export async function detectPremises(
     for (const d of decls) {
       const scope = await scopeOf(tx, d, t);
       const ref = { op: d.op, i: d.op_index, j: d.decl_index };
+      // Only a change on its range bears on it (02-integrity «Detection», step 1).
+      if (premiseDelta(before, after, scope).length === 0) continue;
       if (d.state === "current") {
         // Against the state just before this operation, not the version seen: a current
         // declaration's range holds the value seen up to here, so the two give the same answer;
         // this one reads no history.
-        if (premiseDelta(before, after, scope).length > 0)
-          changed.push({ ...ref, reason: await reasonOf(tx, t, id, op, before, after, scope) });
+        changed.push({ ...ref, reason: await reasonOf(tx, t, id, op, before, after, scope) });
       } else if (
-        // Seen in one of the row's erased stretches: the value seen is not readable to compare,
-        // so a changed one is not taken back (the decision on the version table after erasure, §7,
-        // fifth point), even where that value itself was not deleted.
+        // Taken back only when the value seen can be read to compare: not one deleted or being
+        // deleted, nor one seen in an erased stretch of the row (the decision on the version table
+        // after erasure, §7, fifth point), even where that value itself was not deleted.
         !inErasedStretch(stretches, seenAt(d)) &&
-        premiseDelta(await seenState(seenAt(d)), after, scope).length === 0
+        premiseDelta((await asSeen(seenAt(d))).state, after, scope).length === 0 &&
+        (await comparable(tx, t, id, (await asSeen(seenAt(d))).at, scope))
       ) {
         matched.push(ref);
       }

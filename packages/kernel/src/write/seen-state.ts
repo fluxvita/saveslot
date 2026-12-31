@@ -46,7 +46,7 @@ export async function seenThroughSwitches(
  * `ver`, yet what was seen there is gone. A deletion that lists the row only as `sources_changed`
  * may cut its cells too, and is no change of it (01-objects «The version mark `ver`»).
  */
-async function ownChanges(
+export async function ownChanges(
   tx: ReadTx,
   t: CompiledBaseTable,
   row: string,

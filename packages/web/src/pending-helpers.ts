@@ -327,7 +327,7 @@ export interface DeletionUnsupportedInfo {
 
 /**
  * Extracts reader-friendly refusal details when privacy deletion returns `501 not_in_this_version`
- * (`reason: "not_implemented"`), such as `kind: "premise"` or `kind: "pending_items_touched"`.
+ * (`reason: "not_implemented"`), such as `kind: "external_key"` or `kind: "pending_items_touched"`.
  */
 export function extractDeletionUnsupported(err: unknown): DeletionUnsupportedInfo | undefined {
   if (!(err instanceof WebError) || err.code !== "not_in_this_version") return undefined;

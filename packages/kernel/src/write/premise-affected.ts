@@ -45,6 +45,8 @@ export interface PremiseAffected {
 
 /** The rows `premise_affected.rows` lists (02-integrity «Limits»). */
 export const PREMISE_AFFECTED_SHOWN = 20;
+/** Those a deletion's preview and receipt list (04-contract-types `PremiseAffected`). */
+export const PREMISE_AFFECTED_BY_DELETION_SHOWN = 50;
 
 const key = (op: unknown, i: unknown, j: unknown) => `${op}/${i}/${j}`;
 type Order = readonly [number, number];
@@ -175,6 +177,13 @@ export async function premiseAffected(
     readonly slotName: string;
     /** Whether the caller can see the table; none: every table. */
     readonly visible?: (id: TableId) => boolean;
+    /** The most entries `rows` lists; `PREMISE_AFFECTED_SHOWN` when not given. */
+    readonly limit?: number;
+    /**
+     * A cancellation: a dependent row it brings back whole is not one whose premise it changed (as
+     * the deletion that took it away did not count it).
+     */
+    readonly notBroughtBack?: true;
   },
 ): Promise<PremiseAffected | undefined> {
   const ev = await tx.query<{ path: string; body: string | null }>(
@@ -223,6 +232,13 @@ export async function premiseAffected(
   // Marked: shown on the row right after the operation.
   const marked: { row: string; decl: string; fields: Set<FieldId> }[] = [];
   for (const row of rowsOf(changed.keys())) {
+    const t = o.tableOf(tableOfRow.get(row) as TableId);
+    if (
+      o.notBroughtBack === true &&
+      t !== undefined &&
+      (await cellsAt(tx, t, row, op - 1)).length === 0
+    )
+      continue;
     const now = await shown(row, op);
     for (const [k, fields] of now) if (changed.has(k)) marked.push({ row, decl: k, fields });
   }
@@ -242,7 +258,7 @@ export async function premiseAffected(
   const listed = marked
     .filter((m) => o.visible?.(tableOfRow.get(m.row) as TableId) ?? true)
     .sort((a, b) => (a.row < b.row ? -1 : a.row > b.row ? 1 : a.decl < b.decl ? -1 : 1))
-    .slice(0, PREMISE_AFFECTED_SHOWN);
+    .slice(0, o.limit ?? PREMISE_AFFECTED_SHOWN);
   const actors = await actorsAsOf(
     tx,
     [...new Set(listed.map((m) => decl.get(m.decl)?.declarer as string))],

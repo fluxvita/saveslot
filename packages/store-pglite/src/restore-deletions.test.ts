@@ -606,9 +606,27 @@ describe("a confirmation this version refuses on the restored log", () => {
     },
     T,
   );
+});
 
+/** The tables of `store`, the log's among them, a row of which holds `text` in any column. */
+const holding = (store: TenantStore, text: string) =>
+  store.read(async (tx) => {
+    const tables = await tx.query<{ t: string }>(
+      "SELECT tablename AS t FROM pg_tables WHERE schemaname = 'public' ORDER BY 1",
+    );
+    const found: string[] = [];
+    for (const { t } of tables.rows) {
+      const r = await tx.query(`SELECT 1 FROM "${t}" x WHERE strpos(x::text, $1) > 0 LIMIT 1`, [
+        text,
+      ]);
+      if (r.rows.length > 0) found.push(t);
+    }
+    return found;
+  });
+
+describe("a confirmation made again that meets a premise", () => {
   it(
-    "refuses the restore as a whole: a premise's day by the source, in a write of another timeline",
+    "a premise's day by the source, in a write of another timeline: the deletion is confirmed again, lists that day, and carried out leaves it nowhere",
     async () => {
       const source = await said("lunch at noon");
       const seen = (await write(live.store, ctx(), {
@@ -647,17 +665,34 @@ describe("a confirmation this version refuses on the restored log", () => {
       const entry = await confirmed([source], other, "2026-11-12T10:00:00.000Z");
 
       const store = await putBack(late);
-      const end = (await store.read((tx) => readTail(tx)))?.seq;
-      const before = await anchor.read(TENANT);
-      await expect(
-        restore(store, anchor, "2026-11-12T11:00:00.000Z" as never),
-      ).rejects.toMatchObject({
-        code: "deletion_again_not_implemented",
-        deletions: [entry.deletion],
-        kind: "premise",
+      const done = await restore(store, anchor, "2026-11-12T11:00:00.000Z" as never);
+      expect(done.deletions.confirmed).toEqual([entry.deletion]);
+      const day = await store.read(
+        async (tx) =>
+          (
+            await tx.query<{ pending: boolean }>(
+              `SELECT EXISTS (SELECT 1 FROM pending_blocks p WHERE p.seq = c.seq AND p.path = c.path)
+                 AS pending
+               FROM log_content c WHERE c.path = 'ops/0/premise_valid/0' AND c.body IS NOT NULL`,
+            )
+          ).rows,
+      );
+      expect(day).toEqual([{ pending: true }]);
+      // In the log and in the declaration's copy: the scan sees it, where it is still held.
+      expect(await holding(store, "2026-07-17")).toEqual(["log_content", "premise_decls"]);
+      expect(await holding(store, "lunch at noon")).toContain("log_content");
+      await replaysTheSame(store);
+
+      await executeDeletion(store, anchor, {
+        tenant: TENANT,
+        id: entry.deletion,
+        now: "2026-11-14T09:00:00.000Z" as never,
       });
-      expect((await store.read((tx) => readTail(tx)))?.seq).toBe(end);
-      expect(await anchor.read(TENANT)).toEqual(before);
+      for (const text of ["2026-07-17", "lunch at noon"])
+        expect(await holding(store, text), text).toEqual([]);
+      await replaysTheSame(store);
+      for (const text of ["2026-07-17", "lunch at noon"])
+        expect(await holding(scratch.store, text), text).toEqual([]);
     },
     T,
   );

@@ -170,7 +170,7 @@ describe("warnings and notices (06 §6.1)", () => {
     const text = (w: Warning) => render(warningsAndNotices({ warnings: [w] }), plain);
     const w = WARNINGS.pending_deletion_on_target;
     expect(text(w)).toBe(
-      `${TEXTS.warning}: op 1: a row written to or named as a premise is affected by a deletion in its grace period (${ID("pi")}, due 2026-11-11T08:00:00.000Z): after this write, that deletion can no longer be cancelled; saveslot deletion status ${ID("pi")}`,
+      `${TEXTS.warning}: op 1: a row written to is affected by a deletion in its grace period (${ID("pi")}, due 2026-11-11T08:00:00.000Z): after this write, that deletion can no longer be cancelled; saveslot deletion status ${ID("pi")}`,
     );
     // From a service that does not give the instant.
     expect(text({ code: w.code, item: ID("pi") } as Warning)).toContain(

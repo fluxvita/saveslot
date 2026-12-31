@@ -151,7 +151,7 @@ async function history() {
     id: deletion.id,
     request: { content: "cancel" },
   });
-  // On a plan of its own: a deletion on a row a premise names is not implemented.
+  // On a plan of its own: the deletions above have no premise to judge again.
   const base = await w("base", { ...plans, intent: "insert", set: { x: "base" } });
   const note = await w("note", {
     table: "notes",

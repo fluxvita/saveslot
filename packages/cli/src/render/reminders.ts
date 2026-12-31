@@ -118,7 +118,7 @@ const warningsFor = (unit: OpUnit) =>
     overwrote_corroborated: (w) =>
       t`${opPrefix(w, unit)}${fieldOf(w["field"])} (${periodOf(w["valid"])}) was overwritten, though other source data backed it: ${named(arr(w["sources"]), (s) => [idOf(s)])}`,
     pending_deletion_on_target: (w) =>
-      t`${opPrefix(w, unit)}a row written to or named as a premise is affected by a deletion in its grace period (${idOf(w["item"])}${w["expires_at"] !== undefined ? t`, due ${time(String(w["expires_at"]))}` : []}): after this write, that deletion can no longer be cancelled; saveslot deletion status ${idOf(w["item"])}`,
+      t`${opPrefix(w, unit)}a row written to is affected by a deletion in its grace period (${idOf(w["item"])}${w["expires_at"] !== undefined ? t`, due ${time(String(w["expires_at"]))}` : []}): after this write, that deletion can no longer be cancelled; saveslot deletion status ${idOf(w["item"])}`,
     clock_behind_log: (w) =>
       t`the service's clock is ${behindBy(w["behind_seconds"])} behind the log's end; the time recorded is the log's end`,
     premise_ver_fallback: (w) =>
