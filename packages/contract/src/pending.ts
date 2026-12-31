@@ -396,9 +396,10 @@ export interface DeletionDetail extends ItemBase, CancelLimit {
   /**
    * The deletions to cancel before this one, the last confirmed first, with when each is carried
    * out, those to cancel before these included: cancelling this one first may leave them
-   * impossible to cancel. Details only; absent when there are none.
+   * impossible to cancel. Each with its own `CancelLimit`: another deletion of one of its rows can
+   * end sooner until when it can be cancelled. Details only; absent when there are none.
    */
-  cancel_first?: Array<{ deletion: ItemId; expires_at: Instant }>;
+  cancel_first?: Array<{ deletion: ItemId; expires_at: Instant } & CancelLimit>;
   states: DeletionState[];
 }
 

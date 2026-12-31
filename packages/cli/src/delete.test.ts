@@ -1146,6 +1146,18 @@ describe("saveslot delete --source", () => {
     answers = [[200, { ...detail, overdue: undefined, cancel_first: LATER }]];
     const order = await cli(["deletion", "status", DELETION]);
     expect(order.out).toMatch(/confirmed after this one: pi_C{16} \(due .+\), pi_B{16} \(due .+\)/);
+    expect(order.out).not.toMatch(/only until|no longer/);
+    // Each with its own limit, where it has one.
+    const [c, b] = LATER;
+    const limited = [
+      { ...c, uncancellable: { reason: "row_written", op: 61 } },
+      { ...b, cancellable_until: "2026-11-11T07:00:00.000Z", cancellable_until_by: DELETION },
+    ];
+    answers = [[200, { ...detail, overdue: undefined, cancel_first: limited }]];
+    const own = await cli(["deletion", "status", DELETION]);
+    expect(own.out).toMatch(
+      /pi_C{16} \(due [^,]+, can no longer be cancelled\), pi_B{16} \(due [^,]+, can be cancelled only until 2026-11-11T07:00:00.000Z\)/,
+    );
     // Carried out: its grace period ended, nothing more to cancel.
     answers = [
       [

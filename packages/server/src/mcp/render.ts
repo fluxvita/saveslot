@@ -2616,10 +2616,21 @@ function closedLines(r: R): Line[] {
 const itemHead = (r: R, where: Part[], now: Date): Line =>
   t`${idOf(r["id"])} ${codeIn(r["type"], ITEM_TYPES)} · ${where}${reasonOf(r["reason"])} · ${codeIn(r["status"], ITEM_STATUS)} · opened ${openFor(r["opened_at"], now)} ago (${timeOf(r["opened_at"])}) by ${actorOf(r["opened_by"])}${r["item_ver"] !== undefined ? t` · version ${idOf(r["item_ver"])}` : []}`;
 
-/** Deletions and when each is carried out, in the order given (`cancel_first`, `still_pending`). */
+/**
+ * Deletions and when each is carried out, in the order given (`cancel_first`, `still_pending`);
+ * with what limits cancelling one besides, where given (`CancelLimit`).
+ */
 const deletionsDue = (xs: readonly unknown[]): Part[] =>
   join(
-    xs.map((x) => t`${idOf(obj(x)["deletion"])} (due ${timeOf(obj(x)["expires_at"])})`),
+    xs.map((v) => {
+      const d = obj(v);
+      const limit = isObj(d["uncancellable"])
+        ? t`, can no longer be cancelled`
+        : d["cancellable_until"] !== undefined
+          ? t`, can be cancelled only until ${timeOf(d["cancellable_until"])}`
+          : [];
+      return t`${idOf(d["deletion"])} (due ${timeOf(d["expires_at"])}${limit})`;
+    }),
     t`, `,
   );
 

@@ -1385,8 +1385,8 @@ interface DeletionDetail extends ItemBase, CancelLimit {
   sources: SourceId[];
   rows: TargetRef[];
   /** The deletions to cancel before this one, the last confirmed first: given while this one can be cancelled, where a row it affects has three or more deletions that can still be cancelled (itself included), being those of them confirmed after it, and those to cancel before these by the same rule.
-   *  Cancelling this one first may go through and leave the others impossible to cancel (data-model 03-deletion "Cancelling a deletion and the grace period"). Given in the details only; not given when there are none. */
-  cancel_first?: Array<{ deletion: ItemId; expires_at: Instant }>;
+   *  Cancelling this one first may go through and leave the others impossible to cancel (data-model 03-deletion "Cancelling a deletion and the grace period"). Each with its own CancelLimit, worked out as this one's: a deletion of a row this one does not affect can be what limits it. Given in the details only; not given when there are none. */
+  cancel_first?: Array<{ deletion: ItemId; expires_at: Instant } & CancelLimit>;
   states: DeletionState[];
 }
 

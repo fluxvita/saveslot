@@ -1387,8 +1387,8 @@ interface DeletionDetail extends ItemBase, CancelLimit {
   sources: SourceId[];
   rows: TargetRef[];
   /** 应先于这一项撤回的删除，确认得最晚的在前：这一项仍可撤回、且它影响的某一行上仍可撤回的删除有三项以上（含它自己）时给，列其中确认在它之后的，以及按同一规则要先于这些撤回的。
-   *  先撤回这一项可能通过，却让其余的再也撤不回（data-model 03-deletion「撤回与宽限期」）。只在详情里给；没有时不给。 */
-  cancel_first?: Array<{ deletion: ItemId; expires_at: Instant }>;
+   *  先撤回这一项可能通过，却让其余的再也撤不回（data-model 03-deletion「撤回与宽限期」）。每一项带它自己的 CancelLimit，算法与这一项的相同：限制它的可以是这一项不影响的行上的删除。只在详情里给；没有时不给。 */
+  cancel_first?: Array<{ deletion: ItemId; expires_at: Instant } & CancelLimit>;
   states: DeletionState[];
 }
 

@@ -69,12 +69,20 @@ const GRANTS: ReadonlySet<string> = new Set([
   "wal_recycle",
 ]);
 
-/** Deletions and when each is carried out, in the order given (`cancel_first`, `still_pending`). */
+/**
+ * Deletions and when each is carried out, in the order given (`cancel_first`, `still_pending`);
+ * with what limits cancelling one besides, where given (`CancelLimit`).
+ */
 export const deletionsDue = (xs: readonly unknown[]): Part[] =>
   join(
     xs.map((v) => {
       const d = obj(v);
-      return t`${idOf(d["deletion"])} (due ${time(String(d["expires_at"] ?? ""))})`;
+      const limit = isObj(d["uncancellable"])
+        ? t`, can no longer be cancelled`
+        : d["cancellable_until"] !== undefined
+          ? t`, can be cancelled only until ${time(String(d["cancellable_until"]))}`
+          : [];
+      return t`${idOf(d["deletion"])} (due ${time(String(d["expires_at"] ?? ""))}${limit})`;
     }),
     t`, `,
   );

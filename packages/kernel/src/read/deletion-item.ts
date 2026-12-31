@@ -26,7 +26,7 @@ import type {
   TableId,
   TombstoneReason,
 } from "@fluxvita/saveslot-contract-core";
-import { type CancelLimit, cancelLimit } from "../pending/cancellable-until.ts";
+import { type CancelLimit, cancelLimit, cancelLimits } from "../pending/cancellable-until.ts";
 import { itemVer } from "../pending/detail.ts";
 import { slotVersions } from "../schema/index.ts";
 import type { ReadTx } from "../store/ports.ts";
@@ -78,8 +78,8 @@ export interface DeletionDetailOut extends DeletionItemOut, CancelLimit {
   readonly sources: readonly SourceId[];
   /** The rows by `results/<k>`, `k` ascending as numbers; at most 50. */
   readonly rows: readonly RowRef[];
-  /** The deletions to cancel before it (./deletion-order.ts); absent: none. */
-  readonly cancel_first?: readonly PendingDeletionRef[];
+  /** The deletions to cancel before it (./deletion-order.ts), each with its own limit; absent: none. */
+  readonly cancel_first?: readonly (PendingDeletionRef & CancelLimit)[];
 }
 
 /** A row or entity a deletion lists (04-contract-types `TargetRef`), by IDs only. */
@@ -210,6 +210,14 @@ export async function deletionItemOf<E extends boolean = false>(
     o.extent === true && open && inGrace && limit.uncancellable === undefined
       ? await cancelFirst(tx, { confirmed, slot: slot.slot, now: o.now })
       : undefined;
+  // Each has to be cancelled itself: what limits it on a row `o.id` does not touch counts too.
+  const limits =
+    first === undefined
+      ? undefined
+      : await cancelLimits(
+          tx,
+          first.map((x) => x.deletion),
+        );
   const out: DeletionItemOut | DeletionDetailOut = {
     id: o.id as ItemId,
     item_ver: itemVer(o.id, versionOp, o.restore),
@@ -230,7 +238,9 @@ export async function deletionItemOf<E extends boolean = false>(
     ...(o.extent === true
       ? await extentOf(tx, sourceSeqs, results, slot, inVersion?.compiled ?? slot.compiled)
       : {}),
-    ...(first !== undefined ? { cancel_first: first } : {}),
+    ...(first !== undefined
+      ? { cancel_first: first.map((x) => ({ ...x, ...limits?.get(x.deletion) })) }
+      : {}),
     states: await o.states(tx, o.id),
   };
   return {

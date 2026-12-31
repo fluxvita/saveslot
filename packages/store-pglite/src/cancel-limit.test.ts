@@ -160,4 +160,65 @@ describe.each(KINDS)("a table of kind %s", (kind) => {
     },
     T,
   );
+
+  it(
+    "a deletion to cancel first says until when it can be cancelled itself, by its other rows too; carried out there: no longer",
+    async () => {
+      const r = await row(kind);
+      await r.set("quince");
+      const a = requests();
+      await r.set("medlar");
+      const b = requests();
+      await r.set("sloe");
+      const c = requests();
+      // Another row, changed twice.
+      const beside = (
+        await r.step({
+          intent: "insert",
+          ...r.span,
+          row: undefined,
+          entity: undefined,
+          ver: undefined,
+          set: { title: "beside", ...(kind === "event" ? { on: "2026-01-05" } : {}) },
+        })
+      ).ops[0].target;
+      const other = { row: undefined, entity: undefined, ...beside };
+      await r.set("damson", other);
+      const e = requests();
+      await r.set("bullace", other);
+      const f = requests();
+      const z = await remove(e);
+      wait(3600);
+      const d = await remove(a);
+      const y = await remove(b);
+      const x = await remove(c, f);
+      const first = async (): Promise<Any> =>
+        ((await pending(store(), ctx(), { id: d } as never)) as Any).cancel_first;
+      // Z touches no row of d: its own limit says nothing of it.
+      expect(await told(d, a)).toEqual({});
+      expect(await first()).toEqual([
+        {
+          deletion: x,
+          expires_at: await dueOf(x),
+          cancellable_until: await dueOf(z),
+          cancellable_until_by: z,
+        },
+        {
+          deletion: y,
+          expires_at: await dueOf(y),
+          cancellable_until: await dueOf(d),
+          cancellable_until_by: d,
+        },
+      ]);
+      wait(86_400 - 1800);
+      await carryOutNow(z);
+      expect((await first())[0]).toEqual({
+        deletion: x,
+        expires_at: await dueOf(x),
+        uncancellable: { reason: "row_erased", deletion: z },
+      });
+      expect(await refusal(x)).toBe("executed_deletion_on_row");
+    },
+    T,
+  );
 });

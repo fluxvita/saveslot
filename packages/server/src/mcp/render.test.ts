@@ -2753,6 +2753,15 @@ describe("a deletion item's detail over MCP (05 §6 `pending_show`, #1136 D1)", 
       `Deletions of the same or connected rows confirmed after this one: pi_${"C".repeat(16)} (due 2026-11-11T10:00:00.000Z), pi_${"B".repeat(16)} (due 2026-11-11T09:00:00.000Z). If the user wants those back too, cancel them first, in this order: cancelling this one first may leave them impossible to cancel`,
     );
     expect(detail("open", { decisions: ["cancel"] })).not.toContain("confirmed after this one");
+    // Each with its own limit, where it has one.
+    const [c, b] = more.cancel_first;
+    const limited = [
+      { ...c, uncancellable: { reason: "row_erased", deletion: `pi_${"D".repeat(16)}` } },
+      { ...b, cancellable_until: "2026-11-11T07:00:00.000Z" },
+    ];
+    expect(detail("open", { ...more, cancel_first: limited })).toContain(
+      `pi_${"C".repeat(16)} (due 2026-11-11T10:00:00.000Z, can no longer be cancelled), pi_${"B".repeat(16)} (due 2026-11-11T09:00:00.000Z, can be cancelled only until 2026-11-11T07:00:00.000Z).`,
+    );
   });
 });
 
