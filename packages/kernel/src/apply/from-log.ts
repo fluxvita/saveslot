@@ -321,6 +321,21 @@ async function historyOf(tx: Tx, slot: string, d: RowFromLog): Promise<History> 
     const wrote = settlers.findLast((x) => x.seq <= s.seq && writes.has(x.seq));
     return !writes.has(s.seq) && wrote?.by.fields.some((f) => f.id === field) === false;
   };
+  /**
+   * Whether settler `i` is a deletion or a cancellation that left the row's cells alone: it settles
+   * one it does not change to the cells it has, and touches none (./deletion.ts, `says`). So the
+   * empty cell a switch left open under its constant, which settling anew does without, stays.
+   */
+  const leaves = async (i: number) => {
+    const s = at(i);
+    if (i === 0 || s.intent === SWITCH || s.fields !== undefined || writes.has(s.seq)) return false;
+    const [was, is] = [await after(i - 1), await after(i)];
+    if (was === undefined || is === undefined) return false;
+    return (
+      [...is].every(([key, value]) => was.get(key) === value || passes(s, key)) &&
+      [...was.keys()].every((key) => is.has(key) || saysNothing(key))
+    );
+  };
   return {
     async opener(key) {
       const now = (await after(end))?.get(key);
@@ -345,7 +360,8 @@ async function historyOf(tx: Tx, slot: string, d: RowFromLog): Promise<History> 
         if (passes(s, key)) continue;
         const then = await after(i);
         if (then === undefined) return "gone";
-        if (anew(s, key) || then.get(key) !== opened)
+        const closes = then.get(key) !== opened && !(saysNothing(key) && (await leaves(i)));
+        if (anew(s, key) || closes)
           return erased.some((x) => from < x.to && x.from < s.op) ? "gone" : s.op;
       }
       return "open";
@@ -378,7 +394,9 @@ async function keepOpen(tx: Tx, d: RowFromLog, history: History): Promise<OpenCe
     const key = cellKey(c);
     const closed = kept.get(key) === c ? "open" : await history.closing(key, c.rec_from as Seq);
     if (closed === "open" && (kept.get(key) === c || !now.has(key))) {
-      open.push(c);
+      // One that says nothing and that the row settled anew does without is left open, as no
+      // operation closed it: among the cells to settle, the last operation would.
+      if (now.has(key) || !saysNothing(key)) open.push(c);
       continue;
     }
     const where = `row_id = $1 AND field_id = $2 AND rec_from = $3 AND rec_to IS NULL${
