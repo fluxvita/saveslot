@@ -321,9 +321,15 @@ An open page takes in new data by itself ([`../13-web-viewer/02-sessions.md`](..
 |---|---|
 | A number of `hero` or `stats` | The characters that differ move to the new ones, the number is tinted, and by how much it changed stands beside it for a moment, or on the line of its label where there is no room; it covers no other text, and is left out where neither has room |
 | A row of `goals` | The bar moves to its new length and the row is tinted |
+| A row of `table`, `list`, `cards`, `timeline` or `board` | A new row opens its place, tinted and with an edge; one that is gone is tinted and then closes; one at another place moves there. A changed cell of a table is tinted alone, a changed row of the others whole |
 | The body of `text`, `callout` or `insight`, through a value in it | The new text fades in, tinted |
 | The evaluation instant | It says "Just updated" while the marks are there |
 
+- **Nothing moves where the person is**: a row that would move or take away what is under the pointer or has the focus waits, while cells change at once. A button beside the block's title says how many rows wait, and shows them when pressed. A pointer counts until it has been still for 5 seconds, the focus for 30 seconds after the last key or press. A finger counts while it is on the screen and for 5 seconds after.
+- **Which row is which**: a query's rows have no ID. Rows holding the same are the same row, also at another place. Between two of those, rows in the same order with at least half of their values in common are one row that changed. A column the block does not show changes nothing.
+- **Folded rows**: only the rows in sight move. A row that goes behind the "show more" button, or comes out from behind it, moves without a mark. When what changed is behind it only, the total is tinted. The block does not open by itself.
+- **A table that scrolls sideways** does not scroll by itself. When every changed cell of a row is out of sight, the row's first cell is tinted too.
+- **Many at once**: when more than 12 rows come or go together, they are marked and do not move.
 - **Short**: a movement takes about half a second, and the marks are gone about 2.6 seconds after the result is shown.
 - **The numbers are right at every moment**: the text is the new value from the start. What is read, copied or searched is never the old value or one in between.
 - **A screen reader is told once**, in one sentence with how many blocks changed, not for each value.

@@ -105,7 +105,7 @@ export function usePhase(shown: Pick<Shown, "n" | "changed"> | null): Phase {
   return past?.n === n ? past.phase : "moving";
 }
 
-const Arrival = createContext<{ readonly n: number; readonly phase: Phase }>({
+export const Arrival = createContext<{ readonly n: number; readonly phase: Phase }>({
   n: 0,
   phase: undefined,
 });
