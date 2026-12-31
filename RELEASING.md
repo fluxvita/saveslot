@@ -271,7 +271,16 @@ not there. The image workflow (`.github/workflows/image.yml`) does it:
 
 The registry may answer "not found" for a while for what was just pushed, so the job tries each of
 its steps there again a few times. When only the attestation still fails, the job fails and says that
-the image itself is out: run the failed job again, which makes the same tags.
+the image itself is out. Then:
+
+1. Wait some minutes and run the failed job again (`gh run rerun <run> --failed`): it makes the same
+   tags, of the same digest, and the attestation again. Do not start the workflow by hand for the
+   tag instead: that builds the image anew, and the tags then name another digest.
+2. If it still fails, see what is missing, by the digest the job gave:
+   `gh attestation verify oci://ghcr.io/fluxvita/saveslot@<digest> --repo fluxvita/saveslot` asks the
+   repository, and with `--bundle-from-oci` the registry. When the first passes, whoever verifies the
+   image with `gh` as it is by default is served, and only the registry's copy is missing: the
+   release needs nothing more, and the job can be run again later.
 
 The image holds no credential; the workflow pushes with its own token, scoped to the job
 (`packages: write`).
