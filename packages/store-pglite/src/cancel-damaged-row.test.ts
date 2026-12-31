@@ -24,6 +24,7 @@ import {
   drop,
   end,
   FILLED,
+  HOW,
   holding,
   type Kind,
   now,
@@ -34,9 +35,11 @@ import {
   same,
   T,
   text,
+  USER,
   useFilledConstants,
   w,
 } from "./testing/filled-constants.fixture.ts";
+import { settleAgain } from "./testing/settle-again.fixture.ts";
 
 useFilledConstants();
 
@@ -463,6 +466,73 @@ it(
     await w("said three", [
       { table: "budget", ...target, ver, set: { amount: "b" }, intent: "update" },
     ]);
+    await same();
+  },
+  T,
+);
+
+// Nor does a deletion or its cancellation open one: the write after them does.
+it.each(HOW)(
+  "a cell without a value of a field added since is that of the write after a deletion %s",
+  async (how) => {
+    await draft([budget([AMOUNT, NOTE], "none")]);
+    const { target, ver } = (
+      await w("said one", [{ table: "budget", set: { amount: "a" }, intent: "insert" }])
+    ).ops[0];
+    const seen = (
+      await w("said two", [
+        { table: "budget", ...target, ver, set: { note: "n" }, intent: "update" },
+      ])
+    ).ops[0];
+    await w("said three", [{ table: "budget", ...target, ver: seen.ver, intent: "revoke" }]);
+    await draft([budget([AMOUNT, NOTE, FILLED], "none")]);
+    await end(how, (await drop("said two")).id);
+    await w("said four", [
+      { table: "budget", ...target, ver, set: { amount: "b" }, intent: "update" },
+    ]);
+    await same();
+  },
+  T,
+);
+
+// A `values.resettled` opens one of a field it lists, which the write after it keeps; of another
+// field it opens none, and the write does. The write changes no value, and the row's version is then
+// that of the cell.
+it.each([
+  ["the event's where it lists the field", "more"],
+  ["the write's after it where it does not", "note"],
+])(
+  "a cell without a value of a field added since, the values settled again: %s",
+  async (_, lists) => {
+    await draft([budget([AMOUNT, NOTE], "none")]);
+    const { target, ver } = (
+      await w("said one", [{ table: "budget", set: { amount: "a" }, intent: "insert" }])
+    ).ops[0];
+    await w("said two", [
+      { table: "budget", ...target, ver, set: { amount: "b" }, intent: "update" },
+    ]);
+    await draft([budget([AMOUNT, NOTE, text("more")], "none")]);
+    const [{ body }] = await rows(
+      `SELECT c.body FROM schema_versions v JOIN log_content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
+       WHERE v.state = 'current'`,
+    );
+    // The switch made a table of its own for the row, and for its cells.
+    const [table] = JSON.parse(body).tables;
+    const id = (name: string) => table.fields.find((f: Any) => f.name === name).id;
+    const op = await settleAgain(s.store, target, { actor: USER, at: now(), also: id(lists) });
+    // Not having seen the second: it waits as a candidate.
+    await w("said three", [
+      { table: "budget", ...target, ver, set: { amount: "c" }, intent: "update" },
+    ]);
+    const [last] = await rows("SELECT max(op) AS op FROM log_events");
+    const opened = lists === "more" ? op : Number(last.op);
+    expect(
+      await rows(`SELECT rec_from, rec_to FROM ${table.physical.table}__ver WHERE field_id = $1`, [
+        id("more"),
+      ]),
+    ).toEqual([{ rec_from: opened, rec_to: null }]);
+    const read: Any = await query(s.store, ctx(), { table: "budget" } as never);
+    expect(read.rows[0].ver).toBe(`v${opened}.0`);
     await same();
   },
   T,
