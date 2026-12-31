@@ -90,6 +90,13 @@ import { eraseRetiredIn, eraseStretchIn } from "./erase.ts";
 import { filledStretches, fillingSwitches, rowConstants } from "./fills.ts";
 import type { FreshRows, SlotVersions } from "./fresh-rows.ts";
 import { flagOf, type ItemInput, planItem } from "./items.ts";
+import {
+  afterSwitch,
+  beforeSwitch,
+  LeftBehind,
+  noteComputed,
+  type PassedGroup,
+} from "./left-behind.ts";
 import { definitionsSettling, type Listings, listingsBefore } from "./loosened.ts";
 import {
   ApplyError,
@@ -3073,6 +3080,13 @@ export interface ApplyOptions {
    * (./unchecked-rebuilds.ts). Not given: such a table stops the replay, as any other does.
    */
   readonly onUnchecked?: (rebuild: UncheckedRebuild) => void;
+  /**
+   * With `clearedStretches`, what the switches replayed so far left behind (./left-behind.ts): one for
+   * the whole of a replay that applies the log in parts. One of this call where not given.
+   */
+  readonly leftBehind?: LeftBehind;
+  /** Told of each group a replay went past that a switch had left behind (./left-behind.ts). */
+  readonly onPassed?: (group: PassedGroup) => void;
 }
 
 /** The row or entity an event's target block names, if any. */
@@ -3138,6 +3152,7 @@ export async function applyEvents(
     given.deletedSlots === undefined || given.clearedStretches !== undefined
       ? given
       : { ...given, clearedStretches: await clearedStretches(tx) };
+  const left = opts.leftBehind ?? new LeftBehind();
   // A head read for this call's write.base events is kept for this call only (`headEventOf`).
   heads.delete(tx);
   // Each table's count changes of this call, summed and written once, as the first
@@ -3203,6 +3218,18 @@ export async function applyEvents(
         // format 7 reads them (activityBlocksOf).
         present: withBackfillAddresses(p.present, p.paths),
       };
+      const cleared = opts.clearedStretches;
+      const switched =
+        cleared === undefined || p.type !== "schema.switched"
+          ? undefined
+          : await beforeSwitch(
+              tx,
+              activityEvent.op,
+              ev.header["slot"] as string,
+              p.present,
+              (base) =>
+                (cleared.get(base) ?? []).some(([from, to]) => from < ev.seq && ev.seq < to),
+            );
       for (const c of planEvent(ev, inputs)) {
         if (c.kind === "counts_add") {
           const d = counted.get(c.table_id);
@@ -3218,8 +3245,17 @@ export async function applyEvents(
           ev.seq,
           ev.header["slot"] as string,
           opts.clearedStretches,
+          left,
+          opts.onPassed,
         ))
           await write(tx, ev.seq, c, opts);
+      if (switched !== undefined)
+        await afterSwitch(tx, ev.seq, ev.header["slot"] as string, switched, left);
+      if (
+        opts.clearedStretches !== undefined &&
+        (p.type === "schema.switched" || p.type === "values.resettled")
+      )
+        await noteComputed(tx, activityEvent.op, ev.seq, left);
       await activityWriter.add(activityEvent, await tableActivityOf(tx, activityEvent));
     }
     await flushCounts();

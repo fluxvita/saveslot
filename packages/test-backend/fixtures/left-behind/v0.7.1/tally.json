@@ -1,0 +1,38 @@
+{
+  "by-owner": {
+    "tally": [
+      {
+        "group_key": "[null]",
+        "n": "2"
+      }
+    ],
+    "release_imported": "apply stopped at this event"
+  },
+  "by-owner-pending": {
+    "tally": [
+      {
+        "group_key": "[null]",
+        "n": "2"
+      }
+    ],
+    "release_imported": "apply stopped at this event"
+  },
+  "by-owner-moved": {
+    "tally": [
+      {
+        "group_key": "[null]",
+        "n": "2"
+      }
+    ],
+    "release_imported": "apply stopped at this event"
+  },
+  "having-moved": {
+    "tally": [
+      {
+        "group_key": "[\"y\"]",
+        "n": "1"
+      }
+    ],
+    "release_imported": "apply stopped at this event"
+  }
+}

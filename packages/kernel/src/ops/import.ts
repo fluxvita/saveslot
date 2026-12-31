@@ -25,6 +25,7 @@
 import type { ExportManifest, Seq } from "@fluxvita/saveslot-contract-core";
 import { type ClearedStretches, clearedStretches } from "../apply/derived-ahead.ts";
 import { ApplyError, applyEvents } from "../apply/index.ts";
+import { LeftBehind, type PassedGroup } from "../apply/left-behind.ts";
 import type { UncheckedRebuild } from "../apply/unchecked-rebuilds.ts";
 import {
   appendExported,
@@ -100,6 +101,8 @@ export async function importIntoStaging(o: {
    * 0.7.0-rc.0 could leave a log. Not given: such a log is not imported.
    */
   readonly onUnchecked?: (rebuild: UncheckedRebuild) => void;
+  /** Told of each group of a derived table the replay went past (../apply/left-behind.ts). */
+  readonly onPassed?: (group: PassedGroup) => void;
 }): Promise<StagedImport> {
   // Carrying out a deletion again, or replaying, refreshes derived tables: their rules are
   // evaluated, and a host calls this without having opened the tenant to serve.
@@ -130,6 +133,7 @@ export async function importIntoStaging(o: {
     throw stopped(err);
   }
   const actors = new Map<string, number>();
+  const left = new LeftBehind();
   for (let from = 1; from <= s.upto; from += size)
     await replay(
       o.staging,
@@ -138,7 +142,9 @@ export async function importIntoStaging(o: {
       s.deletedSlots,
       cleared,
       actors,
+      left,
       o.onUnchecked,
+      o.onPassed,
     );
   return {
     manifest: s.manifest,
@@ -174,26 +180,33 @@ async function replay(
   deletedSlots: ReadonlySet<string>,
   cleared: ClearedStretches,
   actors: Map<string, number>,
+  leftBehind: LeftBehind,
   onUnchecked: ((rebuild: UncheckedRebuild) => void) | undefined,
+  onPassed: ((group: PassedGroup) => void) | undefined,
 ): Promise<void> {
   try {
     // Of this batch, kept only once it is committed.
     let found: UncheckedRebuild[] = [];
+    let passed: PassedGroup[] = [];
     tallyActors(
       actors,
       await store.write(async (tx) => {
         found = [];
+        passed = [];
         const events = await readAppended(tx, from, to);
         for (const e of events)
           await applyEvents(tx, [e], {
             deletedSlots,
             clearedStretches: cleared,
+            leftBehind,
+            onPassed: (x) => passed.push(x),
             ...(onUnchecked === undefined ? {} : { onUnchecked: (x) => found.push(x) }),
           });
         return events.map((e) => e.header["actor"]);
       }),
     );
     for (const x of found) onUnchecked?.(x);
+    for (const x of passed) onPassed?.(x);
   } catch (err) {
     throw stopped(err);
   }

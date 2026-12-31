@@ -195,7 +195,11 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
     },
     "apply/derived-ahead.ts": {
       why: "a replay of a log with content removed: which `write.base` blocks a tombstone cleared or an import left as placeholders (addresses, `removed_by` and `placeholder_of` only), the deletion events' and derived writes' own `target` (metadata), and the current version's compiled definition, as apply/apply.ts reads it",
-      readers: { clearedStretches: 2, refreshAfter: 1, refreshTable: 2 },
+      readers: { clearedStretches: 2, refreshTable: 2 },
+    },
+    "apply/left-behind.ts": {
+      why: "a replay of a log with content removed, at a schema switch: the derived writes' own `target` (metadata), and the current version's compiled definition, as apply/apply.ts reads it",
+      readers: { currentSchema: 1, writtenIn: 1 },
     },
     "apply/unchecked-rebuilds.ts": {
       why: "where a rebuilt table does not agree with its switch's checksum: which blocks that went into it a later deletion cleared (addresses, `removed_by` and `placeholder_of` only), and the table a deletion event's `results/<k>/target` or a `rows/<k>` names (metadata)",

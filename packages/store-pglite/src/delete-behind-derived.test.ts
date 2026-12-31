@@ -551,7 +551,7 @@ describe.each(["none", "event"] as const)("a table of kind %s", (kind: Kind) => 
     async () => {
       await made(BY_OWNER);
       const d = await asBefore(async () => confirm(await preview("goneword")));
-      await expect(same()).rejects.toThrow("apply stopped at this event");
+      await same();
       await end("cancelled", d.deletion.id);
       await right();
       await same();
