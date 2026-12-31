@@ -1601,8 +1601,8 @@ async function operate(o: RunOperation): Promise<unknown> {
           return { tenant: o.tenant.tenant, ...namesOut(now) } satisfies TenantsRenameResult;
         }
         case "log.verify":
-          keysOnly(params, []);
-          return logVerify(store, ctx);
+          keysOnly(params, ["covered"]);
+          return logVerify(store, ctx, params);
         case "log.end":
           keysOnly(params, []);
           return logEnd(store, ctx);

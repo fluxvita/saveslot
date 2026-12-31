@@ -3,12 +3,28 @@
 // problem with where it is.
 
 import {
+  type CoveredPeriod,
   type LogVerifyResult,
   READ_OPERATIONS,
   type ReadsListResult,
   type ValuesRepairResult,
 } from "@fluxvita/saveslot-client";
-import { code, handle, join, type Line, name, num, t, table, time, untrusted } from "./text.ts";
+import {
+  code,
+  either,
+  handle,
+  join,
+  type Line,
+  name,
+  num,
+  shellLine,
+  shellWord,
+  showable,
+  t,
+  table,
+  time,
+  untrusted,
+} from "./text.ts";
 import {
   actorOf,
   arr,
@@ -189,6 +205,15 @@ export function logVerified(r: LogVerifyResult): Line[] {
     }
     if (total > wrong.length) out.push(t`    and ${num(total - wrong.length)} more`);
   }
+  // Not a problem either: a deletion can rightly do this. Said only where there is something to see.
+  const covered = obj(x["covered"]);
+  if (covered["failed"] === true)
+    out.push(t`  periods where a deletion covered another write: could not be worked out`);
+  const periods = int(covered["total"]) ?? 0;
+  if (periods > 0)
+    out.push(
+      t`  periods where a deletion let a choice made in a conflict cover another write: ${num(periods)}; to check them: saveslot verify --covered`,
+    );
   const unchecked = arr(differing["unchecked"]).map(obj);
   if (unchecked.length > 0)
     out.push(
@@ -207,6 +232,68 @@ export function logVerified(r: LogVerifyResult): Line[] {
     out.push(t`${found} in the log; values that differ from it: ${num(total)}${how}`);
   }
   return out;
+}
+
+/** The command that writes a covered value again, as one line for a POSIX shell. */
+function writeAgain(p: CoveredPeriod): Line {
+  const args = {
+    sv: p.sv,
+    evidence: [
+      {
+        kind: "user_message",
+        text: `Write ${p.field} again as it was recorded in #${p.covered.seq}`,
+      },
+    ],
+    ops: [
+      {
+        intent: "update",
+        table: `${p.slot}.${p.table}`,
+        entity: p.entity,
+        ver: p.ver,
+        valid_from: p.valid.from,
+        ...(p.valid.to === null ? {} : { valid_to: p.valid.to }),
+        set: { [p.field]: p.covered.value },
+      },
+    ],
+  };
+  const argv = ["saveslot", "record", "write", "--args", JSON.stringify(args)];
+  const line = argv.map(shellWord).join(" ");
+  // Written escaped, it would be another command.
+  if (!showable(line))
+    return t`    to write it again, give this value to saveslot record write: it holds a character (a quotation mark, a line end, <) no command can be shown with here`;
+  // The value is the user's data: inside the boundary for an agent, bare for a person to paste.
+  return t`    to write it again: ${either([untrusted(line)], [shellLine(argv)])}`;
+}
+
+/** `saveslot verify --covered` (06 §4.8): each period, those that may have read so before apart. */
+export function periodsCovered(r: NonNullable<LogVerifyResult["covered"]>): Line[] {
+  if ("failed" in r) return [t`these periods could not be worked out`];
+  const periods = r.periods ?? [];
+  if (periods.length === 0)
+    return [t`no period where a deletion let a choice made in a conflict cover another write`];
+  const entry = (p: CoveredPeriod): Line[] => [
+    t`  ${untrusted(`${p.slot}.${p.table}`)} ${untrusted(p.entity)}, ${untrusted(p.field)}, ${untrusted(p.valid.from)} to ${untrusted(p.valid.to ?? "…")} (deletion ${untrusted(p.deletion)})`,
+    t`    reads now: ${untrusted(shownValue(p.now))}`,
+    t`    written by ${op(p.covered.seq)} on ${untrusted(p.covered.at)}: ${untrusted(shownValue(p.covered.value))}`,
+    p.converted_since === true
+      ? t`    the field was converted since; to write the value again, give it in the form the field has now`
+      : writeAgain(p),
+  ];
+  const certain = periods.filter((p) => p.certain);
+  const perhaps = periods.filter((p) => !p.certain);
+  return [
+    t`periods where a deletion let a choice made in a conflict cover another write: ${num(r.total)}`,
+    t`None of them is wrong for that alone: please check which value is right.`,
+    ...(certain.length > 0 ? [t`covered by the deletion:`, ...certain.flatMap(entry)] : []),
+    ...(perhaps.length > 0
+      ? [
+          t`these days, or some of them, may have been meant to read so (what read there before the deletion is no longer kept):`,
+          ...perhaps.flatMap(entry),
+        ]
+      : []),
+    ...(r.total > periods.length ? [t`  and ${num(r.total - periods.length)} more`] : []),
+    t`The commands need a connection's token (SAVESLOT_TOKEN). After one is run, list again before the next on the same entity: its ver has changed.`,
+  ];
 }
 
 /** The derived tables whose rule fails on the data as it is, so that their values were not checked. */

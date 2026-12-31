@@ -2711,6 +2711,10 @@ interface ReadsListResult extends PageResult {
 ### 8.4 `log.verify` / `log.reconcile` / `export` / `import`
 
 ```ts
+interface LogVerifyParams {
+  covered?: boolean;             // true: `covered` lists the periods, with their values
+}
+
 interface LogVerifyResult {
   events: number;
   chain: { intact: true } | { intact: false; broken_at: number /* the seq of the event */ };
@@ -2753,6 +2757,25 @@ interface LogVerifyResult {
         }>;
         wrong_total: number;
         unchecked?: Array<{ slot: SlotName; table: TableName }>;   // the stored derived tables whose rule fails on the data as it is; given when there are any
+      };
+  /** State tables only: periods where a deletion let a choice made in a conflict (take_candidate, take_previous) stand over another write, as they read now. The deletion listed them in its preview (now_overridden).
+   *  None is wrong by itself: a person says which value is right. A deletion that was cancelled gives none, nor does a period written again since.
+   *  The write covered was made after what the choice took and before the choice, is still there and in effect, and says another value; the latest such write is given. */
+  covered?:             // given from 0.7.2; earlier services do not have it
+    | { failed: true }    // could not be worked out; the rest of the result stands
+    | {
+        total: number;
+        periods?: Array<{ // only with covered: true, at most 100, those certain first
+          slot: SlotName; table: TableName; entity: EntityId; field: FieldName;
+          sv: number; ver: string;        // the slot's schema version and the entity's ver now, for writing the value again
+          valid: Interval;
+          deletion: ItemId;
+          now: Value | null;              // what reads there now
+          covered: { seq: number; at: Instant; value: Value | null };   // the write covered: its operation, its time and its value
+          /** false: what read there before the deletion is no longer kept, as once the deletion is carried out. The choice may have given some of these days, or all of them, before it. */
+          certain: boolean;
+          converted_since?: true;         // the field's type, dimension, unit or precision changed after the write: its value is given as written
+        }>;
       };
 }
 

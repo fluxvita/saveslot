@@ -14,13 +14,19 @@ import {
 } from "../log/index.ts";
 import type { TenantStore } from "../store/ports.ts";
 import type { OpsContext } from "./context.ts";
+import { coveredPeriods } from "./covered-periods.ts";
 import { OpsError } from "./errors.ts";
 import { begin } from "./management.ts";
 import { orFailed } from "./or-failed.ts";
 import { wrongEntries, wrongValues } from "./wrong-values.ts";
 
-/** `log.verify` for a user session. */
-export async function logVerify(store: TenantStore, ctx: OpsContext): Promise<LogVerifyResult> {
+/** `log.verify` for a user session. `covered`: whether the periods covered are listed, with values. */
+export async function logVerify(
+  store: TenantStore,
+  ctx: OpsContext,
+  params: { readonly covered?: unknown } = {},
+): Promise<LogVerifyResult> {
+  const listed = flagParam(params.covered, "covered") === true;
   return store.read(async (tx) => {
     await begin(tx, ctx);
     const checked = await verifyLog(tx);
@@ -31,6 +37,10 @@ export async function logVerify(store: TenantStore, ctx: OpsContext): Promise<Lo
       left_in_entries: await orFailed(tx, entriesLeftBehind),
       left_values: await orFailed(tx, valuesLeftBehind),
       values: await orFailed(tx, async (t) => wrongEntries(await wrongValues(t))),
+      covered: await orFailed(tx, async (t) => {
+        const { total, periods } = await coveredPeriods(t);
+        return { total, ...(listed ? { periods } : {}) };
+      }),
     };
   });
 }
@@ -73,7 +83,7 @@ function countParam(v: unknown, param: string): number | undefined {
   return n;
 }
 
-/** An export parameter as a boolean: a boolean, or `true` / `false` (the query string's form). */
+/** A parameter as a boolean: a boolean, or `true` / `false` (the query string's form). */
 function flagParam(v: unknown, param: string): boolean | undefined {
   if (v === undefined) return undefined;
   if (v === true || v === "true") return true;

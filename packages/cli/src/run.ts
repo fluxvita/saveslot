@@ -94,6 +94,7 @@ import { isOfficialId, officialSkillFiles, SkillAnswerBad } from "./official-ski
 import { activityLine, activityList, activityTables, positionWord } from "./render/activity.ts";
 import {
   logVerified,
+  periodsCovered,
   readsList,
   valuesRepaired,
   valuesToRepair,
@@ -255,6 +256,7 @@ const OWN_OPTIONS = {
   write: { type: "boolean" },
   // `verify`: put right the values it lists.
   repair: { type: "boolean" },
+  covered: { type: "boolean" },
   path: { type: "boolean" },
   out: { type: "string" },
 } as const;
@@ -1777,6 +1779,23 @@ async function verifyRepair(
 }
 
 /**
+ * `saveslot verify --covered` (06 §4.8): the periods where a deletion let a choice made in a
+ * conflict stand over another write, for a person to check. Nothing is written.
+ */
+async function verifyCovered(o: Options, client: () => Promise<Client>): Promise<Output> {
+  if (ownFlag(o, "repair") || ownFlag(o, "yes")) throw new UsageError(TEXTS.verifyCoveredAlone);
+  const r = await (await client()).logVerify({ covered: true }).catch((e: unknown) => {
+    // A service from before the parameter refuses it.
+    if (e instanceof ContractCallError && e.code === "invalid_argument")
+      throw new Failed(TEXTS.verifyCoveredOlderService, 1);
+    throw e;
+  });
+  const covered = r.covered;
+  if (covered === undefined) throw new Failed(TEXTS.verifyCoveredOlderService, 1);
+  return { json: covered, lines: periodsCovered(covered), exit: "failed" in covered ? 1 : 0 };
+}
+
+/**
  * The path `saveslot open` asks for, percent-encoded where a URL path may not hold the character
  * as it is (a `%` already followed by two hex digits is kept), so that it stays a path on the
  * viewer origin: the service refuses one that could name another host or scheme (05-surfaces §15).
@@ -3165,8 +3184,9 @@ const CURRENT: ReadonlyMap<string, Command> = new Map<string, Command>([
   [
     "verify",
     userOnly(
-      command(["repair", "yes"], async (o, client, io, env) => {
+      command(["repair", "yes", "covered"], async (o, client, io, env) => {
         if (o.args.length > 0) throw new UsageError(TEXTS.verifyArgs);
+        if (ownFlag(o, "covered")) return verifyCovered(o, client);
         if (ownFlag(o, "repair")) return verifyRepair(o, client, io, env);
         if (ownFlag(o, "yes")) throw new UsageError(TEXTS.verifyYes);
         const r = await (await client()).logVerify();

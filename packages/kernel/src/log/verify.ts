@@ -32,6 +32,7 @@
 import {
   type EventType,
   GENESIS_PREV_HASH,
+  type JsonValue,
   matchPath,
   type Seq,
   VOCABULARY,
@@ -103,6 +104,14 @@ export interface LogVerifyResult {
         readonly wrong_total: number;
         readonly unchecked?: readonly { readonly slot: string; readonly table: string }[];
       };
+  /**
+   * Periods where a deletion let a choice made in a conflict stand over another write; none is wrong
+   * by itself. Worked out by `log.verify` (../ops/covered-periods.ts), `failed` as above. `periods`
+   * only when asked for: it holds values.
+   */
+  readonly covered:
+    | { readonly failed: true }
+    | { readonly total: number; readonly periods?: readonly CoveredPeriodEntry[] };
 }
 
 /** A copy of a deleted value: the block, and what kind of copy it is. */
@@ -112,8 +121,32 @@ export interface LeftValue {
   readonly copy: "carried" | "results" | "restated" | "entries";
 }
 
+/** A period where a deletion let a choice made in a conflict stand over another write. */
+export interface CoveredPeriodEntry {
+  readonly slot: string;
+  readonly table: string;
+  readonly entity: string;
+  /** The slot's schema version and the entity's `ver` now, for writing the value again. */
+  readonly sv: number;
+  readonly ver: string;
+  readonly field: string;
+  readonly valid: { readonly from: string; readonly to: string | null };
+  readonly deletion: string;
+  /** What reads there now; null: empty. */
+  readonly now: JsonValue;
+  /** The write covered: its operation, when it was recorded, and its value there. */
+  readonly covered: { readonly seq: number; readonly at: string; readonly value: JsonValue };
+  /** False: the choice may have given some of these days before the deletion already. */
+  readonly certain: boolean;
+  /** The field was converted after the write: its value is as written, in the form of then. */
+  readonly converted_since?: true;
+}
+
 /** What the pure verifier gives: the result without the parts that need the store. */
-export type LogCheckResult = Omit<LogVerifyResult, "left_in_entries" | "left_values" | "values">;
+export type LogCheckResult = Omit<
+  LogVerifyResult,
+  "left_in_entries" | "left_values" | "values" | "covered"
+>;
 
 /** One row of `log_events`, with the `target` block's stored text (null when absent or removed). */
 export interface StoredEventRow {
