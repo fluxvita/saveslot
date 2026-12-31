@@ -2,11 +2,13 @@
 // one-time code out of the address, redeems it once (in server mode with the `code_verifier` this
 // tab kept, then back to the path it kept; 02-sessions §2.1 step 3, 03-local-access §2), or reads
 // the session it has. In server mode, a page that loads with no session and no code starts the
-// sign-in itself (§2.1 step 1); a redemption that failed, a page signed out by the person, and
-// local mode (no login entry) stay on the signed-out page, so nothing redirects back and forth.
+// sign-in itself (§2.1 step 1), unless the person signed out in this browser (./signed-out.ts); a
+// redemption that failed and local mode (no login entry) stay on the signed-out page too, so nothing
+// redirects back and forth.
 
 import { type WebClient, WebError } from "./client.ts";
 import type { WebSession } from "./session.ts";
+import { forgetSignedOut, hasSignedOut, type SignedOutStore } from "./signed-out.ts";
 import { beginSignIn, takeSignIn } from "./signin.ts";
 
 /** With the fragment, to come back to after signing in (the display choices, `#share`, a link's token), and never a redemption code. */
@@ -40,6 +42,8 @@ export interface BootPlace {
   /** Takes the fragment out of the address (or goes to `path`), not adding to the history. */
   readonly replace: (path: string | undefined) => void;
   readonly store: Pick<Storage, "getItem" | "setItem" | "removeItem">;
+  /** Where it is kept that the person signed out: the browser's, when not given. */
+  readonly shared?: SignedOutStore;
   /**
    * Given on the page's first load only: with no session and no code, the sign-in is started at
    * once, keeping `path` to come back to and going as a whole page to the login entry (`go`). Not
@@ -95,6 +99,7 @@ async function steps(client: WebClient, place: BootPlace): Promise<BootState> {
       if (pending !== undefined) place.replace(pending.path);
       return signedOut(client, failure(e));
     }
+    forgetSignedOut(place.shared);
     if (pending !== undefined) place.replace(pending.path);
   } else {
     try {
@@ -102,7 +107,7 @@ async function steps(client: WebClient, place: BootPlace): Promise<BootState> {
     } catch (e) {
       if (e instanceof WebError && e.status === 401) {
         // Server mode, the first load: step 1 at once (§2.1). Local mode has no login entry.
-        if (e.login !== undefined && place.start !== undefined) {
+        if (e.login !== undefined && place.start !== undefined && !hasSignedOut(place.shared)) {
           place.start.go(await beginSignIn(place.store, e.login, place.start.path));
           return { kind: "signing_in" };
         }

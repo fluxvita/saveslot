@@ -5,6 +5,7 @@ import { useState } from "react";
 import { getStrings, type ViewerLocale } from "../i18n.ts";
 import { isDeepViewerPath } from "../routes.ts";
 import { sandboxStrings } from "../sandbox/i18n.ts";
+import { forgetSignedOut, hasSignedOut } from "../signed-out.ts";
 import { beginSignIn } from "../signin.ts";
 
 export function SignedOutView({
@@ -23,11 +24,13 @@ export function SignedOutView({
 }) {
   const s = getStrings(locale);
   const opening = sandboxStrings(locale);
+  const [byPerson] = useState(() => hasSignedOut());
   const [redirecting, setRedirecting] = useState(false);
 
   const handleServerSignIn = async () => {
     if (login === undefined || redirecting) return;
     setRedirecting(true);
+    forgetSignedOut();
     try {
       const target = await beginSignIn(window.sessionStorage, login, currentPath);
       window.location.assign(target);
@@ -39,8 +42,12 @@ export function SignedOutView({
   if (login !== undefined) {
     return (
       <section className="wv-center-stage">
-        <h1>{asked ? opening.signIn : s.signedOutTitle}</h1>
-        <p>{asked ? opening.signInWhat : s.sessionExpiredNote}</p>
+        <h1>{asked ? opening.signIn : byPerson ? s.youSignedOut : s.signedOutTitle}</h1>
+        {asked ? (
+          <p>{opening.signInWhat}</p>
+        ) : (
+          <p>{byPerson ? s.youSignedOutNote : s.sessionExpiredNote}</p>
+        )}
         <div className="wv-center-actions">
           <button
             type="button"
@@ -101,6 +108,7 @@ export function CodeFailedView({
     if (login !== undefined) {
       if (redirecting) return;
       setRedirecting(true);
+      forgetSignedOut();
       try {
         const target = await beginSignIn(window.sessionStorage, login, currentPath);
         window.location.assign(target);

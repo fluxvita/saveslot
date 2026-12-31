@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 import { type BootPlace, boot } from "./boot.ts";
 import { WebClient } from "./client.ts";
 import { handleMock, type MockScenario, scenarioFrom } from "./mock/handler.ts";
+import { hasSignedOut, keepSignedOut } from "./signed-out.ts";
 import { beginSignIn, SIGN_IN_KEY } from "./signin.ts";
 
 const memory = () => {
@@ -66,6 +67,30 @@ describe("boot", () => {
     expect(s).toMatchObject({ kind: "ready", session: { mode: "server" } });
     expect(replaced).toEqual([undefined, "/artifacts/ar_A"]);
     expect(store.m.has(SIGN_IN_KEY)).toBe(false);
+  });
+
+  it("the person signed out: the first load does not go to sign in, until a sign-in is completed", async () => {
+    const scenario = scenarioFrom("server,unauthenticated");
+    const [store, shared] = [memory(), memory()];
+    const went: string[] = [];
+    const load = (hash = "") =>
+      boot(clientOf(scenario), {
+        ...placeOf(hash, store).place,
+        shared,
+        start: { path: "/slots", go: (url) => void went.push(url) },
+      });
+    keepSignedOut(shared);
+    expect(await load()).toEqual({ kind: "signed_out", login: "/oauth/web" });
+    expect(went).toEqual([]);
+    const to = await beginSignIn(store, "/oauth/web", "/slots");
+    const entry = await handleMock(scenario, { method: "GET", url: to, headers: {}, body: "" });
+    expect(await load((entry.headers?.["location"] ?? "").split("#")[1])).toMatchObject({
+      kind: "ready",
+    });
+    expect(hasSignedOut(shared)).toBe(false);
+    scenario.signedIn = false;
+    expect(await load()).toEqual({ kind: "signing_in" });
+    expect(went).toHaveLength(1);
   });
 
   it("a redemption that fails: the verifier dropped, signed out with where to sign in again, back at the path and the fragment kept", async () => {

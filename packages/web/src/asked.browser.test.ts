@@ -563,7 +563,7 @@ it(
     await dialogOf(page).getByText(t.leaveExecuting(1)).waitFor();
     expect(await dialogOf(page).getByText(t.leaveWaiting(1)).count()).toBe(0);
     await send(page, s.signOut).click();
-    await page.getByRole("heading", { name: s.signedOutTitle }).waitFor();
+    await page.getByRole("heading", { name: s.youSignedOut }).waitFor();
     await page.context().close();
   },
   T,
