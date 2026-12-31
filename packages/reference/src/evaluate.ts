@@ -159,13 +159,10 @@ interface Recorded {
   /**
    * The days a write's stretches on a target were told apart by when written, each with who gives
    * it (09 §5.7 `span` `deps`): `own` the write's own words; otherwise the contributions having an
-   * end there that it rests on. `whole`: those it rests on for another of the days, where they
-   * as a whole begin or end this one.
+   * end there that it rests on. Those it rests on for another of the days may state this one too:
+   * `statedAlong`.
    */
-  readonly lines: Map<
-    string,
-    ReadonlyMap<Point, { own: boolean; by: ReadonlySet<string>; whole?: ReadonlySet<string> }>
-  >;
+  readonly lines: Map<string, ReadonlyMap<Point, { own: boolean; by: ReadonlySet<string> }>>;
   /**
    * Every interval block each item was given, in log order: by its write, by deletion
    * confirmations (`by`: the deletion ID) and by cancellations (`by`: "cancel"); `dropped` marks
@@ -1563,9 +1560,9 @@ class Replay {
      */
     seen: number,
     cur: number,
-  ): Map<Point, { own: boolean; by: Set<string>; whole: Set<string> }> {
+  ): Map<Point, { own: boolean; by: Set<string> }> {
     const segs = this.segments();
-    const out = new Map<Point, { own: boolean; by: Set<string>; whole: Set<string> }>();
+    const out = new Map<Point, { own: boolean; by: Set<string> }>();
     for (const p of new Set(parts.flat().flatMap((x) => [x.from, x.to]))) {
       if (p === null) continue;
       // Where the entity begins or stops having a value, the fields that decide that give the end
@@ -1583,13 +1580,19 @@ class Replay {
           return st?.kind === "value" && st.by.constant === true;
         }),
       );
+      // Inside the interval it was resolved to at the version it saw, only what cut it gives the
+      // day: a write in effect since that version (09 §5.7 `deps`). One it saw that ends there, with
+      // the value the others gave, cut nothing.
+      const inside = seen !== cur && !endpoints([res.valid]).includes(p);
       const by = this.items.filter(
         (x) =>
           // A constant is seen at every version (01-objects «The version mark ver»).
-          (x.constant === true ||
-            (x.op <= cur &&
-              (x.op <= seen ||
-                (x.status === "applied" && !isEmpty(intersect(x.valid, res.valid)))))) &&
+          (x.constant === true
+            ? !inside
+            : x.op <= cur &&
+              (x.op <= seen
+                ? !inside
+                : x.status === "applied" && !isEmpty(intersect(x.valid, res.valid)))) &&
           x.event !== o.event &&
           effective(x.status) &&
           endsAt(x, p) &&
@@ -1607,16 +1610,31 @@ class Replay {
           o.valid !== "corrected_span" &&
           (res.from === p || res.explicitEnds.includes(p)),
         by: new Set(by.map((x) => etKey(x.event, x.target))),
-        whole: new Set(),
       });
     }
-    // Whoever gave one of these days states another of them too, where as a whole it ends there: the
-    // part of it that does may be a candidate, or lie under another write. A day the write gave
-    // itself is of nobody else.
-    const given = [...out.values()].flatMap((line) => (line.own ? [] : [...line.by]));
-    for (const [p, line] of out)
-      for (const k of new Set(given)) for (const y of this.endingWhole(k, p)) line.whole.add(y);
     return out;
+  }
+
+  /**
+   * What a block names for day `p` given by contribution `key`: itself, by its item with that end;
+   * for a constant, which is never named, all the sources of its stretch that ends there, by its
+   * other end too (09 §3.5: the `deps` of the `backfill/…` block are copied whole). `end`: the end
+   * of the item named; none where the source gives neither end directly.
+   */
+  namedFor(key: string, p: Point): { key: string; end?: Point }[] {
+    const cut = key.indexOf("/");
+    const o = this.opsByEvent.get(Number(key.slice(0, cut)));
+    if (o?.kind !== "switch") return [{ key, end: p }];
+    const fills = this.rec.fills.get(o.op) ?? this.fills.get(o.op) ?? [];
+    const lines = this.rec.lines.get(key);
+    return fills
+      .filter((x) => x.field === key.slice(cut + 1) && endpoints([x.valid]).includes(p))
+      .flatMap((x) => [
+        ...[...x.sources].map((k) => ({ key: k })),
+        ...endpoints([x.valid]).flatMap((end) =>
+          [...(lines?.get(end)?.by ?? [])].map((k) => ({ key: k, end })),
+        ),
+      ]);
   }
 
   /**
@@ -1686,7 +1704,30 @@ class Replay {
     // Not told apart by the evaluation: an item's own start or end.
     if (line === undefined || line.own) return true;
     // Through a constant too, also one the deletion took: whoever stated its end, not deleted, still does.
-    return [...line.by, ...(line.whole ?? [])].some((k) => !this.deletedKey(k) && this.given(k, p));
+    return (
+      [...line.by].some((k) => !this.deletedKey(k) && this.given(k, p)) || this.statedAlong(key, p)
+    );
+  }
+
+  /**
+   * Whether day `p` is stated by a contribution not deleted that `key` names for another of its
+   * days: one that begins or ends there as a whole, or whose item named has that end too, given by
+   * somebody who stands. Another item of it, cut there by another write, does not state the day
+   * (03-deletion «Carried values», 09 §3.5).
+   */
+  statedAlong(key: string, p: Point): boolean {
+    return [...(this.rec.lines.get(key) ?? [])]
+      .flatMap(([q, line]) => (line.own ? [] : [...line.by].flatMap((k) => this.namedFor(k, q))))
+      .filter((x) => !this.deletedKey(x.key))
+      .some(
+        ({ key: k, end }) =>
+          this.endingWhole(k, p).some((y) => !this.deletedKey(y) && this.given(y, p)) ||
+          (end !== undefined &&
+            (this.rec.writeTime.get(k) ?? []).some((x) =>
+              [end, p].every((q) => endpoints([x.valid]).includes(q)),
+            ) &&
+            this.given(k, p)),
+      );
   }
 
   /**
