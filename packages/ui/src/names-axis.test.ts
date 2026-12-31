@@ -37,15 +37,33 @@ describe("isOfNames", () => {
 });
 
 describe("namesWithRoom", () => {
-  it("on one line, on two, then shortened", () => {
-    expect(shown(["Ann", "Bo"], 200)).toEqual({ rows: [0, 1], labels: ["Ann", "Bo"] });
-    expect(shown(["Family dinner", "Bo"], 140).labels).toEqual(["Family\ndinner", "Bo"]);
-    expect(shown(["Family dinner outside", "Bo"], 140).labels[0]).toBe("Family\ndinner o…");
-    expect(shown(["家庭聚餐与外出", "吃饭"], 100).labels).toEqual(["家庭聚\n餐与外…", "吃饭"]);
-    // A word longer than the room is cut inside, not for its last letter or two.
-    expect(shown(["Extraordinarily", "Bo"], 140).labels[0]).toBe("Extraord-\ninarily");
-    expect(shown(["Clothes", "Bo"], 100).labels[0]).toBe("Clot-\nhes");
-    expect(shown(["Dining out", "Bo"], 90).labels[0]).toBe("Din-\ning…");
+  it("on one line, or on two as even as can be, broken between words or Chinese characters", () => {
+    const usual = { rows: [0, 1], size: 11.5 };
+    expect(shown(["Ann", "Bo"], 200)).toEqual({ ...usual, labels: ["Ann", "Bo"] });
+    expect(shown(["Family dinner", "Bo"], 140)).toEqual({
+      ...usual,
+      labels: ["Family\ndinner", "Bo"],
+    });
+    expect(shown(["Out for a meal", "Bo"], 140).labels[0]).toBe("Out for\na meal");
+    // No character by itself on the second line where it can be helped, and no comma at its beginning.
+    expect(shown(["欧阳文静", "周末聚餐吧"], 80).labels).toEqual(["欧阳\n文静", "周末聚\n餐吧"]);
+    expect(shown(["水果，肉", "Bo"], 80).labels[0]).toBe("水果，\n肉");
+  });
+
+  it("smaller where that is enough, then shortened, never cut inside a word without saying so", () => {
+    // 42 pixels of 40: they fit in the smaller size.
+    expect(shown(["Health", "Travel"], 84)).toEqual({
+      rows: [0, 1],
+      labels: ["Health", "Travel"],
+      size: 10.5,
+    });
+    expect(shown(["Subscriptions", "Bo"], 100)).toEqual({
+      rows: [0, 1],
+      labels: ["Subscr…", "Bo"],
+      size: 10.5,
+    });
+    expect(shown(["Dining out with friends", "Bo"], 100).labels[0]).toBe("Dining\nout wi…");
+    expect(shown(["家庭聚餐与外出活动", "吃饭"], 90).labels[0]).toMatch(/^\S{3}\n\S{2,3}…$/);
   });
 
   it("the largest that have room, in the order given, the first of equals", () => {

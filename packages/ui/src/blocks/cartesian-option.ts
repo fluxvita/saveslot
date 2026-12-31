@@ -140,6 +140,7 @@ export function cartesianOption({
   even,
   snug = false,
   names,
+  nameSize,
 }: {
   readonly block: ChartBlockType;
   readonly plot: Plotted;
@@ -154,6 +155,8 @@ export function cartesianOption({
   readonly snug?: boolean;
   /** What is written under each bar, on an axis of names. */
   readonly names?: readonly string[] | undefined;
+  /** Of these, in pixels. */
+  readonly nameSize?: number | undefined;
 }): Record<string, unknown> {
   const { rows, time } = plot;
   const surfaceBg = surfaceBgColor(mode);
@@ -651,6 +654,7 @@ export function cartesianOption({
           ? {
               interval: 0,
               hideOverlap: false,
+              ...(nameSize !== undefined ? { fontSize: nameSize } : {}),
               margin: 10,
               lineHeight: 14,
               formatter: (v: string) =>

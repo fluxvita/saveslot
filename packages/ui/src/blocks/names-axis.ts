@@ -19,49 +19,58 @@ export function isOfNames(column: ArtifactColumn | undefined, labels: readonly s
   return labels.length > 0 && !labels.every((x) => PERIOD.test(x.trim()));
 }
 
-/** Of a name on the axis, in pixels: narrower than this it is not shortened, fewer bars are drawn. */
+/** The size of the names, in pixels, and the one tried where they do not fit in that. */
+export const NAME_SIZE = 11.5;
+const SMALLER = 10.5;
+/** What a bar has for its name, in pixels: with less it is not shortened, fewer bars are drawn. */
 const NARROWEST_NAME = 40;
 /** Between two names. */
-const GAP = 6;
+const GAP = 3;
 
+/** How wide a text is in `NAME_SIZE`. */
 type Measure = (text: string) => number;
+
+interface Written {
+  readonly text: string;
+  /** Not shortened. */
+  readonly whole: boolean;
+}
 
 /** `text`, shortened with an ellipsis where it is wider than `room`. */
 function shortened(text: string, room: number, measure: Measure): string {
   if (measure(text) <= room) return text;
   const chars = [...text];
-  while (chars.length > 1 && measure(`${chars.join("")}…`) > room) chars.pop();
+  while (chars.length > 1 && measure(`${chars.join("").trimEnd()}…`) > room) chars.pop();
   return `${chars.join("").trimEnd()}…`;
 }
 
 const WIDE = /[\u2e80-\uffef]/;
+/** What does not begin a line. */
+const CLOSES = /[，。、：；！？）」』】》％]/;
 
-/** On one line, else on two, the second shortened. */
-function onTwoLines(text: string, room: number, measure: Measure): string {
-  if (measure(text) <= room) return text;
+/**
+ * On one line, else on two that are as even as can be: broken at a space, or next to a character that is
+ * a word by itself, never inside a word. Where two are not enough either, the end is left out.
+ */
+function written(name: string, room: number, measure: Measure): Written {
+  const text = name.trim();
+  if (measure(text) <= room) return { text, whole: true };
   const chars = [...text];
-  let fits = 0;
-  while (fits < chars.length && measure(chars.slice(0, fits + 1).join("")) <= room) fits++;
-  // Between two words, or next to a character that is one by itself.
-  let at = 0;
-  for (let i = Math.max(1, fits); i > 0; i--) {
-    const before = chars[i - 1] ?? "";
-    const after = chars[i] ?? "";
-    if (/[\s\-/]/.test(before) || /\s/.test(after) || WIDE.test(before) || WIDE.test(after)) {
-      at = i;
-      break;
-    }
+  let even: { readonly text: string; readonly width: number } | undefined;
+  let first: string | undefined;
+  for (let i = 1; i < chars.length; i++) {
+    const [before, after] = [chars[i - 1] ?? "", chars[i] ?? ""];
+    if (/\s/.test(after) || CLOSES.test(after)) continue;
+    if (!/\s/.test(before) && !WIDE.test(before) && !WIDE.test(after)) continue;
+    const [a, b] = [chars.slice(0, i).join("").trimEnd(), chars.slice(i).join("")];
+    if (measure(a) > room) break;
+    first = `${a}\n${shortened(b, room, measure)}`;
+    const width = Math.max(measure(a), measure(b));
+    if (width <= room && (even === undefined || width <= even.width))
+      even = { text: `${a}\n${b}`, width };
   }
-  if (at === 0) {
-    // Inside a word: with a hyphen, and not for a letter or two of it.
-    const end = chars.findIndex((c) => /\s/.test(c));
-    at = Math.min(Math.max(1, fits), Math.max(1, (end < 0 ? chars.length : end) - 3));
-    while (at > 1 && measure(`${chars.slice(0, at).join("")}-`) > room) at--;
-    const rest = shortened(chars.slice(at).join(""), room, measure);
-    return `${chars.slice(0, at).join("")}-\n${rest}`;
-  }
-  const first = chars.slice(0, at).join("").trimEnd();
-  return `${first}\n${shortened(chars.slice(at).join("").trimStart(), room, measure)}`;
+  if (even !== undefined) return { text: even.text, whole: true };
+  return { text: first ?? shortened(text, room, measure), whole: false };
 }
 
 export interface NamesShown {
@@ -69,6 +78,8 @@ export interface NamesShown {
   readonly rows: readonly number[];
   /** What is written under each of them. */
   readonly labels: readonly string[];
+  /** Of the labels, in pixels. */
+  readonly size: number;
 }
 
 /**
@@ -81,15 +92,23 @@ export function namesWithRoom(
   width: number,
   measure: Measure,
 ): NamesShown {
-  const size = (i: number) => sizes[i] ?? Number.NEGATIVE_INFINITY;
-  const largest = names
-    .map((_, i) => i)
-    .sort((a, b) => (size(a) === size(b) ? a - b : size(b) - size(a)));
+  const of = (i: number) => sizes[i] ?? Number.NEGATIVE_INFINITY;
+  const largest = names.map((_, i) => i).sort((a, b) => (of(a) === of(b) ? a - b : of(b) - of(a)));
   for (let n = names.length; ; n--) {
     const rows = largest.slice(0, n).sort((a, b) => a - b);
-    const room = width / n - GAP;
-    const labels = rows.map((i) => onTwoLines(names[i] ?? "", room, measure));
-    if (n <= 1 || room + GAP >= NARROWEST_NAME || !labels.some((x) => x.endsWith("…")))
-      return { rows, labels };
+    const each = width / n;
+    const inSize = (size: number) => {
+      const labels = rows.map((i) =>
+        written(names[i] ?? "", each - GAP, (text) => (measure(text) * size) / NAME_SIZE),
+      );
+      return {
+        shown: { rows, labels: labels.map((x) => x.text), size },
+        whole: labels.every((x) => x.whole),
+      };
+    };
+    const usual = inSize(NAME_SIZE);
+    if (usual.whole) return usual.shown;
+    const smaller = inSize(SMALLER);
+    if (smaller.whole || n <= 1 || each >= NARROWEST_NAME) return smaller.shown;
   }
 }

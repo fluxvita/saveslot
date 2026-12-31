@@ -34,7 +34,7 @@ import {
   resolveBand,
   type ThemeMode,
 } from "./echarts-setup.ts";
-import { namesWithRoom } from "./names-axis.ts";
+import { NAME_SIZE, namesWithRoom } from "./names-axis.ts";
 import type { QueryRow } from "./outcome.ts";
 import { NARROWEST_BAR, type TimedRows } from "./time-axis.ts";
 
@@ -197,7 +197,7 @@ function measureIn(chart: echarts.ECharts): (text: string) => number {
   const context = document.createElement("canvas").getContext("2d");
   if (context === null) return textWidth;
   const { fontFamily } = (chart.getOption()["textStyle"] ?? {}) as { fontFamily?: string };
-  context.font = `11.5px ${fontFamily ?? "sans-serif"}`;
+  context.font = `${NAME_SIZE}px ${fontFamily ?? "sans-serif"}`;
   return (text) => context.measureText(text).width;
 }
 
@@ -274,7 +274,13 @@ function CartesianChartBox({
     const draw = (
       even: boolean,
       snug = false,
-      of: { readonly plot: Plotted; readonly names?: readonly string[] } = { plot },
+      of: {
+        readonly plot: Plotted;
+        readonly names?: readonly string[];
+        readonly nameSize?: number;
+      } = {
+        plot,
+      },
     ) =>
       chart.setOption(
         cartesianOption({
@@ -299,7 +305,11 @@ function CartesianChartBox({
         names.length > 1 ? Math.abs(x(1) - x(0)) * names.length : Math.max(1, el.clientWidth - 60);
       const shown = namesWithRoom(names, barSizes(block, plot.rows), width, measureIn(chart));
       const rows = shown.rows.map((i) => plot.rows[i] as QueryRow);
-      draw(false, false, { plot: { rows, time: undefined }, names: shown.labels });
+      draw(false, false, {
+        plot: { rows, time: undefined },
+        names: shown.labels,
+        nameSize: shown.size,
+      });
       setDrawn(rows.length < names.length ? rows.length : undefined);
       setEven(undefined);
       return;

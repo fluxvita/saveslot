@@ -79,6 +79,6 @@ if (root !== null)
       }
       truncated={false}
       mode="light"
-      locale="en"
+      locale={asked.get("locale") === "zh-CN" ? "zh-CN" : "en"}
     />,
   );
