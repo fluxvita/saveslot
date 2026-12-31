@@ -2,10 +2,10 @@
 // 02-architecture §5 `web_sessions`, `web_codes`, §12 «Signing out»): the "web" group of the
 // control database's tables, its format `web_format` in `control_meta`, made only in a deployment
 // that turns the viewer on. A one-time code is issued for a login and a `code_challenge`; redeemed
-// once with its verifier, it gives a web session of 12 hours. Both are voided with the login they
-// came from, by the authorization server's sign-out (`voidWebFor`, called by `voidLoginGrants`), by
-// a password change, and all at once by `server web revoke-all`. Codes and session tokens are
-// random, 256 bits; the tables keep their SHA-256 only.
+// once with its verifier, it gives a web session, which lasts as long as it is used. Both are voided
+// with the login they came from, by the authorization server's sign-out (`voidWebFor`, called by
+// `voidLoginGrants`), by a password change, and all at once by `server web revoke-all`. Codes and
+// session tokens are random, 256 bits; the tables keep their SHA-256 only.
 //
 // Whether the group is there is read in the transaction that voids, never kept in a process: a
 // deployment that turned the viewer on and off again still has sessions to void, and in a rolling
@@ -37,8 +37,16 @@ const INIT_LOCK = 0x5361_7665_5765_6231n;
 
 /** A one-time code's lifetime (02-sessions §2.1). */
 export const WEB_CODE_SECONDS = 60;
-/** A web session's lifetime, from its redemption; not renewed (02-sessions §2.3). */
-export const WEB_SESSION_SECONDS = 12 * 60 * 60;
+const DAY = 24 * 60 * 60;
+/** How long a web session lasts without use, and at most from its redemption (02-sessions §2.3). */
+export const WEB_SESSION_IDLE_SECONDS = 30 * DAY;
+export const WEB_SESSION_MAX_SECONDS = 180 * DAY;
+/** How far its end moves at least, so that it moves once a day at most. */
+export const WEB_SESSION_STEP_SECONDS = DAY;
+/** How long after its end a session is still told as expired, not as unknown. */
+export const WEB_SESSION_KEPT_SECONDS = 30 * DAY;
+/** How long its login's verified address counts, from its redemption (12-artifacts/06-sharing §1). */
+export const WEB_SESSION_EMAIL_SECONDS = 12 * 60 * 60;
 
 /**
  * What format 2 adds, the same where the tables are made and where they upgrade. Both are empty in
@@ -225,8 +233,13 @@ export interface WebSessionRow {
    * renamed meanwhile shows its old name until the session ends.
    */
   readonly name: string;
-  /** The verified email address of its login, in the form addresses are compared in; never logged. */
+  /**
+   * The verified email address of its login, in the form addresses are compared in, while it counts;
+   * never logged.
+   */
   readonly email?: string;
+  /** Its external login was too long ago to tell its address: signing in again does. */
+  readonly emailExpired?: true;
   /** Its external login said nothing of when the person signed in: no login of it is ever fresh. */
   readonly noAuthTime?: true;
   readonly establishedAt: string;
@@ -242,6 +255,23 @@ const noAuthTime = (
   hasAuthTime: boolean | null,
 ): Pick<WebSessionRow, "noAuthTime"> =>
   (sid ?? null) !== null && hasAuthTime === false ? { noAuthTime: true } : {};
+
+/**
+ * What a session's row says of its address at `now`. After its time nothing is said of one that had
+ * none either: it may have been verified since. A local account's login never gives any.
+ */
+export function emailOf(
+  s: {
+    readonly email: string | null;
+    readonly login_sid: string | null;
+    readonly established_at: string;
+  },
+  now: string,
+): Pick<WebSessionRow, "email" | "emailExpired"> {
+  if (plusSeconds(s.established_at, WEB_SESSION_EMAIL_SECONDS) > now)
+    return s.email === null ? {} : { email: s.email };
+  return s.login_sid === null ? {} : { emailExpired: true };
+}
 
 /** The purpose the CSRF key is derived from the handle key for (02-sessions §2.2 "web CSRF"). */
 export const WEB_CSRF_PURPOSE = "web-csrf";
@@ -346,7 +376,7 @@ export class WebSessions {
     const row = found.rows[0];
     if (row === undefined) throw new WebCodeError("code_invalid", "unknown");
     // Redeemed already: refused, and the first redemption's session deleted, whether or not the
-    // login is still there (an external login's lasts 10 minutes, a session 12 hours). Takes no
+    // login is still there (an external login's lasts 10 minutes, less than a session). Takes no
     // login's lock: it only deletes.
     if (row.used) {
       await this.#db.write((tx) => endSessions(tx, "code_hash = $1", [hash]));
@@ -379,7 +409,7 @@ export class WebSessions {
         if (!VERIFIER.test(o.verifier) || s256(o.verifier) !== code.code_challenge)
           return { refused: new WebCodeError("code_invalid", "verifier_mismatch") };
         const token = randomPart();
-        const expiresAt = plusSeconds(o.now, WEB_SESSION_SECONDS);
+        const expiresAt = plusSeconds(o.now, WEB_SESSION_IDLE_SECONDS);
         await tx.query(
           `INSERT INTO web_sessions
              (token_hash, user_id, login, login_sid, name, code_hash, established_at, expires_at,
@@ -399,7 +429,13 @@ export class WebSessions {
           ],
         );
         if (o.replaces !== undefined) {
-          await endSessions(tx, "token_hash = $1", [tokenHash(o.replaces)]);
+          // One that had expired voids nothing: what it asked for goes on waiting (08 §3.2).
+          const old = tokenHash(o.replaces);
+          await tx.query("DELETE FROM web_sessions WHERE token_hash = $1 AND expires_at <= $2", [
+            old,
+            o.now,
+          ]);
+          await endSessions(tx, "token_hash = $1", [old]);
         }
         return {
           token,
@@ -469,22 +505,53 @@ export class WebSessions {
       login: s.login,
       sid: s.login_sid ?? undefined,
       name: s.name,
-      ...(s.email === null ? {} : { email: s.email }),
+      ...emailOf(s, now),
       ...noAuthTime(s.login_sid, s.has_auth_time),
       establishedAt: s.established_at,
       expiresAt: s.expires_at,
     };
   }
 
-  /** Expired codes and sessions deleted (the periodic sweep): how many of each. */
+  /**
+   * The session of `token`, just authenticated as `s`, was used: its end moved to 30 days from now,
+   * never past 180 days from its redemption, and only where that moves it by a day or more, so once
+   * a day at most. By a condition on the row, for several processes at once; a session voided or
+   * expired meanwhile stays so. The cookie outlasts every end it can have, and is not set again.
+   */
+  async renew(token: string, s: Pick<WebSessionRow, "establishedAt" | "expiresAt">, now: string) {
+    checkNow(now);
+    const age = (Date.parse(now) - Date.parse(s.establishedAt)) / 1000;
+    const end = plusSeconds(now, Math.min(WEB_SESSION_IDLE_SECONDS, WEB_SESSION_MAX_SECONDS - age));
+    const before = plusSeconds(end, -WEB_SESSION_STEP_SECONDS);
+    if (s.expiresAt > before) return;
+    await this.#db.write((tx) =>
+      tx.query(
+        `UPDATE web_sessions SET expires_at = $2
+           WHERE token_hash = $1 AND expires_at > $3 AND expires_at <= $4`,
+        [tokenHash(token), end, now, before],
+      ),
+    );
+  }
+
+  /** The expired session of `token` signed out of: deleted, and what it asked for voided. */
+  async forget(token: string, now: string): Promise<void> {
+    checkNow(now);
+    await this.#db.write((tx) =>
+      endSessions(tx, "token_hash = $1 AND expires_at <= $2", [tokenHash(token), now]),
+    );
+  }
+
+  /** What `sweepWebSessions` does: how many codes and sessions deleted. */
   sweep(now: string): Promise<{ readonly codes: number; readonly sessions: number }> {
     return sweepWebSessions(this.#db, now);
   }
 }
 
 /**
- * The periodic sweep (02-architecture §5 `web_codes`): codes and sessions past their expiry
- * deleted; how many of each. Nothing when the group is not there (read in the transaction).
+ * The periodic sweep (02-architecture §5 `web_codes`): codes past their expiry deleted, and
+ * sessions 30 days past theirs; how many of each. Until then an expired session's row stays, for a
+ * page to be told `expired` and not a sign-out, without the name and the address. Nothing when the
+ * group is not there (read in the transaction).
  */
 export async function sweepWebSessions(
   db: ControlDb,
@@ -499,6 +566,11 @@ export async function sweepWebSessions(
     );
     const s = await tx.query<{ n: number }>(
       "WITH gone AS (DELETE FROM web_sessions WHERE expires_at <= $1 RETURNING 1) SELECT count(*)::int AS n FROM gone",
+      [plusSeconds(now, -WEB_SESSION_KEPT_SECONDS)],
+    );
+    await tx.query(
+      `UPDATE web_sessions SET name = '', email = NULL
+         WHERE expires_at <= $1 AND (name <> '' OR email IS NOT NULL)`,
       [now],
     );
     return { codes: Number(c.rows[0]?.n ?? 0), sessions: Number(s.rows[0]?.n ?? 0) };

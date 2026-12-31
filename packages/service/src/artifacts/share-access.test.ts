@@ -223,7 +223,8 @@ beforeAll(async () => {
     await sql(
       `INSERT INTO web_sessions (token_hash, user_id, login, name, code_hash, established_at,
          expires_at, email) VALUES ($1, $1, $1, $2, $1, $3, '2999-01-01T00:00:00.000Z', $4)`,
-      [u, nameOf(u), NOW, EMAIL[u] ?? OWNER],
+      // Just now by the control database's clock, which judges how old an address is.
+      [u, nameOf(u), new Date().toISOString(), EMAIL[u] ?? OWNER],
     );
   const kinds = { artifact: artifactAccess({ role: DEFAULT_APP_ROLE }) };
   const invitations = new Invitations(db, kinds);
@@ -654,6 +655,22 @@ describe("an Artifact shared with people by their address", () => {
         expect(new Set(without.map((x) => JSON.stringify(x)))).toEqual(
           new Set([JSON.stringify({ ...none, noEmail: true })]),
         );
+        // Signed in too long ago: said of an external login's session, of a real link or not.
+        const old = (sid: string | null, ago: number) =>
+          sql("UPDATE web_sessions SET login_sid = $2, established_at = $3 WHERE user_id = $1", [
+            BEN,
+            sid,
+            new Date(Date.now() - ago * 3_600_000).toISOString(),
+          ]);
+        await old("sid-1", 13);
+        const late = await others();
+        await old(null, 13);
+        const local = await others();
+        await old(null, 0);
+        expect([late, local].map((x) => [...new Set(x.map((y) => JSON.stringify(y)))])).toEqual([
+          [JSON.stringify({ ...none, emailExpired: true })],
+          [JSON.stringify({ ...none, noEmail: true })],
+        ]);
         // No tenant is opened for someone the index has no row of.
         const before = uses;
         await others();
@@ -1047,6 +1064,38 @@ describe("an Artifact shared with people by their address", () => {
           shown_as: "li***@example.com",
         });
         expect(await ask(operations(false), "artifact.shares")).not.toHaveProperty("shown_as");
+      },
+      T,
+    );
+
+    it(
+      "signed in too long ago for its address: said in place of the name, nobody added; one paused is resumed all the same",
+      async () => {
+        const run = (operation: "artifact.shares" | "artifact.share", p = {}, byEmail = true) =>
+          operations(byEmail).run({
+            operation,
+            user: t.user,
+            tenant: t.tenant,
+            call: { ctx: call().ctx, params: { id: artifact, ...p } } as never,
+            web: { session: "ab12", emailExpired: true },
+            warn: () => {},
+          }) as Promise<Loose>;
+        const share = await opened();
+        const got = await run("artifact.shares");
+        expect(got).toMatchObject({ verified_email_expired: true, can_add: true });
+        expect(got).not.toHaveProperty("shown_as");
+        const adding = { email: "ben@example.com", acceptance: got.acceptance };
+        expect(await refusal(run("artifact.share", adding))).toBe("verified_email_expired");
+        expect(await inForce()).toEqual([share]);
+        // Where no address is trusted, signing in again would change nothing.
+        expect(await run("artifact.shares", {}, false)).not.toHaveProperty(
+          "verified_email_expired",
+        );
+        await change('"column":"item"', '"column":"amount"');
+        const [paused] = (await run("artifact.shares")).shares;
+        expect(paused.state).toBe("paused");
+        const again = await run("artifact.share", { share, acceptance: paused.acceptance });
+        expect(again.state).toBe("active");
       },
       T,
     );
