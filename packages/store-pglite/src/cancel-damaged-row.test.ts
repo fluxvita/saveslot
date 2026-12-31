@@ -24,6 +24,7 @@ import {
   drop,
   end,
   FILLED,
+  HOW,
   holding,
   type Kind,
   now,
@@ -461,6 +462,30 @@ it(
     await w("said two", [{ table: "budget", ...target, ver, intent: "revoke" }]);
     await draft([budget([AMOUNT, NOTE, FILLED], "none")]);
     await w("said three", [
+      { table: "budget", ...target, ver, set: { amount: "b" }, intent: "update" },
+    ]);
+    await same();
+  },
+  T,
+);
+
+// Nor does a deletion or its cancellation open one: the write after them does.
+it.each(HOW)(
+  "a cell without a value of a field added since is that of the write after a deletion %s",
+  async (how) => {
+    await draft([budget([AMOUNT, NOTE], "none")]);
+    const { target, ver } = (
+      await w("said one", [{ table: "budget", set: { amount: "a" }, intent: "insert" }])
+    ).ops[0];
+    const seen = (
+      await w("said two", [
+        { table: "budget", ...target, ver, set: { note: "n" }, intent: "update" },
+      ])
+    ).ops[0];
+    await w("said three", [{ table: "budget", ...target, ver: seen.ver, intent: "revoke" }]);
+    await draft([budget([AMOUNT, NOTE, FILLED], "none")]);
+    await end(how, (await drop("said two")).id);
+    await w("said four", [
       { table: "budget", ...target, ver, set: { amount: "b" }, intent: "update" },
     ]);
     await same();
