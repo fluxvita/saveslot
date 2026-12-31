@@ -7,7 +7,7 @@ export interface WebSession {
   /** id: the user ID (u_…); name: the account name, or the display name an external login gave. */
   user: { id: string; name: string };
   mode: "local" | "server";
-  /** When it expires; not renewed. */
+  /** When it expires; in server mode it moves as the session is used (13-web-viewer/02-sessions §2.3). */
   expires_at: string;
   /** Server mode only: sent in `X-CSRF-Token` with every non-GET request. */
   csrf?: string;

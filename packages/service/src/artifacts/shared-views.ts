@@ -49,6 +49,11 @@ export class SharedViews {
     if (r.is === "own") return { own: r.artifact };
     if (r.is === "shared") return signView(this.#d.keys, { ...who, share: r.share }, this.#d.now());
     // Of the session alone: said for a link that is real and for one that is not.
+    if (r.emailExpired)
+      throw new ContractError("not_found", "no such share", {
+        reason: "share",
+        verified_email_expired: true,
+      });
     throw r.noEmail
       ? new ContractError("not_found", "no such share", {
           reason: "share",

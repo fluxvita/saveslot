@@ -446,7 +446,7 @@ describe("in the control database only", () => {
     expect((await b.ops.get(USER, p.id))?.status).toBe("voided");
   });
 
-  it("a session swept after its 12 hours is no sign-out: one released waits again", async () => {
+  it("an expired session swept is no sign-out: one released waits again", async () => {
     const p = await b.ops.begin(asked());
     await b.ops.claim(USER, p.id);
     await db.write((tx) => tx.query("DELETE FROM web_sessions WHERE token_hash = 's1'"));

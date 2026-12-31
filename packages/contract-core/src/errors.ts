@@ -101,6 +101,7 @@ export const DOMAIN_ERROR_REASONS = {
     "too_many_shares",
     "own_email",
     "no_verified_email",
+    "verified_email_expired",
     "already_has_access",
     "share_withdrawn",
     "share_unavailable",

@@ -398,6 +398,11 @@ export interface ArtifactSharesResult {
    */
   shown_as?: string;
   /**
+   * The web session was signed in too long ago for its verified address to count: signing in again
+   * gives `shown_as`, and nobody can be added before. To a web session only.
+   */
+  verified_email_expired?: true;
+  /**
    * What the other account would see were it shared, confirmed or resumed now, of the same share
    * hash as each `acceptance` of this answer. Exactly one of this and `blocked` is given.
    */

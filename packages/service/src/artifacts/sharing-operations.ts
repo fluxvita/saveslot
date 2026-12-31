@@ -33,10 +33,11 @@ export const isSharing = (o: Operation): o is SharingOperation => Object.hasOwn(
 
 type Warn = (event: string, fields: Readonly<Record<string, string>>) => void;
 
-/** A web session: the hash of its token, and the verified address of its login. */
+/** A web session: the hash of its token, and the verified address of its login while it counts. */
 export interface WebAsker {
   readonly session: string;
   readonly email?: string;
+  readonly emailExpired?: true;
 }
 
 export interface SharingCall {
@@ -99,6 +100,7 @@ export class SharingOperations {
     const p = o.call.params;
     keysOnly(p, KEYS[o.operation]);
     const sharer = this.#byEmail ? o.web?.email : undefined;
+    const expired = this.#byEmail && o.web?.emailExpired === true;
     switch (o.operation) {
       case "artifact.shares": {
         const id = text(p, "id");
@@ -107,13 +109,18 @@ export class SharingOperations {
           ...(await this.#sharing.list(o.tenant, id, offer)),
           ...(await this.#publishing.state(o.tenant, id, offer)),
           ...(sharer !== undefined ? { shown_as: maskedEmail(sharer) } : {}),
+          ...(expired ? { verified_email_expired: true } : {}),
         };
       }
       case "artifact.share": {
         const at = { artifact: text(p, "id"), acceptance: text(p, "acceptance"), ...named(p) };
-        return "share" in at
-          ? this.#sharing.resume(o.tenant, at)
-          : this.#sharing.add(o.tenant, { ...at, ...(sharer !== undefined ? { sharer } : {}) });
+        if ("share" in at) return this.#sharing.resume(o.tenant, at);
+        // Not added without a name instead, nor with an address that may be another's by now.
+        if (expired)
+          throw new ContractError("invalid_argument", "sign in again to add people", {
+            reason: "verified_email_expired",
+          });
+        return this.#sharing.add(o.tenant, { ...at, ...(sharer !== undefined ? { sharer } : {}) });
       }
       case "artifact.share_preview":
         return this.#sharing.preview(o.tenant, {
