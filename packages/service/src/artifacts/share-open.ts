@@ -8,6 +8,7 @@ import { maskedEmail } from "../email-address.ts";
 import { accountActive, CLOCK } from "../invitations.ts";
 import type { ControlDb } from "../server-control-plane.ts";
 import type { TenantPool } from "../tenant-pool.ts";
+import { emailOf } from "../web-sessions.ts";
 import { ownerCall } from "./share-access.ts";
 import { shareNow } from "./share-owner.ts";
 import { claimRow, openable } from "./share-rows.ts";
@@ -37,7 +38,12 @@ export type Opened =
    * Nothing for them, whatever the reason. `noEmail` is of their session alone, and so says nothing
    * of the link.
    */
-  | { readonly is: "none"; readonly noEmail: boolean };
+  | {
+      readonly is: "none";
+      readonly noEmail: boolean;
+      /** Its address counts no more, and may open this link after signing in again; of the session alone. */
+      readonly emailExpired?: true;
+    };
 
 /** How often a claim that lost to another is judged again. */
 const TRIES = 3;
@@ -46,6 +52,7 @@ interface Session {
   readonly user: UserId;
   readonly name: string;
   readonly email?: string;
+  readonly emailExpired?: true;
 }
 
 /** An account's name as the owner is told it: masked wherever something reads as an address. */
@@ -59,8 +66,15 @@ export class SharedOpening {
 
   /** The web session, by its token's hash, while it lasts. */
   async #session(tx: ReadTx, hash: string): Promise<Session | undefined> {
-    const r = await tx.query<{ user_id: string; name: string; email: string | null }>(
-      `SELECT user_id, name, email FROM web_sessions
+    const r = await tx.query<{
+      user_id: string;
+      name: string;
+      email: string | null;
+      login_sid: string | null;
+      established_at: string;
+      now: string;
+    }>(
+      `SELECT user_id, name, email, login_sid, established_at, ${CLOCK} AS now FROM web_sessions
         WHERE token_hash = $1 AND expires_at > ${CLOCK}`,
       [hash],
     );
@@ -70,7 +84,7 @@ export class SharedOpening {
       : {
           user: s.user_id as UserId,
           name: s.name,
-          ...(this.#d.byEmail && s.email !== null ? { email: s.email } : {}),
+          ...(this.#d.byEmail ? emailOf(s, s.now) : {}),
         };
   }
 
@@ -105,7 +119,10 @@ export class SharedOpening {
           rows: await openable(tx, { tenant, artifact, ...s }),
         };
       });
-      const none = { is: "none", noEmail: found?.s.email === undefined } as const;
+      const none: Opened =
+        found?.s.emailExpired === true
+          ? { is: "none", noEmail: false, emailExpired: true }
+          : { is: "none", noEmail: found?.s.email === undefined };
       if (found === undefined) return none;
       if (found.own !== undefined) return { is: "own", artifact: found.own };
       const { s, at, rows } = found;

@@ -512,7 +512,7 @@ export async function claimOnPage(
 /**
  * What voiding does to a row. One waiting is voided. One executing goes on, as it cannot be stopped,
  * and is marked by an `ended_at`, which one executing has not otherwise: `settle` writes over it,
- * `release` voids it. The session's row being gone would not say so: one past its 12 hours is swept.
+ * `release` voids it. The session's row being gone would not say so: an expired one is swept in the end.
  */
 const VOID = `state = CASE state WHEN 'waiting' THEN 'voided' ELSE state END, ended_at = ${DATABASE_NOW}`;
 

@@ -109,6 +109,15 @@ it("the owner is told which is theirs; who may see nothing, the same whatever th
   });
 });
 
+it("whose sign-in is too long ago for its address is told that, and not to verify one", async () => {
+  opened = { is: "none", noEmail: false, emailExpired: true };
+  expect(await refusal(views("https://id.example/email").open(who, { token: "no" }))).toEqual({
+    code: "not_found",
+    reason: "share",
+    verified_email_expired: true,
+  });
+});
+
 it("opened by one of the two, named once", async () => {
   for (const p of [{}, { token: TOKEN, share: "sh_1" }, { token: 7 }, { next: "/" }])
     expect(await refusal(views().open(who, p))).toMatchObject({ code: "invalid_argument" });

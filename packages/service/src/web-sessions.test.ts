@@ -20,6 +20,7 @@ import { initLocalAccounts, type LocalAccounts, setLocalPassword } from "./local
 import { LOGIN_FORM_PURPOSE, LocalIdentity } from "./local-identity.ts";
 import { hashPassword, useScryptForTests } from "./local-passwords.ts";
 import { initOAuthTables, voidLoginGrants } from "./oauth-store.ts";
+import { ControlPendingOperations } from "./pending-operations.ts";
 import { initControlPlane } from "./server-control-plane.ts";
 import { tokenHash } from "./tokens.ts";
 import {
@@ -28,7 +29,10 @@ import {
   revokeAllWebSessions,
   sweepWebSessions,
   WEB_CODE_SECONDS,
-  WEB_SESSION_SECONDS,
+  WEB_SESSION_EMAIL_SECONDS,
+  WEB_SESSION_IDLE_SECONDS,
+  WEB_SESSION_KEPT_SECONDS,
+  WEB_SESSION_MAX_SECONDS,
   WebCodeError,
   type WebSessions,
 } from "./web-sessions.ts";
@@ -115,7 +119,7 @@ const refusal = async (p: Promise<unknown>) => {
 
 describe("a one-time code and its redemption", () => {
   it(
-    "redeemed with its verifier: a web session of 12 hours, the token shown once and kept as its hash",
+    "redeemed with its verifier: a web session of 30 days, the token shown once and kept as its hash",
     async () => {
       const s = await signedIn();
       const { verifier, challenge } = pkce();
@@ -133,10 +137,10 @@ describe("a one-time code and its redemption", () => {
         sid: undefined,
         name: s.name,
         establishedAt: at(5),
-        expiresAt: at(5 + WEB_SESSION_SECONDS),
+        expiresAt: at(5 + WEB_SESSION_IDLE_SECONDS),
       });
       expect(await web.sessionOf(r.token, at(10))).toEqual(r.session);
-      expect(await web.sessionOf(r.token, at(5 + WEB_SESSION_SECONDS))).toBeUndefined();
+      expect(await web.sessionOf(r.token, at(5 + WEB_SESSION_IDLE_SECONDS))).toBeUndefined();
       const kept = await db.read((tx) =>
         tx.query<{ token_hash: string }>("SELECT token_hash FROM web_sessions WHERE user_id = $1", [
           s.user,
@@ -250,7 +254,7 @@ describe("a one-time code and its redemption", () => {
         now: NOW,
       });
       const first = await web.redeem(identity, { code, verifier: p.verifier, now: NOW });
-      // The login ended (an external login lasts 10 minutes), its session 12 hours.
+      // The login ended (an external login lasts 10 minutes), its session goes on.
       await db.write((tx) => tx.query("DELETE FROM web_logins WHERE id = $1", [s.login]));
       expect(await refusal(web.redeem(identity, { code, verifier: p.verifier, now: NOW }))).toEqual(
         ["code_used", undefined],
@@ -382,6 +386,231 @@ describe("a one-time code and its redemption", () => {
       await expect(
         web.issueCode(identity, { user: s.user, login: s.login, challenge: p.challenge, now: NOW }),
       ).rejects.toMatchObject({ code: "login_ended" });
+    },
+    T,
+  );
+});
+
+const DAY = 24 * 60 * 60;
+/** A new sign-in's session, redeemed at `now`. */
+async function sessionAt(now = NOW, replaces?: string) {
+  const s = await signedIn();
+  await db.write((tx) =>
+    tx.query("UPDATE web_logins SET expires_at = '2099-01-01T00:00:00.000Z' WHERE id = $1", [
+      s.login,
+    ]),
+  );
+  const { verifier, challenge } = pkce();
+  const code = await web.issueCode(identity, { user: s.user, login: s.login, challenge, now });
+  const r = await web.redeem(identity, {
+    code,
+    verifier,
+    now,
+    ...(replaces !== undefined ? { replaces } : {}),
+  });
+  return { ...s, token: r.token };
+}
+const rowOf = async (token: string) =>
+  (
+    await db.read((tx) =>
+      tx.query<{ expires_at: string; name: string; email: string | null }>(
+        "SELECT expires_at, name, email FROM web_sessions WHERE token_hash = $1",
+        [tokenHash(token)],
+      ),
+    )
+  ).rows[0];
+/** Used at `seconds`, as a request of its page does: authenticated, then renewed. */
+const use = async (token: string, seconds: number) => {
+  const s = await web.sessionOf(token, at(seconds));
+  if (s === undefined) return undefined;
+  await web.renew(token, s, at(seconds));
+  return (await rowOf(token))?.expires_at;
+};
+
+describe("renewed while it is used", () => {
+  it(
+    "its end 30 days after the use, moved once a day at most; without use, over after 30 days",
+    async () => {
+      const { token } = await sessionAt();
+      expect(await use(token, DAY - 1)).toBe(at(30 * DAY));
+      expect(await use(token, DAY)).toBe(at(31 * DAY));
+      expect(await use(token, 2 * DAY - 1)).toBe(at(31 * DAY));
+      expect(await use(token, 30 * DAY)).toBe(at(60 * DAY));
+      expect(await web.sessionState(token, at(60 * DAY - 1))).toMatchObject({
+        name: `robin${names}`,
+      });
+      expect(await web.sessionState(token, at(60 * DAY))).toBe("expired");
+      expect(await use(token, 60 * DAY)).toBeUndefined();
+    },
+    T,
+  );
+
+  it(
+    "used every day, it never lasts past 180 days from its redemption, and at least 179",
+    async () => {
+      const { token } = await sessionAt();
+      let day = 0;
+      while ((await use(token, day * DAY + 7)) !== undefined) day++;
+      const end = (await rowOf(token))?.expires_at as string;
+      expect(end <= at(WEB_SESSION_MAX_SECONDS)).toBe(true);
+      expect(end > at(WEB_SESSION_MAX_SECONDS - DAY)).toBe(true);
+      expect(day).toBeGreaterThanOrEqual(179);
+    },
+    T,
+  );
+
+  it(
+    "two uses that read the row before either moved it: moved once, never back; one expired or voided meanwhile stays so",
+    async () => {
+      const { token, user } = await sessionAt();
+      const read = (await web.sessionOf(token, at(2 * DAY))) as NonNullable<
+        Awaited<ReturnType<WebSessions["sessionOf"]>>
+      >;
+      await Promise.all([
+        web.renew(token, read, at(2 * DAY + 5)),
+        web.renew(token, read, at(2 * DAY)),
+      ]);
+      const end = (await rowOf(token))?.expires_at as string;
+      expect([at(32 * DAY), at(32 * DAY + 5)]).toContain(end);
+      await web.renew(token, read, at(DAY));
+      expect((await rowOf(token))?.expires_at).toBe(end);
+      await web.renew(token, read, at(40 * DAY));
+      expect((await rowOf(token))?.expires_at).toBe(end);
+      await db.write((tx) => voidLoginGrants(tx, user, { all: true }, NOW));
+      await web.renew(token, read, at(3 * DAY));
+      expect(await rowOf(token)).toBeUndefined();
+    },
+    T,
+  );
+
+  it.each([
+    [
+      "a sign-out by its login",
+      (s: { user: UserId; login: string }) =>
+        db.write((tx) => voidLoginGrants(tx, s.user, { login: s.login }, at(100 * DAY))),
+    ],
+    [
+      "the platform's sign-out of its session",
+      (s: { user: UserId }) =>
+        db.write((tx) => voidLoginGrants(tx, s.user, { sid: "sid-9" }, at(100 * DAY))),
+    ],
+    [
+      "the platform's sign-out of every one",
+      (s: { user: UserId }) =>
+        db.write((tx) => voidLoginGrants(tx, s.user, { all: true }, at(100 * DAY))),
+    ],
+    [
+      "a password change",
+      (s: { name: string }) =>
+        setLocalPassword(accounts, {
+          name: s.name,
+          password: "another good passphrase",
+          now: at(100 * DAY),
+        }),
+    ],
+    ["revoke-all", () => revokeAllWebSessions(db)],
+  ] as const)(
+    "%s voids one renewed for 100 days, its login long gone, and one that expired",
+    async (_, end) => {
+      const s = await sessionAt();
+      const gone = await sessionAt();
+      await db.write(async (tx) => {
+        await tx.query("UPDATE web_sessions SET login_sid = 'sid-9' WHERE user_id = $1", [s.user]);
+        // Of the same login, expired: its row is still there.
+        await tx.query(
+          "UPDATE web_sessions SET user_id = $1, login = $2, login_sid = 'sid-9' WHERE user_id = $3",
+          [s.user, s.login, gone.user],
+        );
+        await tx.query("DELETE FROM web_logins WHERE id = $1", [s.login]);
+      });
+      for (let day = 20; day <= 100; day += 20) await use(s.token, day * DAY);
+      expect(await web.sessionState(s.token, at(100 * DAY))).toMatchObject({ user: s.user });
+      expect(await web.sessionState(gone.token, at(100 * DAY))).toBe("expired");
+      await end(s);
+      expect(await web.sessionState(s.token, at(100 * DAY))).toBeUndefined();
+      expect(await web.sessionState(gone.token, at(100 * DAY))).toBeUndefined();
+    },
+    T,
+  );
+
+  it(
+    "its address counts for 12 hours from the redemption, however it is renewed; then an external login's is said to be over, had it one or not",
+    async () => {
+      const { token } = await sessionAt();
+      const set = (sid: string | null, email: string | null) =>
+        db.write((tx) =>
+          tx.query("UPDATE web_sessions SET login_sid = $2, email = $3 WHERE token_hash = $1", [
+            tokenHash(token),
+            sid,
+            email,
+          ]),
+        );
+      const address = async (seconds: number) => {
+        const s = await web.sessionOf(token, at(seconds));
+        return [s?.email, s?.emailExpired];
+      };
+      await set("sid-1", "lin@example.com");
+      await use(token, 2 * DAY);
+      expect(await address(WEB_SESSION_EMAIL_SECONDS - 1)).toEqual(["lin@example.com", undefined]);
+      expect(await address(WEB_SESSION_EMAIL_SECONDS)).toEqual([undefined, true]);
+      expect(await address(20 * DAY)).toEqual([undefined, true]);
+      await set("sid-1", null);
+      expect(await address(1)).toEqual([undefined, undefined]);
+      expect(await address(WEB_SESSION_EMAIL_SECONDS)).toEqual([undefined, true]);
+      // A local account's login gives none, and signing in again would not either.
+      await set(null, null);
+      expect(await address(WEB_SESSION_EMAIL_SECONDS)).toEqual([undefined, undefined]);
+    },
+    T,
+  );
+
+  it(
+    "expired: told so for 30 days more, without the name and the address, then deleted",
+    async () => {
+      const { token } = await sessionAt();
+      const live = await sessionAt(at(29 * DAY));
+      await db.write((tx) => tx.query("UPDATE web_sessions SET email = 'lin@example.com'"));
+      const end = WEB_SESSION_IDLE_SECONDS;
+      expect((await sweepWebSessions(db, at(end - 1))).sessions).toBe(0);
+      expect(await rowOf(token)).toMatchObject({ email: "lin@example.com" });
+      expect((await sweepWebSessions(db, at(end))).sessions).toBe(0);
+      expect(await rowOf(token)).toMatchObject({ name: "", email: null });
+      expect(await rowOf(live.token)).toMatchObject({ name: live.name, email: "lin@example.com" });
+      expect(await web.sessionState(token, at(end + WEB_SESSION_KEPT_SECONDS - 1))).toBe("expired");
+      await sweepWebSessions(db, at(end + WEB_SESSION_KEPT_SECONDS));
+      expect(await web.sessionState(token, at(end + WEB_SESSION_KEPT_SECONDS))).toBeUndefined();
+      expect(await rowOf(live.token)).toBeDefined();
+    },
+    T,
+  );
+
+  it(
+    "replaced by a new sign-in: what it asked for goes on waiting if it had expired, and is voided if not",
+    async () => {
+      const ops = new ControlPendingOperations(db);
+      const tenant = `tn_${"6".repeat(26)}` as const;
+      await db.write((tx) =>
+        tx.query(
+          "INSERT INTO tenants (id, owner, cell, database, state) VALUES ($1, 'u_1', 'c', 'd', 'active')",
+          [tenant],
+        ),
+      );
+      for (const [later, want] of [
+        [WEB_SESSION_IDLE_SECONDS, "waiting"],
+        [DAY, "voided"],
+      ] as const) {
+        const old = await sessionAt();
+        const p = await ops.begin({
+          user: old.user,
+          tenant,
+          asker: { from: "viewer", session: tokenHash(old.token) },
+          kind: "connections.issue",
+          params: { v: 1, name: "phone", scopes: ["saveslot.read"] },
+        });
+        await sessionAt(at(later), old.token);
+        expect(await rowOf(old.token)).toBeUndefined();
+        expect((await ops.get(old.user, p.id))?.status).toBe(want);
+      }
     },
     T,
   );

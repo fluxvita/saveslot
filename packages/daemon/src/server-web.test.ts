@@ -372,13 +372,13 @@ describe("the web viewer's routes, server mode", () => {
       expect(r.status).toBe(200);
       const set = (r.headers["set-cookie"] as string[])[0] as string;
       expect(set).toMatch(/^__Host-saveslot-web=[^;]+; /);
-      for (const a of ["Path=/", "HttpOnly", "Secure", "SameSite=Strict", "Max-Age=43200"])
+      for (const a of ["Path=/", "HttpOnly", "Secure", "SameSite=Strict", "Max-Age=18144000"])
         expect(set).toContain(a);
       expect(set).not.toContain("Domain");
       expect(json(r).session).toEqual({
         user: { id: user, name: "robin" },
         mode: "server",
-        expires_at: "2026-12-14T21:00:00.000Z",
+        expires_at: "2027-01-13T09:00:00.000Z",
         csrf: expect.stringMatching(/^k[0-9a-f]{16}\.[A-Za-z0-9_-]{43}$/),
         features: [],
         help_url: "https://help.saveslot.example/viewer",
@@ -2171,7 +2171,10 @@ describe("the web viewer's routes, server mode", () => {
       );
       // Opening asks the control database's clock, which is not this server's.
       await store.write((tx) =>
-        tx.query("UPDATE web_sessions SET expires_at = '2099-01-01T00:00:00.000Z'"),
+        tx.query(
+          `UPDATE web_sessions SET established_at = '2098-12-31T00:00:00.000Z',
+             expires_at = '2099-01-01T00:00:00.000Z'`,
+        ),
       );
       // Added by an address, as whoever signed in with a verified one; seen before, and resumed after
       // what it gives changed. An external login gives the address: here it is written.
@@ -2295,6 +2298,88 @@ describe("the web viewer's routes, server mode", () => {
       for (let i = 0; i < 50 && (await seen()) === undefined; i++)
         await new Promise((x) => setTimeout(x, 20));
       expect(await seen()).toBe(NOW);
+    },
+    T,
+  );
+
+  it(
+    "a session's end moves with a request of its page, and not with one without the token, or one an open page makes by itself",
+    async () => {
+      const w = await signedIn();
+      const hash = createHash("sha256")
+        .update(w.cookie.split("=")[1] as string)
+        .digest("hex");
+      const OLD = "2026-12-24T09:00:00.000Z";
+      const RENEWED = "2027-01-13T09:00:00.000Z";
+      const set = (established: string, expires: string) =>
+        store.write((tx) =>
+          tx.query(
+            "UPDATE web_sessions SET established_at = $2, expires_at = $3 WHERE token_hash = $1",
+            [hash, established, expires],
+          ),
+        );
+      const end = async () =>
+        (
+          await store.read((tx) =>
+            tx.query<{ expires_at: string }>(
+              "SELECT expires_at FROM web_sessions WHERE token_hash = $1",
+              [hash],
+            ),
+          )
+        ).rows[0]?.expires_at;
+      const ask = async (method: string, path: string, headers: Record<string, string> = {}) => {
+        await set("2026-12-01T09:00:00.000Z", OLD);
+        const r = await send(s, {
+          method,
+          path,
+          headers: { cookie: w.cookie, origin: VIEWER, ...headers },
+        });
+        expect(r.headers["set-cookie"], path).toBeUndefined();
+        return [r.status, await end()];
+      };
+      const token = { "x-csrf-token": w.csrf };
+      expect(await ask("GET", "/web/slots", token)).toEqual([200, RENEWED]);
+      expect(await ask("GET", "/web/slots")).toEqual([200, OLD]);
+      expect(await ask("GET", "/web/slots", { "x-csrf-token": "k0.no" })).toEqual([
+        expect.any(Number),
+        OLD,
+      ]);
+      expect(await ask("GET", "/web/session", token)).toEqual([200, OLD]);
+      for (const wait of ["", "&wait_ms=1"])
+        expect(await ask("GET", `/web/activity?after=end${wait}`, token)).toEqual([200, OLD]);
+      expect(await ask("GET", `/web/confirmations/cf_${"0".repeat(32)}`, token)).toEqual([
+        expect.any(Number),
+        OLD,
+      ]);
+      expect(await ask("GET", "/web/no-such-thing", token)).toEqual([404, OLD]);
+
+      // Not past 180 days; a disabled account's is refused, and not moved.
+      await set("2026-06-27T09:00:00.000Z", "2026-12-20T09:00:00.000Z");
+      const slots = () => send(s, { path: "/web/slots", headers: { cookie: w.cookie, ...token } });
+      expect((await slots()).status).toBe(200);
+      expect(await end()).toBe("2026-12-24T09:00:00.000Z");
+      const state = (to: string) =>
+        store.write((tx) => tx.query("UPDATE accounts SET state = $2 WHERE id = $1", [user, to]));
+      await set("2026-12-01T09:00:00.000Z", OLD);
+      await state("disabled");
+      const off = await slots();
+      await state("active");
+      expect([off.status, json(off).error.reason, await end()]).toEqual([
+        401,
+        "account_disabled",
+        OLD,
+      ]);
+
+      // Expired is told from voided, and from no cookie.
+      await set("2026-12-01T09:00:00.000Z", NOW);
+      const why = async (headers: Record<string, string>) => {
+        const r = await send(s, { path: "/web/session", headers });
+        return [r.status, json(r).error.reason];
+      };
+      expect(await why({ cookie: w.cookie })).toEqual([401, "expired"]);
+      await store.write((tx) => tx.query("DELETE FROM web_sessions WHERE token_hash = $1", [hash]));
+      expect(await why({ cookie: w.cookie })).toEqual([401, "invalid"]);
+      expect(await why({})).toEqual([401, "missing"]);
     },
     T,
   );

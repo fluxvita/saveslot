@@ -23,7 +23,8 @@ import {
   type Operation,
   type SetCookie,
   setCookieHeader,
-  WEB_SESSION_SECONDS,
+  WEB_SESSION_KEPT_SECONDS,
+  WEB_SESSION_MAX_SECONDS,
   WebCodeError,
   type WebSessionRow,
   type WebSessions,
@@ -56,7 +57,7 @@ export interface ServerWebApi {
   readonly origin: string;
   /** The login entry a 401 names (`<service origin>/oauth/web`). */
   readonly login: string;
-  readonly sessions: Pick<WebSessions, "redeem">;
+  readonly sessions: Pick<WebSessions, "redeem" | "renew">;
   readonly identity: Pick<IdentityProvider, "inLogin" | "endLoginById">;
   /** The key for the CSRF token, derived from the handle key (`WEB_CSRF_PURPOSE`). */
   readonly csrf: DerivedKeys;
@@ -146,6 +147,12 @@ export function webSessionOut(
   };
 }
 
+/**
+ * The cookie outlasts the session however often it is renewed, and for as long as the service tells
+ * an expired one from none: it is set once, and says nothing of whether the session is good.
+ */
+const COOKIE_SECONDS = WEB_SESSION_MAX_SECONDS + WEB_SESSION_KEPT_SECONDS;
+
 const sessionCookie = (value: string, maxAgeSeconds: number): SetCookie => ({
   name: WEB_COOKIE,
   value,
@@ -191,7 +198,7 @@ export async function redeemWebSession(
     res,
     200,
     { session: webSessionOut(web, r.token, r.session) },
-    { "set-cookie": [setCookieHeader(sessionCookie(r.token, WEB_SESSION_SECONDS))] },
+    { "set-cookie": [setCookieHeader(sessionCookie(r.token, COOKIE_SECONDS))] },
   );
   return 200;
 }

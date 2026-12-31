@@ -156,7 +156,7 @@ Server mode only. The rules are in [`../12-artifacts/06-sharing.md`](../12-artif
 
 **One dialog**, opened from the Artifact's page, at the address `/artifacts/{artifact_id}#share`; every "Share" elsewhere leads here. The address only opens the dialog: anything else in the fragment is ignored, so no address is filled in and "public" is not chosen beforehand. In order, the dialog has:
 
-1. **Adding a person**: a field for an email address and "Add". Below it, who the other person will see as the sharer (`shown_as`; when absent, "A SaveSlot user"), and "See what they will see" (`artifact.share_preview`). In a deployment that cannot add people by address (`can_add` is `false`), the reason stands here and there is no field, so that nobody learns it only after filling one in.
+1. **Adding a person**: a field for an email address and "Add". Below it, who the other person will see as the sharer (`shown_as`; when absent, "A SaveSlot user"), and "See what they will see" (`artifact.share_preview`). In a deployment that cannot add people by address (`can_add` is `false`), the reason stands here and there is no field, so that nobody learns it only after filling one in. With `verified_email_expired`, the page signs in again before anything is typed ([`02-sessions.md`](02-sessions.md) §2.3).
 2. **Who can see it now**: the owner first, then one line for each person: the address added, the account name too for one who opened it, the date added, and "Remove". One not opened yet is marked; one that expired says that it can no longer be opened and can be added again; a paused one says that it cannot be seen now.
 3. **Who can open it**, one of two: only the people added; anyone with the link.
 4. **Copy link**. Under "More", "Reset the link".

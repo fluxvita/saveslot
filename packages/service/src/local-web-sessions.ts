@@ -6,7 +6,10 @@
 // and never written to a log, an error or a fingerprint.
 
 import { createHash, randomBytes } from "node:crypto";
-import { WEB_CODE_SECONDS, WEB_SESSION_SECONDS, WebCodeError } from "./web-sessions.ts";
+import { WEB_CODE_SECONDS, WebCodeError } from "./web-sessions.ts";
+
+/** A token's lifetime, from its redemption; not renewed (03-local-access §2). */
+export const LOCAL_WEB_SESSION_SECONDS = 12 * 60 * 60;
 
 const hash = (secret: string): string => createHash("sha256").update(secret).digest("hex");
 const secret = (): string => randomBytes(32).toString("base64url");
@@ -59,7 +62,7 @@ export class LocalWebSessions {
     }
     if (c.expiresAt <= now) throw new WebCodeError("code_invalid", "expired");
     const token = secret();
-    const expiresAt = plus(now, WEB_SESSION_SECONDS);
+    const expiresAt = plus(now, LOCAL_WEB_SESSION_SECONDS);
     c.token = hash(token);
     this.#tokens.set(c.token, { expiresAt, session: c.session });
     return { token, expiresAt };
@@ -100,7 +103,7 @@ export class LocalWebSessions {
   #sweep(now: string): void {
     for (const [k, t] of this.#tokens) if (t.expiresAt <= now) this.#tokens.delete(k);
     for (const [k, c] of this.#codes) {
-      if (plus(c.expiresAt, WEB_SESSION_SECONDS) <= now) this.#codes.delete(k);
+      if (plus(c.expiresAt, LOCAL_WEB_SESSION_SECONDS) <= now) this.#codes.delete(k);
     }
   }
 }

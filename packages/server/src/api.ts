@@ -1088,11 +1088,11 @@ export function handleApi(api: Api, req: IncomingMessage, res: ServerResponse): 
             }),
           );
       };
-      let webCaller:
-        | (ResolvedCaller & { readonly session: { readonly email?: string } })
-        | undefined;
+      let webCaller: (ResolvedCaller & { readonly session: Omit<WebAsker, "session"> }) | undefined;
       // Its token, to authenticate a long poll's reads again (05-surfaces section 14).
       let webToken: string | undefined;
+      // Server mode: the session's end moved on, once the request is known to be a use of it.
+      let renew: (() => Promise<void>) | undefined;
       if (web && viewer?.mode === "local" && resolveWeb !== undefined) {
         // Local mode (13-web-viewer/03-local-access §2, §3): the short-lived token in
         // `X-Web-Session`, never `Authorization`; no cookie, no CSRF token.
@@ -1216,6 +1216,8 @@ export function handleApi(api: Api, req: IncomingMessage, res: ServerResponse): 
         }
         webCaller = found;
         webToken = sent.token;
+        // Only a page's own request is a use: one without the token may be another page's doing.
+        if (checked) renew = () => viewer.sessions.renew(token, found.session, now);
       }
       const caller = await (webCaller !== undefined
         ? Promise.resolve(webCaller)
@@ -1256,6 +1258,16 @@ export function handleApi(api: Api, req: IncomingMessage, res: ServerResponse): 
       }
       // Counted once a request has a tenant, before anything else is done for it.
       ctx.rateLimit?.take(caller.tenant);
+      // Nor is what an open page asks by itself for as long as it is open (02-sessions §2.3). A
+      // request is answered all the same when the end could not be moved: the next one moves it.
+      if (
+        matched !== undefined &&
+        matched.name !== "activity" &&
+        matched.confirmations !== "status"
+      )
+        await renew?.().catch((e: unknown) => {
+          ctx.warn("web_session_renew_failed", { error: (e as Error)?.name ?? "unknown" });
+        });
       if (!web && url.pathname === WEB_OPEN_PATH && req.method === "POST") {
         name = "web_open";
         // The user session's only: an app's token is refused, never a code made for it.
