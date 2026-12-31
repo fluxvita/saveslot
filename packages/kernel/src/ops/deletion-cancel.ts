@@ -32,12 +32,13 @@ import type {
   CompiledBaseTable,
   CompiledSchema,
   Instant,
+  ItemId,
   JsonValue,
   PartitionId,
   Seq,
   TableId,
 } from "@fluxvita/saveslot-contract-core";
-import { deletionMetadata, deletionVersion } from "../apply/deletion-version.ts";
+import { deletionMetadata, deletionVersion, rowsTouched } from "../apply/deletion-version.ts";
 import { settleFromLog } from "../apply/from-log.ts";
 import { applyEvents, eventsOf, RowChangesUnlisted } from "../apply/index.ts";
 import { lastTable, slotVersions, tableNaming } from "../apply/shapes.ts";
@@ -57,6 +58,7 @@ import { onlyCancelledGave } from "../judge/restate.ts";
 import type { NewEvent } from "../log/build.ts";
 import { type CallEffect, noteEffect } from "../log/effect.ts";
 import { appendOperation, continueOperation, readEvents, readTail } from "../log/log.ts";
+import { cancellableUntil } from "../pending/cancellable-until.ts";
 import { type PendingDeletionRef, stillPending } from "../read/deletion-order.ts";
 import { privacyDeletionSeen } from "../read/sources.ts";
 import type { AnchorStore, TenantId } from "../store/anchor.ts";
@@ -206,19 +208,59 @@ const refuse = (kind: string, message: string, detail: Record<string, unknown> =
   });
 
 /**
- * The refusal `e` of a cancellation on a row written or decided on since, or on one whose tables could
- * not be put right (`appendCancellation`), saying that the deletion
- * stays pending and when it is carried out; any other error as it is.
+ * What the caller is told of a cancellation that did not go through, whatever stopped it: the
+ * deletion is still pending and is carried out at `expires_at`. `others`, where cancelling one of
+ * them first may let this one be cancelled: the other deletions pending on its rows; given with
+ * `cancellable_until`, after which one of them is carried out and neither way is left
+ * (`cancellableUntil`).
  */
-function stillCarriedOut(e: unknown, dueAt: string): unknown {
-  if (!(e instanceof WriteError)) return e;
-  const kind = (e.detail as { kind?: unknown } | undefined)?.kind;
-  if (kind !== "ops_after_deletion" && kind !== "row_changes_unlisted") return e;
-  return new WriteError(
-    e.code,
-    `${e.message}. The deletion is still pending, and what it deletes is erased when its grace period ends, ${dueAt}`,
-    e.detail as never,
-  );
+export interface Uncancelled {
+  readonly deletion: string;
+  readonly expires_at: Instant;
+  readonly cancellable_until?: Instant;
+  readonly others?: readonly ItemId[];
+}
+
+/** `u` in words: times and IDs only. `named`: the error names those to cancel first itself. */
+export function uncancelledText(u: Uncancelled, named = false): string {
+  const pending = `The deletion is still pending: what it deletes is erased at ${u.expires_at}`;
+  if (u.others === undefined || u.cancellable_until === undefined) return pending;
+  const others = named
+    ? ""
+    : `. Other deletions of the same rows are pending too (${u.others.join(", ")}): cancelling one of them first may let this one be cancelled; delete again afterwards what should still go`;
+  return `${pending}${others}. This can be tried until ${u.cancellable_until}`;
+}
+
+/**
+ * The error `e` of a cancellation of `d`, with what is told of it (`uncancelled`) where the
+ * deletion is still pending: read again, as the transaction is over. The error stays the one it is,
+ * a refusal saying it in its message too; where nothing can be read, nothing is added.
+ */
+async function withUncancelled(store: TenantStore, e: unknown, d: DeletionRow): Promise<unknown> {
+  if (!(e instanceof Error)) return e;
+  const detail = e instanceof WriteError ? (e.detail as Record<string, unknown>) : {};
+  // A refusal says itself which others to cancel first, where that is known to help.
+  const mayHelp = detail["reason"] !== "not_implemented" || detail["deletions"] !== undefined;
+  const told = await store
+    .read(async (tx): Promise<Uncancelled | undefined> => {
+      const now = await deletionRow(tx, d.id);
+      if (now?.state !== "pending") return undefined;
+      const base = { deletion: d.id, expires_at: d.dueAt as Instant };
+      if (!mayHelp) return base;
+      const rows = await rowsTouched(tx, [await deletionMetadata(tx, d.confirmed)]);
+      const { until, others } = await cancellableUntil(tx, {
+        slot: d.slot,
+        rows: rows.keys(),
+        dueAt: d.dueAt as Instant,
+        except: d.id,
+      });
+      return others.length === 0 ? base : { ...base, cancellable_until: until, others };
+    })
+    .catch(() => undefined);
+  if (told === undefined) return e;
+  if (e instanceof WriteError)
+    e.message = `${e.message}. ${uncancelledText(told, detail["deletions"] !== undefined)}`;
+  return Object.assign(e, { uncancelled: told });
 }
 
 /** One row the cancellation touches, worked out. */
@@ -1203,7 +1245,8 @@ export async function cancelDeletion(
   } & RegistryRefusal,
 ): Promise<CancelReceipt> {
   const key: RequestKey = requestKeyOf(ctx.actor, ctx.task, input.request);
-  const { receipt, cancelled, effect, settledAgain, derivedBehind } = await store.write(
+  let tried: DeletionRow | undefined;
+  const written = store.write(
     async (
       tx,
     ): Promise<{
@@ -1249,9 +1292,8 @@ export async function cancelDeletion(
         } as never);
       }
       await refuseClosedInRegister(anchor, ctx.tenant as TenantId, d.id, ctx.now, input);
-      const plan = await planCancellation(tx, d).catch((e: unknown) => {
-        throw stillCarriedOut(e, d.dueAt);
-      });
+      tried = d;
+      const plan = await planCancellation(tx, d);
       const { seq, derived, behind, settledAgain } = await appendCancellation(tx, plan, {
         actor: ctx.actor,
         now: ctx.now,
@@ -1262,7 +1304,7 @@ export async function cancelDeletion(
           "row_changes_unlisted",
           "on a row that changes otherwise than the log gives",
         );
-        throw Object.assign(stillCarriedOut(refused, d.dueAt) as Error, { cause: e });
+        throw Object.assign(refused, { cause: e });
       });
       // The rows as its event lists them, read back as a replayed receipt reads them.
       const [own] = await readEvents(tx, seq, seq);
@@ -1299,6 +1341,11 @@ export async function cancelDeletion(
         ...(behind.length > 0 ? { derivedBehind: { slot: plan.slot, tables: behind } } : {}),
         effect: { effect: "appended", seq, restores: rc },
       };
+    },
+  );
+  const { receipt, cancelled, effect, settledAgain, derivedBehind } = await written.catch(
+    async (e: unknown) => {
+      throw tried === undefined ? e : await withUncancelled(store, e, tried);
     },
   );
   if (settledAgain !== undefined) input.onRowsSettledAgain?.(settledAgain);

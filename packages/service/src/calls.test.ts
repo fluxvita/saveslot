@@ -338,6 +338,32 @@ describe("contractError", () => {
   const warnings: [string, Readonly<Record<string, string>>][] = [];
   const warn = (e: string, f: Readonly<Record<string, string>>) => warnings.push([e, f]);
 
+  it("a cancellation that did not go through: any error says the deletion is still pending, and until when to try", () => {
+    const at = "2026-11-11T08:00:00.000Z";
+    const until = "2026-11-11T07:00:00.000Z";
+    const uncancelled = { deletion: "pi_A", expires_at: at };
+    const others = { ...uncancelled, cancellable_until: until, others: ["pi_B"] };
+    const given = (e: Error, u: object) => {
+      const c = contractError(Object.assign(e, { uncancelled: u }), () => {});
+      return { code: c.code, message: c.message, uncancelled: c.detail["uncancelled"] };
+    };
+    const pending = `The deletion is still pending: what it deletes is erased at ${at}`;
+    expect(given(new RangeError("its text"), others)).toEqual({
+      code: "internal",
+      message: `internal error. ${pending}. Other deletions of the same rows are pending too (pi_B): cancelling one of them first may let this one be cancelled; delete again afterwards what should still go. This can be tried until ${until}`,
+      uncancelled: others,
+    });
+    const refused = new WriteError("internal", "refused", { reason: "not_implemented" });
+    expect(given(refused, uncancelled)).toEqual({
+      code: "not_in_this_version",
+      message: `refused. ${pending}`,
+      uncancelled,
+    });
+    // Said by the refusal already: once.
+    const said = new WriteError("internal", `refused. ${pending}`, { reason: "not_implemented" });
+    expect(given(said, uncancelled).message).toBe(`refused. ${pending}`);
+  });
+
   it("passes a kernel error's code and detail through; the page position is the caller's cursor", () => {
     expect(
       contractError(new WriteError("read_first", "m", { param: "ops/0/ver" }), warn),

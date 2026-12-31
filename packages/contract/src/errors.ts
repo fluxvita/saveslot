@@ -119,6 +119,18 @@ export interface ErrorDetails {
    * touched and of the rows these touched, in the order in which to cancel them first).
    */
   deletions?: ItemId[];
+  /**
+   * A deletion's `cancel` that did not go through, whatever the code: the deletion is still pending,
+   * and what it deletes is erased at `expires_at`. `others`: the other deletions pending on its
+   * rows, where cancelling one of them first may let this one be cancelled; `cancellable_until`,
+   * with them: one of them is carried out then, and after it neither way is left.
+   */
+  uncancelled?: {
+    deletion: ItemId;
+    expires_at: Instant;
+    cancellable_until?: Instant;
+    others?: ItemId[];
+  };
 
   /**
    * `share_linked_table`: the linked tables the queries read, `via` the derived table one is read

@@ -1459,7 +1459,16 @@ describe("a refused cancellation names the row's later pending deletions to canc
             }
             const ids = others.map((x) => x.id);
             expect({ at, named: e.detail?.deletions }).toEqual({ at, named: ids });
-            expect(e.message.endsWith(FIRST(ids))).toBe(true);
+            // Then that it is still pending, when it is erased, and until when this can be tried: the
+            // earliest due time of those pending.
+            const due = new Map(
+              (await h.rows("SELECT id, due_at FROM deletions WHERE state = 'pending'")).map(
+                (x: Any) => [x.id as string, x.due_at as string],
+              ),
+            );
+            const until = [d.id, ...ids].map((x) => due.get(x) as string).sort()[0];
+            const ending = `${FIRST(ids)}. The deletion is still pending: what it deletes is erased at ${due.get(d.id)}. This can be tried until ${until}`;
+            expect(e.message.slice(-ending.length)).toBe(ending);
             for (const x of others)
               expect({ at, first: x.name, refused: await h.refused(x.id) }).toEqual({
                 at,
