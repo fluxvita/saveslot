@@ -1,32 +1,352 @@
-/* The sharing dialog and the line at the head of an Artifact's page (docs/spec/13-web-viewer/
-   05-browsing.md «Sharing one's own Artifact»). In a file of its own, apart from viewer.css. */
+/* Sharing UI — Engineering Blueprint / Architectural Drafting-Line aesthetic:
+   fading steel-blue hairlines (--ssui-eng-g0..g3), 7x7 crosshair datum ticks (--ssui-eng-tk),
+   crisp 4-6px geometry, frosted translucent surfaces, and borderless glass public action.
+   Kept self-contained in sharing.css, apart from viewer.css. */
+
+/* --- Share modal & confirmation drafting plates ----------------------------------------------- */
+
+.wv-modal.wv-share,
+.wv-modal.wv-share-ask {
+  position: relative;
+  overflow: visible;
+  border-radius: 6px;
+  border: 1px solid var(--ssui-eng-g2);
+  background: rgba(252, 251, 249, 0.94);
+  backdrop-filter: blur(20px) saturate(1.25);
+  -webkit-backdrop-filter: blur(20px) saturate(1.25);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.85),
+    0 18px 48px rgba(22, 26, 43, 0.14),
+    0 2px 6px rgba(22, 26, 43, 0.05);
+}
 
 .wv-modal.wv-share {
-  width: min(520px, 100%);
+  width: min(508px, 100%);
   max-height: calc(100dvh - 32px);
 }
 
-.wv-share > .wv-drawer-head,
-.wv-share > .wv-drawer-foot {
-  flex: none;
+.wv-modal.wv-share-ask {
+  width: min(468px, 100%);
 }
 
-.wv-share > .wv-drawer-body {
+[data-theme="dark"] .wv-modal.wv-share,
+[data-theme="dark"] .wv-modal.wv-share-ask {
+  background: rgba(11, 12, 14, 0.95);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 22px 56px rgba(0, 0, 0, 0.72);
+}
+
+/* Diagonal 7x7 architectural "+" crosshair datum ticks */
+.wv-modal.wv-share::before,
+.wv-modal.wv-share::after,
+.wv-modal.wv-share-ask::before,
+.wv-modal.wv-share-ask::after {
+  content: "";
+  position: absolute;
+  width: 7px;
+  height: 7px;
+  pointer-events: none;
+  z-index: 6;
+  background:
+    linear-gradient(var(--ssui-eng-tk), var(--ssui-eng-tk)) center / 7px 1px no-repeat,
+    linear-gradient(var(--ssui-eng-tk), var(--ssui-eng-tk)) center / 1px 7px no-repeat;
+}
+
+.wv-modal.wv-share::before,
+.wv-modal.wv-share-ask::before {
+  top: -4px;
+  left: -4px;
+}
+
+.wv-modal.wv-share::after,
+.wv-modal.wv-share-ask::after {
+  bottom: -4px;
+  right: -4px;
+}
+
+/* Fading steel-blue drafting rules for modal header & footer */
+.wv-share > .wv-drawer-head,
+.wv-share-ask > .wv-drawer-head {
+  flex: none;
+  position: relative;
+  border-bottom: 0;
+  padding: 18px 22px 16px;
+}
+
+.wv-share > .wv-drawer-head::after,
+.wv-share-ask > .wv-drawer-head::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 1px;
+  pointer-events: none;
+  background: linear-gradient(
+    to right,
+    var(--ssui-eng-g2) 0%,
+    var(--ssui-eng-g1) 24%,
+    var(--ssui-eng-g2) 78%,
+    var(--ssui-eng-g0) 100%
+  );
+}
+
+.wv-share > .wv-drawer-foot,
+.wv-share-ask > .wv-drawer-foot {
+  flex: none;
+  position: relative;
+  border-top: 0;
+  padding: 14px 22px;
+}
+
+.wv-share > .wv-drawer-foot::before,
+.wv-share-ask > .wv-drawer-foot::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 1px;
+  pointer-events: none;
+  background: linear-gradient(
+    to right,
+    var(--ssui-eng-g2) 0%,
+    var(--ssui-eng-g1) 24%,
+    var(--ssui-eng-g2) 78%,
+    var(--ssui-eng-g0) 100%
+  );
+}
+
+.wv-share > .wv-drawer-body,
+.wv-share-ask > .wv-drawer-body {
   min-height: 0;
   overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
 }
 
-.wv-share > .wv-drawer-body > * {
+.wv-share > .wv-drawer-body > *,
+.wv-share-ask > .wv-drawer-body > * {
   flex: none;
 }
 
-.wv-share h2 {
+.wv-share h2,
+.wv-share-ask h2 {
   overflow-wrap: anywhere;
+  letter-spacing: -0.02em;
 }
 
-.wv-share h3 {
-  margin: 0 0 6px;
-  font-size: 13.5px;
+/* Blueprint section headings with vertical datum bar (never leaks into preview canvas) */
+.wv-share-section-head > h3,
+.wv-share-access legend > h3 {
+  margin: 0 0 9px;
+  padding-left: 7px;
+  border-left: 2px solid var(--ssui-eng-tk);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.2;
+  color: var(--ssui-ink-3);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.wv-share-section {
+  position: relative;
+  padding-top: 14px;
+}
+
+.wv-share-section::before,
+.wv-share-people-fold::before,
+.wv-share-see::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 1px;
+  pointer-events: none;
+  background: linear-gradient(
+    to right,
+    var(--ssui-eng-g2) 0%,
+    var(--ssui-eng-g1) 24%,
+    var(--ssui-eng-g2) 78%,
+    var(--ssui-eng-g0) 100%
+  );
+}
+
+.wv-share-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 9px;
+}
+
+.wv-share-section .wv-share-section-head > h3 {
+  margin: 0;
+}
+
+/* --- Who can view (primary blueprint choice cards at top) ------------------------------------- */
+
+.wv-share-access {
+  margin: 0;
+  border: 0;
+  padding: 0;
+}
+
+.wv-share-access legend {
+  padding: 0;
+  float: left;
+  width: 100%;
+}
+
+.wv-share-choices {
+  clear: both;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.wv-share-choice {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 10px 12px;
+  border-radius: 5px;
+  border: 1px solid var(--ssui-eng-g3);
+  background: transparent;
+  cursor: pointer;
+  transition:
+    border-color 0.14s ease,
+    background 0.14s ease,
+    box-shadow 0.14s ease;
+}
+
+.wv-share-choice:hover {
+  border-color: var(--ssui-eng-g2);
+  background: var(--ssui-eng-wash);
+}
+
+.wv-share-choice.is-selected {
+  border-color: var(--ssui-eng-g1);
+  background: var(--ssui-eng-wash);
+  box-shadow: inset 2px 0 0 var(--ssui-eng-tk);
+}
+
+.wv-share-choice input {
+  margin: 3px 0 0;
+  flex: none;
+  accent-color: var(--ssui-ink);
+}
+
+.wv-share-choice strong {
+  display: block;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--ssui-ink);
+}
+
+.wv-share-choice small {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--ssui-ink-3);
+}
+
+.wv-share-public-note {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+  padding: 8px 11px;
+  border-radius: 4px;
+  border: 1px solid var(--ssui-eng-g2);
+  border-left: 2px solid var(--ssui-amber);
+  background: var(--ssui-warn-bg);
+  color: var(--ssui-warn);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+/* --- Add a person & people list --------------------------------------------------------------- */
+
+.wv-share-people-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.wv-share-people-fold {
+  position: relative;
+  padding-top: 12px;
+}
+
+.wv-share-people-fold > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--ssui-ink-3);
+  cursor: pointer;
+  user-select: none;
+  padding: 2px 0;
+  list-style: none;
+}
+
+.wv-share-people-fold > summary::-webkit-details-marker {
+  display: none;
+}
+
+.wv-share-people-fold > summary::before {
+  content: "▸";
+  margin-right: 4px;
+  font-size: 11px;
+  color: var(--ssui-eng-tk);
+}
+
+.wv-share-people-fold[open] > summary::before {
+  content: "▾";
+}
+
+.wv-share-people-fold > summary > span:first-child {
+  margin-right: auto;
+}
+
+.wv-share-people-fold > summary:hover {
+  color: var(--ssui-ink);
+}
+
+.wv-share-fold-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--ssui-warn);
+}
+
+.wv-share-fold-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 8px;
+}
+
+.wv-share-people-fold > .wv-share-people-wrap {
+  margin-top: 10px;
+}
+
+.wv-share-add-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 }
 
 .wv-share-add {
@@ -43,10 +363,61 @@
   flex: none;
 }
 
+.wv-share-add-note {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 4px;
+  background: var(--ssui-eng-wash);
+  border: 1px solid var(--ssui-eng-g3);
+  border-left: 2px solid var(--ssui-eng-g1);
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--ssui-ink-2);
+}
+
+.wv-share-shown-inline {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.wv-share-see {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding-top: 11px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--ssui-ink-3);
+}
+
+/* --- Status feedback -------------------------------------------------------------------------- */
+
+.wv-share-told:focus {
+  outline: none;
+}
+
+/* Still in the page, so that what comes into it is read out, and without a gap. */
+.wv-share-told:empty {
+  display: none;
+}
+
+.wv-share .wv-banner,
+.wv-share-ask .wv-banner {
+  border-radius: 4px;
+  border: 1px solid var(--ssui-eng-g3);
+}
+
 .wv-share-changed {
   flex-direction: column;
   align-items: stretch;
+  gap: 10px;
 }
+
+/* --- People list ------------------------------------------------------------------------------ */
 
 .wv-share-people {
   margin: 0;
@@ -55,19 +426,39 @@
 }
 
 .wv-share-person {
+  position: relative;
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 4px 10px;
-  padding: 10px 0;
-  border-top: 1px solid var(--ssui-line-2);
+  padding: 9px 0;
   font-size: 13px;
-  line-height: 1.5;
+  line-height: 1.4;
   color: var(--ssui-ink);
 }
 
+.wv-share-person + .wv-share-person::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 1px;
+  pointer-events: none;
+  background: linear-gradient(
+    to right,
+    var(--ssui-eng-g3) 0%,
+    var(--ssui-eng-g2) 38%,
+    var(--ssui-eng-g0) 100%
+  );
+}
+
 .wv-share-person:first-child {
-  border-top: 0;
+  padding-top: 2px;
+}
+
+.wv-share-person:last-child {
+  padding-bottom: 2px;
 }
 
 .wv-share-who {
@@ -76,99 +467,795 @@
   overflow-wrap: anywhere;
 }
 
+.wv-share-person-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+.wv-share-identity {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+
 .wv-share-who b {
   font-weight: 600;
 }
 
-.wv-share-who small {
-  display: block;
-  font-size: 12.5px;
+.wv-share-person.is-dim .wv-share-who b {
   color: var(--ssui-ink-3);
 }
 
-.wv-share-access label {
+.wv-share-account {
+  font-size: 12px;
+  color: var(--ssui-ink-3);
+}
+
+.wv-share-state {
   display: flex;
-  align-items: flex-start;
-  gap: 9px;
-  margin: 6px 0;
-  font-size: 13.5px;
-  line-height: 1.5;
-}
-
-.wv-share-access input {
-  margin-top: 4px;
-}
-
-.wv-share-access small {
-  display: block;
-  font-size: 12.5px;
+  align-items: center;
+  gap: 6px;
+  margin-top: 2px;
+  font-size: 12px;
+  line-height: 1.4;
   color: var(--ssui-ink-3);
 }
 
-.wv-share > .wv-drawer-foot {
-  align-items: flex-start;
-  justify-content: flex-start;
+.wv-share-state.is-ok {
+  color: var(--ssui-good);
+}
+
+.wv-share-state.is-warn {
+  color: var(--ssui-warn);
+}
+
+.wv-share-added-at {
+  font-family: var(--ssui-mono);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--ssui-ink-4);
+}
+
+/* Square architectural datum indicator (matches Agent note square lamp) */
+.wv-share-dot {
+  flex: none;
+  width: 5px;
+  height: 5px;
+  border-radius: 1px;
+  background: var(--ssui-ink-4);
+}
+
+.wv-share-dot.is-ok {
+  background: var(--ssui-lamp-ok);
+}
+
+.wv-share-dot.is-warn {
+  background: var(--ssui-amber);
+}
+
+.wv-share-dot.is-wait {
+  background: var(--ssui-eng-tk);
+}
+
+/* --- Footer: Copy link as primary action, More tucked aside ----------------------------------- */
+
+.wv-share > .wv-drawer-foot.wv-share-foot {
+  align-items: center;
+  justify-content: space-between;
   flex-wrap: wrap;
+  gap: 10px 14px;
 }
 
 .wv-share-more {
-  font-size: 13px;
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--ssui-ink-3);
 }
 
 .wv-share-more summary {
-  padding: 7px 4px;
+  padding: 6px 4px;
   cursor: pointer;
+  user-select: none;
+}
+
+.wv-share-more[open] {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
 .wv-share-link {
   flex: 1 1 100%;
 }
 
-.wv-share-fold summary {
-  font-size: 13px;
-  cursor: pointer;
+/* --- Publish & Resume confirmations: blueprint callout + folds -------------------------------- */
+
+.wv-share-key-points {
+  padding: 11px 14px;
+  border-radius: 4px;
+  background: var(--ssui-warn-bg);
+  border: 1px solid var(--ssui-eng-g2);
+  border-left: 2px solid var(--ssui-amber);
 }
 
-.wv-share-see {
+.wv-share-key-list {
+  margin: 0;
+  padding-left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
   font-size: 13px;
-  line-height: 1.6;
+  font-weight: 600;
+  line-height: 1.5;
+  color: var(--ssui-ink);
+}
+
+.wv-share-publish-summary {
+  margin: 2px 0 0;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--ssui-ink-2);
+}
+
+.wv-share-cache-fold {
+  margin-top: 2px;
+}
+
+.wv-share-cache-fold > summary {
+  font-size: 12.5px;
+  font-weight: 500;
   color: var(--ssui-ink-3);
 }
 
-.wv-share-preview {
-  width: min(960px, 100%);
+.wv-share-cache-fold > p {
+  margin: 4px 0 0;
+  font-size: 12.5px;
+  line-height: 1.55;
 }
 
-/* The head of the page: who can see it now. */
+.wv-share-resume-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 11px 14px;
+  border-radius: 4px;
+  background: var(--ssui-eng-wash);
+  border: 1px solid var(--ssui-eng-g3);
+  border-left: 2px solid var(--ssui-eng-tk);
+}
+
+.wv-share-resume-who {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ssui-ink);
+}
+
+/* --- "What they will see": block-first + indented display labels + real field names ----------- */
+
+.wv-share-fold {
+  margin-top: 6px;
+}
+
+.wv-share-changed .wv-share-fold {
+  margin-top: 0;
+}
+
+.wv-share-fold > summary {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ssui-ink);
+  cursor: pointer;
+  padding: 4px 0;
+  user-select: none;
+}
+
+.wv-share-gives-body {
+  margin-top: 6px;
+  padding: 10px 12px;
+  border-radius: 4px;
+  background: var(--ssui-eng-wash);
+  border: 1px solid var(--ssui-eng-g3);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.wv-share-blocks {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.wv-share-block-row {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding-top: 8px;
+}
+
+.wv-share-block-row + .wv-share-block-row::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 1px;
+  pointer-events: none;
+  background: linear-gradient(
+    to right,
+    var(--ssui-eng-g3) 0%,
+    var(--ssui-eng-g2) 38%,
+    var(--ssui-eng-g0) 100%
+  );
+}
+
+.wv-share-block-row:first-child {
+  padding-top: 0;
+}
+
+.wv-share-block-title {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--ssui-ink);
+  overflow-wrap: anywhere;
+}
+
+.wv-share-block-title.is-untitled {
+  color: var(--ssui-ink-2);
+}
+
+.wv-share-cols {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px 6px;
+  padding-left: 12px;
+}
+
+.wv-share-col {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 3px;
+  background: var(--ssui-card);
+  border: 1px solid var(--ssui-eng-g2);
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--ssui-ink-2);
+  overflow-wrap: anywhere;
+}
+
+.wv-share-params {
+  padding-top: 8px;
+  border-top: 1px dashed var(--ssui-eng-g2);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.wv-share-params-label {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ssui-ink-3);
+}
+
+.wv-share-raw {
+  padding-top: 8px;
+  border-top: 1px dashed var(--ssui-eng-g2);
+}
+
+.wv-share-raw > summary {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ssui-ink-3);
+  cursor: pointer;
+  user-select: none;
+}
+
+.wv-share-raw > summary:hover {
+  color: var(--ssui-ink);
+}
+
+.wv-share-raw-note {
+  margin: 6px 0 8px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.wv-share-raw-list {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.wv-share-raw-item dt {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 4px;
+  font-size: 12px;
+  color: var(--ssui-ink-2);
+}
+
+.wv-share-raw-item dt code {
+  font-family: var(--ssui-mono);
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ssui-ink);
+}
+
+.wv-share-raw-blocks {
+  font-size: 11.5px;
+  color: var(--ssui-ink-3);
+}
+
+.wv-share-raw-item dd {
+  margin: 0;
+  padding-left: 12px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px 6px;
+}
+
+.wv-share-raw-col {
+  font-family: var(--ssui-mono);
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: 3px;
+  background: var(--ssui-card);
+  border: 1px solid var(--ssui-eng-g3);
+  color: var(--ssui-ink-2);
+  overflow-wrap: anywhere;
+}
+
+.wv-share-diff-fold {
+  margin-top: 2px;
+}
+
+/* --- Preview modal ("See what they will see") ------------------------------------------------- */
+
+.wv-modal.wv-share.wv-share-preview {
+  width: min(1040px, 100%);
+}
+
+.wv-share-preview-body {
+  gap: 12px;
+}
+
+.wv-share-preview-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  font-size: 12px;
+  color: var(--ssui-ink-3);
+}
+
+.wv-share-preview-canvas {
+  position: relative;
+  padding: 18px 20px 22px;
+  border-radius: 4px;
+  background: var(--ssui-bg);
+  border: 1px dashed var(--ssui-eng-g2);
+}
+
+.wv-share-preview-canvas::before,
+.wv-share-preview-canvas::after {
+  content: "";
+  position: absolute;
+  width: 7px;
+  height: 7px;
+  pointer-events: none;
+  background:
+    linear-gradient(var(--ssui-eng-tk), var(--ssui-eng-tk)) center / 7px 1px no-repeat,
+    linear-gradient(var(--ssui-eng-tk), var(--ssui-eng-tk)) center / 1px 7px no-repeat;
+}
+
+.wv-share-preview-canvas::before {
+  top: -4px;
+  left: -4px;
+}
+
+.wv-share-preview-canvas::after {
+  bottom: -4px;
+  right: -4px;
+}
+
+.wv-share-preview-canvas .wv-detail-head {
+  margin-bottom: 16px;
+}
+
+.wv-share-preview-canvas .wv-detail-title {
+  font-size: 22px;
+  margin: 0;
+}
+
+/* --- Artifact page header share status strip -------------------------------------------------- */
+
 .wv-share-line {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 6px 12px;
+  gap: 8px 10px;
   margin: 0 0 14px;
-  font-size: 13px;
+  font-size: 12.5px;
   color: var(--ssui-ink-3);
+}
+
+.wv-share-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 3px 10px;
+  border-radius: 4px;
+  border: 1px solid var(--ssui-eng-g2);
+  background: var(--ssui-glass);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  color: var(--ssui-ink-2);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.45;
+  cursor: pointer;
+  transition:
+    border-color 0.14s ease,
+    background 0.14s ease,
+    color 0.14s ease;
+}
+
+.wv-share-status-pill:hover {
+  border-color: var(--ssui-eng-g1);
+  background: var(--ssui-eng-wash);
+  color: var(--ssui-ink);
+}
+
+.wv-share-status-pill.is-warn {
+  border-left: 2px solid var(--ssui-amber);
 }
 
 /* On the card of a public Artifact. */
 .wv-share-mark {
   flex: none;
-  padding: 2px 8px;
-  border: 1px solid var(--ssui-line-2);
-  border-radius: 999px;
+  padding: 1px 7px;
+  border: 1px solid var(--ssui-eng-g2);
+  border-radius: 3px;
+  background: var(--ssui-eng-wash);
+  font-size: 11.5px;
+  color: var(--ssui-ink-2);
+}
+
+/* --- Sandboxed shared page top attribution strip & frosted glass copy action ------------------ */
+
+.wv-sandbox-bar {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin-bottom: 18px;
+  padding: 6px 0 11px;
   font-size: 12px;
+  line-height: 1.45;
+}
+
+.wv-sandbox-bar::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 1px;
+  pointer-events: none;
+  background: linear-gradient(
+    to right,
+    var(--ssui-eng-g2) 0%,
+    var(--ssui-eng-g1) 24%,
+    var(--ssui-eng-g2) 78%,
+    var(--ssui-eng-g0) 100%
+  );
+}
+
+.wv-sandbox-bar-main {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  min-width: 0;
+}
+
+.wv-sandbox-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 3px;
+  background: var(--ssui-eng-wash);
+  border: 1px solid var(--ssui-eng-g2);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  color: var(--ssui-ink-2);
+}
+
+.wv-sandbox-sharer {
+  font-weight: 600;
+  color: var(--ssui-ink);
+  overflow-wrap: anywhere;
+}
+
+.wv-sandbox-sep {
+  color: var(--ssui-eng-g1);
+}
+
+.wv-sandbox-meta {
   color: var(--ssui-ink-3);
 }
 
-.wv-share-told:focus {
-  outline: none;
+.wv-sandbox-disclaimer {
+  color: var(--ssui-ink-3);
+  font-size: 11.5px;
+  letter-spacing: 0.01em;
 }
 
-/* Still in the page, so that what comes into it is read out, and without a gap. */
-.wv-share-told:empty {
-  position: absolute;
+/* Borderless frosted-glass Copy link pill on public sandbox pages */
+.wv-detail-actions .wv-btn.wv-sandbox-copy-btn {
+  border: 1px solid transparent;
+  border-radius: 999px;
+  height: 32px;
+  padding: 0 13px;
+  background: rgba(255, 255, 255, 0.56);
+  backdrop-filter: blur(14px) saturate(1.4);
+  -webkit-backdrop-filter: blur(14px) saturate(1.4);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.88),
+    0 2px 10px rgba(22, 26, 43, 0.055),
+    0 1px 2px rgba(22, 26, 43, 0.035);
+  color: var(--ssui-ink-2);
+  transition:
+    background 0.15s ease,
+    box-shadow 0.15s ease,
+    color 0.15s ease;
 }
 
-.wv-share-access legend {
-  padding: 0;
+.wv-detail-actions .wv-btn.wv-sandbox-copy-btn:hover:not(:disabled) {
+  border-color: transparent;
+  background: rgba(255, 255, 255, 0.84);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.96),
+    0 4px 14px rgba(22, 26, 43, 0.085),
+    0 1px 2px rgba(22, 26, 43, 0.04);
+  color: var(--ssui-ink);
+}
+
+[data-theme="dark"] .wv-detail-actions .wv-btn.wv-sandbox-copy-btn {
+  background: rgba(255, 255, 255, 0.08);
+  backdrop-filter: blur(14px) saturate(1.3);
+  -webkit-backdrop-filter: blur(14px) saturate(1.3);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    0 2px 10px rgba(0, 0, 0, 0.36);
+}
+
+[data-theme="dark"] .wv-detail-actions .wv-btn.wv-sandbox-copy-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.15);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    0 4px 14px rgba(0, 0, 0, 0.48);
+  color: var(--ssui-ink);
+}
+
+.wv-sandbox-copy-fallback {
+  margin: 0 0 14px;
+  padding: 10px 12px;
+  border-radius: 4px;
+  background: var(--ssui-eng-wash);
+  border: 1px solid var(--ssui-eng-g2);
+}
+
+.wv-copy-scratch {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* --- Relay page & signed-out shared prompt ---------------------------------------------------- */
+
+.wv-relay-stage {
+  gap: 14px;
+}
+
+.wv-relay-account {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  padding: 9px 12px;
+  border-radius: 4px;
+  background: var(--ssui-eng-wash);
+  border: 1px solid var(--ssui-eng-g3);
+  font-size: 13px;
+}
+
+.wv-relay-account-label {
+  font-size: 11.5px;
+  letter-spacing: 0.03em;
+  color: var(--ssui-ink-3);
+}
+
+.wv-relay-account-name {
+  font-family: var(--ssui-mono);
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ssui-ink);
+  overflow-wrap: anywhere;
+}
+
+.wv-relay-verify {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 11px 14px;
+  border-radius: 4px;
+  background: var(--ssui-warn-bg);
+  border: 1px solid var(--ssui-eng-g2);
+  border-left: 2px solid var(--ssui-amber);
+}
+
+.wv-relay-verify p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--ssui-ink);
+}
+
+.wv-relay-verify-link {
+  text-decoration: none;
+}
+
+/* --- Shared with me list (/shared) ------------------------------------------------------------ */
+
+.wv-shared-card.is-unavailable .wv-artifact-icon {
+  opacity: 0.5;
+}
+
+.wv-shared-card-unavailable {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+
+.wv-shared-card-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 3px;
+  background: var(--ssui-eng-wash);
+  border: 1px solid var(--ssui-eng-g2);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--ssui-ink-3);
+  flex: none;
+}
+
+.wv-shared-card-reason {
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--ssui-ink-2);
+}
+
+.wv-shared-card-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+
+/* --- Blueprint button & input geometry inside sharing dialogs (excluding preview canvas) ------ */
+
+.wv-share-ask .wv-btn,
+.wv-share-preview > .wv-drawer-head .wv-btn,
+.wv-share:not(.wv-share-preview) .wv-btn {
+  border-radius: 5px;
+}
+
+.wv-share-preview > .wv-drawer-head .wv-btn,
+.wv-share-ask .wv-btn:not(.wv-btn-primary):not(.wv-btn-danger-solid):not(.wv-btn-ghost),
+.wv-share:not(.wv-share-preview)
+  .wv-btn:not(.wv-btn-primary):not(.wv-btn-danger-solid):not(.wv-btn-ghost) {
+  border-color: var(--ssui-eng-g2);
+  background: var(--ssui-glass);
+}
+
+.wv-share-preview > .wv-drawer-head .wv-btn:hover:not(:disabled),
+.wv-share-ask
+  .wv-btn:not(.wv-btn-primary):not(.wv-btn-danger-solid):not(.wv-btn-ghost):hover:not(:disabled),
+.wv-share:not(.wv-share-preview)
+  .wv-btn:not(.wv-btn-primary):not(.wv-btn-danger-solid):not(.wv-btn-ghost):hover:not(:disabled) {
+  border-color: var(--ssui-eng-g1);
+  background: var(--ssui-eng-wash);
+}
+
+.wv-share-ask .wv-input,
+.wv-share:not(.wv-share-preview) .wv-input {
+  border-radius: 5px;
+  border-color: var(--ssui-eng-g2);
+  background: var(--ssui-glass);
+}
+
+.wv-share-ask .wv-input:focus,
+.wv-share:not(.wv-share-preview) .wv-input:focus {
+  border-color: var(--ssui-eng-g1);
+  box-shadow: 0 0 0 2px var(--ssui-eng-wash);
+}
+
+/* --- Accessibility & Mobile (<= 640px) -------------------------------------------------------- */
+
+@media (prefers-reduced-transparency: reduce) {
+  .wv-modal.wv-share,
+  .wv-modal.wv-share-ask,
+  .wv-share-status-pill,
+  .wv-detail-actions .wv-btn.wv-sandbox-copy-btn {
+    background: var(--ssui-card);
+    border-color: var(--ssui-eng-g2);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+
+  .wv-detail-actions .wv-btn.wv-sandbox-copy-btn:hover:not(:disabled) {
+    background: var(--ssui-row-hover);
+    border-color: var(--ssui-eng-g1);
+  }
+}
+
+@media (max-width: 640px) {
+  .wv-share-choices {
+    grid-template-columns: 1fr;
+  }
+
+  .wv-share-preview-canvas {
+    padding: 14px 12px 16px;
+  }
+
+  .wv-sandbox-bar {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 5px;
+  }
+
+  .wv-sandbox-bar-main {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+  }
+
+  .wv-sandbox-sep {
+    display: none;
+  }
+
+  .wv-share-see {
+    flex-direction: column;
+    align-items: flex-start;
+  }
 }

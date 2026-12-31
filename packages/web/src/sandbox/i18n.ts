@@ -7,6 +7,11 @@ import type { ViewerLocale } from "@fluxvita/saveslot-ui";
 export interface SandboxStrings {
   readonly loading: string;
   readonly untitled: string;
+  /** Short badge on a public page's top attribution strip. */
+  readonly publicBadge: string;
+  readonly copyLink: string;
+  readonly copied: string;
+  readonly copyByHand: string;
   /** Above what a user published, apart from it. */
   readonly byAUser: string;
   readonly from: (name: string) => string;
@@ -21,6 +26,7 @@ export interface SandboxStrings {
   readonly notUpdated: (at: string) => string;
   readonly notUpdatedForChoice: (at: string) => string;
   readonly again: string;
+  readonly tryLinkAgain: string;
   readonly noLink: string;
   readonly noLinkWhat: string;
 
@@ -28,67 +34,81 @@ export interface SandboxStrings {
   readonly signIn: string;
   readonly signInWhat: string;
   readonly notYours: string;
+  readonly signedInLabel: string;
   readonly signedInAs: (name: string) => string;
   readonly noEmail: string;
+  readonly verifyEmail: string;
   readonly otherAccount: string;
 }
 
 const ZH: SandboxStrings = {
   loading: "正在加载…",
   untitled: "分享的页面",
-  byAUser: "这是用户发布的内容，不代表本站。",
-  from: (name) => `分享的人：${name}。`,
-  fromNone: "分享的人：一位 SaveSlot 用户。",
-  whoLooked: "分享的人看得到谁看过、什么时候看的。",
+  publicBadge: "公开链接",
+  copyLink: "复制链接",
+  copied: "已复制",
+  copyByHand: "无法自动复制，请手动复制：",
+  byAUser: "用户发布，不代表本站",
+  from: (name) => `由 ${name} 分享`,
+  fromNone: "由一位 SaveSlot 用户分享",
+  whoLooked: "分享者可见访问记录",
   gone: "现在看不到这个页面",
-  goneWhat: "可以再试一次，或者问给你链接的人。",
-  notAvailable: "这个页面现在看不了",
-  notAvailableWhat: "以后可能会恢复，可以问给你链接的人。",
-  unreadTitle: "读不到",
-  unread: "暂时读不到，稍后再试。",
-  notUpdated: (at) => `没能更新，显示的内容截至 ${at}。`,
-  notUpdatedForChoice: (at) => `没能按新的选择更新，显示的仍是之前选择的结果，截至 ${at}。`,
+  goneWhat: "可再试一次，或联系分享者。",
+  notAvailable: "这个页面暂时看不了",
+  notAvailableWhat: "稍后可能恢复，可联系分享者。",
+  unreadTitle: "暂时读不到",
+  unread: "暂时读不到，请稍后再试。",
+  notUpdated: (at) => `未能更新，当前为 ${at} 的内容。`,
+  notUpdatedForChoice: (at) => `未能按新条件更新，仍显示之前结果（${at}）。`,
   again: "再试一次",
+  tryLinkAgain: "重新检查链接",
   noLink: "链接不完整",
   noLinkWhat: "请用收到的完整链接打开。",
 
   opening: "正在打开…",
   signIn: "登录后查看",
-  signInWhat: "这个页面没有对所有人公开。如果分享给了你，登录之后就能看到。",
-  notYours: "这个页面没有分享给你登录的账户",
-  signedInAs: (name) => `现在登录的是 ${name}。`,
-  noEmail: "这个账户没有验证过的邮箱。请先验证邮箱，再回到这个链接重新登录。",
-  otherAccount: "换一个账户登录",
+  signInWhat: "此页面未公开，用受邀账户登录后即可查看。",
+  notYours: "当前账户无权查看",
+  signedInLabel: "当前登录",
+  signedInAs: (name) => `当前登录：${name}`,
+  noEmail: "此账户尚未验证邮箱，请先验证后再回到此链接重新登录。",
+  verifyEmail: "前往验证邮箱",
+  otherAccount: "换个账户登录",
 };
 
 const EN: SandboxStrings = {
   loading: "Loading…",
   untitled: "A shared page",
-  byAUser: "This was published by a user and does not speak for this site.",
-  from: (name) => `Shared by: ${name}.`,
-  fromNone: "Shared by a SaveSlot user.",
-  whoLooked: "The person who shared it can see who looked, and when.",
+  publicBadge: "Public link",
+  copyLink: "Copy link",
+  copied: "Copied",
+  copyByHand: "Could not copy automatically. Copy here:",
+  byAUser: "User-published · does not speak for this site",
+  from: (name) => `Shared by ${name}`,
+  fromNone: "Shared by a SaveSlot user",
+  whoLooked: "Sharer can see who viewed & when",
   gone: "This page cannot be seen now",
-  goneWhat: "You can try again, or ask the person who gave you the link.",
+  goneWhat: "Try again, or ask the person who shared it.",
   notAvailable: "This page is not available now",
-  notAvailableWhat: "It may come back; you can ask the person who gave you the link.",
+  notAvailableWhat: "It may come back later; ask the person who shared it.",
   unreadTitle: "Could not be read",
-  unread: "It could not be read just now; try again later.",
-  notUpdated: (at) => `Could not be updated. What is shown is as of ${at}.`,
-  notUpdatedForChoice: (at) =>
-    `Could not be updated for your new choice. What is shown is still for the one before, as of ${at}.`,
+  unread: "Could not be read right now; try again later.",
+  notUpdated: (at) => `Could not be updated. Showing data from ${at}.`,
+  notUpdatedForChoice: (at) => `Could not update for new filter. Still showing ${at}.`,
   again: "Try again",
-  noLink: "This link is not complete",
-  noLinkWhat: "Open the whole link you were given.",
+  tryLinkAgain: "Try link again",
+  noLink: "Incomplete link",
+  noLinkWhat: "Open the full link you received.",
 
   opening: "Opening…",
   signIn: "Sign in to view",
-  signInWhat:
-    "This page is not open to everyone. If it is shared with you, you can see it once you sign in.",
-  notYours: "This page is not shared with the account you are signed in with",
-  signedInAs: (name) => `You are signed in as ${name}.`,
+  signInWhat: "This page is private. Sign in with the invited account to view it.",
+  notYours: "Not shared with this account",
+  signedInLabel: "Signed in as",
+  signedInAs: (name) => `Signed in as ${name}`,
   noEmail:
-    "This account has no verified email address. Verify one first, then come back to this link and sign in again.",
+    "This account has no verified email address. Verify it first, then return and sign in again.",
+  verifyEmail: "Verify email",
   otherAccount: "Sign in with another account",
 };
 

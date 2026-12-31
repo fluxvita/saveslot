@@ -38,7 +38,7 @@ export function SignedOutView({
 
   if (login !== undefined) {
     return (
-      <section className="wv-center-stage">
+      <section className={`wv-center-stage${asked ? " wv-relay-stage" : ""}`}>
         <h1>{asked ? opening.signIn : s.signedOutTitle}</h1>
         <p>{asked ? opening.signInWhat : s.sessionExpiredNote}</p>
         <div className="wv-center-actions">
@@ -51,7 +51,7 @@ export function SignedOutView({
             {redirecting ? s.signingInRedirect : s.signInBtn}
           </button>
           <button type="button" className="wv-btn" onClick={onRetry}>
-            {s.retry}
+            {asked ? opening.tryLinkAgain : s.retry}
           </button>
         </div>
       </section>

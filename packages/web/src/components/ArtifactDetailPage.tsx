@@ -953,6 +953,8 @@ export function ArtifactDetailPage({
           artifactId={artifactId}
           title={displayTitle}
           blocks={rawBlocks}
+          specParams={data.spec["params"]}
+          evaluation={evaluation ?? undefined}
           shares={{ ...shares, loading: shares.loading || rereading > 0, reload: rereadShared }}
           rev={data.artifact.rev}
           seen={seenShared}
@@ -1003,26 +1005,35 @@ function SeenBy({
   readonly onOpen: () => void;
 }) {
   const t = getStrings(locale).shared;
+  const attention =
+    seen.paused && seen.restored
+      ? t.seenAttention(seen.pausedCount + seen.restoredCount)
+      : seen.paused
+        ? t.seenNeedsReview(seen.pausedCount)
+        : seen.restored
+          ? t.seenNeedsRestore(seen.restoredCount)
+          : undefined;
   const words = [
     ...(seen.anyone ? [t.seenByAnyone] : []),
     ...(seen.textChangedAt !== undefined
       ? [t.textChangedAt(formatInstantShort(seen.textChangedAt, locale))]
       : []),
     ...(seen.people > 0 ? [t.seenByPeople(seen.people)] : []),
+    ...(attention !== undefined ? [attention] : []),
   ];
-  if (words.length === 0 && !seen.paused && !seen.restored) return null;
+  if (words.length === 0) return null;
+  const hasAttention = attention !== undefined;
+  const dot = hasAttention ? "is-warn" : seen.anyone ? "is-ok" : "is-wait";
   return (
     <div className="wv-share-line" role="status">
-      {words.length > 0 && <span>{words.join(" · ")}</span>}
-      {seen.paused && (
-        <>
-          <span>{t.paused(!seen.anyone && seen.people === 0)}</span>
-          <button type="button" className="wv-btn wv-btn-sm" onClick={onOpen}>
-            {t.seeChanges}
-          </button>
-        </>
-      )}
-      {seen.restored && <span>{t.restored}</span>}
+      <button
+        type="button"
+        className={`wv-share-status-pill${hasAttention ? " is-warn" : ""}`}
+        onClick={onOpen}
+      >
+        <span className={`wv-share-dot ${dot}`} aria-hidden="true" />
+        <span>{words.join(" · ")}</span>
+      </button>
     </div>
   );
 }

@@ -12,9 +12,10 @@ import {
 } from "@fluxvita/saveslot-ui";
 import { formatInstantShort } from "@fluxvita/saveslot-ui/i18n";
 import { type ReactNode, useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { LinkIcon } from "../components/Icons.tsx";
 import { SharedRefresh } from "../shared-refresh.ts";
 import { WebError } from "../web-error.ts";
-import type { Fragment } from "./address.ts";
+import { type Fragment, sandboxAddress } from "./address.ts";
 import { evaluatePublic, evaluateShared } from "./evaluate.ts";
 import { sandboxStrings } from "./i18n.ts";
 
@@ -29,7 +30,7 @@ export function Said({
   readonly children?: ReactNode;
 }) {
   return (
-    <section className="wv-center-stage" role="status">
+    <section className="wv-center-stage wv-relay-stage" role="status">
       <h1>{title}</h1>
       {children}
     </section>
@@ -56,6 +57,42 @@ export function SandboxPage({
   const { view: credential, opened } = given;
   const token = opened !== undefined && "token" in opened ? opened.token : undefined;
   const [refused, setRefused] = useState(false);
+  const [copyState, setCopyState] = useState<"idle" | "ok" | "manual">("idle");
+  const publicLink = useMemo(() => {
+    if (credential !== undefined || token === undefined) return undefined;
+    try {
+      return new URL(sandboxAddress({ opened: { token } }), window.location.href).href;
+    } catch {
+      return window.location.href;
+    }
+  }, [credential, token]);
+  const copyPublicLink = async () => {
+    if (publicLink === undefined) return;
+    try {
+      await navigator.clipboard.writeText(publicLink);
+      setCopyState("ok");
+      return;
+    } catch {
+      // Sandboxed opaque origins may disallow navigator.clipboard; try a selection copy first.
+    }
+    try {
+      const area = document.createElement("textarea");
+      area.value = publicLink;
+      area.setAttribute("readonly", "");
+      area.className = "wv-copy-scratch";
+      document.body.appendChild(area);
+      area.select();
+      const ok = document.execCommand("copy");
+      area.remove();
+      if (ok) {
+        setCopyState("ok");
+        return;
+      }
+    } catch {
+      // Fall through to manual copy input.
+    }
+    setCopyState("manual");
+  };
   const page = useMemo(() => {
     let taken = false;
     return new SharedRefresh({
@@ -103,8 +140,13 @@ export function SandboxPage({
     document.title = view === undefined ? "SaveSlot" : `${title} · SaveSlot`;
   }, [view, title]);
 
-  const again = (onClick: () => void) => (
-    <button type="button" className="wv-btn wv-btn-sm" disabled={state.checking} onClick={onClick}>
+  const again = (onClick: () => void, primary = false) => (
+    <button
+      type="button"
+      className={`wv-btn${primary ? " wv-btn-primary" : ""}`}
+      disabled={state.checking}
+      onClick={onClick}
+    >
       {s.again}
     </button>
   );
@@ -114,29 +156,31 @@ export function SandboxPage({
       return (
         <Said title={s.gone}>
           <p>{s.goneWhat}</p>
-          <div className="wv-center-actions">{again(() => onRelay(given.chosen))}</div>
+          <div className="wv-center-actions">{again(() => onRelay(given.chosen), true)}</div>
         </Said>
       );
-    if (state.kind === "unavailable" || (failed !== undefined && !leaves))
+    if (state.kind === "unavailable" || (failed !== undefined && !leaves)) {
+      const canSignIn = state.kind === "unavailable" && credential === undefined;
       return (
         <Said title={state.kind === "unavailable" ? s.notAvailable : s.unreadTitle}>
           <p>{state.kind === "unavailable" ? s.notAvailableWhat : why(failed, s.unread)}</p>
           <div className="wv-center-actions">
             {/* While what is public is paused, somebody added may still see it. */}
-            {state.kind === "unavailable" && credential === undefined && (
+            {canSignIn && (
               <button
                 type="button"
-                className="wv-btn wv-btn-sm wv-btn-primary"
+                className="wv-btn wv-btn-primary"
                 onClick={() => onRelay(undefined)}
               >
                 {s.signIn}
               </button>
             )}
-            {again(check)}
+            {again(check, !canSignIn)}
           </div>
         </Said>
       );
-    return <div className="ss-empty-compact">{s.loading}</div>;
+    }
+    return <Said title={s.loading} />;
   }
 
   const description = textOf(view["description"]);
@@ -150,22 +194,31 @@ export function SandboxPage({
     />
   );
   const hasParams = credential !== undefined && Object.keys(view["params"] ?? {}).length > 0;
+  const sharer =
+    credential !== undefined
+      ? "from" in evaluation && typeof evaluation.from === "string"
+        ? s.from(evaluation.from)
+        : s.fromNone
+      : undefined;
+
   return (
     <>
-      <p className="wv-banner wv-banner-neutral" data-testid="by-a-user">
-        <span>
-          {s.byAUser}
-          {credential !== undefined && (
+      <aside className="wv-sandbox-bar" data-testid="by-a-user" aria-label={s.byAUser}>
+        <div className="wv-sandbox-bar-main">
+          {sharer !== undefined ? (
             <>
-              {" "}
-              {"from" in evaluation && typeof evaluation.from === "string"
-                ? s.from(evaluation.from)
-                : s.fromNone}{" "}
-              {s.whoLooked}
+              <span className="wv-sandbox-sharer">{sharer}</span>
+              <span className="wv-sandbox-sep" aria-hidden="true">
+                ·
+              </span>
+              <span className="wv-sandbox-meta">{s.whoLooked}</span>
             </>
+          ) : (
+            <span className="wv-sandbox-badge">{s.publicBadge}</span>
           )}
-        </span>
-      </p>
+        </div>
+        <span className="wv-sandbox-disclaimer">{s.byAUser}</span>
+      </aside>
       <div className="wv-detail-page">
         <header className="wv-detail-head">
           <div className="wv-detail-title-col">
@@ -178,8 +231,33 @@ export function SandboxPage({
               </p>
             )}
           </div>
-          {!hasParams && <div className="wv-detail-actions">{freshness}</div>}
+          {!hasParams && (
+            <div className="wv-detail-actions">
+              {freshness}
+              {publicLink !== undefined && (
+                <button
+                  type="button"
+                  className="wv-btn wv-btn-subtle wv-sandbox-copy-btn"
+                  onClick={() => void copyPublicLink()}
+                >
+                  <LinkIcon />
+                  <span aria-live="polite">{copyState === "ok" ? s.copied : s.copyLink}</span>
+                </button>
+              )}
+            </div>
+          )}
         </header>
+        {copyState === "manual" && publicLink !== undefined && (
+          <label className="wv-field wv-sandbox-copy-fallback">
+            <span>{s.copyByHand}</span>
+            <input
+              className="wv-input"
+              readOnly
+              value={publicLink}
+              onFocus={(e) => e.currentTarget.select()}
+            />
+          </label>
+        )}
         {failed !== undefined && (
           <div className="wv-banner wv-banner-bad" role="alert">
             <span>
@@ -188,7 +266,14 @@ export function SandboxPage({
               )}{" "}
               {why(failed, s.unread)}
             </span>
-            {again(check)}
+            <button
+              type="button"
+              className="wv-btn wv-btn-sm"
+              disabled={state.checking}
+              onClick={check}
+            >
+              {s.again}
+            </button>
           </div>
         )}
         {hasParams && (

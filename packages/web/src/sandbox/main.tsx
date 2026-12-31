@@ -54,12 +54,14 @@ function Page() {
   return (
     <div className="wv-shell">
       <main className="wv-main">
+        <span className="wv-eng-tk is-tl" aria-hidden="true" />
+        <span className="wv-eng-tk is-tr" aria-hidden="true" />
         {given.view === undefined && given.opened === undefined ? (
           <Said title={s.noLink}>
             <p>{s.noLinkWhat}</p>
           </Said>
         ) : alone ? (
-          <div className="ss-empty-compact">{s.loading}</div>
+          <Said title={s.loading} />
         ) : (
           <SandboxPage
             given={given}

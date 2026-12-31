@@ -386,9 +386,10 @@ export function App({
   const s = getStrings(locale);
   const route = parseRoute(pathname);
   const currentPath = viewerPath(window.location);
-  // Nothing is behind what is read: only signing in has the canvas.
-  const reading = state === undefined || state.kind === "ready";
-  const rail = state === undefined || state.kind === "ready";
+  const relay = route.kind === "shared_open";
+  // Nothing is behind what is read: only signing in and the relay page have the plain canvas without the sidebar rail.
+  const reading = !relay && (state === undefined || state.kind === "ready");
+  const rail = !relay && (state === undefined || state.kind === "ready");
   useViewerTitle(
     locale,
     state?.kind === "ready"
@@ -411,7 +412,7 @@ export function App({
       {!reading && <AsciiAmbientCanvas theme={theme} />}
       <TopBar
         rail={rail}
-        session={activeSession}
+        session={relay ? undefined : activeSession}
         theme={theme}
         locale={locale}
         activeSection={routeSection(route)}
