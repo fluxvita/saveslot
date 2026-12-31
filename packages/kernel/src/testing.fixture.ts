@@ -14,6 +14,9 @@ export { withConfirmations } from "./apply/confirmation.fixture.ts";
 // (store-pglite entity-keys.test).
 export { entityKeysAfterClear } from "./apply/entity-keys.ts";
 export { eraseStretch, eraseStretchIn } from "./apply/erase.ts";
+// A row as the log gives it, held to the tables of a sound store (store-pglite
+// testing/settles-from-log.fixture).
+export { rowsFromLog, settleFromLog } from "./apply/from-log.ts";
 // The kernel's index set of a base table, for checks of an upgrade and a switch on a store
 // (store-pglite format-6-upgrade.test).
 export { indexSet } from "./apply/indexes.ts";

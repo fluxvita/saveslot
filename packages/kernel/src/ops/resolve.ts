@@ -31,7 +31,7 @@ import {
   WriteError,
 } from "../write/index.ts";
 import type { OpsContext } from "./context.ts";
-import { cancelDeletion } from "./deletion-cancel.ts";
+import { cancelDeletion, type SettledAgainListener } from "./deletion-cancel.ts";
 import type { RegistryRefusal } from "./deletion-registry.ts";
 import { keepRead } from "./flush-reads.ts";
 import { newReadId, randomCrockford } from "./ids.ts";
@@ -55,6 +55,7 @@ export interface ResolveHooks extends RegistryRefusal {
   readonly anchor?: AnchorStore;
   /** A cancellation's: told when the high water mark could not be advanced after it (`AfterCommit`). */
   readonly onHighWaterError?: (error: unknown) => void;
+  readonly onRowsSettledAgain?: SettledAgainListener;
   /**
    * The caller takes no decision in the item's `user_session_only` (the web viewer's session,
    * 13-web-viewer/02-sessions §3): one is refused with the error this gives. Judged in the
@@ -179,7 +180,7 @@ async function resolveDeletion(
   store: TenantStore,
   ctx: OpsContext,
   req: NormalizedResolve,
-  { anchor, onHighWaterError, onRegistryMismatch }: ResolveHooks,
+  { anchor, onHighWaterError, onRegistryMismatch, onRowsSettledAgain }: ResolveHooks,
 ): Promise<ResolveReceipt> {
   // Not visible: not_found before anything else (04-contract `resolve` step 1), so that what the
   // request carries tells nothing of a deletion the caller does not see.
@@ -217,6 +218,7 @@ async function resolveDeletion(
       request: req.requestKey,
       onHighWaterError,
       onRegistryMismatch,
+      onRowsSettledAgain,
     },
   );
 }

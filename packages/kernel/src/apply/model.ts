@@ -65,6 +65,17 @@ export class RebuildFailed extends ApplyError {
 }
 
 /**
+ * A row a deletion or a cancellation touches changes where its event lists no change. An
+ * `ApplyError` like any other; a cancellation told so looks whether the row's version cells are
+ * what the log gives (./from-log.ts).
+ */
+export class RowChangesUnlisted extends ApplyError {
+  constructor(seq: Seq, message: string) {
+    super("inconsistent", seq, message);
+  }
+}
+
+/**
  * The detail of the `internal` error a caller raises when apply stops: `not_implemented` as such
  * (the service layer gives it as `not_in_this_version`), any other stop as `inconsistent`, apply's
  * own reason kept beside it for the logs. An `internal` error's detail never reaches a surface.

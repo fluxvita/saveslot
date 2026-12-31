@@ -206,12 +206,16 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
       readers: { storedKeys: 1 },
     },
     "apply/fills.ts": {
-      why: "the stretches a switch filled a constant into, on one entity (metadata but for their interval): a block a pending deletion lists included, since the constant is taken away by what the deletion lists and comes back with its cancellation; no body is shown",
-      readers: { filledStretches: 2 },
+      why: "the stretches a switch filled a constant into, on one entity (metadata but for their interval): a block a pending deletion lists included, since the constant is taken away by what the deletion lists and comes back with its cancellation; no body is shown; and which fields of a row a switch filled, from the row IDs its `backfill_rows` list (metadata)",
+      readers: { filledStretches: 2, rowConstants: 1 },
     },
     "apply/row-items.ts": {
       why: "apply: a row's items in effect and the content that gives them, as settling them must see it (moved from readRow); a version's compiled definition (metadata)",
       readers: { rowItems: 2, constsOf: 1 },
+    },
+    "apply/from-log.ts": {
+      why: "a damaged row put back to what the log gives: which deletions, cancellations and `values.resettled` touched or list it (`target`, `positions`, `results/<k>/target`, `rows/<k>`: addresses), and the first creations they moved (`recreated/<n>`, metadata); the row's items themselves are read as a cancellation reads them (apply/apply.ts `readDeletion`)",
+      readers: { settlersOf: 4, readRowAsOf: 2, putOriginBack: 1 },
     },
     "apply/resettle.ts": {
       why: "apply: the block that gave an item a `values.resettled` restates, a block a pending deletion lists included: whether the event is accepted goes by the log, not by what is visible now, and only its `sources` and `deps` are compared",

@@ -43,6 +43,7 @@ import {
   type ReappliedState,
   reapplyConnectionState,
 } from "./connection-state.ts";
+import type { SettledAgainListener } from "./deletion-cancel.ts";
 import { OpsError, RestoreRefusal } from "./errors.ts";
 import { restoredHighWater } from "./high-water.ts";
 import { newNodeId, randomCrockford } from "./ids.ts";
@@ -143,6 +144,7 @@ export interface RestoreInput {
    * the register no longer has them. Before the step's writes: a step taken up again tells it again.
    */
   readonly onPositionsLeftOut?: LeftOutListener;
+  readonly onRowsSettledAgain?: SettledAgainListener;
   /** For tests: the IDs a new restore takes. */
   readonly ids?: { readonly restore?: RestoreId; readonly node?: NodeId };
 }
@@ -378,6 +380,7 @@ async function runFlow(
     restoreCount: event.restoreCount,
     order: trial.order,
     onPositionsLeftOut: o.onPositionsLeftOut,
+    onRowsSettledAgain: o.onRowsSettledAgain,
   }).catch((e: unknown) => {
     // The marker stays: the tenant does not serve, and running the flow again re-enters here.
     if (e instanceof RestoreDeletionsError) {

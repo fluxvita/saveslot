@@ -44,7 +44,7 @@ import { canonical, type Interval, type IntervalSet, meet, minus, WHOLE } from "
 import type { RowConstant } from "./fills.ts";
 import { keyedTable } from "./key-fields.ts";
 import { askingOtherwise, gainedByDefinition, gainedEmpties, lostEmpties } from "./loosened.ts";
-import { ApplyError, type Change, type PhysicalTable } from "./model.ts";
+import { ApplyError, type Change, type PhysicalTable, RowChangesUnlisted } from "./model.ts";
 import {
   type Cell,
   registrations,
@@ -54,6 +54,7 @@ import {
 } from "./settle.ts";
 import {
   BASE_SOURCE_COLUMNS,
+  cellKey,
   type OpenCell,
   regsJson,
   settleRowChanges,
@@ -1009,7 +1010,7 @@ function planRows(
         );
       };
       if (!row.staleBefore && !gone && changed && !byDefinitionAlone())
-        throw inconsistent(seq, `${row.rowId} changes but the deletion does not list it`);
+        throw new RowChangesUnlisted(seq, `${row.rowId} changes but the deletion does not list it`);
       if (gone || changed || opens.length > 0) changes.push(...settledChanges);
       continue;
     }
@@ -1054,7 +1055,8 @@ function planRows(
         ...(result.gaps ?? []),
         ...gained(f),
       ]);
-      if (moved !== undefined) throw inconsistent(seq, `${row.rowId}: ${moved} but is not listed`);
+      if (moved !== undefined)
+        throw new RowChangesUnlisted(seq, `${row.rowId}: ${moved} but is not listed`);
     }
     if (isState) {
       const has = canonical(settled.rows.flatMap((x) => (x.valid === undefined ? [] : [x.valid])));
@@ -1098,6 +1100,87 @@ function planRows(
       changes.push({ kind: "row_origin_drop", row_id: row.rowId });
   }
   return changes;
+}
+
+/** Whether a cell says something: an empty one no item gives does not (`giverOf`). */
+const speaks = (c: Cell | OpenCell) =>
+  "src" in c
+    ? c.src !== null || c.no_value || c.revoked
+    : c.by !== null || c.noValue === true || c.revoked === true;
+
+/**
+ * Row `row`, read as a cancellation of no deletion reads it (./from-log.ts), as the log gives it:
+ * its items from its events' blocks and the restatements in force, never from the source table.
+ * `by`: the definition it was settled by last, at operation `op` of intent `intent`. `damaged`: its
+ * open cells are not what the log gives, by that definition or another they may be settled by
+ * (`before`): empty cells no item gives aside. The row count is left as it is: what was lost of the
+ * row was not taken off it.
+ */
+export function planRowFromLog(
+  seq: Seq,
+  row: DeletionRow,
+  listed: ReadonlySet<string>,
+  last: { readonly by: CompiledBaseTable; readonly op: Seq; readonly intent: string },
+): { readonly damaged: boolean; readonly changes: readonly Change[] } {
+  const after = itemsAfter(seq, row, new Map(), listed);
+  const items = registered(row, after.items);
+  const by = (t: CompiledBaseTable) =>
+    settleRowChanges(
+      t,
+      row.rowId,
+      items,
+      row.openCells,
+      row.count,
+      last.op,
+      last.intent,
+      new Set(),
+      new Set(),
+      row.openValues,
+    );
+  const open = row.openCells.filter(speaks).map(cellKey).sort().join();
+  const isOpen = (t: CompiledBaseTable) =>
+    by(t).settled.cells.filter(speaks).map(cellKey).sort().join() === open;
+  const may = [last.by, row.table, ...askingOtherwise(row.before ?? [], row.table)];
+  const changes: Change[] = [
+    {
+      kind: "base_sources_row",
+      row_id: row.rowId,
+      columns: BASE_SOURCE_COLUMNS,
+      rows: items.flatMap((x) => after.rows(x, regsJson(x.reverted))),
+    },
+    ...withoutAddedFields(by(last.by).changes, row.addedSince).filter(
+      (c) => c.kind !== "counts_add",
+    ),
+  ];
+  return { damaged: !may.some(isOpen), changes };
+}
+
+/**
+ * The open cells row `row`, read as for `planRowFromLog`, has by definition `t`, by `cellKey`, each
+ * with its value in canonical form.
+ */
+export function cellsFromLog(
+  seq: Seq,
+  row: DeletionRow,
+  listed: ReadonlySet<string>,
+  t: CompiledBaseTable,
+): Map<string, string> {
+  const items = registered(row, itemsAfter(seq, row, new Map(), listed).items);
+  const { settled } = settleRowChanges(
+    t,
+    row.rowId,
+    items,
+    [],
+    row.count,
+    seq,
+    "",
+    new Set(),
+    new Set(),
+    undefined,
+  );
+  return new Map(
+    settled.cells.map((c) => [cellKey(c), canonicalize((c.value ?? null) as JsonValue)]),
+  );
 }
 
 /** The complement of sorted, disjoint intervals over the whole time. */

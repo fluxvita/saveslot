@@ -1561,6 +1561,12 @@ async function operate(o: RunOperation): Promise<unknown> {
               anchor: o.tenant.anchor,
               onHighWaterError: highWaterNotAdvanced,
               onRegistryMismatch: registryMismatch,
+              onRowsSettledAgain: (x) =>
+                o.warn("rows_settled_again", {
+                  tenant: o.tenant.tenant,
+                  slot: x.slot,
+                  rows: String(x.rows),
+                }),
               // A decision in the item's user_session_only is refused to the web viewer's session
               // as an operation outside its set (13-web-viewer/02-sessions §3).
               ...(o.web === true ? { usersOnlyRefused: outsideWebSet } : {}),
