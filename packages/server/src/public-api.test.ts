@@ -4,7 +4,7 @@
 
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { ContractError } from "@fluxvita/saveslot-service";
+import { ContractError, type PublicAnswer } from "@fluxvita/saveslot-service";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import {
   handlePublic,
@@ -20,12 +20,15 @@ let server: Server;
 let at = "";
 let serving = true;
 let evaluated = 0;
+/** What a public link is answered; none, that there is no such share. */
+let given: PublicAnswer | undefined;
 
 beforeEach(async () => {
-  [serving, evaluated] = [true, 0];
+  [serving, evaluated, given] = [true, 0, undefined];
   const api: PublicApi = {
     evaluate: async () => {
       evaluated++;
+      if (given !== undefined) return given;
       throw new ContractError("not_found", "no such share", { reason: "share" });
     },
     evaluateView: async () => {
@@ -107,4 +110,18 @@ it("while the server does not serve: the page can read that, and may ask", async
     204,
     "Content-Type",
   ]);
+});
+
+it("the bytes kept of a result are sent as they are, as JSON; nothing changed is said as JSON", async () => {
+  const ask = () => fetch(`${at}${PUBLIC_EVALUATE_PATH}`, { method: "POST", body: "{}" });
+  const text = '{ "view": {"title": "Ausgaben für März · 支出"} }';
+  given = new TextEncoder().encode(text);
+  const r = await ask();
+  expect([r.status, r.headers.get("content-type")]).toEqual([200, "application/json"]);
+  expect(r.headers.get("content-length")).toBe(String(given.byteLength));
+  expect(r.headers.get("cache-control")).toBe("no-store");
+  expect(r.headers.get("access-control-allow-origin")).toBe("*");
+  expect(await r.text()).toBe(text);
+  given = { not_modified: true, etag: "k.x" };
+  expect(await (await ask()).json()).toEqual(given);
 });

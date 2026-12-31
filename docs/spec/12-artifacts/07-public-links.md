@@ -67,6 +67,7 @@ A process has at most one cached result for a public link. With it are kept the 
 - **A result computed while a deletion is being confirmed is not kept**: when either register has an entry in the state `intent` as a refresh starts, it is reconciled first, and the evaluation comes after that: the deletion register with the log, as when a tenant is opened, and the Artifact deletion register as in [`04-lifecycle.md`](04-lifecycle.md) §2; when it cannot be reconciled, the result is used for at most one second. Confirming a deletion writes the register first and commits the tenant's transaction after it, so an evaluation at this moment may still read what is being deleted. If the confirming process stopped after the commit and before correcting the register, the deletion count would not change again, and a result that was kept would go on showing the deleted content.
 - **Paused, and source gone**, are kept in the cache too, for at most 30 seconds: when the owner resumes it, the count changes and visitors see it within one second; when the content comes to match again on its own, they wait for these 30 seconds.
 - **When a refresh fails** (the tenant cannot be opened for the moment, or no place is free), an old result for which these three all match and which is no more than 15 minutes old is given; without one, the answer is `unavailable`.
+- **A result is kept as the bytes it is sent as.** It is written as JSON once, when it is evaluated, and not for every visit: with a result of nearly 1 MiB, that would hold up all other requests of the process.
 - **The cache is only in memory.** It is written to no storage and is not an export; it is gone when the process stops.
 
 **The time shown** (`at`) is the evaluation instant at which the result last changed. It does not move when a refresh gives the same result, so visitors cannot tell that something was written meanwhile. Each process keeps it for itself: it starts anew when the process restarts, and two processes may give different ones.
@@ -107,9 +108,9 @@ The deletion of a whole slot is in the same row as a privacy deletion: it writes
 | Requests of one source address ([`../02-architecture.md`](../02-architecture.md) §5), those with a wrong token included | 60 a minute | `rate_limited` |
 | Requests of one link | 600 a minute | `rate_limited` |
 | Requests of one source address with a view credential (§8), those that do not verify included | 60 a minute | `rate_limited` |
-| Refreshes in progress, of all links together | 4 | They wait for at most 10 seconds, and then it is as when a refresh fails |
+| Refreshes in progress, of all links together | 4, and 2 of the links of one tenant: one owner's many links do not hold up everybody else's | They wait for at most 10 seconds, and then it is as when a refresh fails |
 | One result | 1 MiB | Cut as in [`03-evaluation.md`](03-evaluation.md) §4 "Response size" |
-| All cached results together | 64 MiB | Those nobody has looked at for longest are dropped |
+| All cached results together, by those bytes (§4) | 64 MiB | Those nobody has looked at for longest are dropped |
 
 The limits by the minute are token buckets, as the per-tenant one ([`../02-architecture.md`](../02-architecture.md) §5 "Rate limiting and quotas"): each holds at most a minute's number and is refilled evenly at that number a minute. After a quiet spell, up to a minute's number is let through at once, so within one minute at most twice the number is; over a longer time, the number a minute.
 

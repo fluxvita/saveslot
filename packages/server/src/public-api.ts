@@ -7,8 +7,8 @@
 // is answered here.
 
 import type { IncomingMessage, ServerResponse } from "node:http";
-import type { PublicEvaluateResult, SharedEvaluateResult } from "@fluxvita/saveslot-contract";
-import { ContractError, TenantRateLimiter } from "@fluxvita/saveslot-service";
+import type { SharedEvaluateResult } from "@fluxvita/saveslot-contract";
+import { ContractError, type PublicAnswer, TenantRateLimiter } from "@fluxvita/saveslot-service";
 import { sendError } from "./api.ts";
 import { readBytes, send } from "./http-io.ts";
 import { VIEWER_HEADERS } from "./web-files.ts";
@@ -41,7 +41,7 @@ export interface PublicApi {
   readonly evaluate: (o: {
     readonly token: unknown;
     readonly ifNoneMatch?: unknown;
-  }) => Promise<PublicEvaluateResult>;
+  }) => Promise<PublicAnswer>;
   readonly evaluateView: (o: {
     readonly view: unknown;
     readonly params?: unknown;
