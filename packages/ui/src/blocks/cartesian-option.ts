@@ -6,6 +6,7 @@ import type { Block } from "@fluxvita/saveslot-artifact";
 import type { ArtifactColumn } from "@fluxvita/saveslot-contract";
 import {
   formatAxisDate,
+  formatAxisMonth,
   formatAxisTimestamp,
   formatValue,
   hasCrossYearDates,
@@ -173,6 +174,11 @@ export function cartesianOption({
       xMeta?.type,
       xMeta?.timeZone,
     );
+  /** A date on the axis. */
+  const dateLabel = (day: string) =>
+    time?.monthly
+      ? formatAxisMonth(day, locale, includeYear)
+      : formatAxisDate(day, "date", locale, includeYear);
   /** The horizontal axis by real distance. */
   const timeAxis = () => {
     if (time === undefined) return undefined;
@@ -180,7 +186,7 @@ export function cartesianOption({
     const midnights = new Set(ticks.filter((k) => k.midnight).map((k) => k.at));
     const label = (at: number) =>
       time.kind === "date"
-        ? formatAxisDate(new Date(at).toISOString().slice(0, 10), "date", locale, includeYear)
+        ? dateLabel(new Date(at).toISOString().slice(0, 10))
         : formatAxisTimestamp(
             at,
             // At a midnight, the day that begins.
@@ -369,6 +375,7 @@ export function cartesianOption({
 
     const xLabels = rows.map((r) => {
       const raw = r[block.x];
+      if (time?.kind === "date") return dateLabel(String(raw).trim().slice(0, 10));
       if (time !== undefined) {
         return formatAxisDate(raw, xMeta?.type, locale, includeYear, xMeta?.timeZone);
       }
