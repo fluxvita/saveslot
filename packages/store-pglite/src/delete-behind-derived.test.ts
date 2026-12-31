@@ -477,6 +477,49 @@ describe.each(["none", "event"] as const)("a table of kind %s", (kind: Kind) => 
     );
 
     it(
+      "the same, the row that comes back named as a premise: its mark goes, before the derived writes",
+      async () => {
+        const PLAN = {
+          name: "plan",
+          kind: "base",
+          description: "what rests on the budget",
+          time: { type: "none" },
+          fields: [text("title", { required: true })],
+        };
+        const required = laps({ required: true, backfill: { const: "9223372036854775807" } });
+        await draft([budget([AMOUNT, laps(), text("note")], kind), SUM, PLAN]);
+        const [gone] = (await put("goneword", { amount: "secret2", note: "n1", laps: "5" })).ops;
+        await put("one", { amount: "a1", note: "n1" });
+        await w("we said a plan", [
+          {
+            table: "plan",
+            intent: "insert",
+            set: { title: "p" },
+            premises: [{ table: "budget", ...gone.target, ver: gone.ver, fields: ["amount"] }],
+          },
+        ]);
+        await asBefore(() => draft([budget([AMOUNT, required, text("note")], kind), SUM, PLAN]));
+        const mark = () => rows("SELECT state, reason, since::int FROM premise_decls");
+        const d = await confirm(await preview("goneword"));
+        expect(await mark()).toEqual([{ state: "changed", reason: "deleted", since: d.seq }]);
+        await end("cancelled", d.deletion.id);
+        expect(await mark()).toEqual([{ state: "current", reason: null, since: null }]);
+        expect(await read()).toEqual([]);
+        expect(
+          (
+            await rows(
+              `SELECT type FROM log_events
+               WHERE op = (SELECT max(op) FROM log_events WHERE type = 'deletion.cancelled')
+               ORDER BY seq`,
+            )
+          ).map((x) => x.type),
+        ).toEqual(["deletion.cancelled", "premise.changed", "write.derived"]);
+        await same();
+      },
+      T,
+    );
+
+    it(
       "nothing deleted stays in a group left behind, though the rule fails on another",
       async () => {
         const BOTH = tally(
