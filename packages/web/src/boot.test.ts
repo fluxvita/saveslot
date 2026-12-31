@@ -6,6 +6,7 @@
 import { describe, expect, it } from "vitest";
 import { type BootPlace, boot } from "./boot.ts";
 import { WebClient } from "./client.ts";
+import { keepLeftAs, LEFT_AS_KEY } from "./left-as.ts";
 import { handleMock, type MockScenario, scenarioFrom } from "./mock/handler.ts";
 import { hasSignedOut, keepSignedOut } from "./signed-out.ts";
 import { beginSignIn, SIGN_IN_KEY } from "./signin.ts";
@@ -91,6 +92,43 @@ describe("boot", () => {
     scenario.signedIn = false;
     expect(await load()).toEqual({ kind: "signing_in" });
     expect(went).toHaveLength(1);
+  });
+
+  it("back from signing in: as the page was left, for the same person, and dropped by any other load", async () => {
+    const scenario = scenarioFrom("server,ok");
+    const me = (await clientOf(scenario).readSession()).user.id;
+    const back = async (o: { user?: string; hash?: string; signedOut?: true } = {}) => {
+      const [store, shared] = [memory(), memory()];
+      const to = await beginSignIn(store, "/oauth/web", "/slots");
+      keepLeftAs(store, {
+        at: Date.now(),
+        user: o.user ?? me,
+        path: "/slots",
+        state: { of: "the table" },
+        scroll: 40,
+        opened: ["b1"],
+      });
+      if (o.signedOut) keepSignedOut(shared);
+      const entry = await handleMock(scenario, { method: "GET", url: to, headers: {}, body: "" });
+      const states: unknown[] = [];
+      const s = await boot(clientOf(scenario), {
+        hash: o.hash ?? (entry.headers?.["location"] ?? "").split("#")[1] ?? "",
+        replace: (path, state) => void (path !== undefined && states.push(state)),
+        store,
+        shared,
+      });
+      expect(store.m.has(LEFT_AS_KEY)).toBe(false);
+      return { left: s.kind === "ready" ? s.left : s.kind, states };
+    };
+    expect(await back()).toEqual({
+      left: { state: { of: "the table" }, scroll: 40, opened: ["b1"] },
+      states: [{ of: "the table" }],
+    });
+    expect(await back({ user: "us_other" })).toEqual({ left: undefined, states: [undefined] });
+    expect(await back({ signedOut: true })).toEqual({ left: undefined, states: [undefined] });
+    // No code: not back from signing in. One that is refused: not signed in.
+    expect(await back({ hash: "" })).toEqual({ left: undefined, states: [] });
+    expect((await back({ hash: "code=never-issued" })).states).toEqual([undefined]);
   });
 
   it("a redemption that fails: the verifier dropped, signed out with where to sign in again, back at the path and the fragment kept", async () => {

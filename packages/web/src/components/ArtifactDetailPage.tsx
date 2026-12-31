@@ -164,6 +164,8 @@ export function ArtifactDetailPage({
   onDeleted,
   onOpenPendingItem,
   onUnauthorized,
+  openedAtFirst,
+  onOpenedChange,
 }: {
   readonly client: WebClient;
   readonly artifactId: string;
@@ -179,6 +181,9 @@ export function ArtifactDetailPage({
   readonly onDeleted: () => void;
   readonly onOpenPendingItem: (itemId: string) => void;
   readonly onUnauthorized: (login: string | undefined, reason: string | undefined) => void;
+  /** The IDs of the blocks opened when the page was left to sign in. */
+  readonly openedAtFirst: readonly string[] | undefined;
+  readonly onOpenedChange: (ids: readonly string[]) => void;
 }) {
   const s = getStrings(locale);
 
@@ -887,6 +892,8 @@ export function ArtifactDetailPage({
           locale={locale}
           specVersion={data.spec["spec_version"]}
           onOpenPendingItem={onOpenPendingItem}
+          openedAtFirst={openedAtFirst}
+          onOpenedChange={onOpenedChange}
         />
       ) : (
         <div className="ss-empty-compact">{s.loading}</div>

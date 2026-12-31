@@ -5,6 +5,7 @@ import { isSettled } from "../asked.ts";
 import { viewerPath } from "../boot.ts";
 import type { WebClient } from "../client.ts";
 import type { RenewAddress } from "../components/SignInAgain.tsx";
+import { forgetLeftAs, keepLeftAs, type PageAsLeft } from "../left-as.ts";
 import { keepLeft, leftLately, nextFor } from "../sign-in-again.ts";
 import { forgetSignedOut, hasSignedOut, keepSignedOut } from "../signed-out.ts";
 import { beginSignIn } from "../signin.ts";
@@ -54,6 +55,8 @@ export function useSignInAgain(
   o: {
     readonly onSignedOut: (login: string | undefined) => void;
     readonly onLeaving: () => void;
+    /** The IDs of the blocks opened on the page. */
+    readonly opened: () => PageAsLeft["opened"];
   },
 ): SignInAgain {
   const told = useRef(o);
@@ -108,12 +111,23 @@ export function useSignInAgain(
       search,
       hash: open === undefined || kept.includes(open) ? hash : `#${[open, ...kept].join("&")}`,
     });
+    const user = current.current.session?.user.id;
+    if (user !== undefined)
+      keepLeftAs(window.sessionStorage, {
+        at: Date.now(),
+        user,
+        path,
+        state: window.history.state,
+        scroll: window.scrollY,
+        opened: told.current.opened(),
+      });
     beginSignIn(window.sessionStorage, login, path).then(
       (url) => {
         told.current.onLeaving();
         window.location.assign(url);
       },
       () => {
+        forgetLeftAs(window.sessionStorage);
         leaving.current = false;
         expired.current = false;
         setAsking(undefined);
@@ -199,6 +213,7 @@ export function useSignInAgain(
     signedOut.current = true;
     // Before the service is told: a reload meanwhile, or another tab, does not sign in again.
     keepSignedOut();
+    forgetLeftAs(window.sessionStorage);
   }, []);
   const notSignedOut = useCallback(() => {
     signedOut.current = false;
