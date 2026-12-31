@@ -44,6 +44,7 @@ import {
   reapplyConnectionState,
 } from "./connection-state.ts";
 import type { SettledAgainListener } from "./deletion-cancel.ts";
+import type { DerivedBehindListener } from "./deletion-derived.ts";
 import { OpsError, RestoreRefusal } from "./errors.ts";
 import { restoredHighWater } from "./high-water.ts";
 import { newNodeId, randomCrockford } from "./ids.ts";
@@ -145,6 +146,7 @@ export interface RestoreInput {
    */
   readonly onPositionsLeftOut?: LeftOutListener;
   readonly onRowsSettledAgain?: SettledAgainListener;
+  readonly onDerivedBehind?: DerivedBehindListener;
   /** For tests: the IDs a new restore takes. */
   readonly ids?: { readonly restore?: RestoreId; readonly node?: NodeId };
 }
@@ -381,6 +383,7 @@ async function runFlow(
     order: trial.order,
     onPositionsLeftOut: o.onPositionsLeftOut,
     onRowsSettledAgain: o.onRowsSettledAgain,
+    onDerivedBehind: o.onDerivedBehind,
   }).catch((e: unknown) => {
     // The marker stays: the tenant does not serve, and running the flow again re-enters here.
     if (e instanceof RestoreDeletionsError) {

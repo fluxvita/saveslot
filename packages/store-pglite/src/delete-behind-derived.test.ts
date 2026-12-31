@@ -161,6 +161,27 @@ describe.each(["none", "event"] as const)("a table of kind %s", (kind: Kind) => 
     [...x].sort((a, b) => (JSON.stringify(a) < JSON.stringify(b) ? -1 : 1));
   /** Every derived table is what its rule gives. */
   const right = async () => expect((await repairValues(s.store, ctx())).wrong).toEqual([]);
+  /** What `values.repair` finds put right, and nothing left. */
+  const repaired = async () => {
+    const x: Any = await repairValues(s.store, ctx());
+    if (x.wrong.length > 0) await repairValues(s.store, ctx(), { confirm: x.confirm } as never);
+    await right();
+  };
+  /** The log as a backup has it, and the store put back to it. */
+  const copied = () =>
+    s.store.read(async (tx) => ({
+      events: (await tx.query("SELECT * FROM log_events ORDER BY seq")).rows,
+      content: (await tx.query("SELECT * FROM log_content ORDER BY seq, path")).rows,
+      upto: (await readTail(tx))?.seq ?? 0,
+    }));
+  const putBack = async (taken: Awaited<ReturnType<typeof copied>>) => {
+    await s.reset();
+    await s.store.write(async (tx) => {
+      await insertRows(tx, "log_events", taken.events as never);
+      await insertRows(tx, "log_content", taken.content as never);
+      await applyEvents(tx, await readEvents(tx, 1 as never, taken.upto as never));
+    });
+  };
   /** The derived writes of the last operation holding a `type`: emptied or not, with a key or not. */
   const writesOf = async (type: string) =>
     (
@@ -326,6 +347,30 @@ describe.each(["none", "event"] as const)("a table of kind %s", (kind: Kind) => 
       await put("two", { amount: "a2", note: "n1" });
     };
 
+    /** The row whose `amount` is this given a value the rule can add up. */
+    const corrected = async (amount: string) => {
+      const r: Any = await query(s.store, ctx(), { table: "budget" } as never);
+      const x = r.rows.find((y: Any) => y.values.amount === amount);
+      await w("we said it again", [
+        { table: "budget", row: x.row, ver: x.ver, intent: "correct", set: { laps: "0" } },
+      ]);
+    };
+    /** `then` done, the store put back as it is now, and restored: the derived tables told of. */
+    const restoredAfter = async (then: () => Promise<unknown>) => {
+      const taken = await copied();
+      await then();
+      await putBack(taken);
+      const told: Any[] = [];
+      const r: Any = await restoreTenant({
+        store: s.store,
+        anchor,
+        tenant: TENANT as never,
+        now: now() as never,
+        onDerivedBehind: (x) => told.push(x),
+      });
+      return { deletions: r.deletions, told };
+    };
+
     it(
       "the switch fails, and the earlier version stays",
       async () => {
@@ -348,10 +393,130 @@ describe.each(["none", "event"] as const)("a table of kind %s", (kind: Kind) => 
         await asBefore(fill);
         const d = await asBefore(async () => confirm(await preview("goneword")));
         await end("cancelled", d.deletion.id);
+        await same();
         await expect(preview("goneword")).rejects.toMatchObject({
           code: "validation_failed",
-          detail: { details: [{ code: "rule_eval_failed" }] },
+          message: expect.stringContaining("derived table tally fails on the data"),
+          detail: { details: [{ table: "tally", code: "rule_eval_failed" }] },
         });
+        await corrected("a1");
+        await deleted("dc_2");
+      },
+      T,
+    );
+
+    it.each(HOW)(
+      "a deletion of three other groups, made up at a restore: goes on group by group (%s)",
+      async (how) => {
+        const words = ["gonea", "goneb", "gonec"];
+        await draft([budget([AMOUNT, laps(), text("note")], kind), SUM]);
+        for (const x of words) await put(x, { amount: `secret-${x}`, note: `n-${x}`, laps: "1" });
+        await put("one", { amount: "a1", note: "n1" });
+        await put("two", { amount: "a2", note: "n1" });
+        await asBefore(fill);
+        const { deletions, told } = await restoredAfter(async () => {
+          await corrected("a1");
+          const d = await confirm(await preview(...words));
+          await end(how, d.deletion.id);
+        });
+        expect(deletions[how === "executed" ? "executed" : "confirmed"].length).toBe(
+          how === "executed" ? 1 : 0,
+        );
+        if (how === "executed") {
+          expect(told).toEqual([{ slot: expect.any(String), tables: ["t2"] }]);
+          expect(await holding(words)).toEqual([]);
+          // The group the rule fails on is empty; the replay leaves it so.
+          expect(await read()).toEqual([]);
+        }
+        await same();
+        await corrected("a1");
+        await repaired();
+        await same();
+      },
+      T,
+    );
+
+    it(
+      "a deletion of two other groups confirmed by an earlier release: cancelled",
+      async () => {
+        const words = ["gonea", "goneb"];
+        await draft([budget([AMOUNT, laps(), text("note")], kind), SUM]);
+        for (const x of words) await put(x, { amount: `secret-${x}`, note: `n-${x}`, laps: "1" });
+        await put("one", { amount: "a1", note: "n1" });
+        await put("two", { amount: "a2", note: "n1" });
+        await asBefore(fill);
+        const d = await asBefore(async () => confirm(await preview(...words)));
+        expect((await repairValues(s.store, ctx())).unchecked).toHaveLength(1);
+        await end("cancelled", d.deletion.id);
+        expect((await read()).map((x: Any) => x.note)).toEqual(
+          expect.arrayContaining(words.map((x) => `n-${x}`)),
+        );
+        await same();
+      },
+      T,
+    );
+
+    it(
+      "the rule failing on the very group a cancellation brings back: cancelled, the group empty until it is put right",
+      async () => {
+        await draft([budget([AMOUNT, laps(), text("note")], kind), SUM]);
+        await put("goneword", { amount: "secret2", note: "n1", laps: "5" });
+        await put("one", { amount: "a1", note: "n1" });
+        await asBefore(fill);
+        const d = await confirm(await preview("goneword"));
+        expect(await read()).toEqual([{ note: "n1", n: "9223372036854775807" }]);
+        await end("cancelled", d.deletion.id);
+        expect(await read()).toEqual([]);
+        await same();
+        await corrected("a1");
+        await repaired();
+        expect(await read()).toEqual([{ note: "n1", n: "5" }]);
+        await same();
+      },
+      T,
+    );
+
+    it(
+      "nothing deleted stays in a group left behind, though the rule fails on another",
+      async () => {
+        const BOTH = tally(
+          "SELECT owner, sum(laps) AS n, max(amount) AS top FROM budget GROUP BY owner",
+          "owner",
+          "n",
+          "top",
+        );
+        await draft([budget([AMOUNT, laps(), text("owner")], kind), BOTH]);
+        await put("goneword", { amount: "secret2", laps: "1" });
+        await put("one", { amount: "a1", owner: "bob" });
+        await put("two", { amount: "a2", owner: "bob" });
+        await asBefore(() =>
+          draft([
+            budget(
+              [
+                AMOUNT,
+                laps({ required: true, backfill: { const: "9223372036854775807" } }),
+                FILLED,
+              ],
+              kind,
+            ),
+            BOTH,
+          ]),
+        );
+        expect(await read()).toContainEqual({ owner: null, n: "1", top: "secret2" });
+        filledRowsForTests(true);
+        try {
+          const { told } = await restoredAfter(async () => {
+            await corrected("a1");
+            const d = await confirm(await preview("goneword"));
+            await end("executed", d.deletion.id);
+          });
+          expect(told).toHaveLength(1);
+        } finally {
+          filledRowsForTests(false);
+        }
+        expect(await holding(["secret2", "goneword"])).toEqual([]);
+        expect(await read()).toEqual([]);
+        await same();
       },
       T,
     );
@@ -361,19 +526,10 @@ describe.each(["none", "event"] as const)("a table of kind %s", (kind: Kind) => 
     "a backup from before the deletion, the derived table behind in it: made up at its restore (%s)",
     async (reached) => {
       await made(BY_OWNER);
-      const taken = await s.store.read(async (tx) => ({
-        events: (await tx.query("SELECT * FROM log_events ORDER BY seq")).rows,
-        content: (await tx.query("SELECT * FROM log_content ORDER BY seq, path")).rows,
-        upto: (await readTail(tx))?.seq ?? 0,
-      }));
+      const taken = await copied();
       const d = await confirm(await preview("goneword"));
       if (reached === "executed") await end("executed", d.deletion.id);
-      await s.reset();
-      await s.store.write(async (tx) => {
-        await insertRows(tx, "log_events", taken.events as never);
-        await insertRows(tx, "log_content", taken.content as never);
-        await applyEvents(tx, await readEvents(tx, 1 as never, taken.upto as never));
-      });
+      await putBack(taken);
       const r: Any = await restoreTenant({
         store: s.store,
         anchor,

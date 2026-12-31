@@ -120,7 +120,18 @@ export interface DerivedWritesInput {
   readonly whole?: ReadonlySet<string>;
   /** When given, only these derived tables are refreshed, of those the changes reach. */
   readonly tables?: ReadonlySet<string>;
+  /**
+   * When given, each group is computed by itself, however many there are, through this: it runs the
+   * part and undoes it where the rule fails (`RuleEvaluationError`), then giving undefined. A group
+   * whose rule fails is written emptied where the table has a row for it: what it held may be of
+   * content that is gone. The groups: those of the changed rows, and every one the table has a row
+   * for where the table is of `whole`, or the groups of the changed rows cannot be told.
+   */
+  readonly alone?: Attempt;
 }
+
+/** Runs a part of its own; undefined, and nothing of it left, where a rule failed on the data in it. */
+export type Attempt = <R>(part: () => Promise<R>) => Promise<R | undefined>;
 
 const keyText = (values: readonly FieldValue[]) => canonicalize(values as unknown as JcsValue);
 
@@ -223,16 +234,21 @@ async function refreshTable(
   >();
   const queries =
     affected === undefined ? [e.all] : [...affected.values()].map((k) => e.partition(k));
-  const evaluated = await evaluating(async () => {
-    const rows = [];
-    for (const q of queries) {
-      for (const r of (await query(q.sql, q.params)).rows) {
-        const d = e.decode(r);
-        if (d !== undefined) rows.push(d);
+  const rowsOf = (some: typeof queries) =>
+    evaluating(async () => {
+      const rows = [];
+      for (const q of some) {
+        for (const r of (await query(q.sql, q.params)).rows) {
+          const d = e.decode(r);
+          if (d !== undefined) rows.push(d);
+        }
       }
-    }
-    return rows;
-  });
+      return rows;
+    });
+  const { alone } = input;
+  const evaluated: Awaited<ReturnType<typeof rowsOf>> = [];
+  if (alone === undefined) evaluated.push(...(await rowsOf(queries)));
+  else for (const q of queries) evaluated.push(...((await alone(() => rowsOf([q]))) ?? []));
   for (const d of evaluated) {
     const k = keyText(d.key);
     if (computed.has(k))
@@ -368,6 +384,18 @@ async function refreshTable(
   return writes.sort((a, b) =>
     a.target.partition < b.target.partition ? -1 : a.target.partition > b.target.partition ? 1 : 0,
   );
+}
+
+/** The groups `t` has a row for, by key text. */
+async function heldGroups(
+  query: Query,
+  t: CompiledDerivedTable,
+): Promise<Map<string, readonly FieldValue[]>> {
+  const q = derivedRowsQuery(t, undefined);
+  const keys = (await query(q.sql, q.params)).rows.map((r) =>
+    keyOf(t, decodeDerivedRow(t, r).values),
+  );
+  return new Map(keys.map((k) => [keyText(k), k]));
 }
 
 /**
@@ -519,11 +547,23 @@ export async function fillWrites(input: FillWritesInput): Promise<DerivedWrite[]
  * changed, and only when one of them did.
  */
 export async function derivedWrites(input: DerivedWritesInput): Promise<DerivedWrite[]> {
-  const after = input.before === undefined ? undefined : await memberKeys(input);
+  const after =
+    input.before === undefined
+      ? undefined
+      : input.alone === undefined
+        ? await memberKeys(input)
+        : await input.alone(() => memberKeys(input));
   const out: DerivedWrite[] = [];
   for (const t of refreshed(input.schema, input.changes, input.tables)) {
     const before = input.before?.get(t.id);
     const now = after?.get(t.id);
+    if (input.alone !== undefined) {
+      const groups = new Map([...(before ?? []), ...(now ?? [])]);
+      if (before === undefined || now === undefined || input.whole?.has(t.id) === true)
+        for (const [k, key] of await heldGroups(input.query, t)) groups.set(k, key);
+      out.push(...(await refreshTable(input, t, groups)));
+      continue;
+    }
     // Narrowed: the groups the changed rows were in or are in, when there are few enough of them
     // (NARROWED_KEYS_MAX). Otherwise, every group.
     const union =

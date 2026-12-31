@@ -131,6 +131,7 @@ export async function restoreTenantFromBackup(o: {
   /** As in `restoreTenant`. */
   readonly onPositionsLeftOut?: Parameters<typeof restoreTenant>[0]["onPositionsLeftOut"];
   readonly onRowsSettledAgain?: Parameters<typeof restoreTenant>[0]["onRowsSettledAgain"];
+  readonly onDerivedBehind?: Parameters<typeof restoreTenant>[0]["onDerivedBehind"];
   /** How the storage is opened: `openAppStorageOf` (tests give their own). */
   readonly openApp?: typeof openAppStorageOf;
 }): Promise<RestoreResult & { readonly artifacts: RestoredArtifacts }> {
@@ -181,6 +182,7 @@ export async function restoreTenantFromBackup(o: {
         : { onPositionsPassedOver: o.onPositionsPassedOver }),
       ...(o.onPositionsLeftOut === undefined ? {} : { onPositionsLeftOut: o.onPositionsLeftOut }),
       ...(o.onRowsSettledAgain === undefined ? {} : { onRowsSettledAgain: o.onRowsSettledAgain }),
+      ...(o.onDerivedBehind === undefined ? {} : { onDerivedBehind: o.onDerivedBehind }),
       revokedCleanup: async (connections) => {
         for (const c of connections) await o.oauth?.dropRefreshTokens(o.tenant, c as never);
       },
