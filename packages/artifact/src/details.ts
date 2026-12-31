@@ -40,6 +40,10 @@ export interface SpecDetail {
   sql_reason?: string;
   /** `query_failed`: the line of the SQL, when the refusal gives one. */
   line?: number;
+  /** `query_failed`: what the refusal says, as `sql` says it; it can quote names of the SQL. */
+  sql_message?: string;
+  /** `query_failed`: the fix the refusal gives, such as the SQL fragment to write instead. */
+  suggestion?: string;
   /** `binding_*`: the columns the query actually has. */
   columns?: { name: string; type: string; unit?: string }[];
 }

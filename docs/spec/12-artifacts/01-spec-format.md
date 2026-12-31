@@ -144,7 +144,7 @@ Saving (create, update, restore) takes the steps below in order; if a step has e
 | `spec_version` | An unrecognized `spec_version` | — |
 | `unknown_block_type` | An unrecognized block type | — |
 | `args_mismatch` | The number of `$n` differs from that of `args` | — |
-| `query_failed` | In the trial run, restricted SQL rejects the query or it fails while running; a single query timing out is this too | `sql_reason`, `line` (the same values as `sql_rejected`; a timeout is `timeout`) |
+| `query_failed` | In the trial run, restricted SQL rejects the query or it fails while running; a single query timing out is this too | `sql_reason`, `line` (the same values as `sql_rejected`; a timeout is `timeout`); `sql_message`, what `sql` says of the same SQL, and `suggestion` when it gives a fix (neither for a timeout or an internal error) |
 | `trial_budget_exceeded` | In the trial run, the time budget of the whole evaluation ran out and some query was not run (`path` points to the first of them) | — |
 | `missing_query` | A block needs data and has no `query` (such as a `hero` given a `value` but no `query`) | — |
 | `template_query_not_based_on` | A `{{query_name.column_name}}` in an `insight`'s body references a query not in its `based_on` | — |

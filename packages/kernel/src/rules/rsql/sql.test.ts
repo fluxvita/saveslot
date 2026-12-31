@@ -117,13 +117,29 @@ describe("functions, operators and casts: `function`, by 11 «Determinism» 1–
   it("refuses each name of the list of functions refused for not being determined", () => {
     // `now()` is read as saveslot_now() in a query (11 «Time»); a derived rule refuses it.
     expect(outcome(check(inRuns("now()")))).toBe("ok");
-    for (const f of NONDETERMINISTIC_FUNCTIONS) {
+    for (const f of NONDETERMINISTIC_FUNCTIONS.keys()) {
       if (f === "now") continue;
       expect({ f, got: outcome(check(inRuns(`${f}()`))) }).toEqual({
         f,
         got: "sql_rejected/function",
       });
     }
+  });
+
+  it("says what to write instead of one: the clock's own for a time, || for joining, else nothing", () => {
+    const fix = (f: string) =>
+      (refusal(inRuns(`${f}()`)) as { suggestion?: string } | undefined)?.suggestion;
+    expect(fix("clock_timestamp")).toBe("use saveslot_now() or saveslot_today()");
+    expect(fix("concat")).toBe(
+      "join text with ||; it takes text only, so select a number as a column of its own",
+    );
+    expect(fix("random")).toBeUndefined();
+  });
+
+  it("what it says to write instead of concat is accepted, and a number is not taken by || either", () => {
+    expect(outcome(check(inRuns("concat('#', laps)")))).toBe("sql_rejected/function");
+    expect(outcome(check(inRuns("'#' || laps")))).toBe("sql_rejected/function");
+    expect(outcome(check(inRuns("'#' || feeling, laps")))).toBe("ok");
   });
 
   it("says the function's name", () => {

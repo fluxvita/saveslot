@@ -144,7 +144,7 @@ type QueryArg =
 | `spec_version` | 不认识的 `spec_version` | — |
 | `unknown_block_type` | 不认识的区块类型 | — |
 | `args_mismatch` | `$n` 的个数与 `args` 不同 | — |
-| `query_failed` | 试跑时受限 SQL 拒绝或执行出错；单条查询超时也是它 | `sql_reason`、`line`（同 `sql_rejected` 的取值；超时是 `timeout`） |
+| `query_failed` | 试跑时受限 SQL 拒绝或执行出错；单条查询超时也是它 | `sql_reason`、`line`（同 `sql_rejected` 的取值；超时是 `timeout`）；`sql_message`，即 `sql` 对同一条 SQL 说的话；能给出改法时有 `suggestion`（超时与内部错误都不给） |
 | `trial_budget_exceeded` | 试跑时整次求值的时间预算用完，有查询没执行到（`path` 指到第一条） | — |
 | `missing_query` | 区块要数据而没写 `query`（如 `hero` 给了 `value` 却没有 `query`） | — |
 | `template_query_not_based_on` | `insight` 正文的 `{{查询名.列名}}` 引用了不在它 `based_on` 里的查询 | — |

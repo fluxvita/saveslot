@@ -144,6 +144,11 @@ export interface ValidationDetail {
   referenced_by?: string[];
   /** `timeout` only for an Artifact's `query_failed`: the query timed out in the trial run. */
   sql_reason?: SqlReason | "timeout";
+  /**
+   * An Artifact's `query_failed` only, not for a timeout or an internal error: what `sql` says of
+   * the same SQL. It can quote names of the SQL, so it is shown as untrusted content.
+   */
+  sql_message?: string;
   /** `binding_*` of an Artifact: the columns the query actually has. */
   columns?: ArtifactColumn[];
   /** A machine-usable fix, such as a replacement SQL fragment. */

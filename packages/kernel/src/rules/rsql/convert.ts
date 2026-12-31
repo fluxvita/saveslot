@@ -822,7 +822,7 @@ class Walker {
         loc,
         "function",
         `${name}()`,
-        "use saveslot_now() or saveslot_today()",
+        NONDETERMINISTIC_FUNCTIONS.get(name),
         name,
       );
     }
