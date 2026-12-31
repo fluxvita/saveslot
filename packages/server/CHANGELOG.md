@@ -1,5 +1,28 @@
 # @fluxvita/saveslot-server
 
+## 0.7.2
+
+### Patch Changes
+
+- 87aed2e: Where a required field was made optional, a deletion could stop with an internal error. One could not be cancelled when another deletion on the same row was pending too and the two together had taken every value of the field. And a write that shows nowhere, being covered by another or waiting as a candidate, could not be deleted, or its deletion not be cancelled, on a row with an undone write. Both go through now, and a cancellation gives the row back as before the deletion.
+- e33823a: A deletion waiting to be carried out could not be cancelled when part of the version history of a row it touches was lost or damaged in the storage: each try ended in an internal error, and what it deletes was erased when its grace period ended. The cancellation now puts such rows right from the log and goes through; the service log says so (`rows_settled_again`). Where that is not possible, the refusal says when the deletion is carried out.
+- 149c179: A `where` on an enum field takes a value a schema change took out of the field, so the rows that still hold it can be found. Until now it was refused as `malformed`. A value the field never had is refused as before, and a write takes only the values the field has now.
+- 4893375: On a server, signing in to the web viewer lasts as long as it is used: it ends after 30 days without use, and at the latest 180 days after signing in, instead of after 12 hours. Signing out, a password change and `saveslot server web revoke-all` end it as before, and disabling the account refuses it for as long as the account is disabled. The verified email address of a sign-in still counts for 12 hours only: after that, opening something shared with your address for the first time, or sharing with someone, asks you to sign in again; what you already opened stays open to you. A session there before the upgrade is renewed too, but its cookie still goes 12 hours after signing in, so you sign in once more.
+  
+  For whoever runs a server with an external login: an account closed or signed out on the platform used to lose its web session within 12 hours in any case. Now it keeps it, up to 180 days, unless the platform's sign-out notice arrives; where none does, run `saveslot server user disable --subject <account ID>`. After going back to an earlier version, run `saveslot server web revoke-all`: that version would keep these sessions to the end they have and trust their verified addresses all that time.
+- e5de468: After a required field was made optional, changing the table again could pass over a damaged entry of the version history without a word, when the last thing to touch the row was a deletion that changed only where its values come from, or a repair of its values. The change of the table now stops there, as it does for other rows, and the table stays as it was. A deletion that touches such a row and changes nothing of it stops there too, and deletes nothing. Two ways out: write to that row again, if no deletion of something on it is waiting to be carried out (after such a write the deletion can no longer be cancelled); or export the data and import it.
+- bd3ec38: Where a schema change filled a constant `backfill` into a field that a stored derived table reads, the derived table is not computed again and stays as it was. A deletion by source on the base table then left a log that could not be replayed, and an export that could not be imported, until the deletion was cancelled; nothing deleted was left readable. Such a deletion is now refused, with nothing deleted (`not_in_this_version`, `kind` `schema_const`, `table` the derived table), until `saveslot verify --repair` has put the derived table right. Cancelling a deletion confirmed before is not refused for this, nor is restoring a backup that lacks one. If a deletion confirmed with an earlier version is still in its grace period and its base table is concerned, cancel it, run `saveslot verify --repair`, then delete again: once it has been carried out, putting the derived table right no longer makes the log replay.
+- 59b7f52: When an Artifact is refused because one of its queries is, the refusal now says of the query what `sql` says of the same SQL, such as which function is not accepted and why (`sql_message` of a `query_failed` detail), and gives the fix when there is one (`suggestion`). It used to give the kind of refusal and the line only.
+  
+  The fix given for a function whose result the data does not determine is now that function's own: `||` for `concat`, saying that it takes text only, and none for `random`. Every one of them used to be told to use `saveslot_now()`.
+- fccc9cb: Where the sign-in service does not say when a person signed in, the web viewer says before anything is filled in that issuing a connection, widening one, changing a policy and exporting cannot be confirmed in the browser, and gives the command that confirms them (`saveslot approve`). `GET /web/session` has `confirms_in_browser: false` there.
+- Updated dependencies [e33823a]
+- Updated dependencies [4893375]
+- Updated dependencies [59b7f52]
+- Updated dependencies [fccc9cb]
+  - @fluxvita/saveslot-service@0.7.2
+  - @fluxvita/saveslot-contract@0.7.2
+
 ## 0.7.1
 
 ### Patch Changes
