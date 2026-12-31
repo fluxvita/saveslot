@@ -137,6 +137,41 @@ describe("one of two required fields made optional", () => {
     T,
   );
 
+  it.each([
+    ["in two switches", false],
+    ["in one", true],
+  ])(
+    "made optional and a field added, %s, over an undone write before the only values",
+    async (_, once) => {
+      const add = text("more");
+      await table(false, "kg");
+      await say("said later", {
+        intent: "insert",
+        valid_from: "2027-02-02",
+        set: { amount: "a1", rate: "r1" },
+      });
+      await say("said earlier", {
+        valid_from: "2026-03-25",
+        valid_to: "2026-08-11",
+        set: { amount: "a2", rate: "r2" },
+      });
+      await undone("said earlier");
+      const before = await stretches();
+      const was = await version();
+      if (!once) await table(true, "kg");
+      await table(true, "kg", add);
+      expect(await version()).toBe(was + (once ? 1 : 2));
+      expect(
+        await rows("SELECT seq FROM log_events WHERE type = 'schema.migration_failed'"),
+      ).toEqual([]);
+      expect((await stretches()).map((x: Any) => x.slice(0, 2))).toEqual(
+        before.map((x: Any) => x.slice(0, 2)),
+      );
+      await same();
+    },
+    T,
+  );
+
   it.each([false, true].flatMap((once) => HOW.map((how) => [once, how] as const)))(
     "a write over the undone one deleted after the rebuild (one switch for both: %s), then %s",
     async (once, how) => {
