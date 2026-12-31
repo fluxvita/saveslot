@@ -8,17 +8,23 @@ import type { ChannelLike } from "./activity-hub.ts";
 
 export const IDENTITY_CHANNEL = "saveslot-web-user";
 
-/** Says this page is `user`'s, and calls `other` when a page of another user says so. */
+/**
+ * Says this page is `user`'s, and calls `other` when a page of another user says so, `same` when
+ * another page of this one does: it has just been opened, or signed in.
+ */
 export function announceUser(
   channel: ((name: string) => ChannelLike) | undefined,
   user: string,
   other: () => void,
+  same?: () => void,
 ): () => void {
   if (channel === undefined) return () => {};
   const c = channel(IDENTITY_CHANNEL);
   c.onmessage = (e) => {
     const said = (e.data as { user?: unknown } | null)?.user;
-    if (typeof said === "string" && said !== user) other();
+    if (typeof said !== "string") return;
+    if (said !== user) other();
+    else same?.();
   };
   c.postMessage({ user });
   return () => {

@@ -69,7 +69,8 @@ export function viewerOnMock(): {
     server = createServer(async (req, res) => {
       const url = req.url ?? "/";
       const path = new URL(url, "http://x").pathname;
-      if (path.startsWith("/web/")) {
+      // The login entry too: it signs in at once, as where the platform still knows the person.
+      if (path.startsWith("/web/") || path === "/oauth/web") {
         const chunks: Buffer[] = [];
         try {
           for await (const c of req) chunks.push(c as Buffer);

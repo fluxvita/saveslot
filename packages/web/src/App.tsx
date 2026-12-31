@@ -31,10 +31,12 @@ import { ReadsPage } from "./components/ReadsPage.tsx";
 import { openAgain, RelayPage } from "./components/RelayPage.tsx";
 import { RowDetailPage } from "./components/RowDetailPage.tsx";
 import { SharedListPage } from "./components/SharedListPage.tsx";
+import { ExpiredDialog, Renew, type RenewAddress } from "./components/SignInAgain.tsx";
 import { SlotDetailPage } from "./components/SlotDetailPage.tsx";
 import { SlotsListPage } from "./components/SlotsListPage.tsx";
 import { TableDetailPage } from "./components/TableDetailPage.tsx";
 import { TopBar } from "./components/TopBar.tsx";
+import { useSignInAgain } from "./hooks/useSignInAgain.ts";
 import { Me } from "./hooks/useWho.ts";
 import { getStrings, normalizeLocale, type ViewerLocale } from "./i18n.ts";
 import { announceUser } from "./identity.ts";
@@ -119,10 +121,20 @@ function browserBootPlace() {
 const SESSION_RETRY_MS = 5_000;
 
 /** The page itself; who did something is said there as `me` sees it. */
-function Main({ me, children }: { readonly me: string | undefined; readonly children: ReactNode }) {
+function Main({
+  me,
+  renew,
+  children,
+}: {
+  readonly me: string | undefined;
+  readonly renew: RenewAddress | undefined;
+  readonly children: ReactNode;
+}) {
   return (
     <Me.Provider value={me}>
-      <main className="wv-main">{children}</main>
+      <Renew.Provider value={renew}>
+        <main className="wv-main">{children}</main>
+      </Renew.Provider>
     </Me.Provider>
   );
 }
@@ -241,6 +253,18 @@ export function App({
     });
   }, [client]);
 
+  // Every refusal with a 401 comes here (02-sessions §2.3 «An open page whose session expired»).
+  const again = useSignInAgain(client, {
+    onSignedOut: (login) => setState({ kind: "signed_out", login }),
+    onLeaving: () => setState({ kind: "signing_in" }),
+  });
+  const {
+    refused: handleUnauthorized,
+    back,
+    pending: toReadAgain,
+    signingOut: personSignsOut,
+  } = again;
+
   // Another tab signed in as another user: this page's requests are refused from then on, and it
   // becomes that user's page, with a client of its own (02-sessions §3.1).
   const userId = state?.kind === "ready" ? state.session.user.id : undefined;
@@ -260,29 +284,41 @@ export function App({
     };
     const check = () => {
       clearTimeout(again);
-      client.readSession().catch((e: unknown) => {
-        if (gone) return;
-        if (e instanceof WebError && e.status === 401)
-          setState({ kind: "signed_out", login: e.login });
-        else later();
-      });
+      client.readSession().then(
+        (now) => {
+          if (!gone && now.user.id === userId) back();
+        },
+        (e: unknown) => {
+          if (gone) return;
+          if (e instanceof WebError && e.status === 401) handleUnauthorized(e.login, e.reason);
+          else later();
+        },
+      );
+    };
+    // Expired in the background, or waiting for the person to sign in in another tab.
+    const checkIfDue = () => {
+      if (document.visibilityState !== "hidden" && toReadAgain()) check();
     };
     client.onSessionUnread = later;
-    const stop = announceUser(browserSharing().channel, userId, check);
+    const stop = announceUser(browserSharing().channel, userId, check, () => {
+      if (toReadAgain()) check();
+    });
     // Restored by the browser as it was left (its back/forward cache): it heard nothing meanwhile.
     const onPageShow = (e: PageTransitionEvent) => {
       if (e.persisted) check();
     };
     window.addEventListener("pageshow", onPageShow);
+    document.addEventListener("visibilitychange", checkIfDue);
     return () => {
       gone = true;
       clearTimeout(again);
       window.removeEventListener("pageshow", onPageShow);
+      document.removeEventListener("visibilitychange", checkIfDue);
       stop();
       client.onUserChange = undefined;
       client.onSessionUnread = undefined;
     };
-  }, [client, userId, cookieSession]);
+  }, [client, userId, cookieSession, handleUnauthorized, back, toReadAgain]);
 
   const navigate = useCallback((nextPath: string) => {
     if (window.location.pathname !== nextPath) {
@@ -293,17 +329,11 @@ export function App({
     window.scrollTo({ top: 0 });
   }, []);
 
-  const handleUnauthorized = useCallback(
-    (login: string | undefined, _reason: string | undefined) => {
-      setState({ kind: "signed_out", login });
-    },
-    [],
-  );
-
   const handleSignOut = useCallback(async () => {
     if (signingOut) return;
     setSigningOut(true);
     setSignOutError(null);
+    personSignsOut();
     try {
       await client.logout();
       client.asked.clear();
@@ -319,7 +349,7 @@ export function App({
     } finally {
       setSigningOut(false);
     }
-  }, [client, signingOut]);
+  }, [client, signingOut, personSignsOut]);
 
   const s = getStrings(locale);
   const route = parseRoute(pathname);
@@ -382,7 +412,7 @@ export function App({
         />
       )}
 
-      <Main key={userId ?? ""} me={userId}>
+      <Main key={`${userId ?? ""} ${again.epoch}`} me={userId} renew={again.renew}>
         <span className="wv-eng-tk is-tl" aria-hidden="true" />
         <span className="wv-eng-tk is-tr" aria-hidden="true" />
         {signOutError !== null && (
@@ -589,6 +619,14 @@ export function App({
           <NotFoundView locale={locale} onGoHome={() => navigate(slotsPath())} />
         )}
       </Main>
+      {again.asking !== undefined && state?.kind === "ready" && (
+        <ExpiredDialog
+          path={currentPath}
+          locale={locale}
+          onHere={() => again.goNow(again.asking as string)}
+          onClose={again.dismiss}
+        />
+      )}
     </div>
   );
 }

@@ -969,7 +969,10 @@ export function PendingDetailContent({
         )}
 
         {detail.status === "open" && (
-          <section className="wv-pending-card">
+          <section
+            className="wv-pending-card"
+            data-unsaved={submitting || selectedCandidate !== undefined ? "" : undefined}
+          >
             <div className="wv-pending-card-head">
               <h2>{s.pendingActionsHeading}</h2>
             </div>
