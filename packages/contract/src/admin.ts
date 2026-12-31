@@ -298,7 +298,7 @@ export interface LogVerifyResult {
    * Periods of state tables where a deletion let a choice made in a conflict stand over another
    * write that is still there, as they read now; none is wrong by itself. `certain`: how many are
    * certain. `total`, the others counted too, and `periods` (at most 100, those certain first) only
-   * when asked for (`covered: true`). Given from 0.7.2; earlier services do not have it.
+   * when asked for (`covered: true`). Given from 0.7.3; earlier services do not have it.
    */
   covered?: { failed: true } | { certain: number; total?: number; periods?: CoveredPeriod[] };
 }

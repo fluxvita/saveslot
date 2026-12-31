@@ -2762,7 +2762,7 @@ interface LogVerifyResult {
    *  None is wrong by itself: a person says which value is right. A deletion that was cancelled gives none, nor does a period written again since.
    *  The write covered was made before the choice, is still there and in effect, and says another value. Days something was said about since the choice are left out. A revoke the choice covers is not listed: the preview has it.
    *  The days given are ones a write that is still there states, never one that only what was deleted stated: a period may be longer for that than the days covered, and is then not certain. */
-  covered?:             // given from 0.7.2; earlier services do not have it
+  covered?:             // given from 0.7.3; earlier services do not have it
     | { failed: true }    // could not be worked out; the rest of the result stands
     | {
         certain: number;            // how many are certain (below)
