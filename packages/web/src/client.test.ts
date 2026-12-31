@@ -190,6 +190,45 @@ describe("WebClient, server mode", () => {
     ]);
   });
 
+  /** A service whose session is replaced by the next of `sessions` when a request is answered 401. */
+  const replacing = (sessions: readonly string[], refuseLast = false) => {
+    let at = 0;
+    const sent: string[] = [];
+    const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status });
+    const c = new WebClient({
+      fetch: async (input, init) => {
+        const csrf = sessions[at];
+        if (String(input) === "/web/session")
+          return json(200, { mode: "server", csrf, login: "/oauth/web", user: { id: "us_1" } });
+        const headers = (init?.headers ?? {}) as Record<string, string>;
+        sent.push(headers["x-csrf-token"] ?? "");
+        if (at === sessions.length - 1 && !refuseLast) return json(200, { artifacts: [] });
+        at = Math.min(at + 1, sessions.length - 1);
+        return json(401, { error: { code: "unauthenticated", message: "voided" } });
+      },
+    });
+    return { c, sent };
+  };
+
+  it("a session replaced again while the request sent again waits: sent once more for each session, no sign-out", async () => {
+    const { c, sent } = replacing(["one", "two", "three", "four"]);
+    await c.readSession();
+    await expect(c.listArtifacts()).resolves.toEqual({ artifacts: [] });
+    expect(sent).toEqual(["one", "two", "three", "four"]);
+  });
+
+  it("refused again with the session it was sent again for: refused, not sent without end", async () => {
+    const { c, sent } = replacing(["one", "two"], true);
+    await c.readSession();
+    await expect(c.listArtifacts()).rejects.toMatchObject({ status: 401 });
+    expect(sent).toEqual(["one", "two"]);
+    // The same one all along: once more, as it may have been replaced and read by another request.
+    const same = replacing(["one"], true);
+    await same.c.readSession();
+    await expect(same.c.listArtifacts()).rejects.toMatchObject({ status: 401 });
+    expect(same.sent).toEqual(["one", "one"]);
+  });
+
   it("no session: 401 with the login address", async () => {
     const c = new WebClient({ fetch: mockFetch(scenarioFrom("server,unauthenticated")).fetch });
     const e = await c.readSession().catch((x: unknown) => x);
