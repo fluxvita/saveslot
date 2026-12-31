@@ -18,6 +18,12 @@
 // Usage: node scripts/check-changesets.ts
 // Reads the pull request's base, title and description from SAVESLOT_CI_BASE, SAVESLOT_CI_TITLE
 // and SAVESLOT_CI_BODY (./ci-env.ts), never from the command line.
+//
+// With --local (in `pnpm check:static`), before there is a pull request: the commits HEAD has and
+// origin/main has not stand for it. One of the types above is enough to ask for a changeset, one that
+// any of them adds is enough to have it, and the line `No changeset: <reason>` is looked for in their
+// messages, and in SAVESLOT_CI_BODY when it is given. Nothing is checked in CI, whose own job has the
+// title and the description, nor where there is no origin/main.
 
 import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
@@ -190,9 +196,54 @@ export function changedSince(root: string, base: string): Changed[] {
     });
 }
 
+/** What stands for the pull request before there is one; undefined without origin/main. */
+export function localChange(
+  root: string,
+): { readonly base: string; readonly title: string; readonly body: string } | undefined {
+  const git = (...args: string[]) =>
+    execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+  let base: string;
+  try {
+    base = git("merge-base", "origin/main", "HEAD").trim();
+  } catch {
+    return undefined;
+  }
+  const commits = git("log", "--no-merges", "--format=%B%x00", `${base}..HEAD`)
+    .split("\0")
+    .map((c) => c.trim())
+    .filter((c) => c !== "");
+  const subjects = commits.map((c) => c.split("\n", 1)[0] as string);
+  const asks = (s: string) => (NEEDS as readonly string[]).includes(titleType(s) ?? "");
+  return { base, title: subjects.find(asks) ?? subjects[0] ?? "", body: commits.join("\n\n") };
+}
+
+/** The changesets that a commit after `base` adds, also when a later one takes them out: a release. */
+export function changesetsAdded(root: string, base: string): Changed[] {
+  return execFileSync(
+    "git",
+    ["log", "--diff-filter=A", "--no-renames", "--name-only", "--format=", `${base}..HEAD`],
+    { cwd: root, encoding: "utf8" },
+  )
+    .split("\n")
+    .filter((path) => CHANGESET.test(path))
+    .map((path) => ({ path, status: "A" }));
+}
+
 if (import.meta.main) {
   const root = process.cwd();
-  const { base, title, body } = ciEnv(process.env);
+  const local = process.argv.includes("--local");
+  if (local && (process.env["CI"] ?? "") !== "") {
+    console.log("Changesets: not checked here; in CI the job of that name does.");
+    process.exit(0);
+  }
+  const here = local ? localChange(root) : undefined;
+  if (local && here === undefined) {
+    console.log("Changesets: not checked, as there is no origin/main to compare with.");
+    process.exit(0);
+  }
+  const given = ciEnv(process.env);
+  const { base, title } = here ?? given;
+  const body = [given.body, here?.body].filter((x) => x !== undefined).join("\n\n");
   if (base === undefined || title === undefined) {
     console.error(
       "Not a pull request: set SAVESLOT_CI_BASE and SAVESLOT_CI_TITLE (and SAVESLOT_CI_BODY for its description).",
@@ -204,8 +255,18 @@ if (import.meta.main) {
   const problems = changesetsIn(changed).flatMap((f) =>
     changesetFileProblems(f, readFileSync(join(root, f), "utf8"), packages),
   );
-  const problem = changesetProblem(title, body ?? "", changed, publishedIn(root));
-  if (problem !== undefined) problems.push(problem);
+  const problem = changesetProblem(
+    title,
+    body,
+    here === undefined ? changed : [...changed, ...changesetsAdded(root, base)],
+    publishedIn(root),
+  );
+  if (problem !== undefined)
+    problems.push(
+      here === undefined
+        ? problem
+        : `${problem}; before there is a description, the line may be in a commit's message, or in SAVESLOT_CI_BODY`,
+    );
   if (problems.length > 0) {
     for (const p of problems) console.error(`Changesets: ${p}.`);
     process.exit(1);
