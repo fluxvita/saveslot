@@ -759,13 +759,15 @@ async function targetWalk(
       if (stale || under || (await happened(from, dropped.op, world, lists))) throw new Untold();
       return mark ?? { reason: "schema_switched", since: dropped.op };
     }
-    // Dropped before that: nothing since has moved the mark, nor does this.
-    if (dropped !== undefined) return mark;
+    // Dropped before that: nothing since moves a mark, nor does this. A declaration not changed, as
+    // 0.7.2 and earlier leave one they compared by the fields still there, is judged on until it is.
+    if (dropped !== undefined && mark !== null) return mark;
     if ((stale || under) && between.length > 0) mark = await written();
     else if (stale && logged) mark = await markBefore(tx, d, d.op + 1);
     let last = from;
     for (const step of stepsIn(world, from, seq)) {
       mark = await judged(mark, step, world);
+      if (dropped !== undefined && mark !== null) return mark;
       last = step.op;
     }
     if (gone) return mark;

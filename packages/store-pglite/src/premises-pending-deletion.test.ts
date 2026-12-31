@@ -441,6 +441,80 @@ describe("a field declared was dropped since: the mark stays", () => {
       T,
     );
   });
+
+  describe("not changed all the same, as 0.7.2 and earlier leave one they compared by the fields still there", () => {
+    const CURRENT = { state: "current", reason: null, since: null };
+    /**
+     * Those versions are imitated: the declaration is without the dropped field while they write.
+     * Gives the plan, and the write that gave the value seen back.
+     */
+    const matchedByTheRest = async (before: (t: Written) => Promise<unknown> = async () => {}) => {
+      const t = await insert("things", { word: "a", note: "n" }, STATE);
+      const p = await insert(
+        "plans",
+        {},
+        on("things", t, t.ver, { fields: ["word", "note"], valid_during: NOVEMBER }),
+      );
+      const memo = await before(t);
+      await dropWord();
+      expect(await mark(p)).toMatchObject({ state: "changed", reason: "schema_switched" });
+      const [{ fields }] = await rows("SELECT fields FROM premise_decls WHERE op = $1", [p.op]);
+      const about = (x: string) =>
+        s.store.write(async (tx) => {
+          await tx.query("UPDATE premise_decls SET fields = $2 WHERE op = $1", [p.op, x] as never);
+        });
+      await about(JSON.stringify([JSON.parse(fields)[1]]));
+      await change("things", t, { note: "x" }, NOVEMBER);
+      const back = await change("things", t, { note: "n" }, NOVEMBER);
+      await about(fields);
+      expect(await mark(p)).toEqual(CURRENT);
+      return { t, p, back, memo: memo as Written };
+    };
+
+    it(
+      "changed by a write while its days are deleted: still so once that is cancelled",
+      async () => {
+        const { t, p } = await matchedByTheRest();
+        const d = await remove(p);
+        const z = await change("things", t, { note: "z" }, NOVEMBER);
+        const was = await mark(p);
+        expect(was).toMatchObject({ state: "changed", since: z.op });
+        await cancel(d);
+        expect(await mark(p)).toEqual(was);
+        await same();
+      },
+      T,
+    );
+
+    it(
+      "changed by a later deletion: still so once an earlier one is cancelled",
+      async () => {
+        const { p, back, memo } = await matchedByTheRest((t) =>
+          change("things", t, { memo: "m" }, NOVEMBER),
+        );
+        const d1 = await remove(memo);
+        expect(await mark(p)).toEqual(CURRENT);
+        const d2 = await remove(back);
+        const was = { state: "changed", reason: "deleted", since: d2.seq };
+        expect(await mark(p)).toEqual(was);
+        await cancel(d1);
+        expect(await mark(p)).toEqual(was);
+        await same();
+      },
+      T,
+    );
+
+    it(
+      "changed by nothing since: not changed by a cancellation either",
+      async () => {
+        const { p } = await matchedByTheRest();
+        await cancel(await remove(p));
+        expect(await mark(p)).toEqual(CURRENT);
+        await same();
+      },
+      T,
+    );
+  });
 });
 
 describe("marks after cancellations", () => {
