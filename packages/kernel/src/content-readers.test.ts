@@ -473,8 +473,8 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
       readers: { ruleTextsOf: 2, draftDocument: 3 },
     },
     "read/former.ts": {
-      why: `${SCHEMA_TEXT}: formerVersions for slots its callers took from visibleSlots; switchedVersionAt for the slot read/sql.ts found among visibleSlots`,
-      readers: { formerVersions: 1, switchedVersionAt: 2 },
+      why: `${SCHEMA_TEXT}: formerVersions for slots its callers took from visibleSlots; enumValuesEver for the slot of the table read/query.ts found among visibleSlots; switchedVersionAt for the slot read/sql.ts found among visibleSlots`,
+      readers: { formerVersions: 1, enumValuesEver: 1, switchedVersionAt: 2 },
     },
     "read/history.ts": {
       why: `${SCHEMA_TEXT}: compiledAt and droppedNamed, for slots among visibleSlots`,

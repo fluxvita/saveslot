@@ -339,15 +339,27 @@ function granularityOf(t: CompiledBaseTable): "date" | "instant" | undefined {
   return undefined;
 }
 
-/** A value normalized by the field's write rules; any problem is `malformed` at `param`. */
+/** The values each enum field had in any version, by the field's ID (./former.ts `enumValuesEver`). */
+export type EnumValuesEver = ReadonlyMap<string, ReadonlySet<string>>;
+
+/**
+ * A value normalized by the field's write rules; any problem is `malformed` at `param`. An enum
+ * value is one of those the field has or, given `ever`, had; the error lists those it has.
+ */
 function written(
   f: CompiledBaseField,
   v: unknown,
   param: string,
   zone: string,
   warnings: ReadWarning[],
+  ever?: EnumValuesEver,
 ) {
-  const r = normalizeValue(f, v, { op: 0, name: f.name, zone });
+  const had = f.type === "enum" ? ever?.get(f.id) : undefined;
+  const r = normalizeValue(had === undefined ? f : ({ ...f, values: [...had] } as typeof f), v, {
+    op: 0,
+    name: f.name,
+    zone,
+  });
   if (!r.ok) {
     const extra: Record<string, unknown> = {};
     if (f.type === "enum") extra["allowed_values"] = f.values;
@@ -409,6 +421,7 @@ function literal(
     readonly zone: string;
     readonly g: "date" | "instant" | undefined;
     warnings: ReadWarning[];
+    readonly ever?: EnumValuesEver | undefined;
   },
 ): Literal {
   if (typeof column === "string") {
@@ -429,7 +442,10 @@ function literal(
         value: (written(f, v, param, plan.zone, plan.warnings) as { instant: Instant }).instant,
       };
     default:
-      return { kind: "text", value: written(f, v, param, plan.zone, plan.warnings) as string };
+      return {
+        kind: "text",
+        value: written(f, v, param, plan.zone, plan.warnings, plan.ever) as string,
+      };
   }
 }
 
@@ -442,6 +458,7 @@ export function condition(
     g: "date" | "instant" | undefined;
     during: boolean;
     warnings: ReadWarning[];
+    ever?: EnumValuesEver | undefined;
   },
 ): Condition {
   if (!isObj(c)) throw invalid("malformed", param);
@@ -489,11 +506,32 @@ export function condition(
   return { column, op: op as "=", value: literal(column, v, at, ctx) };
 }
 
+/**
+ * Whether a condition names a value its enum field does not have now: only then are the values it
+ * had before read (`enumValuesEver`). What is not of the form is left for `condition` to refuse.
+ */
+export function namesOtherEnumValue(params: Obj, t: CompiledBaseTable): boolean {
+  const where = get(params, "where");
+  if (!isDenseArray(where)) return false;
+  return where.some((c) => {
+    if (!isObj(c)) return false;
+    const name = get(c, "field");
+    const f = t.fields.find((x) => typeof name === "string" && fold(x.name) === fold(name));
+    if (f?.type !== "enum") return false;
+    const v = get(c, "value");
+    return (isDenseArray(v) ? v : [v]).some((x) => typeof x === "string" && !f.values.includes(x));
+  });
+}
+
 /** Normalizes `query`'s parameters for the named table. */
 export function queryPlan(
   params: Obj,
   named: NamedTable,
-  input: { readonly now: Instant; readonly task: string | null },
+  input: {
+    readonly now: Instant;
+    readonly task: string | null;
+    readonly ever?: EnumValuesEver | undefined;
+  },
 ): QueryPlan {
   for (const k of keysOf(params)) if (!QUERY_KEYS.has(k)) throw invalid("malformed", k);
   if (named.table.kind === "derived") throw notImplemented("table", "reading a derived table");
@@ -574,7 +612,7 @@ export function queryPlan(
   if (has(params, "where")) {
     const v = get(params, "where");
     if (!isDenseArray(v)) throw invalid("malformed", "where");
-    const ctx = { zone, g, during: time.kind === "during", warnings };
+    const ctx = { zone, g, during: time.kind === "during", warnings, ever: input.ever };
     v.forEach((c, i) => {
       where.push(condition(t, c, `where/${i}`, ctx));
     });

@@ -482,6 +482,7 @@
 - **逐行读**：返回的 `ver` 可用于写入，也作兜底。读取自动记入 read_log（data-model「读取记录」）。
 - `where` 的运算符对各类型的适用范围见 types 4.3；用在不适用的类型上报 `invalid_argument`（`operator_type`）。`quantity` 的比较值带单位，同量纲换算后比较。
   - **比较值按写入的同一套规则读**（第 1 节「值的编码」），不合格的报 `invalid_argument`（`malformed`，`param` 指到那个值）。`text` 的比较值先做 NFC 再比，`contains` 同样。`decimal`、`integer`、`quantity` 按精确值比较，不按字段的精度舍入（舍入会让比较值越过已存的值）。
+  - **基础表的 `enum` 字段**，比较值也可以是该字段在更早的 schema 版本里有过的值：schema 变更去掉一个值之后，先前写入的行上仍可能是它（后来的写入被撤销，行就又回到它），按它能查到这些行。不看有没有行是这个值：没有就查不到行。任何版本里都没有过的值照上面拒绝，并附 `allowed_values`，即字段现在有的值。写入只收现在有的值。
   - `zoned_datetime` 按时刻比较。拿日期去比报 `invalid_argument`（`malformed`），`example` 给出时刻的写法；按日比较要用内部日期列，留待它实现。这是有意与同值判据（时刻与时区都相同）不同：排序类运算符只能按时刻比，`=` 若与 `<=` 加 `>=` 不一致会更糟。比较值没带偏移与时区时按 slot 时区读，`warnings` 给 `timezone_assumed`。比较值落在时钟跳过或重复的本地时刻时，同样给 `local_time_shifted` / `local_time_ambiguous`，`param` 指向那个比较值。
   - 报错里回显调用方写的名字（`name`、`param` 里的各段）各截到 200 个字符。
   - `!=` 的结果含该字段为空的行（空与任何值都不相等）；`<`、`<=`、`>`、`>=` 不含空。
