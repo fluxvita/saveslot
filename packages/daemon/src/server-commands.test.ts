@@ -11,6 +11,7 @@ import { join } from "node:path";
 import {
   ACCOUNTS_FORMAT,
   CONTROL_FORMAT,
+  FINGERPRINT_ITEMS,
   initWebTables,
   OAUTH_FORMAT,
   serverGeneration,
@@ -826,6 +827,14 @@ describe("saveslot server start: refused with the lock had only shared", () => {
       expect(text).toContain("with other servers running");
       expect(text).toContain("Nothing was changed");
     }
+  });
+});
+
+describe("saveslot server start: refused for a setting that differs from the other processes'", () => {
+  it.each(FINGERPRINT_ITEMS)("%s: the setting is named", (item) => {
+    expect(TEXTS.server.configDiffers([{ item }])).toMatch(
+      /recorded for this deployment: [^.]*SAVESLOT_[A-Z_]+/,
+    );
   });
 });
 

@@ -12,6 +12,8 @@ import type {
   DeletionResidue as DeletionResidueText,
   DeletionStatus as DeletionStatusText,
   DowngradePlan,
+  FingerprintDifference,
+  FingerprintItem,
   HandleKeyFileError,
   RestoreErrorCode,
   TableGroup,
@@ -89,14 +91,17 @@ function backupCause(f: BackupFailure | undefined): string {
 }
 
 /** The settings of the deployment's fingerprint, as a refusal names them (06-cli §4.1). */
-const FINGERPRINT_SETTING = {
+const FINGERPRINT_SETTING: Readonly<Record<FingerprintItem, string>> = {
   trusted_proxies: "SAVESLOT_TRUSTED_PROXIES",
   public_url: "SAVESLOT_PUBLIC_URL",
   allowed_origins: "SAVESLOT_ALLOWED_ORIGINS",
   identity:
     "the login (SAVESLOT_IDENTITY_*: set or not, the issuer, the login address, the key IDs)",
   handle_keys: "the key IDs in SAVESLOT_HANDLE_KEY_FILE",
+  deletion_grace: "SAVESLOT_TENANT_DELETION_GRACE",
   cell: "the database server of SAVESLOT_CELL_DATABASE_URL",
+  app_role: "SAVESLOT_APP_ROLE",
+  sql_role: "SAVESLOT_SQL_ROLE",
   web: "SAVESLOT_WEB and SAVESLOT_WEB_ORIGIN",
   api_aliases: "SAVESLOT_API_ALIASES",
   artifact_url: "SAVESLOT_ARTIFACT_URL",
@@ -107,7 +112,7 @@ const FINGERPRINT_SETTING = {
   web_home_url: "SAVESLOT_WEB_HOME_URL",
   host_return_url: "SAVESLOT_HOST_RETURN_URL",
   recent_login_seconds: "SAVESLOT_RECENT_LOGIN_SECONDS",
-} as const;
+};
 
 /** The keys `config set` takes (`used` in `KEYS`), in `KEYS` order, as `config --help` and its refusal name them. */
 const SETTABLE_KEYS = [...KEYS]
@@ -917,16 +922,11 @@ export const TEXTS = {
       "error: the database server of SAVESLOT_CELL_DATABASE_URL could not be reached to tell which it is",
     cellIdentityRefused: (sqlState: string | undefined) =>
       `error: the database server of SAVESLOT_CELL_DATABASE_URL refused to tell which it is${sqlState !== undefined ? ` (SQLSTATE ${sqlState})` : ""}: it was asked pg_control_system() on its maintenance database; check what the role may run there`,
-    configDiffers: (
-      differences: readonly {
-        readonly item: string;
-        readonly ways?: { readonly recorded: string; readonly here: string };
-      }[],
-    ) =>
+    configDiffers: (differences: readonly FingerprintDifference[]) =>
       `error: this server's settings differ from the ones recorded for this deployment: ${differences
         .map((d) =>
           d.ways === undefined
-            ? FINGERPRINT_SETTING[d.item as keyof typeof FINGERPRINT_SETTING]
+            ? FINGERPRINT_SETTING[d.item]
             : `${FINGERPRINT_SETTING.cell} (told apart by ${d.ways.here} here, by ${d.ways.recorded} for the others: give this server's database role what the others' has, or the same)`,
         )
         .join(
