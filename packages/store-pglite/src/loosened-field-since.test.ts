@@ -319,6 +319,74 @@ describe.each(["none", "event", "state"] as const)(
       },
       T,
     );
+    // The mark moves off a write that still stands where the definition of now makes an earlier one
+    // the first creation: `undo`, asked once no deletion on the row is pending, goes by the same.
+    it.each([
+      ["executed", "executed"],
+      ["cancelled", "executed"],
+      ["cancelled", "cancelled"],
+    ] as const)(
+      "moves the first creation to an earlier write at an unrelated deletion, and undo agrees (that %s, the one before %s)",
+      async (last, before) => {
+        const opOf = async (words: string) => {
+          const [x] = await rows(
+            `SELECT e.op FROM log_content c JOIN log_events e ON e.seq = c.seq
+             WHERE c.path = 'text' AND c.body LIKE $1`,
+            [`%${words}%`],
+          );
+          return Number(x.op);
+        };
+        /** The operation registered as the first creation. */
+        const registered = async () =>
+          (
+            await rows("SELECT e.op FROM row_origins o JOIN log_events e ON e.seq = o.origin_seq")
+          ).map((x) => Number(x.op));
+        await draft([budget([AMOUNT, NOTE], kind as Kind)]);
+        const one = await w("said one", [
+          { ...op({}, "amount", "a1"), intent: "insert", evidence_by_field: undefined },
+        ]);
+        const { target } = one.ops[0];
+        let ver = one.ops[0].ver;
+        for (const [words, field, value] of [
+          ["said two", "note", "n2"],
+          ["said three", "amount", "a3"],
+          ["said four", "note", "n4"],
+        ] as const) {
+          const r = await w(words, [op({ ...target, ver, intent: "update" }, field, value)]);
+          ver = r.ops[0].ver;
+        }
+        const [first, second, third] = [
+          await opOf("said one"),
+          await opOf("said two"),
+          await opOf("said three"),
+        ];
+        const current = async () =>
+          ((await query(s.store, ctx(), { table: "budget" } as never)) as Any).rows[0].ver;
+        const undo = async (undone: number) =>
+          w("said undo", [
+            { table: "budget", ...target, ver: await current(), revert: { undo: undone } },
+          ]);
+        const creation = { code: "invalid_argument", detail: { reason: "undo_target" } };
+        const earliest = await drop("said one");
+        expect(await registered()).toEqual([third]);
+        await draft([budget([LOOSE, NOTE], kind as Kind)]);
+        expect(await registered()).toEqual([third]);
+        const four = await drop("said four");
+        expect(await registered()).toEqual([second]);
+        await same();
+        await end(last, four.id);
+        expect(await registered()).toEqual([second]);
+        await end(before, earliest.id);
+        const creator = before === "cancelled" ? first : second;
+        expect(await registered()).toEqual([creator]);
+        await same();
+        await expect(undo(creator)).rejects.toMatchObject(creation);
+        // The one the mark moved off is a write like any other now.
+        expect((await undo(third)).ops).toHaveLength(1);
+        await same();
+      },
+      T,
+    );
     // The deletion settled the row by the definition of now, whichever kind of target its result names.
     it(
       "stops a rebuild where the cells the deletion settled since are gone",
