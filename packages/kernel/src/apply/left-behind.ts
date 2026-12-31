@@ -1,116 +1,80 @@
-// In a replay, the groups a schema switch left behind (09-event-format §5.7 `write.derived`,
-// `apply`). A switch of a release before 0.7.3 that filled a constant into a field a stored derived
-// table reads did not compute the table again, so a group its rows left kept its row, and the last
-// derived write of the partition says it has one. Where a deletion took content since, the replay
-// holds that write against the rule at the deletion's confirmation (./derived-ahead.ts
-// `refreshAfter`), and would stop there: the store was so, and the log says nothing of it.
+// In a replay, the derived tables a schema switch may have left behind (09-event-format §5.7
+// `write.derived`, `apply`). A switch of a release before 0.7.3 that filled a constant into a field a
+// stored derived table reads did not compute the table again. Its groups then held what they held
+// before: one no row was in any more kept its row, one that rows came into had none. Nothing in the
+// log says so, but the operation of such a switch has no derived write of the table at all.
 //
-// Nothing in the log marks such a switch, and nothing has to: its operation has no derived write of
-// the table at all, where a switch that computes it records each partition whose result changed.
-// Which groups it left is worked out as it is replayed: of those a row the switch filled was in before
-// it or is in after it (no other changed), the ones the rule gives no row for after it.
+// From that switch until the table is computed whole again (`values.resettled`, or a later switch,
+// with a derived write of it), whether a group has a row in the store cannot be told from the log. In
+// between, two things a replay holds a derived write to are let go, and no others:
 //
-// A row that lost something to a deletion confirmed after the switch, of what decides its group, may
-// be in another group in the replay than it was in the store. It is left out of what the rule is asked of:
-// had it been in the group in the store, its next change, that deletion at the latest, would have
-// computed the group again, and the group's last derived write would come after the switch. That a
-// log without this write reads the same cannot be told here, so a group is said to be left behind
-// for sure only where there is no such row (`PassedGroup.reason`).
-// A log whose switch computed the table, all of those writes then taken out, reads the same: the
-// chain of the event headers tells, not this.
+// - at a deletion's confirmation, that the rule gives a group a row just where its last derived write
+//   says so (./derived-ahead.ts `refreshAfter`): the group is taken to have none, and told of;
+// - that a group a write empties had a row (./derived.ts).
 //
-// What is noted is kept by the caller of the replay (`LeftBehind`), which may apply the log in parts,
-// and one part again: each entry is under the event that gave it.
+// A switch of this version that filled a constant and changed no group reads the same, and is taken
+// for one of those. What is noted is kept by the caller of the replay (`LeftBehind`), which may apply
+// the log in parts, and one part again: each entry is under the operation that gave it.
 
-import {
-  type CompiledDerivedTable,
-  type CompiledSchema,
-  canonicalize,
-  type JsonValue,
-  type Seq,
-} from "@fluxvita/saveslot-contract-core";
-import { computedAtRead, evaluateRule, evaluating, RuleEvaluationError } from "../rules/index.ts";
-import { CONTRIBUTION } from "../store/erased.ts";
+import type { CompiledSchema, Seq } from "@fluxvita/saveslot-contract-core";
+import { computedAtRead } from "../rules/index.ts";
 import type { ReadTx } from "../store/ports.ts";
 
-/** A group a replay went past: what its last derived write says is not what the rule gives. */
+/** A group a replay went past: its last derived write and the rule differ on whether it has a row. */
 export interface PassedGroup {
   /** The `seq` of the confirmation at which it was held against the rule. */
   readonly seq: Seq;
-  /** The switch that left it. */
+  /** The first switch that may have left its table behind since that was last computed whole. */
   readonly switch: Seq;
   /** The derived table's ID. */
   readonly table: string;
   readonly partition: string;
-  /** `cannot_tell`: content deleted since leaves open whether the switch left it. */
-  readonly reason: "left_behind" | "cannot_tell";
+  readonly reason: "cannot_tell";
 }
 
 /** 04-contract-types §8 `ImportResult`, §8.4 `LogReconcileResult`: both absent when there are none. */
 export interface PassedGroups {
-  /** In the order of the log; at most 100. */
+  /** In the order of the log, each group once; at most 100. */
   readonly derived_groups_passed?: PassedGroup[];
   readonly derived_groups_passed_total?: number;
 }
 
 const SHOWN = 100;
 
-export const passedGroups = (all: readonly PassedGroup[]): PassedGroups =>
-  all.length === 0
+export function passedGroups(all: readonly PassedGroup[]): PassedGroups {
+  // A group is gone past again at a later confirmation while its table is behind.
+  const once = new Map<string, PassedGroup>();
+  for (const x of all) if (!once.has(x.partition)) once.set(x.partition, x);
+  return once.size === 0
     ? {}
     : {
-        derived_groups_passed: all.slice(0, SHOWN),
-        derived_groups_passed_total: all.length,
+        derived_groups_passed: [...once.values()].slice(0, SHOWN),
+        derived_groups_passed_total: once.size,
       };
-
-/** What a switch did to the groups, by key (JCS): it left those of `touched` but those of `given`. */
-interface Left {
-  /**
-   * Those a row filled was in, before or after; undefined: not known for the rule, any may be. What
-   * says which it was in is there: the releases that left tables behind delete nothing of a row
-   * filled, and a deletion that does computes the table whole.
-   */
-  readonly touched: ReadonlySet<string> | undefined;
-  /** Those the rule gives a row after it. */
-  readonly given: ReadonlySet<string>;
-  readonly sure: boolean;
 }
 
-/** What is known of a group at its last derived write. */
-export type LeftAt = { readonly at: Seq; readonly how: PassedGroup["reason"] | "rule_fails" };
-
-/** Of one replay, by derived table: what each switch left, and where it was computed again. */
+/** Of one replay, by derived table: the switches that may have left it behind, and what ended that. */
 export class LeftBehind {
-  /** Undefined: the rule failed, and nothing could be worked out. */
-  readonly #left = new Map<string, Map<Seq, Left | undefined>>();
+  /** By table: the switch's `seq`, by its operation. */
+  readonly #left = new Map<string, Map<Seq, Seq>>();
   readonly #computed = new Map<string, Set<Seq>>();
 
-  note(table: string, seq: Seq, left: Left | undefined): void {
-    const m = this.#left.get(table) ?? new Map<Seq, Left | undefined>();
-    this.#left.set(table, m.set(seq, left));
+  left(table: string, op: Seq, seq: Seq): void {
+    this.#left.set(table, (this.#left.get(table) ?? new Map()).set(op, seq));
   }
 
-  computed(table: string, seq: Seq): void {
-    this.#computed.set(table, (this.#computed.get(table) ?? new Set()).add(seq));
+  computed(table: string, op: Seq): void {
+    this.#computed.set(table, (this.#computed.get(table) ?? new Set()).add(op));
   }
 
   /**
-   * The switch that left group `key` of `table`, whose last derived write is `last`, or may have
-   * (`how`). Not one before that write, nor before the table was computed again.
+   * The first switch before operation `op` that may have left `table` behind, not computed whole since;
+   * undefined when there is none. The operation that computes it finds it behind still.
    */
-  by(table: string, key: string, last: Seq): LeftAt | undefined {
-    const from = Math.max(last, ...(this.#computed.get(table) ?? []));
-    const since = [...(this.#left.get(table) ?? [])].filter(([seq]) => seq > from);
-    const known = since.flatMap(([at, x]) => (x === undefined ? [] : [{ at, ...x }]));
-    // The last to touch it left it, unless one after gave it a row again: that row's leaving is a
-    // write of its own.
-    const at = known.findLast((x) => x.touched?.has(key) !== false)?.at;
-    if (at !== undefined && known.at(-1)?.given.has(key) === false) {
-      const sure = known.length === since.length && known.every((x) => x.sure);
-      return { at, how: sure ? "left_behind" : "cannot_tell" };
-    }
-    const failed = since.find(([, x]) => x === undefined);
-    return failed === undefined ? undefined : { at: failed[0], how: "rule_fails" };
+  since(table: string, op: Seq): Seq | undefined {
+    const from = Math.max(0, ...[...(this.#computed.get(table) ?? [])].filter((x) => x < op));
+    const ops = [...(this.#left.get(table) ?? [])].filter(([x]) => x > from && x < op);
+    return ops.length === 0 ? undefined : (Math.min(...ops.map(([, seq]) => seq)) as Seq);
   }
 }
 
@@ -125,13 +89,6 @@ export async function currentSchema(tx: ReadTx, slot: string): Promise<CompiledS
   return body == null ? undefined : (JSON.parse(body) as CompiledSchema);
 }
 
-interface Before {
-  readonly table: CompiledDerivedTable;
-  readonly filled: readonly string[];
-  /** The groups they are in; undefined: not known for the rule. */
-  readonly groups: ReadonlySet<string> | undefined | "rule_fails";
-}
-
 /** The derived tables an operation has a derived write of. */
 async function writtenIn(tx: ReadTx, op: Seq): Promise<Set<string>> {
   const r = await tx.query<{ body: string }>(
@@ -143,149 +100,33 @@ async function writtenIn(tx: ReadTx, op: Seq): Promise<Set<string>> {
 }
 
 /**
- * Called before a `schema.switched` is applied: for each stored derived table reading a field it
- * filled (`present`, its blocks), whose operation has no derived write of it, its groups as they are.
- * `reaches`: whether what is noted of a base table can be asked for at all.
+ * The stored derived tables a `schema.switched` does not compute again though it fills a field they
+ * read (`paths`, its blocks): called once it is applied, `was` the definition before it. One whose
+ * rule the switch changes is computed by it, with no derived write where it has no group.
  */
-export async function beforeSwitch(
+export async function leftBySwitch(
   tx: ReadTx,
   op: Seq,
   slot: string,
-  present: Readonly<Record<string, unknown>>,
-  reaches: (base: string) => boolean,
-): Promise<readonly Before[]> {
-  const filled = new Map<string, Map<string, string[]>>();
-  for (const [path, body] of Object.entries(present)) {
+  paths: Iterable<string>,
+  was: CompiledSchema,
+): Promise<string[]> {
+  const filled = new Set<string>();
+  for (const path of paths) {
     const m = /^backfill_rows\/([^/]+)\/([^/]+)\/[0-9]+$/.exec(path);
-    if (m === null || !reaches(m[1] as string)) continue;
-    const fields = filled.get(m[1] as string) ?? new Map<string, string[]>();
-    filled.set(m[1] as string, fields);
-    fields.set(m[2] as string, [...(fields.get(m[2] as string) ?? []), ...(body as string[])]);
+    if (m !== null) filled.add(`${m[1]}/${m[2]}`);
   }
-  if (filled.size === 0) return [];
-  const schema = await currentSchema(tx, slot);
-  if (schema === undefined) return [];
+  const is = await currentSchema(tx, slot);
   const written = await writtenIn(tx, op);
-  const out: Before[] = [];
-  for (const t of schema.tables) {
-    if (t.kind !== "derived" || computedAtRead(t) || written.has(t.id)) continue;
-    const rows = [
-      ...new Set(t.rule.depends_on.flatMap((d) => filled.get(d.table)?.get(d.field) ?? [])),
-    ];
-    if (rows.length > 0)
-      out.push({ table: t, filled: rows, groups: await groupsOf(tx, schema, t, rows) });
-  }
-  return out;
-}
-
-/** Called once it is applied: notes the groups it left. */
-export async function afterSwitch(
-  tx: ReadTx,
-  seq: Seq,
-  slot: string,
-  before: readonly Before[],
-  left: LeftBehind,
-): Promise<void> {
-  if (before.length === 0) return;
-  const schema = await currentSchema(tx, slot);
-  if (schema === undefined) return;
-  for (const { table: was, filled, groups: then } of before) {
-    const t = schema.tables.find((x) => x.id === was.id);
-    // Dropped, or another rule: what it held went with the switch.
-    if (t?.kind !== "derived" || t.rule.version !== was.rule.version) continue;
-    const now = then === "rule_fails" ? then : await groupsOf(tx, schema, t, filled);
-    const cleared = await clearedRows(tx, seq, schema, t);
-    const given = now === "rule_fails" ? now : await givenOn(tx, schema, t, cleared);
-    if (then === "rule_fails" || now === "rule_fails" || given === "rule_fails") {
-      left.note(t.id, seq, undefined);
-      continue;
-    }
-    left.note(t.id, seq, {
-      touched: then === undefined || now === undefined ? undefined : new Set([...then, ...now]),
-      given,
-      sure: cleared.length === 0,
-    });
-  }
-}
-
-/**
- * The rows of `t`'s base table with a contribution before the switch at `seq`, on the row's existence
- * or a field that decides which groups have a row (`placing`), that a deletion confirmed after it
- * took: what one confirmed before took was not there in the store either (0.6.0 let a switch go ahead
- * of a deletion still pending). By addresses only.
- */
-async function clearedRows(
-  tx: ReadTx,
-  seq: Seq,
-  schema: CompiledSchema,
-  t: CompiledDerivedTable,
-): Promise<readonly string[]> {
-  const { base, placing } = evaluateRule(schema, t.id);
-  const read = placing ?? t.rule.depends_on.filter((d) => d.table === base).map((d) => d.field);
-  const r = await tx.query<{ row: string }>(
-    `SELECT DISTINCT e.target_row AS row FROM log_content c JOIN log_events e ON e.seq = c.seq
-     WHERE (c.placeholder_of > $2 OR c.removed_by > $2) AND e.type = 'write.base'
-       AND e.target_table = $1 AND e.seq < $2 AND c.path ~ $3
-       AND split_part(c.path, '/', 2) = ANY($4)
-       AND NOT EXISTS (SELECT 1 FROM pending_blocks p WHERE p.seq = c.seq AND p.path = c.path)`,
-    [base, seq, CONTRIBUTION.source, ["existence", ...read]] as never,
-  );
-  return r.rows.map((x) => x.row);
+  return was.tables.flatMap((t) => {
+    if (t.kind !== "derived" || computedAtRead(t) || written.has(t.id)) return [];
+    const now = is?.tables.find((x) => x.id === t.id);
+    if (now?.kind !== "derived" || now.rule.version !== t.rule.version) return [];
+    return t.rule.depends_on.some((d) => filled.has(`${d.table}/${d.field}`)) ? [t.id] : [];
+  });
 }
 
 /** Notes the derived tables an operation that computes one whole (a switch, a repair) has writes of. */
-export async function noteComputed(tx: ReadTx, op: Seq, seq: Seq, left: LeftBehind): Promise<void> {
-  for (const t of await writtenIn(tx, op)) left.computed(t, seq);
-}
-
-const text = (key: unknown) => canonicalize(key as JsonValue);
-
-/** The groups `rows` are in, by key; undefined where a row's groups are not known for the rule. */
-async function groupsOf(
-  tx: ReadTx,
-  schema: CompiledSchema,
-  t: CompiledDerivedTable,
-  rows: readonly string[],
-): Promise<ReadonlySet<string> | undefined | "rule_fails"> {
-  const e = evaluateRule(schema, t.id);
-  if (!e.narrowable) return undefined;
-  const found = await orFails(tx, e.membersAmong(rows));
-  return found === "rule_fails" ? found : new Set(found.map((r) => text(e.decodeMember(r).key)));
-}
-
-/** The groups the rule gives a row on the rows of the base table but `cleared`, by key. */
-async function givenOn(
-  tx: ReadTx,
-  schema: CompiledSchema,
-  t: CompiledDerivedTable,
-  cleared: readonly string[],
-): Promise<ReadonlySet<string> | "rule_fails"> {
-  const e = evaluateRule(schema, t.id);
-  const found = await orFails(tx, cleared.length === 0 ? e.all : e.without(cleared));
-  if (found === "rule_fails") return found;
-  return new Set(
-    found.flatMap((r) => {
-      const d = e.decode(r);
-      return d === undefined ? [] : [text(d.key)];
-    }),
-  );
-}
-
-/** The rows of `q`; where the rule fails on the data, the statement undone. */
-async function orFails(
-  tx: ReadTx,
-  q: { readonly sql: string; readonly params: readonly unknown[] },
-): Promise<readonly Record<string, unknown>[] | "rule_fails"> {
-  await tx.query("SAVEPOINT groups_left");
-  try {
-    return await evaluating(
-      async () => (await tx.query<Record<string, unknown>>(q.sql, q.params as never)).rows,
-    );
-  } catch (x) {
-    await tx.query("ROLLBACK TO SAVEPOINT groups_left");
-    if (x instanceof RuleEvaluationError) return "rule_fails";
-    throw x;
-  } finally {
-    await tx.query("RELEASE SAVEPOINT groups_left");
-  }
+export async function noteComputed(tx: ReadTx, op: Seq, left: LeftBehind): Promise<void> {
+  for (const t of await writtenIn(tx, op)) left.computed(t, op);
 }

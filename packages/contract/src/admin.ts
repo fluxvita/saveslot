@@ -352,8 +352,10 @@ export interface LeftValue {
 // §8.4 `log.reconcile` (no parameters)
 
 /**
- * A group of a derived table the log says has a row and the rule gives none: the replay took it as
- * empty rather than stop (09-event-format §5.7 «`apply`»). IDs only.
+ * A group of a derived table of which the log says it has a row and the rule gives none, or the other
+ * way round, where a schema change of an earlier version may have left the table behind: the replay
+ * took it as empty rather than stop (09-event-format §5.7 «`apply`»). The replayed data has no row for
+ * it; the data the log is of may still have one. IDs only.
  */
 export interface DerivedGroupPassed {
   /** The derived table's ID. */
@@ -362,8 +364,8 @@ export interface DerivedGroupPassed {
   /** The `seq` of the schema change, and of the deletion's confirmation at which it was compared. */
   switch: number;
   seq: number;
-  /** `cannot_tell`: content deleted since leaves open whether the schema change left it behind. */
-  reason: "left_behind" | "cannot_tell";
+  /** The log does not tell whether the schema change left the group behind. */
+  reason: "cannot_tell";
 }
 
 /**

@@ -9,8 +9,8 @@
 // ends, each partition with a derived write in it is brought to what the rule gives then
 // (`refreshAfter`): the store had that row, or none, since the partition's last derived write, whose
 // operation is the row's `ver`. What that write says, whether the partition has a row, is held
-// against the rule's result there, and apply stops where they differ, but at a group a switch of a
-// release before 0.7.3 left with a row it no longer had (./left-behind.ts). A partition with no derived
+// against the rule's result there, and apply stops where they differ, but in a derived table a
+// switch of a release before 0.7.3 may have left behind (./left-behind.ts). A partition with no derived
 // write in the stretch had the same result all along, and has it here.
 //
 // The derived rows are not right within a stretch, and nothing reads them there: a rule reads base
@@ -164,11 +164,10 @@ async function refreshTable(
     partition_id: string;
     group_key: string;
     op: unknown;
-    last: unknown;
     target: string;
     there: boolean;
   }>(
-    `SELECT p.partition_id, p.group_key, e.op, d.last, c.body AS target,
+    `SELECT p.partition_id, p.group_key, e.op, c.body AS target,
             EXISTS (SELECT 1 FROM "${t.physical.table}" x WHERE x.partition_id = p.partition_id) AS there
      FROM (SELECT partition_id, max(derived_seq) AS last FROM derived_reads
            WHERE derived_seq >= $2 GROUP BY partition_id) d
@@ -203,20 +202,15 @@ async function refreshTable(
     const row = now.get(p.group_key);
     const emptied = emptiedOf(p);
     if (emptied !== (row === undefined)) {
-      // A group a switch left behind had no row left in the store's base data either; one of which it
-      // cannot be told is gone past too, and reported so (./left-behind.ts).
-      const by = emptied ? undefined : left.by(t.id, p.group_key, Number(p.last) as Seq);
-      if (by === undefined || by.how === "rule_fails")
+      const by = left.since(t.id, seq);
+      if (by === undefined)
         throw new ApplyError(
           "inconsistent",
           seq,
-          `partition ${partition} gives ${row === undefined ? "no row" : "a row"}, its last derived write ${emptied ? "none" : "one"}${
-            by === undefined
-              ? ""
-              : `; the schema change at ${by.at} filled a constant into a field its rule reads and did not compute the table again, and whether it left this group cannot be worked out, as the rule fails on what the log still holds. The store itself is not concerned; if the deletion confirmed here is still pending, cancelling it lets the log be replayed again`
-          }`,
+          `partition ${partition} gives ${row === undefined ? "no row" : "a row"}, its last derived write ${emptied ? "none" : "one"}`,
         );
-      onPassed?.({ seq, switch: by.at, table: t.id, partition, reason: by.how });
+      onPassed?.({ seq, switch: by, table: t.id, partition, reason: "cannot_tell" });
+      return p.there ? [{ kind: "derived_delete", table: t.physical.table, partition }] : [];
     }
     if (row !== undefined) return [derivedSet(t, partition, row, Number(p.op) as Seq)];
     return p.there ? [{ kind: "derived_delete", table: t.physical.table, partition }] : [];

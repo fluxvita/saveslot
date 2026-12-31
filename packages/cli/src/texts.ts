@@ -1327,7 +1327,7 @@ export const TEXTS = {
   importTombstones: s("deletions carried out:"),
   importUnregistered: s("writers in the history that were never registered (they cannot connect):"),
   importPassed: s(
-    "groups of derived tables an earlier version may have left behind, taken as empty (run saveslot verify):",
+    "groups of derived tables an earlier version may have left behind, taken as empty (saveslot verify --repair puts them right):",
   ),
   importCarried: s("still to be carried out:"),
   importNotImported: s("not brought over:"),

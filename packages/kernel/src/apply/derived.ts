@@ -77,10 +77,11 @@ export interface DerivedInput {
    */
   readonly rowUnknown?: boolean;
   /**
-   * The event is of a `values.resettled` operation and the partition has no row: the row it empties
-   * was one only the store had, of an older version, which a replay never makes (09 §5.7).
+   * The partition has no row, and the one the event empties may have been in the store alone: the
+   * event is of a `values.resettled` operation, which empties what an older version left, or a switch
+   * may have left the derived table behind (09 §5.7; ./left-behind.ts).
    */
-  readonly resettled?: boolean;
+  readonly inStoreAlone?: boolean;
 }
 
 const T = 'TEXT COLLATE "C"';
@@ -240,7 +241,7 @@ export function planDerived(
     if (r.rows.length !== 0) throw inconsistent(`partition ${partition} has no group key but rows`);
   } else if (emptied) {
     if (r.rows.length !== 0) throw inconsistent(`partition ${partition} is not empty`);
-    if (!input.exists && input.rowUnknown !== true && input.resettled !== true)
+    if (!input.exists && input.rowUnknown !== true && input.inStoreAlone !== true)
       throw inconsistent(`partition ${partition} has no row to empty`);
   } else if (r.rows.length !== 1) {
     throw inconsistent(`partition ${partition} gives ${r.rows.length} rows, not one`);
@@ -266,7 +267,7 @@ export function planDerived(
 
   const l = derivedLayout(t);
   if (row === undefined) {
-    if (!(noGroupKey || input.rowUnknown === true || input.resettled === true) || input.exists)
+    if (!(noGroupKey || input.rowUnknown === true || input.inStoreAlone === true) || input.exists)
       changes.push({ kind: "derived_delete", table: l.table, partition });
   } else {
     changes.push(derivedSet(t, partition as PartitionId, row, op));

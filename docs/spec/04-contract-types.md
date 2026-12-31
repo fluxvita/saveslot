@@ -2772,8 +2772,8 @@ interface LogReconcileResult {
   /** The users and connections that wrote events and are still not registered at the end of the log (09-event-format §5.3 "The actor was registered"), by number of events, the most first, at most 100; not given when there are none. */
   unregistered_actors?: Array<{ principal: string; events: number }>;
   unregistered_actors_total?: number;   // how many there are; not given when there are none
-  /** The groups of derived tables the replay went past (09-event-format §5.7 "`apply`"), in the order of the log, at most 100; IDs only; not given when there are none. switch: the seq of the schema change; seq: that of the deletion's confirmation; reason cannot_tell: content deleted since leaves open whether the schema change left the group behind. */
-  derived_groups_passed?: Array<{ table: string; partition: string; switch: number; seq: number; reason: "left_behind" | "cannot_tell" }>;
+  /** The groups of derived tables the replay went past (09-event-format §5.7 "`apply`"), in the order of the log, each once, at most 100; IDs only; not given when there are none. switch: the seq of the schema change that may have left the derived table behind; seq: that of the deletion's confirmation at which the group was gone past; reason: always cannot_tell, the log does not tell whether the schema change left this group behind. The replayed data has no row for the group; the data the log is of may still have one. values.repair puts the table right. */
+  derived_groups_passed?: Array<{ table: string; partition: string; switch: number; seq: number; reason: "cannot_tell" }>;
   derived_groups_passed_total?: number;   // how many there are; not given when there are none
 }
 
@@ -2792,8 +2792,8 @@ interface ImportResult {
   /** The users and connections that wrote events and are still not registered at the end of the log (09-event-format §5.3 "The actor was registered"), by number of events, the most first, at most 100; not given when there are none. */
   unregistered_actors?: Array<{ principal: string; events: number }>;
   unregistered_actors_total?: number;   // how many there are; not given when there are none
-  /** The groups of derived tables the replay went past (09-event-format §5.7 "`apply`"), in the order of the log, at most 100; IDs only; not given when there are none. switch: the seq of the schema change; seq: that of the deletion's confirmation; reason cannot_tell: content deleted since leaves open whether the schema change left the group behind. */
-  derived_groups_passed?: Array<{ table: string; partition: string; switch: number; seq: number; reason: "left_behind" | "cannot_tell" }>;
+  /** The groups of derived tables the replay went past (09-event-format §5.7 "`apply`"), in the order of the log, each once, at most 100; IDs only; not given when there are none. switch: the seq of the schema change that may have left the derived table behind; seq: that of the deletion's confirmation at which the group was gone past; reason: always cannot_tell, the log does not tell whether the schema change left this group behind. The replayed data has no row for the group; the data the log is of may still have one. values.repair puts the table right. */
+  derived_groups_passed?: Array<{ table: string; partition: string; switch: number; seq: number; reason: "cannot_tell" }>;
   derived_groups_passed_total?: number;   // how many there are; not given when there are none
 }
 

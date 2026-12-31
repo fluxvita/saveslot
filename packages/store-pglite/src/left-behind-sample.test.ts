@@ -65,7 +65,6 @@ it.each(Object.entries(SAID))(
       ),
     );
     expect(keys.rows.map((x) => x.group_key)).toEqual(left);
-    // What was deleted held a field the rule reads.
     expect(new Set(passed.map((x) => x.reason))).toEqual(new Set(["cannot_tell"]));
     expect(said.tally.map((x: { group_key: string }) => x.group_key)).toEqual(left);
   },

@@ -100,17 +100,6 @@ export interface RuleEvaluation {
   readonly table: TableId;
   /** Every partition of the rule on the current base data. */
   readonly all: RuleQuery;
-  /**
-   * The fields of the base table that decide which group a row is in and whether it counts there
-   * (the group key's, WHERE's), so whether a group has a derived row; undefined where others may
-   * decide that too (HAVING, or a rule not `narrowable`).
-   */
-  readonly placing: readonly FieldId[] | undefined;
-  /** Every partition on the rows of the event or timeless base table but these. */
-  without(rows: readonly string[]): {
-    readonly sql: string;
-    readonly params: readonly (string | boolean | null | readonly string[])[];
-  };
   /** The partition with this group key (values in `rule.scope.key` order); at most one row. */
   partition(key: readonly FieldValue[]): RuleQuery;
   /** A result row of either query; undefined when it stands for no derived row. */
@@ -821,23 +810,10 @@ export function evaluateRule(
       `WITH ${p.logical()} SELECT ${[...keyCols, `"m"."row_id"`].join(", ")} FROM (${p.membersBody()}) AS "m"`,
   );
 
-  const narrowable = narrowableShape(stmt, a.table.time.type);
-  /** The fields `x` names, at any depth. */
-  const fieldsIn = (x: unknown): FieldId[] => {
-    if (Array.isArray(x)) return x.flatMap(fieldsIn);
-    if (x === null || typeof x !== "object") return [];
-    if ((x as Expr).k !== "col") return Object.values(x).flatMap(fieldsIn);
-    const col = a.columnOf(x as Expr & { k: "col" });
-    return col.kind === "field" ? [col.field.id as FieldId] : [];
-  };
   return {
     table,
     base: a.table.id,
-    narrowable,
-    placing:
-      narrowable && stmt.having === undefined
-        ? [...new Set(fieldsIn([stmt.where, a.groupKey.map((i) => stmt.targets[i]?.expr)]))]
-        : undefined,
+    narrowable: narrowableShape(stmt, a.table.time.type),
     rowsText(place) {
       // Embedded in a `sql` statement, whose session's search path is pg_catalog only.
       const p = printed(once(place), `"public".`);
@@ -864,16 +840,6 @@ export function evaluateRule(
       return { key: key.map((f) => decodeValue(f, row[f.id])), row: id };
     },
     all: { sql: head.text, params: [...head.pre] },
-    without(rows) {
-      // Numbered after the call's values, as a bounded partition's (below).
-      const others = `NOT ("row_id" = ANY($${head.pre.length + 1}))`;
-      const rest = statement(
-        (p) => `WITH ${p.logical(others)} SELECT ${cols.join(", ")} FROM (${p.body()}) AS "r"`,
-      );
-      if (rest.pre.length !== head.pre.length)
-        internal("the rule on some rows places other values than the rule");
-      return { sql: rest.text, params: [...rest.pre, [...rows]] };
-    },
     partition(values) {
       if (values.length !== key.length) internal("key of another length");
       if (whole) return { sql: head.text, params: [...head.pre] };
