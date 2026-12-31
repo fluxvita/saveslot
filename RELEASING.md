@@ -269,6 +269,10 @@ not there. The image workflow (`.github/workflows/image.yml`) does it:
   retry a release's. The tag must name the entry package's version at that commit. `latest` is added
   only when asked, and never to a prerelease.
 
+The registry may answer "not found" for a while for what was just pushed, so the job tries each of
+its steps there again a few times. When only the attestation still fails, the job fails and says that
+the image itself is out: run the failed job again, which makes the same tags.
+
 The image holds no credential; the workflow pushes with its own token, scoped to the job
 (`packages: write`).
 
