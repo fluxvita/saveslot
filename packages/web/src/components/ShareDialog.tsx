@@ -22,6 +22,7 @@ import { Fresh } from "./AskDialogs.tsx";
 import { CopyText } from "./CopyText.tsx";
 import { Overlay } from "./Overlay.tsx";
 import { Gives, WhatChanged } from "./ShareChanges.tsx";
+import { AddressExpired } from "./SignInAgain.tsx";
 
 type Step =
   | { readonly kind: "publish" | "resume" | "reset" | "preview" | "take_off_public" }
@@ -70,6 +71,8 @@ export function ShareDialog({ shares, rev, seen: shown, onSeen, onClose, ...p }:
   const agreed = () => onSeen({ acceptance: now?.acceptance, rev });
   const [email, setEmail] = useState("");
   const [sending, setSending] = useState<"add" | "unpublish">();
+  /** Told so when adding: what was typed stays, and the person signs in again when they will. */
+  const [addressExpired, setAddressExpired] = useState(false);
   /** What was done, or why it was not; `copy`: with the link to send beside it. */
   const [told, setTold] = useState<{ text: string; bad?: true; copy?: true }>();
   const [step, setStep] = useState<Step>();
@@ -95,6 +98,10 @@ export function ShareDialog({ shares, rev, seen: shown, onSeen, onClose, ...p }:
       await run();
     } catch (e) {
       if (e instanceof WebError && e.status === 401) return p.onUnauthorized(e.login, e.reason);
+      if (e instanceof WebError && e.reason === "verified_email_expired") {
+        setAddressExpired(true);
+        return;
+      }
       const text =
         e instanceof WebError && answered(e)
           ? e.code === "not_found" && e.reason === "share"
@@ -154,7 +161,7 @@ export function ShareDialog({ shares, rev, seen: shown, onSeen, onClose, ...p }:
   return (
     <>
       <Overlay label={heading} centered onEscape={onClose} onBackdrop={onClose}>
-        <div className="wv-modal wv-share">
+        <div className="wv-modal wv-share" data-unsaved={sending !== undefined ? "" : undefined}>
           <div className="wv-drawer-head">
             <h2>{heading}</h2>
             <button type="button" className="wv-btn wv-btn-sm" onClick={onClose}>
@@ -180,7 +187,10 @@ export function ShareDialog({ shares, rev, seen: shown, onSeen, onClose, ...p }:
                 {now.blocked !== undefined && (
                   <p className="wv-banner wv-banner-neutral">{t.whyNot(now.blocked)}</p>
                 )}
-                {!now.can_add ? (
+                {(now.verified_email_expired === true || addressExpired) && (
+                  <AddressExpired open="share" locale={locale} />
+                )}
+                {now.verified_email_expired === true ? null : !now.can_add ? (
                   <p className="wv-hint-text">{t.cannotAdd}</p>
                 ) : (
                   now.blocked === undefined && (

@@ -173,6 +173,8 @@ export function handleSharing(
     readonly method: string;
     readonly body: string;
     readonly etag: string | undefined;
+    /** The session's verified address counts no more. */
+    readonly addressExpired?: boolean | undefined;
   },
 ): Answer | undefined {
   const { path, method } = req;
@@ -184,6 +186,8 @@ export function handleSharing(
     else sharing.userName = user_name;
     return { status: 200, body: { tenant: TENANT, ...nameOf(sharing) } };
   }
+  if (path === "/web/shared/open" && method === "POST" && req.addressExpired === true)
+    return errorOf(404, "not_found", { reason: "share", verified_email_expired: true });
   if (path === "/web/shared" && method === "GET")
     return { status: 200, body: { shared: sharing.shared } };
   const evaluate = /^\/web\/shared\/([^/]+)\/evaluate$/.exec(path);
@@ -215,7 +219,9 @@ export function handleSharing(
       shares: mine ? sharing.shares : [],
       invitations: [],
       can_add: true,
-      shown_as: "al***@example.com",
+      ...(req.addressExpired === true
+        ? { verified_email_expired: true as const }
+        : { shown_as: "al***@example.com" }),
       ...(mine
         ? { gives: GIVES, acceptance: acceptanceOf(sharing.content) }
         : { blocked: "share_unavailable" }),

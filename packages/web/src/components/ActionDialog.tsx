@@ -57,6 +57,8 @@ export function ActionDialog({
       await run();
     } catch (e) {
       if (e instanceof WebError && e.status === 401) {
+        // The page may stay, for what was typed here not to be lost: to be sent again then.
+        setSending(false);
         onUnauthorized(e.login, e.reason);
         return;
       }
