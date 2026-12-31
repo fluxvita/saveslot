@@ -611,7 +611,11 @@ export const TEXTS = {
   templateUnknown: s("not a template of this SaveSlot; see saveslot slot templates"),
   fileUnreadable: s("the --file cannot be read, or is not a JSON object"),
   slotNameMissing: s("give the slot's name: saveslot slot create <name>"),
-  optionNotHere: s("that option is not one of this command's"),
+  /** `option`: one of the command line's own, not what the caller typed. */
+  optionNotHere: (option: string) => s(`--${option} is not one of this command's options`),
+  parameter: s("parameter:"),
+  nameNotFound: s("not found:"),
+  nearestNames: s("nearest:"),
   slotShowMissing: s("give the slot: saveslot slot describe <slot> [table…]"),
   policyShowArgs: s("give one slot: saveslot policy show <slot>"),
   // policy set (06 §4)
@@ -1288,7 +1292,7 @@ export const TEXTS = {
   importArgs: s("give the export files, in order: saveslot import <file>…"),
   importFileUnreadable: (n: number) => s(`file ${n} cannot be read`),
   importNotAnExport: (n: number) =>
-    s(`file ${n} is not a saveslot export (its first line is no manifest)`),
+    s(`file ${n} is not a SaveSlot export (its first line is no manifest)`),
   importNotFromStart: s(
     "the first file does not start at the beginning of the log (it is a continuation): give the files from the first",
   ),

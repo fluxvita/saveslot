@@ -913,6 +913,16 @@ error confirmation_mismatch (「changed」): 「the item changed since it was re
   the item's version now: iv_7e…
 ```
 
+When the error says which parameter it is about (`param`), a line `parameter:` follows with its path. The path is the contract's, not the command's option. For `unknown_table` / `unknown_field`, a line `not found:` gives the name that is not there (`name`) when the sentence above does not quote it, and a line `nearest:` the nearest names there are (`nearest`). All these values are put inside the untrusted boundary. For example:
+
+```
+error unknown_field: 「the request is refused: unknown_field」
+  parameter: 「records/12/set/amout」
+  not found: 「amout」
+  nearest: 「amount」
+  See the fields with saveslot slot describe.
+```
+
 For validation errors, the `details` are one line each: the detail's `code` (for those with `max` / `min`, "at most N" / "at least N" is written after the code, consistent with the MCP text), then where it is: those of `op`, `path`, `table`, `field` and `line` that were given (the keys are the CLI's own wording, and the values are put inside the untrusted boundary); when `valid` is present (the `required_in_gap` found at judgement), the interval of that stretch is written too, in the same form as an interval in a read result (an open start and a whole stretch of time are written as there), and the number of the revoke that left it without a value when `revoked_by` gives it. When the slot count has reached its limit (`out_of_bounds` with `path` `slot`), one more line is started, pointing to the command that removes an empty slot (`saveslot slot remove`). When the error gives a complete correct example (`example`), one more line is started with `example:`, writing it as JSON as it was given, consistent with the MCP text: its keys are the contract's parameter names, not the command's options, and it is put inside the untrusted boundary. For example:
 
 ```

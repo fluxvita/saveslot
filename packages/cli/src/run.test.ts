@@ -390,7 +390,7 @@ describe("slot create", () => {
     [["slot", "create", "mine", "--template", "nope"], TEXTS.templateUnknown],
     [["slot", "create", "mine", "--file", "/nonexistent/x.json"], TEXTS.fileUnreadable],
     [["slot", "create", "--template", "running"], TEXTS.slotNameMissing],
-    [["slot", "list", "--template", "running"], TEXTS.optionNotHere],
+    [["slot", "list", "--template", "running"], TEXTS.optionNotHere("template")],
     [["slot", "describe"], TEXTS.slotShowMissing],
   ])("%j: 2", async (argv, text) => {
     seen.length = 0;
@@ -507,7 +507,7 @@ describe("query", () => {
     [["record", "read", "t", "--valid-during", ",2026-11-01"], TEXTS.validDuringBad],
     [["record", "read", "t", "--detail", "full"], TEXTS.detailBad],
     [["record", "read", "t", "--where-json", "nope"], TEXTS.whereJsonBad(1)],
-    [["record", "read", "t", "--sources"], TEXTS.optionNotHere],
+    [["record", "read", "t", "--sources"], TEXTS.optionNotHere("sources")],
   ])("%j: 2", async (argv, text) => {
     answering();
     const r = await cli(argv);
@@ -575,7 +575,7 @@ describe("sql", () => {
     [["record", "sql", "SELECT 1", "--max-rows", "0"], TEXTS.maxRowsInvalid],
     [["record", "sql", "SELECT 1", "--max-rows", "ten"], TEXTS.maxRowsInvalid],
     [["record", "sql", "SELECT 1", "--limit", "5"], TEXTS.sqlNoLimit],
-    [["record", "sql", "SELECT 1", "--where", "a=1"], TEXTS.optionNotHere],
+    [["record", "sql", "SELECT 1", "--where", "a=1"], TEXTS.optionNotHere("where")],
   ])("%j: 2, nothing sent", async (argv, text) => {
     answering();
     seen.length = 0;
@@ -996,7 +996,7 @@ describe("history changes", () => {
     answering();
     const r = await cli(["history", "expenses", row, "--until", "3"]);
     expect(r.code).toBe(2);
-    expect(r.err).toBe(`${TEXTS.usageError(TEXTS.optionNotHere)}\n`);
+    expect(r.err).toBe(`${TEXTS.usageError(TEXTS.optionNotHere("until"))}\n`);
   });
 });
 
