@@ -735,9 +735,6 @@ button.ss-mark-item-tag:hover {
   border-collapse: separate;
   border-spacing: 0;
 }
-.ss-tbl.is-wide {
-  min-width: 480px;
-}
 .ss-tbl th {
   text-align: left;
   font-size: 11.5px;
@@ -867,13 +864,55 @@ button.ss-mark-item-tag:hover {
   .ss-tbl-outer.is-scrollable-x .ss-tbl .sticky-col {
     max-width: 132px;
   }
-  .ss-tbl td {
-    max-width: 160px;
-  }
   .ss-tbl-outer.is-scrollable-x + .ss-tbl-foot .ss-mobile-hint {
     display: inline;
     color: var(--ssui-blue);
   }
+}
+/* In a narrow block, as on a phone, where the columns do not all fit on one line (table-widths.ts gives their widths): text
+ * and labels take two lines, a number or a date one. */
+.ss-tbl.is-fitted {
+  table-layout: fixed;
+}
+.ss-tbl.is-fitted th {
+  vertical-align: bottom;
+}
+.ss-tbl-outer .ss-tbl.is-fitted :is(th, td) {
+  max-width: none;
+}
+.ss-tbl.is-fitted :is(th, td.wraps) .ss-trunc {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.ss-tbl.is-fitted td.is-open .ss-trunc {
+  display: block;
+}
+.ss-cell-btn {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: inherit;
+  cursor: pointer;
+}
+/* While its columns are measured: each on one line, as wide as what it holds. */
+.ss-tbl.is-measured {
+  table-layout: auto;
+}
+.ss-tbl-outer .ss-tbl.is-measured :is(th, td) .ss-trunc {
+  display: inline-block;
+  overflow: visible;
+  white-space: nowrap;
+}
+.ss-tbl.is-measured :is(.ss-pill, .ss-cell-btn) {
+  width: max-content;
+  max-width: none;
 }
 
 .td-main {

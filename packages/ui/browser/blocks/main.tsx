@@ -1,6 +1,7 @@
 // The page ../../src/block-details.browser.test.ts loads: an Artifact of made-up data with the blocks the
 // address asks for (`?show=year,stats&theme=dark&locale=zh-CN`), as wide as the window.
 
+import { useEffect, useMemo, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { ArtifactView } from "../../src/index.ts";
 import "../../src/styles.css";
@@ -13,6 +14,8 @@ const day = (from: string, n: number) =>
 
 const columns = (...cs: [string, string, string?][]) =>
   cs.map(([name, type, unit]) => ({ name, type, ...(unit !== undefined ? { unit } : {}) }));
+const LONG_NOTE =
+  "Train tickets for four, there and back, with the seats by the window that were asked for";
 const QUERIES: Record<string, { columns: object[]; rows: readonly Row[] }> = {
   year: {
     columns: columns(["d", "date"], ["n", "integer"]),
@@ -27,6 +30,38 @@ const QUERIES: Record<string, { columns: object[]; rows: readonly Row[] }> = {
       ["goal", "integer"],
     ),
     rows: [["72.4", "1280.5", 12, 4, 15]],
+  },
+  spent: {
+    columns: columns(
+      ["d", "date"],
+      ["what", "text"],
+      ["amount", "quantity", "CNY"],
+      ["kind", "enum"],
+      ["place", "text"],
+    ),
+    rows: [
+      ["2026-12-29", "Market", "186.50", "groceries", "The market by the river"],
+      ["2026-12-28", LONG_NOTE, "1200.00", "travel", null],
+      ["2026-12-27", "Fruit and flowers for the table", "74.00", "groceries", "Corner shop"],
+    ],
+  },
+  owed: {
+    columns: columns(
+      ["a", "quantity", "CNY"],
+      ["b", "quantity", "CNY"],
+      ["c", "quantity", "CNY"],
+      ["n", "integer"],
+    ),
+    rows: [["12.50", "13.50", "14.50", 7]],
+  },
+  wide: {
+    columns: columns(
+      ["a", "quantity", "CNY"],
+      ["b", "quantity", "CNY"],
+      ["c", "quantity", "CNY"],
+      ["what", "text"],
+    ),
+    rows: [["123456789012.50", "223456789012.50", "323456789012.50", "Three long numbers"]],
   },
   days: {
     columns: columns(["d", "date"], ["n", "integer"]),
@@ -72,6 +107,47 @@ const BLOCKS: Record<string, object[]> = {
       query: "year",
       date_column: "d",
       value_column: "n",
+    },
+  ],
+  table: [
+    {
+      id: "table",
+      type: "table",
+      title: "Spent",
+      width: "full",
+      query: "spent",
+      columns: [
+        { label: "Date", column: "d" },
+        { label: "What for", column: "what" },
+        { label: "Amount paid in yuan", column: "amount" },
+        { label: "Kind", column: "kind" },
+        { label: "Place", column: "place" },
+      ],
+    },
+  ],
+  table_labels: [
+    {
+      id: "table_labels",
+      type: "table",
+      title: "Long labels over short numbers",
+      width: "full",
+      query: "owed",
+      columns: [
+        { label: "Amount paid in yuan", column: "a" },
+        { label: "Amount given back", column: "b" },
+        { label: "Amount still owed", column: "c" },
+        { label: "Days", column: "n" },
+      ],
+    },
+  ],
+  table_wide: [
+    {
+      id: "table_wide",
+      type: "table",
+      title: "Long numbers",
+      width: "full",
+      query: "wide",
+      columns: ["a", "b", "c", "what"].map((column) => ({ label: column, column })),
     },
   ],
   insight: ["third", "two_thirds", "full"].flatMap((width) => [
@@ -158,16 +234,41 @@ document.documentElement.dataset["theme"] = theme;
 document.body.style.margin = "0";
 document.body.style.background = theme === "dark" ? "#060708" : "#fafaf8";
 const root = document.getElementById("root");
-if (root !== null)
-  createRoot(root).render(
+/** The blocks; `#turned` in the address gives the last row of every query first. */
+function Blocks() {
+  const [turned, setTurned] = useState(false);
+  useEffect(() => {
+    const read = () => setTurned(location.hash === "#turned");
+    addEventListener("hashchange", read);
+    return () => removeEventListener("hashchange", read);
+  }, []);
+  const given = useMemo(
+    () =>
+      turned
+        ? {
+            ...evaluation,
+            etag: '"2"',
+            queries: Object.fromEntries(
+              Object.entries(evaluation.queries).map(([name, q]) => [
+                name,
+                { ...q, rows: [...q.rows.slice(-1), ...q.rows.slice(0, -1)] },
+              ]),
+            ),
+          }
+        : evaluation,
+    [turned],
+  );
+  return (
     <main style={{ padding: 16 }}>
       <ArtifactView
         spec={spec}
-        evaluation={evaluation as never}
+        evaluation={given as never}
         locale={asked.get("locale") === "zh-CN" ? "zh-CN" : "en"}
         theme={theme}
         onParamsChange={() => {}}
         onRefresh={() => {}}
       />
-    </main>,
+    </main>
   );
+}
+if (root !== null) createRoot(root).render(<Blocks />);
