@@ -159,9 +159,13 @@ interface Recorded {
   /**
    * The days a write's stretches on a target were told apart by when written, each with who gives
    * it (09 §5.7 `span` `deps`): `own` the write's own words; otherwise the contributions having an
-   * end there that it rests on.
+   * end there that it rests on. `whole`: those it rests on for another of the days, where they
+   * as a whole begin or end this one.
    */
-  readonly lines: Map<string, ReadonlyMap<Point, { own: boolean; by: ReadonlySet<string> }>>;
+  readonly lines: Map<
+    string,
+    ReadonlyMap<Point, { own: boolean; by: ReadonlySet<string>; whole?: ReadonlySet<string> }>
+  >;
   /**
    * Every interval block each item was given, in log order: by its write, by deletion
    * confirmations (`by`: the deletion ID) and by cancellations (`by`: "cancel"); `dropped` marks
@@ -1559,9 +1563,9 @@ class Replay {
      */
     seen: number,
     cur: number,
-  ): Map<Point, { own: boolean; by: Set<string> }> {
+  ): Map<Point, { own: boolean; by: Set<string>; whole: Set<string> }> {
     const segs = this.segments();
-    const out = new Map<Point, { own: boolean; by: Set<string> }>();
+    const out = new Map<Point, { own: boolean; by: Set<string>; whole: Set<string> }>();
     for (const p of new Set(parts.flat().flatMap((x) => [x.from, x.to]))) {
       if (p === null) continue;
       // Where the entity begins or stops having a value, the fields that decide that give the end
@@ -1603,8 +1607,15 @@ class Replay {
           o.valid !== "corrected_span" &&
           (res.from === p || res.explicitEnds.includes(p)),
         by: new Set(by.map((x) => etKey(x.event, x.target))),
+        whole: new Set(),
       });
     }
+    // Whoever gave one of these days states another of them too, where as a whole it ends there: the
+    // part of it that does may be a candidate, or lie under another write. A day the write gave
+    // itself is of nobody else.
+    const given = [...out.values()].flatMap((line) => (line.own ? [] : [...line.by]));
+    for (const [p, line] of out)
+      for (const k of new Set(given)) for (const y of this.endingWhole(k, p)) line.whole.add(y);
     return out;
   }
 
@@ -1675,7 +1686,21 @@ class Replay {
     // Not told apart by the evaluation: an item's own start or end.
     if (line === undefined || line.own) return true;
     // Through a constant too, also one the deletion took: whoever stated its end, not deleted, still does.
-    return [...line.by].some((k) => !this.deletedKey(k) && this.given(k, p));
+    return [...line.by, ...(line.whole ?? [])].some((k) => !this.deletedKey(k) && this.given(k, p));
+  }
+
+  /**
+   * Who gives day `p` of contribution `key`: itself, where as a whole it begins or ends there,
+   * whatever parts other writes cut it in; else, of what it wrote back, the ones that do. A day only
+   * another write cut it at is none of its own (03-deletion «Carried values»).
+   */
+  endingWhole(key: string, p: Point): string[] {
+    const all = union(...(this.rec.writeTime.get(key) ?? []).map((x) => x.valid));
+    if (all[0]?.from === p || all.at(-1)?.to === p) return [key];
+    return this.items
+      .filter((x) => etKey(x.event, x.target) === key)
+      .flatMap((x) => x.carried ?? [])
+      .flatMap((c) => this.endingWhole(etKey(c.event, c.target), p));
   }
 
   /**
@@ -3094,19 +3119,19 @@ class Replay {
           );
           for (const [p, line] of ends) for (const k of line.by) add(k, p);
           // A day is stated while any source of the stretch that states it stands, also one that is
-          // a source by the other end (03-deletion «Carried values»): the item with that end, not
-          // another part of the same write.
+          // a source by the other end (03-deletion «Carried values»): the item with that end, or
+          // the contribution as a whole; not another part of the same write.
           for (const [p, line] of ends) {
             const stating = this.items
-              .filter(
-                (x) =>
-                  endsAt(x, p) &&
-                  [s.from, s.to].some(
-                    (q) =>
-                      q !== null && met.has(`${etKey(x.event, x.target)} ${q}`) && endsAt(x, q),
-                  ),
+              .filter((x) =>
+                [s.from, s.to].some(
+                  (q) => q !== null && met.has(`${etKey(x.event, x.target)} ${q}`) && endsAt(x, q),
+                ),
               )
-              .map((x) => etKey(x.event, x.target));
+              .flatMap((x) => {
+                const key = etKey(x.event, x.target);
+                return endsAt(x, p) ? [key] : this.endingWhole(key, p);
+              });
             lines.set(p, { ...line, by: new Set([...line.by, ...stating]) });
           }
         }
