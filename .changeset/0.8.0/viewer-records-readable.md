@@ -1,5 +1,5 @@
 ---
-"@fluxvita/saveslot": patch
+"@fluxvita/saveslot": minor
 ---
 
 In the web viewer, the pages of a table and of a record are made to be read by people:
