@@ -305,4 +305,5 @@ The block catalog (MCP's `artifact_blocks`) gives Agents the following. They are
 
 - On a desktop, blocks are laid out on a 12-column grid: `full` takes 12 columns, `two_thirds` 8, `half` 6, `third` 4; what does not fit in a row wraps to the next.
 - On a phone (768px and narrower), blocks are laid out in a single column in the order of `blocks`, with no whole-page horizontal scrolling at 390px wide; tables scroll horizontally within the block.
+- In a block no wider than 768 px, as on a phone, a table keeps its first 3 columns in sight. Where its columns do not all fit on one line, long text gives way first: it takes two lines, and what is longer ends in an ellipsis and opens to the whole text when pressed. Numbers and dates neither wrap nor are cut. Only when that is not enough does the table scroll, with a part of the next column in sight; the first 3 columns scroll too only where numbers, dates and the least width of text are wider than the block by themselves.
 - Dark mode is handled by the renderer; the Spec is not aware of it.

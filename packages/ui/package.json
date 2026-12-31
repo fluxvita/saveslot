@@ -102,6 +102,7 @@
   "devDependencies": {
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
+    "fast-check": "4.10.2",
     "playwright": "1.66.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",

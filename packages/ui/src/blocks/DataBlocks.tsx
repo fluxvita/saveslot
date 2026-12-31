@@ -28,6 +28,7 @@ import {
 import { paletteColor, type ThemeMode } from "./chart-theme.ts";
 import { type GoalProgress, goalKind, goalProgress } from "./goal-progress.ts";
 import { type QueryRow, rowKey, sortTimelineRows } from "./StateParts.tsx";
+import { type ColumnSize, labelWidth, PHONE, phoneWidths } from "./table-widths.ts";
 
 type TableBlock = Extract<Block, { type: "table" }>;
 type CardsBlock = Extract<Block, { type: "cards" }>;
@@ -46,6 +47,43 @@ function estimateTextWidthPx(text: string, fontPx = 10.5): number {
   return units * fontPx;
 }
 
+/** Text, which may take two lines on a phone; a number, a date and the like may not. */
+const wraps = (c: ShownColumn | undefined) =>
+  c === undefined || c.type === "text" || c.type === "enum" || c.type === "unknown";
+
+/** The width of each column, its label on two lines and on one. */
+function columnSizes(table: HTMLTableElement, wrapping: readonly boolean[]): ColumnSize[] {
+  table.classList.add("is-measured");
+  const sizes = wrapping.map((w) => ({ width: 0, whole: 0, wraps: w }));
+  for (const row of table.rows)
+    for (const [i, cell] of [...row.cells].entries()) {
+      const content = cell.lastElementChild?.getBoundingClientRect().width ?? 0;
+      const { paddingLeft, paddingRight } = getComputedStyle(cell);
+      const padding = Number.parseFloat(paddingLeft) + Number.parseFloat(paddingRight);
+      const width = cell.tagName === "TH" ? labelWidth(content) : content;
+      const size = sizes[i];
+      if (size === undefined) continue;
+      size.width = Math.max(size.width, Math.ceil(width + padding));
+      size.whole = Math.max(size.whole, Math.ceil(content + padding));
+    }
+  table.classList.remove("is-measured");
+  return sizes;
+}
+
+/**
+ * What names each row while the table is shown: what it holds, and which of the rows holding the same it
+ * is. The row's object will not do, as it is made anew at every render of the blocks.
+ */
+function contentKeys(rows: readonly QueryRow[]): string[] {
+  const seen = new Map<string, number>();
+  return rows.map((row) => {
+    const content = JSON.stringify(row);
+    const n = (seen.get(content) ?? 0) + 1;
+    seen.set(content, n);
+    return `${n}:${content}`;
+  });
+}
+
 export function TableBlockView({
   block,
   rows,
@@ -62,6 +100,12 @@ export function TableBlockView({
   const s = getStrings(locale);
   const [expanded, setExpanded] = useState(false);
   const wrapRef = useRef<HTMLDivElement>(null);
+  const tableRef = useRef<HTMLTableElement>(null);
+  /** The columns' widths in a narrow block, where they do not all fit on one line. */
+  const [widths, setWidths] = useState<readonly number[]>();
+  /** The cells, `<column>:<the row's content key>`, whose text is longer than its two lines, and those opened. */
+  const [cut, setCut] = useState<ReadonlySet<string>>(new Set());
+  const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
   const [scrollState, setScrollState] = useState<{
     readonly scrollableX: boolean;
     readonly scrolledLeft: boolean;
@@ -70,6 +114,7 @@ export function TableBlockView({
   const defaultLimit = 10;
   const visibleRows = expanded ? rows : rows.slice(0, defaultLimit);
   const hiddenCount = Math.max(0, rows.length - visibleRows.length);
+  const keys = contentKeys(visibleRows);
 
   const syncScrollState = useCallback(() => {
     const el = wrapRef.current;
@@ -86,11 +131,40 @@ export function TableBlockView({
     );
   }, []);
 
+  const wrapping = block.columns.map((c) => wraps(colMap.get(c.column)));
+  const layOut = () => {
+    const [el, table] = [wrapRef.current, tableRef.current];
+    if (el === null || table === null || el.clientWidth === 0) return;
+    const next =
+      el.clientWidth <= PHONE
+        ? phoneWidths(columnSizes(table, wrapping), el.clientWidth)
+        : undefined;
+    setWidths((prev) => (String(prev) === String(next) ? prev : next));
+  };
+  const layOutNow = useRef(layOut);
+  // After every render: the rows, their number, the language or the columns may be others.
+  useLayoutEffect(() => {
+    layOutNow.current = layOut;
+    layOut();
+    const now = new Set<string>();
+    for (const [r, row] of [...(tableRef.current?.tBodies[0]?.rows ?? [])].entries())
+      for (const [c, cell] of [...row.cells].entries()) {
+        const text = cell.querySelector(".ss-trunc");
+        if (widths === undefined || wrapping[c] !== true || text === null) continue;
+        const key = `${c}:${keys[r]}`;
+        if (opened.has(key) || text.scrollHeight > text.clientHeight + 1) now.add(key);
+      }
+    setCut((prev) => (String([...prev]) === String([...now]) ? prev : now));
+  });
+
   useEffect(() => {
     syncScrollState();
     const el = wrapRef.current;
     if (el === null) return;
-    const onResize = () => syncScrollState();
+    const onResize = () => {
+      layOutNow.current();
+      syncScrollState();
+    };
     if (typeof ResizeObserver !== "undefined") {
       const ro = new ResizeObserver(onResize);
       ro.observe(el);
@@ -128,7 +202,18 @@ export function TableBlockView({
     <>
       <div className={outerClasses}>
         <div ref={wrapRef} className="ss-tbl-wrap" onScroll={syncScrollState}>
-          <table className={`ss-tbl ${isWide ? "is-wide" : ""}`}>
+          <table
+            ref={tableRef}
+            className={widths === undefined ? "ss-tbl" : "ss-tbl is-fitted"}
+            style={widths && { width: widths.reduce((a, b) => a + b, 0) }}
+          >
+            {widths && (
+              <colgroup>
+                {block.columns.map((c, ci) => (
+                  <col key={`${c.column}:${c.label}`} style={{ width: widths[ci] }} />
+                ))}
+              </colgroup>
+            )}
             <thead>
               <tr>
                 {block.columns.map((c, ci) => {
@@ -151,7 +236,7 @@ export function TableBlockView({
               </tr>
             </thead>
             <tbody>
-              {visibleRows.map((row) => {
+              {visibleRows.map((row, ri) => {
                 const barRaw = barCol !== undefined ? row[barCol] : null;
                 const barNum =
                   barRaw !== null && barRaw !== undefined ? Number(barRaw) : Number.NaN;
@@ -186,21 +271,41 @@ export function TableBlockView({
                           tone !== "" &&
                           !isBarCol &&
                           String(raw ?? "").trim() !== "");
+                      const shown = isTag ? (
+                        <span className={`ss-pill ${tone !== "" ? `is-${tone}` : ""}`}>
+                          <span className="ss-trunc">{text}</span>
+                        </span>
+                      ) : (
+                        <span className="ss-trunc">{text}</span>
+                      );
+                      const at = `${ci}:${keys[ri]}`;
+                      const open = opened.has(at);
                       return (
                         <td
                           key={`${c.column}:${c.label}`}
-                          className={`${ci === 0 ? "sticky-col td-main" : ""} ${isNum ? "r num" : ""} ${raw === null || raw === undefined ? "td-null" : ""} ${!isTag && tone !== "" ? `td-${tone}` : ""} ${isBarCol ? "ss-bar-col" : ""} ${isBarCol && barPct > 0 ? "ss-bar-cell" : ""}`}
+                          className={`${ci === 0 ? "sticky-col td-main" : ""} ${wrapping[ci] ? "wraps" : ""} ${open ? "is-open" : ""} ${isNum ? "r num" : ""} ${raw === null || raw === undefined ? "td-null" : ""} ${!isTag && tone !== "" ? `td-${tone}` : ""} ${isBarCol ? "ss-bar-col" : ""} ${isBarCol && barPct > 0 ? "ss-bar-cell" : ""}`}
                           title={hoverText(raw, meta, text, locale)}
                         >
                           {isBarCol && barPct > 0 && (
                             <span className="ss-bar-bg" style={{ width: `${barPct}%` }} />
                           )}
-                          {isTag ? (
-                            <span className={`ss-pill ${tone !== "" ? `is-${tone}` : ""}`}>
-                              <span className="ss-trunc">{text}</span>
-                            </span>
+                          {cut.has(at) ? (
+                            <button
+                              type="button"
+                              className="ss-cell-btn"
+                              aria-expanded={open}
+                              onClick={() =>
+                                setOpened((prev) => {
+                                  const next = new Set(prev);
+                                  if (!next.delete(at)) next.add(at);
+                                  return next;
+                                })
+                              }
+                            >
+                              {shown}
+                            </button>
                           ) : (
-                            <span className="ss-trunc">{text}</span>
+                            shown
                           )}
                         </td>
                       );
