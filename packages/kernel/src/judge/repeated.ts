@@ -31,13 +31,26 @@ interface Written {
   readonly item: RecordedItem;
 }
 
+/** Who states a day: one who stands, only deleted ones, or not told. */
+type By = "standing" | "deleted" | "unknown";
+
+const strongest = (by: readonly By[]): By =>
+  by.includes("standing") ? "standing" : by.includes("deleted") ? "deleted" : "unknown";
+
+/** The days `op` stated itself. */
+const said = (op: OpRecord): readonly BizPoint[] =>
+  (op.kind === "write" || op.kind === "revoke") && op.validGone !== true
+    ? givenEnds(op.valid, op.now)
+    : [];
+
 /**
  * Of (event, target): the stretches that were no candidate when written, less those that cannot be
  * told from a candidate any more. The write's record cuts the time line where its items begin and
  * end. From where it was a candidate, a stretch next to it is reached across a day nobody who
  * stands states, and so on from there: up to the nearest day still stated. A day is still stated
  * while the write itself gave it, or one of the contributions it came from, not deleted, does
- * (followed through `deps`). Nothing for a target with no candidate as written.
+ * (followed through `deps`; the day is the contribution's, whichever of the parts another write cut
+ * it in leads to it). Nothing for a target with no candidate as written.
  */
 export interface Repeated {
   (event: number, target: Target): IntervalSet;
@@ -83,9 +96,44 @@ export function repeatedWhenWritten(
     }
   const gone = (x: { readonly event: number; readonly target: Target }) =>
     deleted.has(contributionKey(x.event, x.target));
-  /** Who states an end of an item as written: one who stands, only deleted ones, or not told. */
-  type By = "standing" | "deleted" | "unknown";
   const days = new Map<BizPoint, ReadonlyMap<Written, By>>();
+  const refs = (x: Written, of: readonly ItemRef[]): (readonly [ItemRef, Written])[] =>
+    of.flatMap((d) => {
+      const from = written.get(`${d.event}/${d.target}/${d.k}`);
+      return from === undefined || from.op.event >= x.op.event ? [] : [[d, from] as const];
+    });
+  const wholes = new Map<string, IntervalSet>();
+  /** All a contribution was written on, whatever other writes cut it in. */
+  const whole = ({ op, item }: Written): IntervalSet => {
+    const key = contributionKey(op.event, item.target);
+    let v = wholes.get(key);
+    if (v === undefined) {
+      v = canonical((byTarget.get(key) ?? []).flatMap((x) => x.item.valid));
+      wholes.set(key, v);
+    }
+    return v;
+  };
+  /**
+   * Who states `p` of the contribution `d`, found by its part `from`; `there`: that of the items
+   * that end at `p`. Another write may have cut it, so that this part ends elsewhere: the day is
+   * asked of all it was written on, or, of what a decision or an undo wrote back, of what that part
+   * carries. A day inside it is only where another write cut it, and says nothing.
+   */
+  const askedOf = (
+    [d, from]: readonly [ItemRef, Written],
+    p: BizPoint,
+    there: (x: Written) => By,
+  ): By => {
+    if (bounds(from.item.valid, p)) return gone(d) ? "deleted" : there(from);
+    if (said(from.op).includes(p)) return gone(d) ? "deleted" : "standing";
+    if (bounds(whole(from), p)) {
+      if (gone(d)) return "deleted";
+      const parts = itemsOf(from.op.event, from.item.target);
+      return strongest(parts.filter((x) => bounds(x.item.valid, p)).map(there));
+    }
+    if (gone(d)) return "unknown";
+    return strongest(refs(from, from.item.carried ?? []).map((c) => askedOf(c, p, there)));
+  };
   /**
    * That of every item that ends at `p`, worked out once. An item rests on earlier ones only, so
    * in the order of the events each finds its own there already: many writes can stop at one day,
@@ -95,20 +143,15 @@ export function repeatedWhenWritten(
     const known = days.get(p);
     if (known !== undefined) return known;
     const out = new Map<Written, By>();
-    const of = ({ op, item }: Written): By => {
-      if ((op.kind === "write" || op.kind === "revoke") && op.validGone !== true)
-        if (givenEnds(op.valid, op.now).includes(p)) return "standing";
-      let found: "deleted" | "unknown" = "unknown";
-      for (const d of item.deps) {
-        const from = written.get(`${d.event}/${d.target}/${d.k}`);
-        if (from === undefined || from.op.event >= op.event || !bounds(from.item.valid, p))
-          continue;
-        const by = gone(d) ? "deleted" : out.get(from);
-        if (by === "standing") return by;
-        if (by === "deleted") found = by;
+    const of = (x: Written): By => {
+      if (said(x.op).includes(p)) return "standing";
+      let found: By = "unknown";
+      for (const d of refs(x, x.item.deps)) {
+        found = strongest([found, askedOf(d, p, (y) => out.get(y) ?? "unknown")]);
+        if (found === "standing") return found;
       }
-      // None of what it rests on has the day as an end: told only while all of that stands.
-      return found === "unknown" && item.deps.some(gone) ? "deleted" : found;
+      // None of what it rests on states the day: told only while all of that stands.
+      return found === "unknown" && x.item.deps.some(gone) ? "deleted" : found;
     };
     const there = [...(byDay.get(p) ?? [])].sort((a, b) => a.op.event - b.op.event);
     for (const x of there) out.set(x, of(x));
@@ -161,26 +204,24 @@ export function repeatedWhenWritten(
       const own = itemsOf(x.event, x.target);
       if (!own.some((y) => y.item.status === "applied" || y.item.status === "corroborated"))
         return x.valid;
-      const said = canonical(own.flatMap((y) => y.item.valid));
-      if (isNothing(minus(x.valid, said))) return x.valid;
+      const spoken = canonical(own.flatMap((y) => y.item.valid));
+      if (isNothing(minus(x.valid, spoken))) return x.valid;
       const days = [...new Set([...ends(), ...cutPoints([x.valid])])].sort();
-      return canonical(cut(days).filter((c) => within(c, x.valid) && within(c, said)));
+      return canonical(cut(days).filter((c) => within(c, x.valid) && within(c, spoken)));
     },
     recorded: (event: number, target: Target) =>
       itemsOf(event, target).map(({ op, item }) => ({ event: op.event, target, k: item.k })),
-    statedAt: (event: number, target: Target, p: BizPoint) =>
-      itemsOf(event, target)
+    statedAt: (event: number, target: Target, p: BizPoint) => {
+      const stating = (x: Written): ItemRef[] =>
+        refs(x, x.item.deps).flatMap(([d, from]) => {
+          if (gone(d) || askedOf([d, from], p, (y) => statedBy(y, p)) !== "standing") return [];
+          // A constant states nothing: who does is among what it came from.
+          const through = from.item.schemaConst === undefined ? [] : stating(from);
+          return through.length > 0 ? through : [d];
+        });
+      return itemsOf(event, target)
         .filter((x) => bounds(x.item.valid, p))
-        .flatMap((x) => x.item.deps)
-        .filter((d) => {
-          const from = written.get(`${d.event}/${d.target}/${d.k}`);
-          return (
-            !gone(d) &&
-            from !== undefined &&
-            from.op.event < event &&
-            bounds(from.item.valid, p) &&
-            statedBy(from, p) === "standing"
-          );
-        }),
+        .flatMap(stating);
+    },
   });
 }

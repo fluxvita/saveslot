@@ -95,4 +95,29 @@ describe("repeatedWhenWritten", () => {
     expect(repeated([later, borrowed, d])).toEqual([[null, "2026-04-01"]]);
     expect(repeated([later, borrowed, d], 2)).toEqual([[null, "2026-03-01"]]);
   });
+
+  it("a day of a write another write cut in two, found by the part that ends elsewhere: as of the whole", () => {
+    const later = wrote(2, "2026-04-01", null);
+    const d = record(
+      9,
+      ["2026-03-01"],
+      ["corroborated", "2026-03-01", "2026-04-01", 3],
+      ["candidate", "2026-04-01", null, 3],
+    );
+    const inTwo = (given: readonly string[], ...end: number[]) =>
+      record(
+        3,
+        given,
+        ["applied", "2026-03-01", "2026-03-11"],
+        ["candidate", "2026-03-11", "2026-04-01", ...end],
+      );
+    // The end it took from a later start goes with that write, though it stands itself.
+    const borrowed = inTwo(["2026-03-01"], 2);
+    expect(repeated([later, borrowed, d])).toEqual([[null, "2026-04-01"]]);
+    expect(repeated([later, borrowed, d], 2)).toEqual([[null, "2026-03-01"]]);
+    // The end it gave itself stays while it does.
+    const own = inTwo(["2026-03-01", "2026-04-01"]);
+    expect(repeated([later, own, d], 2)).toEqual([[null, "2026-04-01"]]);
+    expect(repeated([later, own, d], 3)).toEqual([[null, "2026-03-01"]]);
+  });
 });

@@ -1679,6 +1679,24 @@ class Replay {
   }
 
   /**
+   * Who gives day `p` of contribution `key`: itself, where as a whole it begins or ends there,
+   * whatever parts other writes cut it in; else, of what it wrote back, the ones that do. A day only
+   * another write cut it at is none of its own (03-deletion «Carried values»).
+   */
+  endingWhole(key: string, p: Point): string[] {
+    const parts = this.rec.writeTime.get(key) ?? [];
+    if (
+      this.rec.lines.get(key)?.get(p)?.own === true ||
+      endpoints([union(...parts.map((x) => x.valid))]).includes(p)
+    )
+      return [key];
+    return this.items
+      .filter((x) => etKey(x.event, x.target) === key)
+      .flatMap((x) => x.carried ?? [])
+      .flatMap((c) => this.endingWhole(etKey(c.event, c.target), p));
+  }
+
+  /**
    * Where write (event, target) only repeated the value when written, so that the decision of its
    * conflict decided nothing there (03-deletion «Carried values»): what of it was no candidate
    * then, less what a line nobody gives any more joins to a candidate, up to the nearest line still
@@ -3094,19 +3112,19 @@ class Replay {
           );
           for (const [p, line] of ends) for (const k of line.by) add(k, p);
           // A day is stated while any source of the stretch that states it stands, also one that is
-          // a source by the other end (03-deletion «Carried values»): the item with that end, not
-          // another part of the same write.
+          // a source by the other end (03-deletion «Carried values»): the item with that end, or
+          // the contribution as a whole; not another part of the same write.
           for (const [p, line] of ends) {
             const stating = this.items
-              .filter(
-                (x) =>
-                  endsAt(x, p) &&
-                  [s.from, s.to].some(
-                    (q) =>
-                      q !== null && met.has(`${etKey(x.event, x.target)} ${q}`) && endsAt(x, q),
-                  ),
+              .filter((x) =>
+                [s.from, s.to].some(
+                  (q) => q !== null && met.has(`${etKey(x.event, x.target)} ${q}`) && endsAt(x, q),
+                ),
               )
-              .map((x) => etKey(x.event, x.target));
+              .flatMap((x) => {
+                const key = etKey(x.event, x.target);
+                return endsAt(x, p) ? [key] : this.endingWhole(key, p);
+              });
             lines.set(p, { ...line, by: new Set([...line.by, ...stating]) });
           }
         }
