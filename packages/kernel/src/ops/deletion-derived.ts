@@ -78,7 +78,7 @@ export function derivedReads(schema: CompiledSchema, tables: Iterable<string>): 
 function refusedByRule(t: CompiledDerivedTable): WriteError {
   return new WriteError(
     "validation_failed",
-    `the rule of derived table ${t.name} fails on the data, so what is deleted could stay in it: correct the value it fails on, or change the rule, then delete`,
+    `the rule of derived table ${t.name} fails on the data, so what is deleted could stay in it: correct the values it fails on, those of one group in one write, or change the rule, then delete`,
     {
       reason: "write",
       details: [{ table: t.name, code: "rule_eval_failed", sql_reason: "runtime" }],
