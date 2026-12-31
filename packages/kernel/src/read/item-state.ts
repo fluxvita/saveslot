@@ -42,7 +42,8 @@ export function rowCellsAsOf(
   return rowCellsAt(tx, t, id, s, o);
 }
 
-const cellValue = (f: CompiledBaseField, c: RowCell): FieldValue =>
+/** A field's value as its cell gives it. */
+export const cellValue = (f: CompiledBaseField, c: RowCell): FieldValue =>
   rightValue(c) ??
   decode(
     f,

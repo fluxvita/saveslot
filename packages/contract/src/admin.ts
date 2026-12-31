@@ -232,9 +232,15 @@ export interface ReadsListResult extends PageResult {
 }
 
 // ---------------------------------------------------------------------------------------------
-// §8.4 `log.verify` (no parameters)
+// §8.4 `log.verify`
 
-/** 04-contract-types §8.4 `LogVerifyResult`. Positions only, never content. */
+/** 04-contract-types §8.4 `LogVerifyParams`. */
+export interface LogVerifyParams {
+  /** Whether `covered` lists the periods, with their values. */
+  covered?: boolean;
+}
+
+/** 04-contract-types §8.4 `LogVerifyResult`. Never content, but for `covered.periods`. */
 export interface LogVerifyResult {
   events: number;
   /** `broken_at`: the event's seq. */
@@ -288,6 +294,13 @@ export interface LogVerifyResult {
         wrong_total: number;
         unchecked?: Array<{ slot: string; table: string }>;
       };
+  /**
+   * Periods of state tables where a deletion let a choice made in a conflict stand over another
+   * write that is still there, as they read now; none is wrong by itself. `certain`: how many are
+   * certain. `total`, the others counted too, and `periods` (at most 100, those certain first) only
+   * when asked for (`covered: true`). Given from 0.7.3; earlier services do not have it.
+   */
+  covered?: { failed: true } | { certain: number; total?: number; periods?: CoveredPeriod[] };
 }
 
 /**
@@ -339,6 +352,27 @@ export interface ValuesRepairResult {
   confirm?: string;
   /** Given with `confirm`: the operation that put each slot's values right. */
   repaired?: Array<{ slot: string; op: number }>;
+}
+
+/** An entry of `LogVerifyResult.covered`. */
+export interface CoveredPeriod {
+  slot: string;
+  table: string;
+  entity: string;
+  /** The slot's schema version and the entity's `ver` now, for writing the value again. */
+  sv: number;
+  ver: string;
+  field: string;
+  valid: { from: string; to: string | null };
+  deletion: string;
+  /** What reads there now; null: empty. */
+  now: unknown;
+  /** The write covered: its operation, when it was recorded, and its value. */
+  covered: { seq: number; at: Instant; value: unknown };
+  /** False: it cannot be shown that the deletion covered the whole period; the choice may have given some of these days before it already. */
+  certain: boolean;
+  /** The field was converted after the write: its value is as written, in the form of then. */
+  converted_since?: true;
 }
 
 /** A block of `LogVerifyResult.left_values`, with what kind of copy it is. */

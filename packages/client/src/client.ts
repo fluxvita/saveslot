@@ -84,6 +84,7 @@ import type {
   HistoryResult,
   ImportResult,
   LogEndResult,
+  LogVerifyParams,
   LogVerifyResult,
   LookupParams,
   LookupResult,
@@ -365,7 +366,7 @@ export interface Client {
   sources(p?: SourcesParams & { mode?: "list" | "search" }): Promise<SourcesListResult>;
   sources(p?: SourcesParams): Promise<SourcesResult>;
   readsList(p?: ReadsListParams): Promise<ReadsListResult>;
-  logVerify(): Promise<LogVerifyResult>;
+  logVerify(p?: LogVerifyParams): Promise<LogVerifyResult>;
   logEnd(): Promise<LogEndResult>;
   /**
    * The values that are not what the log gives, as they are and as they would be, and with the
@@ -741,7 +742,7 @@ export function createClient(o: ClientOptions): Client {
       return get("/v1/sources", rest);
     }) as Client["sources"],
     readsList: async (p = {}) => get("/v1/reads", p) as Promise<ReadsListResult>,
-    logVerify: async () => get("/v1/log/verify") as Promise<LogVerifyResult>,
+    logVerify: async (p = {}) => get("/v1/log/verify", p) as Promise<LogVerifyResult>,
     logEnd: async () => get("/v1/log/end") as Promise<LogEndResult>,
     repairValues: async (p = {}) =>
       send({ method: "POST", path: "/v1/values/repair", body: p }) as Promise<ValuesRepairResult>,
