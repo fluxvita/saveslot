@@ -25,6 +25,7 @@ import {
   toLocalDateKey,
   type ViewerLocale,
 } from "../i18n.ts";
+import { ArrivedText, Tint, useMoving, useRows } from "./ArrivalMarks.tsx";
 import { paletteColor, type ThemeMode } from "./chart-theme.ts";
 import { type GoalProgress, goalKind, goalProgress } from "./goal-progress.ts";
 import { useOpened } from "./opened.ts";
@@ -651,10 +652,12 @@ export function GoalsBlockView({
   const s = getStrings(locale);
   const curMeta = colMap.get(block.current_column);
   const tgtMeta = colMap.get(block.target_column);
+  const keyed = useRows(rows);
+  const moving = useMoving();
 
   return (
     <div className="ss-goals">
-      {rows.map((r) => {
+      {keyed.map(({ id, row: r, fresh }) => {
         const cur = r[block.current_column];
         const rawTgtVal = r[block.target_column];
         const isCurNull = cur === null || cur === undefined;
@@ -669,7 +672,8 @@ export function GoalsBlockView({
         );
 
         return (
-          <div key={rowKey(r)} className="ss-goal-item">
+          <div key={id} className="ss-goal-item">
+            <Tint on={fresh} />
             <div className="ss-goal-top">
               <span className="ss-goal-name">
                 {labelText(r[block.label_column], colMap.get(block.label_column), "", locale)}
@@ -683,7 +687,7 @@ export function GoalsBlockView({
             {progress?.bar !== undefined && (
               <div className="ss-goal-track">
                 <div
-                  className={`ss-goal-fill ${progress.tone === "bad" ? "is-over" : progress.tone === "good" ? "is-mint" : ""}`}
+                  className={`ss-goal-fill ${moving ? "is-moving" : ""} ${progress.tone === "bad" ? "is-over" : progress.tone === "good" ? "is-mint" : ""}`}
                   style={{ width: `${progress.bar}%` }}
                 />
               </div>
@@ -692,7 +696,9 @@ export function GoalsBlockView({
               {isCurNull ? (
                 <span className="td-null">{s.noRecords}</span>
               ) : (
-                <strong>{formatValue(cur, curMeta, { locale })}</strong>
+                <strong>
+                  <ArrivedText raw={cur} format={(v) => formatValue(v, curMeta, { locale })} />
+                </strong>
               )}
               <span> / </span>
               {isTgtNull ? (

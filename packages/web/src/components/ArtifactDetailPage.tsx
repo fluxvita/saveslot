@@ -364,7 +364,7 @@ export function ArtifactDetailPage({
     [client, artifactId, onUnauthorized, chooseParams],
   );
 
-  const takeRef = useRef<(m: SharedEvaluation) => void>(() => {});
+  const takeRef = useRef<(m: SharedEvaluation, byHand?: boolean) => void>(() => {});
   /** Judges again an evaluation that waited: shown, or it waits on. */
   const takeHeld = useCallback(() => {
     const held = heldRef.current;
@@ -424,7 +424,7 @@ export function ArtifactDetailPage({
    * one, or an older one after a restore) makes the page read the Artifact again: its blocks are
    * the other Spec's.
    */
-  const take = (m: SharedEvaluation) => {
+  const take = (m: SharedEvaluation, byHand = false) => {
     const shown = dataRef.current;
     if (shown === null || shown.artifact.id !== artifactId || m.artifact !== artifactId) return;
     if (m.params !== paramsKey(shown.spec, activeParamsRef.current)) return;
@@ -457,7 +457,9 @@ export function ArtifactDetailPage({
     // An `etag` made from the result alone may be the same for other parameters.
     const unchanged =
       m.evaluation.etag === evaluationRef.current?.etag && m.params === shownParamsRef.current;
-    setWasUnchanged(unchanged);
+    // A check of the page's own that finds the same says nothing (12-artifacts/02-blocks «New data on
+    // an open page»); what a refresh by hand said before goes on.
+    setWasUnchanged((was) => unchanged && (byHand || was));
     if (!unchanged) {
       evaluationRef.current = m.evaluation;
       shownParamsRef.current = m.params;
@@ -517,6 +519,7 @@ export function ArtifactDetailPage({
     async (
       overrideParams?: Record<string, ParamValue>,
       useEtag = true,
+      byHand = true,
     ): Promise<RefreshOutcome> => {
       const startedAt = Date.now();
       const paramsToSend = overrideParams ?? activeParamsRef.current;
@@ -534,7 +537,7 @@ export function ArtifactDetailPage({
           retryAfter: Math.ceil((nextAllowedCheckAtRef.current - startedAt) / 1000),
         };
       }
-      setRefreshing(true);
+      if (byHand) setRefreshing(true);
       setError(null);
       try {
         const res = await client.evaluateArtifact(artifactId, {
@@ -546,7 +549,7 @@ export function ArtifactDetailPage({
         const evaluation = "not_modified" in res ? before : res;
         if (evaluation !== null) {
           const made = { ...of, startedAt, evaluation };
-          takeRef.current(made);
+          takeRef.current(made, byHand);
           shareRef.current?.publish(made);
         }
         return { kind: "done" };
@@ -585,7 +588,7 @@ export function ArtifactDetailPage({
         setError(err);
         return { kind: "failed" };
       } finally {
-        setRefreshing(false);
+        if (byHand) setRefreshing(false);
       }
     },
     [client, artifactId, onUnauthorized, loadArtifact],
@@ -597,7 +600,7 @@ export function ArtifactDetailPage({
    */
   const evaluateRef = useRef<() => Promise<RefreshOutcome>>(async () => ({ kind: "failed" }));
   evaluateRef.current = async () => {
-    const run = () => evaluateNow(undefined, true);
+    const run = () => evaluateNow(undefined, true, false);
     const share = shareRef.current;
     if (share === null) return run();
     const params = paramsKey(dataRef.current?.spec ?? {}, activeParamsRef.current);

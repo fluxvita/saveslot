@@ -307,3 +307,24 @@ The block catalog (MCP's `artifact_blocks`) gives Agents the following. They are
 - On a phone (768px and narrower), blocks are laid out in a single column in the order of `blocks`, with no whole-page horizontal scrolling at 390px wide; tables scroll horizontally within the block.
 - In a block no wider than 768 px, as on a phone, a table keeps its first 3 columns in sight. Where its columns do not all fit on one line, long text gives way first: it takes two lines, and what is longer ends in an ellipsis and opens to the whole text when pressed. Numbers and dates neither wrap nor are cut. Only when that is not enough does the table scroll, with a part of the next column in sight; the first 3 columns scroll too only where numbers, dates and the least width of text are wider than the block by themselves.
 - Dark mode is handled by the renderer; the Spec is not aware of it.
+
+## 9. New data on an open page
+
+An open page takes in new data by itself ([`../13-web-viewer/02-sessions.md`](../13-web-viewer/02-sessions.md) §3.1; a page shared with somebody, [`../13-web-viewer/05-browsing.md`](../13-web-viewer/05-browsing.md) §13). The blocks show what it changed, wherever they are drawn.
+
+- **What counts as new data**: a result with other values for the same revision and the same parameters. Opening the page, choosing another parameter and another revision show their result at once, without marks. The same values again show nothing, whatever else of the evaluation is different; a refresh by hand still says that it checked.
+- **Only what changed is marked**, compared with what was on the screen. The other blocks and values keep still.
+- **When it is shown**: only while the page is looked at. What came while it was in the background is shown, and marked, once the page is looked at again. Results within a quarter of a second are shown as one, and none begins while another moves.
+
+| What changed | How it shows |
+|---|---|
+| A number of `hero` or `stats` | The characters that differ move to the new ones, the number is tinted, and by how much it changed stands beside its label for a moment |
+| A row of `goals` | The bar moves to its new length and the row is tinted |
+| The body of `text`, `callout` or `insight`, through a value in it | The new text fades in, tinted |
+| The evaluation instant | It says "Just updated" while the marks are there |
+
+- **Short**: a movement takes about half a second, and the marks are gone about 2.6 seconds after the result is shown.
+- **The numbers are right at every moment**: the text is the new value from the start. What is read, copied or searched is never the old value or one in between.
+- **A screen reader is told once**, in one sentence with how many blocks changed, not for each value.
+- **With reduced motion** (`prefers-reduced-motion`) nothing moves or fades: the same places have a still tint, for about 4 seconds.
+- The tint is one color of the theme.
