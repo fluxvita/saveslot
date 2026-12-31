@@ -177,7 +177,7 @@ export const CASTS: readonly {
 ];
 
 const CLOCK = "use saveslot_now() or saveslot_today()";
-const JOIN = "join text with ||";
+const JOIN = "join text with ||; it takes text only, so select a number as a column of its own";
 
 /**
  * Names refused because their result is not determined by their input (11 «Determinism» 1): reported as

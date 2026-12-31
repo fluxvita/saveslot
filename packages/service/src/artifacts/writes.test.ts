@@ -312,7 +312,8 @@ describe("artifact.create", () => {
           sql_reason: "function",
           line: 1,
           sql_message: expect.stringMatching(/^concat\(\): ./),
-          suggestion: "join text with ||",
+          suggestion:
+            "join text with ||; it takes text only, so select a number as a column of its own",
         },
       ]);
       const missing = {

@@ -130,8 +130,16 @@ describe("functions, operators and casts: `function`, by 11 «Determinism» 1–
     const fix = (f: string) =>
       (refusal(inRuns(`${f}()`)) as { suggestion?: string } | undefined)?.suggestion;
     expect(fix("clock_timestamp")).toBe("use saveslot_now() or saveslot_today()");
-    expect(fix("concat")).toBe("join text with ||");
+    expect(fix("concat")).toBe(
+      "join text with ||; it takes text only, so select a number as a column of its own",
+    );
     expect(fix("random")).toBeUndefined();
+  });
+
+  it("what it says to write instead of concat is accepted, and a number is not taken by || either", () => {
+    expect(outcome(check(inRuns("concat('#', laps)")))).toBe("sql_rejected/function");
+    expect(outcome(check(inRuns("'#' || laps")))).toBe("sql_rejected/function");
+    expect(outcome(check(inRuns("'#' || feeling, laps")))).toBe("ok");
   });
 
   it("says the function's name", () => {

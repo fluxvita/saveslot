@@ -48,7 +48,10 @@ export interface QueryFailure {
   readonly line?: number;
   /** Seconds, of a failure of the moment only (`unavailable`): the same query may work later. */
   readonly retry_after?: number;
-  /** What the read says of the SQL, which can quote names of it; not of a timeout. */
+  /**
+   * What the read says of the SQL, which can quote names of it; not of a timeout, nor of a fault of
+   * our own, whose words `sql` does not give either (../contract-error.ts).
+   */
   readonly message?: string;
   /** The fix the read gives, such as the SQL fragment to write instead. */
   readonly suggestion?: string;
@@ -126,7 +129,7 @@ export const columnsOf = (
   }));
 
 /** A query's own failure, or undefined for an error that is not one (rethrown). */
-function failureOf(e: unknown): QueryFailure | undefined {
+export function failureOf(e: unknown): QueryFailure | undefined {
   if (!(e instanceof ReadError)) {
     // The service's own refusals of a read come as ContractErrors with a code (a linked table's).
     const x = e as {
@@ -148,12 +151,14 @@ function failureOf(e: unknown): QueryFailure | undefined {
     retry_after?: unknown;
     suggestion?: unknown;
   };
+  const said =
+    e.code !== "sql_timeout" && (e.code !== "internal" || detail.reason === "not_implemented");
   return {
     code: e.code,
     ...(typeof detail.reason === "string" ? { reason: detail.reason } : {}),
     ...(typeof detail.line === "number" ? { line: detail.line } : {}),
     ...retryOf(e.code, detail.retry_after),
-    ...(e.code !== "sql_timeout" ? { message: e.message } : {}),
+    ...(said ? { message: e.message } : {}),
     ...(typeof detail.suggestion === "string" ? { suggestion: detail.suggestion } : {}),
   };
 }
