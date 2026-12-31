@@ -5930,6 +5930,10 @@ function ownNext(error: R, takes: Takes): Part[] | undefined {
     if (error["kind"] === "item_numbered_anew" && int(error["undone"]) !== undefined) {
       return t`Nothing was deleted. Tell the user: what was to be deleted lies over an undo of ${op(error["undone"])}. Deleting every source of ${op(error["undone"])} together with it may go through (history_show gives them); that removes what they said for good: do it only if the user asks.`;
     }
+    // A deletion refused over a derived table behind its base table (07-scope-v1 §7 `schema_const`).
+    if (error["kind"] === "schema_const" && error["table"] !== undefined) {
+      return t`Nothing was deleted. Tell the user: a derived table that reads this data was not brought up to date when a schema change filled in a value, so it has to be put right first. They can run saveslot verify --repair, which shows what it would change and asks; then preview the deletion again.`;
+    }
     const ids = arr(error["deletions"]);
     // A cancellation refused, with the row's later pending deletions to cancel before it.
     if (
