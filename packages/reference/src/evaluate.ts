@@ -159,8 +159,8 @@ interface Recorded {
   /**
    * The days a write's stretches on a target were told apart by when written, each with who gives
    * it (09 §5.7 `span` `deps`): `own` the write's own words; otherwise the contributions having an
-   * end there that it rests on. `whole`: those it rests on by a stretch's other end, where they as
-   * a whole begin or end that day.
+   * end there that it rests on. `whole`: those it rests on for another of the days, where they
+   * as a whole begin or end this one.
    */
   readonly lines: Map<
     string,
@@ -1610,19 +1610,12 @@ class Replay {
         whole: new Set(),
       });
     }
-    // Whoever gave a stretch one end states its other one too, where as a whole it ends there: the
-    // part of it that does may be a candidate, or lie under another write. An end the write gave
+    // Whoever gave one of these days states another of them too, where as a whole it ends there: the
+    // part of it that does may be a candidate, or lie under another write. A day the write gave
     // itself is of nobody else.
-    for (const x of parts.flat())
-      for (const [p, q] of [
-        [x.from, x.to],
-        [x.to, x.from],
-      ] as const) {
-        const line = p === null ? undefined : out.get(p);
-        const other = q === null ? undefined : out.get(q);
-        if (p === null || line === undefined || other === undefined || other.own) continue;
-        for (const k of other.by) for (const y of this.endingWhole(k, p)) line.whole.add(y);
-      }
+    const given = [...out.values()].flatMap((line) => (line.own ? [] : [...line.by]));
+    for (const [p, line] of out)
+      for (const k of new Set(given)) for (const y of this.endingWhole(k, p)) line.whole.add(y);
     return out;
   }
 

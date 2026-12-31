@@ -1054,12 +1054,12 @@ describe("a state table, two switches each filling a constant", () => {
     expect(x?.ops).toBe(all.length);
     return x?.items.filter((y) => y.event === 81) ?? [];
   };
-  const take = (n: number) => ({
+  const take = (n: number, ...others: number[]) => ({
     kind: "resolve",
     op: 80,
     event: 81,
     decision: "take_candidate",
-    candidates: [n * 10 + 1],
+    candidates: [...others, n].map((x) => x * 10 + 1),
     unit: F2,
     take: n * 10 + 1,
   });
@@ -1091,6 +1091,28 @@ describe("a state table, two switches each filling a constant", () => {
     ];
     const [x] = takenOf(all, "S4");
     expect(x?.valid).toEqual([{ from: "2026-11-10", to: "2026-11-12" }]);
+  });
+
+  // S8 rests on S4 for where it begins only, and S4 as a whole ends on 11-11: it states that day for
+  // S8 too, whichever stretch of S8 the day is between.
+  it("a day a write cut in two stated, no constant: of a correction that rests on it by another stretch", () => {
+    const all = [
+      wrote(1, days("2026-11-01"), F2, "1"),
+      wrote(2, days("2026-11-03", "2026-11-13"), F2, "2"),
+      stale(4, days("2026-11-01", "2026-11-11"), "1", 1),
+      undone(5, 2),
+      wrote(6, days("2026-11-11", "2026-11-13"), F2, "4"),
+      wrote(7, days("2026-11-07", "2026-11-09"), F2, "4"),
+      { ...stale(8, {}, "1", 5), valid: "corrected_span", now: "2026-11-12" },
+      wrote(10, days("2026-11-05", "2026-11-13"), F2, "6"),
+      { ...take(8, 4), op: 110, event: 111 },
+    ];
+    const x = deletedAfterFilling(requiring(), all as unknown as Op[], [], "S6");
+    expect(x?.ops).toBe(all.length);
+    expect(x?.items.filter((y) => y.event === 111).flatMap((y) => y.valid)).toEqual([
+      { from: "2026-11-07", to: "2026-11-09" },
+      { from: "2026-11-11", to: "2026-11-13" },
+    ]);
   });
 
   // Whether another write cut a source in two says nothing of who states a day: what was taken has
