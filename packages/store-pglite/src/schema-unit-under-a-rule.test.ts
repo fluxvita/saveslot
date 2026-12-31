@@ -2,7 +2,8 @@
 // «Changes not accepted»): on a table written the draft is refused, for the rule would have to be
 // compiled again; on one never written it is (03-data-model/07 «Dependent side»). Fictional data.
 
-import { loadRsql, query } from "@fluxvita/saveslot-kernel";
+import { loadRsql, query, resolve, schemaDraft } from "@fluxvita/saveslot-kernel";
+import { keptRulesUncheckedForTests } from "@fluxvita/saveslot-kernel/testing";
 import { beforeAll, describe, expect, it } from "vitest";
 import {
   AMOUNT,
@@ -17,6 +18,7 @@ import {
   rows,
   s,
   same,
+  sv,
   T,
   useFilledConstants,
   w,
@@ -112,6 +114,60 @@ describe.each(["none", "event", "state"] as const)("a table of kind %s", (kind) 
       await draft([table(mass("g", { scale: 0 }))]);
       await put(kind, "bbb", "3");
       expect(await top()).toEqual(["bbb"]);
+      await same();
+    },
+    T,
+  );
+
+  it(
+    "written, the rule changed in the same draft: taken where it no longer reads the field, refused where it does",
+    async () => {
+      await draft([table(mass("kg")), totals(kind)]);
+      await put(kind, "aaa", "2");
+      const least = totals(kind);
+      least.rule.sql = "SELECT min(load) AS top FROM budget";
+      await expect(draft([table(mass("g")), least])).rejects.toMatchObject({
+        code: "not_in_this_version",
+        detail: { reason: "not_implemented", param: "tables/1/rule/sql" },
+      });
+      await draft([table(mass("g")), totals(kind, "amount")]);
+      await put(kind, "bbb", "3");
+      expect(await top()).toEqual(["bbb"]);
+      await same();
+    },
+    T,
+  );
+
+  it(
+    "written, the draft taken by an earlier release and waiting: refused when confirmed, and can be rejected",
+    async () => {
+      await draft([table(mass("kg")), totals(kind)]);
+      await put(kind, "aaa", "2");
+      keptRulesUncheckedForTests(true);
+      const d: Any = await schemaDraft(s.store, ctx(), {
+        document: {
+          slot: "home",
+          timezone: "UTC",
+          base_version: sv,
+          tables: [table(mass("g"))],
+        },
+      } as never).finally(() => keptRulesUncheckedForTests(false));
+      expect(d.outcome).toBe("pending");
+      const decide = (decision: string) =>
+        resolve(s.store, ctx(), {
+          id: d.item.id,
+          decision,
+          item_ver: d.item.item_ver,
+        } as never);
+      const n = await events();
+      await expect(decide("confirm")).rejects.toMatchObject({
+        code: "not_in_this_version",
+        detail: { reason: "not_implemented", param: "decision" },
+      });
+      expect(await events()).toBe(n);
+      await decide("reject");
+      await put(kind, "bbb", "3");
+      expect(await top()).toEqual([{ value: "3", unit: "kg" }]);
       await same();
     },
     T,

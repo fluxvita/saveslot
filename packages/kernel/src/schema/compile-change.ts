@@ -737,6 +737,12 @@ const labelKey = (l: Label | undefined): string =>
 const same = <T>(a: readonly T[], b: readonly T[]): boolean =>
   a.length === b.length && a.every((x, i) => x === b[i]);
 
+/** Off only in tests, for a draft as an earlier release took it. */
+let keptRulesChecked = true;
+export function keptRulesUncheckedForTests(off: boolean): void {
+  keptRulesChecked = !off;
+}
+
 export function compileChange(input: CompileChangeInput): CompileChangeResult {
   const { document, current, existingSlotNames, nextTableNumber } = input;
   if (!Number.isSafeInteger(nextTableNumber) || nextTableNumber < 1)
@@ -1197,6 +1203,7 @@ export function compileChange(input: CompileChangeInput): CompileChangeResult {
   const ruleKeptReads = (table: string, field: string, what: string, param: string) => {
     const kept = current.tables.some(
       (r) =>
+        keptRulesChecked &&
         r.kind === "derived" &&
         !dropped.has(r.id) &&
         !extras.tables.some((e) => e.id === r.id && e.derived === "rule") &&

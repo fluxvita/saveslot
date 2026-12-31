@@ -107,6 +107,7 @@ export {
   asGivenDiffers,
   checkRowsAsGiven,
 } from "./row-as-given.fixture.ts";
+export { keptRulesUncheckedForTests } from "./schema/compile-change.ts";
 export * from "./store/anchor-conformance.fixture.ts";
 export { scratchAnchorStore } from "./store/anchor-scratch.fixture.ts";
 export { type KernelCatalog, kernelCatalog } from "./store/kernel-catalog.fixture.ts";
