@@ -162,7 +162,7 @@ export function writeNumbers(body: Obj): Obj {
 }
 
 /**
- * Sends a response. One sent before the request has arrived whole (a refusal before the body is
+ * Sends a response: `body` as JSON, or the bytes of a JSON text as they are. One sent before the request has arrived whole (a refusal before the body is
  * read, or a body cut off at the limit) closes the connection: the rest of the request is never
  * read, and its bytes are never taken for a next request on the same connection.
  */
@@ -173,7 +173,7 @@ export function send(
   body: unknown,
   headers: Obj = {},
 ): void {
-  const text = JSON.stringify(body);
+  const text = body instanceof Uint8Array ? body : JSON.stringify(body);
   const close = !req.complete;
   res.writeHead(status, {
     "content-type": "application/json",

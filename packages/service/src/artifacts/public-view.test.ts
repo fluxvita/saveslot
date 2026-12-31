@@ -121,10 +121,15 @@ const publish = async () => {
 };
 const sql = (text: string, values: readonly unknown[] = []) =>
   db.write((tx) => tx.query<Loose>(text, values as never));
+/** What a visitor is given, read. */
+const visit = async (o: { token: unknown; ifNoneMatch?: unknown }): Promise<Loose> => {
+  const r = await view.evaluate(o);
+  return r instanceof Uint8Array ? JSON.parse(new TextDecoder().decode(r)) : r;
+};
 /** The items a visitor sees; or why none. */
 const seen = async (): Promise<unknown> => {
   try {
-    const r = (await view.evaluate({ token })) as Loose;
+    const r = await visit({ token });
     return r.available === false ? "paused" : r.queries.rows.rows.flat();
   } catch (e) {
     if (e instanceof ContractError) return e.code;
@@ -262,7 +267,7 @@ it(
     expect(uses).toBe(0);
     const { share } = await publish();
     second();
-    const r = (await view.evaluate({ token })) as Loose;
+    const r = await visit({ token });
     expect(Object.keys(r).sort()).toEqual(["at", "etag", "queries", "timezone", "view"]);
     expect(Object.keys(r.view).sort()).toEqual(["blocks", "spec_version", "title"]);
     expect(r.queries.rows.columns.map((c: Loose) => c.name)).toEqual(["item"]);
@@ -271,7 +276,7 @@ it(
       expect(text).not.toContain(hidden);
     for (let i = 0; i < 5; i++) expect(await seen()).toEqual(["lunch"]);
     expect(uses).toBe(1);
-    expect(await view.evaluate({ token, ifNoneMatch: r.etag })).toEqual({
+    expect(await visit({ token, ifNoneMatch: r.etag })).toEqual({
       not_modified: true,
       etag: r.etag,
     });
@@ -291,7 +296,7 @@ it(
   "new data appears once the result is five minutes old: the old one given meanwhile, none past fifteen",
   async () => {
     await publish();
-    const { at } = (await view.evaluate({ token })) as Loose;
+    const { at } = await visit({ token });
     await insert("tea");
     clock += PUBLIC_LIMITS.freshMs - 1;
     expect(await seen()).toEqual(["lunch"]);
@@ -304,9 +309,9 @@ it(
     clock += PUBLIC_LIMITS.staleMs;
     expect(await seen()).toEqual(["lunch", "milk", "tea"]);
     // Refreshed with nothing new: the time shown stays.
-    const before = (await view.evaluate({ token })) as Loose;
+    const before = await visit({ token });
     clock += PUBLIC_LIMITS.staleMs;
-    expect(((await view.evaluate({ token })) as Loose).at).toBe(before.at);
+    expect((await visit({ token })).at).toBe(before.at);
     expect(before.at).not.toBe(at);
   },
   T,
@@ -404,7 +409,7 @@ it(
   async () => {
     const save = (rev: number, title: string) =>
       artifactUpdate(call({ artifact, base_rev: `${rev}.0`, spec: { ...spec(), title } }));
-    const title = async () => ((await view.evaluate({ token })) as Loose).view?.title;
+    const title = async () => (await visit({ token })).view?.title;
     const generation = async () =>
       Number(
         (await sql("SELECT generation FROM artifact_links WHERE artifact = $1", [artifact])).rows[0]
@@ -568,7 +573,7 @@ it(
   "the time shown stays while the content does, through a deletion elsewhere and a revision that changes nothing shown",
   async () => {
     await publish();
-    const { etag, at } = (await view.evaluate({ token })) as Loose;
+    const { etag, at } = await visit({ token });
     counts = true;
     for (const change of [
       () => registered("pending"),
@@ -577,12 +582,12 @@ it(
       const before = uses;
       await change();
       second();
-      expect(await view.evaluate({ token })).toMatchObject({ etag, at });
+      expect(await visit({ token })).toMatchObject({ etag, at });
       expect(uses).toBeGreaterThan(before);
     }
     await insert("tea");
     clock += PUBLIC_LIMITS.staleMs;
-    const then = (await view.evaluate({ token })) as Loose;
+    const then = await visit({ token });
     expect([then.etag === etag, then.at === at]).toEqual([false, false]);
   },
   T,
@@ -635,7 +640,7 @@ it(
     expect(uses).toBe(4);
     go.resolve();
     second();
-    for (const x of tokens) expect(await view.evaluate({ token: x })).toHaveProperty("view");
+    for (const x of tokens) expect(await visit({ token: x })).toHaveProperty("view");
   },
   T,
 );
@@ -657,7 +662,7 @@ it(
   async () => {
     await publish();
     await artifactUpdate(call({ artifact, base_rev: "1.0", spec: spec("amount, item") }));
-    expect(await view.evaluate({ token })).toEqual({ available: false });
+    expect(await visit({ token })).toEqual({ available: false });
     expect(await seen()).toBe("paused");
     expect(uses).toBe(1);
     clock += PUBLIC_LIMITS.pausedMs;
@@ -695,6 +700,52 @@ it(
     expect(uses).toBe(1);
     const more = await Promise.all(Array.from({ length: PUBLIC_LIMITS.perMinute }, seen));
     expect(more.filter((x) => x === "rate_limited")).toHaveLength(50);
+  },
+  T,
+);
+
+it(
+  "kept as the bytes that are sent, the same for every visit; 64 MiB of them, those looked at longest ago dropped",
+  async () => {
+    const words = (i: number) => `${i} `.padEnd(8_000, "lorem ipsum ");
+    for (let i = 0; i < 120; i += 40)
+      await write(t.store, call().ctx, {
+        sv: 1,
+        evidence: [{ kind: "user_message", text: "many" }],
+        ops: Array.from({ length: 40 }, (_, k) => ({
+          table: `${slot}.spend`,
+          intent: "insert",
+          set: { item: words(i + k), amount: "12" },
+        })),
+      } as never);
+    const large = spec();
+    const queries = { rows: { ...large.queries.rows, max_rows: 500 } };
+    const tokens: string[] = [];
+    for (let i = 0; i < 72; i++) {
+      artifact = ((await artifactCreate(call({ slot, spec: { ...large, queries } }))) as Loose)
+        .artifact.id;
+      tokens.push(((await publishing.link(t.tenant, artifact)) as { link: string }).link);
+      await publish();
+    }
+    const given = async (x: string | undefined) => {
+      const r = await view.evaluate({ token: x });
+      if (!(r instanceof Uint8Array)) throw new Error("no bytes");
+      return r;
+    };
+    const one = await given(tokens[0]);
+    expect(await given(tokens[0])).toBe(one);
+    // Nothing else is kept with them.
+    expect(one.buffer.byteLength).toBe(one.byteLength);
+    expect(one.byteLength).toBeGreaterThan(900 * 1024);
+    expect(one.byteLength).toBeLessThanOrEqual(PUBLIC_LIMITS.resultBytes);
+    for (const x of tokens) await given(x);
+    expect(uses).toBe(tokens.length);
+    const fit = Math.floor(PUBLIC_LIMITS.cacheBytes / one.byteLength);
+    expect(fit).toBeLessThan(tokens.length);
+    for (const x of tokens.slice(-fit)) await given(x);
+    expect(uses).toBe(tokens.length);
+    await given(tokens.at(-fit - 1));
+    expect(uses).toBe(tokens.length + 1);
   },
   T,
 );

@@ -48,7 +48,7 @@ const GATES_MAX = 1024;
 const SHOWN_MAX = 4096;
 
 type Evaluation = Extract<SharedEvaluateResult, { view: unknown }>;
-type PublicEvaluation = Extract<PublicEvaluateResult, { view: unknown }>;
+type Result = Exclude<PublicEvaluateResult, { not_modified: true }>;
 
 /** What the gate read of a link that is public. */
 interface Gate {
@@ -78,10 +78,14 @@ interface Cached {
   /** Until when it is used, and until when it is while it is being refreshed. */
   readonly fresh: number;
   readonly stale: number;
-  /** Null: the share is not there, though the link names it. */
-  readonly result: PublicEvaluation | { readonly available: false } | null;
-  readonly bytes: number;
+  /** Its `etag`; none when it cannot be seen now. */
+  readonly etag?: string;
+  /** The answer as it is sent; none: the share is not there, though the link names it. */
+  readonly body: Uint8Array | undefined;
 }
+
+/** What a visitor is given: the JSON of a `PublicEvaluateResult`, or that nothing changed. */
+export type PublicAnswer = Uint8Array | Extract<PublicEvaluateResult, { not_modified: true }>;
 
 export interface PublicViewDeps {
   readonly db: Pick<ControlDb, "read">;
@@ -131,7 +135,7 @@ export class PublicView {
   async evaluate(o: {
     readonly token: unknown;
     readonly ifNoneMatch?: unknown;
-  }): Promise<PublicEvaluateResult> {
+  }): Promise<PublicAnswer> {
     const hash = linkTokenHash(o.token);
     if (hash === undefined) throw noShare();
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -139,16 +143,15 @@ export class PublicView {
       timer = setTimeout(() => no(unread()), PUBLIC_LIMITS.waitMs);
       timer.unref();
     });
-    let result: Cached["result"];
+    let given: Cached;
     try {
-      ({ result } = await Promise.race([this.#current(hash), late]));
+      given = await Promise.race([this.#current(hash), late]);
     } finally {
       clearTimeout(timer);
     }
-    if (result === null) throw noShare();
-    if ("view" in result && o.ifNoneMatch === result.etag)
-      return { not_modified: true, etag: result.etag };
-    return result;
+    const { body, etag } = given;
+    if (body === undefined) throw noShare();
+    return etag !== undefined && o.ifNoneMatch === etag ? { not_modified: true, etag } : body;
   }
 
   #limited(link: string): void {
@@ -258,16 +261,19 @@ export class PublicView {
       const forMs =
         gate.intent || after.intent
           ? PUBLIC_LIMITS.intentMs
-          : result !== null && "view" in result
+          : result !== undefined && "view" in result
             ? PUBLIC_LIMITS.freshMs
             : PUBLIC_LIMITS.pausedMs;
+      const shown = this.#sameAs(link, result);
       const kept: Cached = {
         counts,
         from,
         fresh: from + forMs,
         stale: from + (forMs === PUBLIC_LIMITS.freshMs ? PUBLIC_LIMITS.staleMs : forMs),
-        result: this.#sameAs(link, result),
-        bytes: Buffer.byteLength(JSON.stringify(result), "utf8"),
+        ...(shown !== undefined && "view" in shown ? { etag: shown.etag } : {}),
+        // Written once, not for every visit: that would hold up everything else in the process.
+        // In a buffer of its own, not a part of a shared one that would be kept with it.
+        body: shown === undefined ? undefined : new TextEncoder().encode(JSON.stringify(shown)),
       };
       this.#keep(link, kept);
       return kept;
@@ -293,8 +299,8 @@ export class PublicView {
   }
 
   /** The time shown does not move while the content is the same (§4 «The time shown»). */
-  #sameAs(link: string, r: Cached["result"]): Cached["result"] {
-    if (r === null || !("view" in r)) return r;
+  #sameAs(link: string, r: Result | undefined): Result | undefined {
+    if (r === undefined || !("view" in r)) return r;
     const had = this.#shown.get(link);
     const at = had?.etag === r.etag ? had.at : r.at;
     this.#shown.delete(link);
@@ -306,7 +312,8 @@ export class PublicView {
     return { ...r, at };
   }
 
-  async #given(t: OpenTenant, share: string): Promise<Cached["result"]> {
+  /** Undefined: the share is not there. */
+  async #given(t: OpenTenant, share: string): Promise<Result | undefined> {
     let r: SharedEvaluateResult;
     try {
       r = await sharedEvaluate({
@@ -318,7 +325,7 @@ export class PublicView {
         warn: this.#d.warn,
       });
     } catch (e) {
-      if (e instanceof ContractError && e.code === "not_found") return null;
+      if (e instanceof ContractError && e.code === "not_found") return undefined;
       throw e;
     }
     if (!("view" in r)) return { available: false };
@@ -328,7 +335,7 @@ export class PublicView {
   }
 
   #drop(link: string): void {
-    this.#bytes -= this.#cache.get(link)?.bytes ?? 0;
+    this.#bytes -= this.#cache.get(link)?.body?.byteLength ?? 0;
     this.#cache.delete(link);
   }
 
@@ -338,7 +345,7 @@ export class PublicView {
     if (had !== undefined && had.from > c.from) return;
     this.#drop(link);
     this.#cache.set(link, c);
-    this.#bytes += c.bytes;
+    this.#bytes += c.body?.byteLength ?? 0;
     for (const oldest of this.#cache.keys()) {
       if (this.#bytes <= PUBLIC_LIMITS.cacheBytes) break;
       this.#drop(oldest);

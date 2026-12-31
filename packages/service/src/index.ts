@@ -20,7 +20,7 @@ export * from "./artifact-register-file.ts";
 export * from "./artifact-register-server.ts";
 export * from "./artifact-requests.ts";
 export * from "./artifact-settle.ts";
-export { PublicView } from "./artifacts/public-view.ts";
+export { type PublicAnswer, PublicView } from "./artifacts/public-view.ts";
 export { ArtifactPublishing } from "./artifacts/publishing.ts";
 export { artifactAccess } from "./artifacts/share-access.ts";
 export * from "./artifacts/share-open.ts";
