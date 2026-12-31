@@ -38,8 +38,8 @@
 //   source.
 // - A user session is issued from a login while it lasts, from an assertion just taken, or from a
 //   refresh, for an account still active: the account's row in `external_users` locked, then the
-//   login's, the order a disable keeps too. A disabled account is `account_inactive` (enabled
-//   again, it is issued as before); nothing but a disable stops its refreshes.
+//   login's, the order a disable keeps too. A disabled account is `account_inactive`, and
+//   its sign-ins ended with the disable; a refresh stops with that, or with a sign-out.
 // - A platform session or account the platform signed out is kept in `external_ended` for a while
 //   (02-architecture §12 «Assertions that arrive after a sign-out»): an assertion of that session, or of that account
 //   issued no later than its end and the clock skew allowed, makes no login and no session. The
@@ -103,7 +103,7 @@ import {
   writeUserSession,
 } from "./identity.ts";
 import type { ImportHolders } from "./import-holders.ts";
-import { voidLoginGrants } from "./oauth-store.ts";
+import { type EndedSessions, endEverySession, voidLoginGrants } from "./oauth-store.ts";
 import {
   type ControlDb,
   FROZEN_STATES,
@@ -1131,40 +1131,53 @@ export async function listExternalUsers(logins: ExternalLogins): Promise<
 }
 
 /**
- * Disables an account of the platform: only its state changes. While it stays disabled its logins
- * are not taken, its assertions make nothing, and every credential of its tenant is refused at
- * authentication; enabled again, they are as they were.
+ * Disables an account of the platform and ends every sign-in of it, in one transaction: its web
+ * logins, the web viewer's sessions and its user sessions. While it stays disabled its assertions
+ * make nothing and every credential of its tenant is refused at authentication; enabled again, its
+ * connections are as they were, and the person signs in again.
  */
 export async function disableExternalUser(
   logins: ExternalLogins,
-  o: { readonly issuer: string; readonly subject: string },
-): Promise<void> {
-  await setState(logins, o, "disabled");
+  o: { readonly issuer: string; readonly subject: string; readonly now?: string },
+): Promise<EndedSessions> {
+  return setState(logins, o, "disabled");
 }
 
-/** Enables a disabled account again; on an active one, nothing. */
+/**
+ * Enables a disabled account again; on an active one, nothing. What is left of its sign-ins ends
+ * here too: a version before 0.7.3 disabled it without ending them.
+ */
 export async function enableExternalUser(
   logins: ExternalLogins,
-  o: { readonly issuer: string; readonly subject: string },
-): Promise<void> {
-  await setState(logins, o, "active");
+  o: { readonly issuer: string; readonly subject: string; readonly now?: string },
+): Promise<EndedSessions> {
+  return setState(logins, o, "active");
 }
 
 async function setState(
   logins: ExternalLogins,
-  o: { readonly issuer: string; readonly subject: string },
+  o: { readonly issuer: string; readonly subject: string; readonly now?: string },
   state: "active" | "disabled",
-): Promise<void> {
-  await logins.db.write(async (tx) => {
-    const r = await tx.query(
-      "UPDATE external_users SET state = $3 WHERE issuer = $1 AND subject = $2 RETURNING user_id",
-      [o.issuer, o.subject, state],
+): Promise<EndedSessions> {
+  const now = o.now ?? new Date().toISOString();
+  if (!isInstant(now)) throw new Error("the time is an instant as toISOString writes it");
+  return logins.db.write(async (tx) => {
+    // The account's row first, as a sign-in and a sign-out take it: one issued before this is ended
+    // below, one after it finds the account disabled.
+    const r = await tx.query<{ user_id: string; state: string }>(
+      "SELECT user_id, state FROM external_users WHERE issuer = $1 AND subject = $2 FOR UPDATE",
+      [o.issuer, o.subject],
     );
-    if (r.rows.length === 0) throw new ExternalLoginError("unknown_user", "no such account");
+    const row = r.rows[0];
+    if (row === undefined) throw new ExternalLoginError("unknown_user", "no such account");
+    const user = row.user_id as UserId;
     // Its tenant frozen by a whole tenant's deletion: not enabled, only a withdrawal ends it.
-    const user = (r.rows[0] as { user_id: string }).user_id;
     if (state === "active" && (await ownerFrozen(tx, user))) {
       throw new ExternalLoginError("tenant_deleting", "the account's tenant is being deleted");
     }
+    if (state === "active" && row.state === "active") return { webSessions: 0, userSessions: 0 };
+    await tx.query("UPDATE external_users SET state = $2 WHERE user_id = $1", [user, state]);
+    await tx.query("DELETE FROM external_logins WHERE user_id = $1", [user]);
+    return endEverySession(tx, user, now);
   });
 }

@@ -12,6 +12,7 @@ import type {
   DeletionResidue as DeletionResidueText,
   DeletionStatus as DeletionStatusText,
   DowngradePlan,
+  EndedSessions,
   FingerprintDifference,
   FingerprintItem,
   HandleKeyFileError,
@@ -29,6 +30,13 @@ import type { ServerConfigProblem } from "./server-config.ts";
  */
 const UNKNOWN_OUTCOME =
   "whether the call was carried out is not known. Sending the same call again, as it was, is safe: a write already carried out is answered as a replay, not done twice. If the call had an idempotency_key, send it with that same value; do not make up a new one.";
+
+const counted = (n: number, one: string): string => `${n} ${one}${n === 1 ? "" : "s"}`;
+
+/** What disabling an account did (06-cli §4.1): the sessions that ended, and what comes back. */
+const disabledSays = (ended: EndedSessions): string =>
+  `every credential of its tenant is refused until it is enabled again; ended ${counted(ended.webSessions, "web session")} and ${counted(ended.userSessions, "user session")}, and its web logins; its connections were not revoked`;
+const ENABLED_SAYS = "its connections authenticate again; the person signs in again";
 
 /** Why the backup before an upgrade was not made (02-architecture §8), as `start` learns it. */
 export interface BackupFailure {
@@ -673,10 +681,10 @@ export const TEXTS = {
       "error: the external login manages the accounts (SAVESLOT_IDENTITY_* are set); saveslot server init --user and every saveslot server user subcommand but disable and enable (by --subject) are for the built-in local accounts. Nothing was done",
     userSubjectLocal:
       "--subject and --issuer name an account of the external login, which is not configured (SAVESLOT_IDENTITY_* are not set); name a local account instead",
-    externalDisabled: (issuer: string, subject: string) =>
-      `Disabled the account ${subject} of ${issuer}: every credential of its tenant is refused until it is enabled again; nothing was revoked`,
+    externalDisabled: (issuer: string, subject: string, ended: EndedSessions) =>
+      `Disabled the account ${subject} of ${issuer}: ${disabledSays(ended)}`,
     externalEnabled: (issuer: string, subject: string) =>
-      `Enabled the account ${subject} of ${issuer}: its credentials authenticate again as they were`,
+      `Enabled the account ${subject} of ${issuer}: ${ENABLED_SAYS}`,
     externalTenantDeleting: (issuer: string, subject: string) =>
       `error: the tenant of the account ${subject} of ${issuer} is being deleted: withdraw the deletion first (saveslot server tenant delete --cancel <deletion>); nothing was done`,
     externalUnknown: (issuer: string, subject: string) =>
@@ -850,10 +858,9 @@ export const TEXTS = {
     userAdded: (name: string, tenant: string) => `Added the account ${name} · tenant ${tenant}`,
     userNone: "There are no local accounts; add one with saveslot server user add <name>",
     userNoTenant: "(no tenant: run saveslot server user add again)",
-    userDisabled: (name: string) =>
-      `Disabled the account ${name}: every credential of its tenant is refused until it is enabled again; nothing was revoked`,
-    userEnabled: (name: string) =>
-      `Enabled the account ${name}: its credentials authenticate again as they were`,
+    userDisabled: (name: string, ended: EndedSessions) =>
+      `Disabled the account ${name}: ${disabledSays(ended)}`,
+    userEnabled: (name: string) => `Enabled the account ${name}: ${ENABLED_SAYS}`,
     passwordChanged: (name: string) =>
       `Changed the password of ${name}: its web logins and user sessions have ended; its connections are not affected`,
     initFirstUser: (name: string, tenant: string) =>

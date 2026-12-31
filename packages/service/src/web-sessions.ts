@@ -467,8 +467,7 @@ export class WebSessions {
   /**
    * The web session of `token`, unexpired; undefined otherwise. Not an authentication by itself:
    * `authenticateWebSession` (./server-auth.ts) is, checking the account, the tenant and the user
-   * principal as for a user session; a disabled account's sessions are kept and refused there
-   * (02-sessions §1, §2.3).
+   * principal as for a user session (02-sessions §1, §2.3).
    */
   async sessionOf(token: string, now: string): Promise<WebSessionRow | undefined> {
     const s = await this.sessionState(token, now);
