@@ -3,9 +3,10 @@
 // field but those filled. On an event table the day is required, and on a state table the constant's
 // stretch goes with the days it rests on. Fictional data.
 
-import { pending, query, resolve } from "@fluxvita/saveslot-kernel";
+import { pending, policySet, query, resolve } from "@fluxvita/saveslot-kernel";
 import { describe, expect, it } from "vitest";
 import {
+  A,
   AMOUNT,
   type Any,
   budget,
@@ -224,8 +225,12 @@ describe.each(["none", "event", "state"] as const)("a constant written back, kin
         set,
       },
     ]);
-  const undo = async (r: Any) =>
-    w("undo that", [{ table: "budget", ...target, ver: r.ops[0].ver, revert: { undo: r.seq } }]);
+  const undo = async (r: Any, actor?: string) =>
+    w(
+      "undo that",
+      [{ table: "budget", ...target, ver: r.ops[0].ver, revert: { undo: r.seq } }],
+      actor,
+    );
   const decide = async (decision: string) => {
     const [o] = await rows("SELECT id FROM pending_items WHERE state = 'open'");
     const i: Any = await pending(s.store, ctx(), { id: o.id } as never);
@@ -250,6 +255,12 @@ describe.each(["none", "event", "state"] as const)("a constant written back, kin
     "by an undo, cleared again and written back again": async () => {
       await undo(await say("said cleared", { owner: null }));
       await undo(await say("said cleared again", { owner: null }));
+    },
+    // The undo is judged again when it is confirmed: what it writes back is recorded as the constant.
+    "by an undo that awaited a confirmation": async () => {
+      await policySet(s.store, ctx(), { slot: "home", undo_revoke_others: "user_confirms" });
+      await undo(await say("said cleared", { owner: null }), A);
+      await decide("confirm");
     },
     "by going back to the previous value": async () => {
       await conflict(null, "emil");
