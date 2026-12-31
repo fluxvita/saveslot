@@ -147,20 +147,21 @@ async function givenAgain(tx: ReadTx, table: string): Promise<(p: Pair) => Delet
     ].sort((a, b) => a.confirmed - b.confirmed);
 }
 
+/** What read on each row right before each of the deletions that gave a choice there again. */
 async function readBefore(
   tx: ReadTx,
   table: CompiledBaseTable,
-  rows: readonly string[],
+  at: readonly { readonly row: string; readonly confirmed: number }[],
 ): Promise<readonly Before[]> {
   const { cell } = bounds(table);
   const r = await tx.query<Before>(
-    `SELECT v.row_id, v.field_id, d.confirmed_seq AS confirmed, v.src_event,
+    `SELECT v.row_id, v.field_id, x.confirmed, v.src_event,
        ${cell("v.valid_from")} AS "from", ${cell("v.valid_to")} AS "to"
-     FROM "${table.physical.table}__ver" v JOIN deletions d
-       ON v.rec_from < d.confirmed_seq AND (v.rec_to IS NULL OR v.rec_to >= d.confirmed_seq)
-     WHERE v.row_id = ANY($1) AND v.field_id <> 'existence'
-       AND d.kind <> 'slot' AND d.state <> 'cancelled'`,
-    [rows] as never,
+     FROM "${table.physical.table}__ver" v
+     JOIN unnest($1::text[], $2::bigint[]) AS x(row_id, confirmed) ON v.row_id = x.row_id
+       AND v.rec_from < x.confirmed AND (v.rec_to IS NULL OR v.rec_to >= x.confirmed)
+     WHERE v.field_id <> 'existence'`,
+    [at.map((x) => x.row), at.map((x) => x.confirmed)] as never,
   );
   return r.rows;
 }
@@ -193,10 +194,22 @@ async function inTable(
   table: CompiledBaseTable,
   convertedAfter: (field: string, seq: number) => boolean,
 ): Promise<Covered[]> {
-  const pairs = await pairsOf(tx, table);
-  if (pairs.length === 0) return [];
+  const found = await pairsOf(tx, table);
+  if (found.length === 0) return [];
   const deletionsOf = await givenAgain(tx, table.id);
-  const before = await readBefore(tx, table, [...new Set(pairs.map((p) => p.row_id))]);
+  const pairs = found.filter((p) => deletionsOf(p).length > 0);
+  if (pairs.length === 0) return [];
+  const asked = new Map(
+    pairs.flatMap((p) =>
+      deletionsOf(p).map(
+        ({ confirmed }) => [`${p.row_id}/${confirmed}`, { row: p.row_id, confirmed }] as const,
+      ),
+    ),
+  );
+  const before = Map.groupBy(
+    await readBefore(tx, table, [...asked.values()]),
+    (x) => `${x.row_id}/${x.field_id}`,
+  );
   const byCell = new Map<string, Pair[]>();
   for (const p of pairs) {
     const key = `${p.row_id}/${p.field_id}/${p.from}`;
@@ -207,8 +220,8 @@ async function inTable(
     const [first] = writes as [Pair, ...Pair[]];
     const deletions = deletionsOf(first);
     const now = body(first.now);
-    if (deletions.length === 0 || now === undefined) continue;
-    const was = before.filter((x) => x.row_id === first.row_id && x.field_id === first.field_id);
+    if (now === undefined) continue;
+    const was = before.get(`${first.row_id}/${first.field_id}`) ?? [];
     const reverts = writes.flatMap((w) =>
       (JSON.parse(w.reverted ?? "[]") as { valid: { from?: string; to?: string }[] }[]).flatMap(
         (x) => x.valid.flatMap((v) => [padded(v.from), padded(v.to)]),
