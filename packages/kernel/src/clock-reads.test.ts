@@ -4,9 +4,10 @@
 // reason in this file. Each times how long something ran, with `performance.now()`, never recorded
 // and never in a result:
 // - read/sql.ts, the restricted SQL read: a statement's run time against its limit;
-// - ops/repair-values.ts, the list of wrong values worked out by a repair that is undone: its run time
-//   against its limit. Past it the list says so and has the rows alone; the repair that is confirmed
-//   and recorded has no limit;
+// - ops/within.ts, a transaction's run time against its limit, for two that record nothing: the list
+//   of wrong values worked out by a repair that is undone (past it the list says so and has the rows
+//   alone; the repair that is confirmed and recorded has no limit), and the check of the derived
+//   tables for an operator (past it the tenant is not checked);
 // - store/turns.ts, a long computation giving others their turn: how long it has gone on, and how
 //   long the turn lasts. The computation is told nothing of either (store/turns.test.ts).
 
@@ -50,7 +51,7 @@ const CLOCK_READS: readonly [string, RegExp][] = [
 
 /** The reads each file may have, by label: counted, so a third one is not let in with them. */
 const ALLOWED: Record<string, Record<string, number>> = {
-  "ops/repair-values.ts": { "performance.now": 2 },
+  "ops/within.ts": { "performance.now": 2 },
   "read/sql.ts": { "performance.now": 2 },
   "store/turns.ts": { "performance.now": 5 },
 };
