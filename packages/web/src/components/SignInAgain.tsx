@@ -64,22 +64,32 @@ export const Renew = createContext<RenewAddress | undefined>(undefined);
  */
 export function AddressExpired({
   open,
+  typed,
   locale,
 }: {
   /** The fragment of what this is said in, to be open again after signing in. */
   readonly open?: string;
+  /** Something is typed there, which signing in loses. */
+  readonly typed?: boolean;
   readonly locale: ViewerLocale;
 }) {
   const t = againStrings(locale);
   const renew = useContext(Renew);
   const [leaving, setLeaving] = useState(false);
   useEffect(() => {
-    if (renew?.byItself(open) === true) setLeaving(true);
+    // In the background it may not: asked again when the page is seen.
+    const go = () => {
+      if (renew?.byItself(open) === true) setLeaving(true);
+    };
+    go();
+    document.addEventListener("visibilitychange", go);
+    return () => document.removeEventListener("visibilitychange", go);
   }, [renew, open]);
   return (
     <div className="wv-banner wv-banner-neutral" role="status">
       <span>
         {t.address}
+        {renew !== undefined && typed === true && ` ${t.typeAgain}`}
         {renew?.waits() === true && ` ${t.voids}`}
       </span>
       {renew !== undefined && (

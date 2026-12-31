@@ -188,7 +188,7 @@ export function ShareDialog({ shares, rev, seen: shown, onSeen, onClose, ...p }:
                   <p className="wv-banner wv-banner-neutral">{t.whyNot(now.blocked)}</p>
                 )}
                 {(now.verified_email_expired === true || addressExpired) && (
-                  <AddressExpired open="share" locale={locale} />
+                  <AddressExpired open="share" typed={email.trim() !== ""} locale={locale} />
                 )}
                 {now.verified_email_expired === true ? null : !now.can_add ? (
                   <p className="wv-hint-text">{t.cannotAdd}</p>

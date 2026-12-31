@@ -235,6 +235,15 @@ it(
     await expect.poll(() => went.length, { timeout: 20_000 }).toBe(1);
     const dialog = page.getByRole("dialog", { name: t.shareWhat(title), exact: true });
     await dialog.getByLabel(t.email).fill("sam@example.com");
+    // Typed and not added: it stays when the session expires, also were it the first time.
+    await page.evaluate(() => sessionStorage.clear());
+    end("expired");
+    await restored(page);
+    await expired(page).waitFor();
+    expect(went).toHaveLength(1);
+    await button(page, a.later).click();
+    expect(await dialog.getByLabel(t.email).inputValue()).toBe("sam@example.com");
+    store().signedOut = false;
     // Told so only when adding: the address stays, and the button is the person's.
     await page.route("**/shares", (r) =>
       r.request().method() === "POST"
@@ -246,6 +255,7 @@ it(
     );
     await dialog.getByRole("button", { name: t.add, exact: true }).click();
     await dialog.getByText(a.address).waitFor();
+    expect(await dialog.getByText(a.typeAgain).count()).toBe(1);
     expect(await dialog.getByLabel(t.email).inputValue()).toBe("sam@example.com");
     expect(went).toHaveLength(1);
     await page.context().close();
@@ -268,6 +278,17 @@ it(
     await page.goto(new URL("/shared/sh_AAAAAAAAAAAAAAAA", page.url()).href);
     await expect.poll(() => [went.length, asked.length], { timeout: 20_000 }).toEqual([1, 2]);
     expect(new URL(page.url()).pathname).toBe("/shared/sh_AAAAAAAAAAAAAAAA");
+    // Opened in the background: it says so there, and goes once it is seen.
+    store().addressExpired = true;
+    await page.evaluate(() => sessionStorage.clear());
+    await page.addInitScript(
+      'Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true })',
+    );
+    await page.reload();
+    await page.getByText(a.address).waitFor();
+    expect(went).toHaveLength(1);
+    await show(page, "visible");
+    await expect.poll(() => [went.length, asked.length], { timeout: 20_000 }).toEqual([2, 4]);
     await page.context().close();
   },
   T,

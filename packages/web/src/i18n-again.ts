@@ -15,6 +15,8 @@ interface AgainStrings {
   readonly address: string;
   /** An operation that waits for confirmation does not outlast it. */
   readonly voids: string;
+  /** What is typed in the sharing dialog is lost by it. */
+  readonly typeAgain: string;
   readonly signIn: string;
 }
 
@@ -28,6 +30,7 @@ const STRINGS: Readonly<Record<ViewerLocale, AgainStrings>> = {
     later: "先不登录",
     address: "你登录已超过 12 小时。为了确认邮箱还是你的，需要重新登录一次。",
     voids: "有操作还在等确认，重新登录后它会作废。",
+    typeAgain: "登录后会回到这里，已填的邮箱需要再填一次。",
     signIn: "重新登录",
   },
   en: {
@@ -40,6 +43,7 @@ const STRINGS: Readonly<Record<ViewerLocale, AgainStrings>> = {
     address:
       "You signed in more than 12 hours ago. Sign in once more to confirm that your email address is still yours.",
     voids: "An operation is waiting for confirmation: signing in again voids it.",
+    typeAgain: "You come back here afterwards, and type the address you entered once more.",
     signIn: "Sign in again",
   },
 };
