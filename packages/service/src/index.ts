@@ -47,6 +47,7 @@ export * from "./control-tables.ts";
 export * from "./credentials.ts";
 export * from "./cursor.ts";
 export * from "./deletion-deferred.ts";
+export * from "./derived-check.ts";
 export * from "./external-config.ts";
 export * from "./external-identity.ts";
 export * from "./identity.ts";

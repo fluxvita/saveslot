@@ -8,6 +8,7 @@ export {
   WriteError,
   type WriteReceipt,
 } from "../write/index.ts";
+export * from "./check-derived.ts";
 export * from "./connection-state.ts";
 export * from "./context.ts";
 export * from "./deletion.ts";

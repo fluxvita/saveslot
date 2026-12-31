@@ -354,6 +354,12 @@ const deletionState = (d: DeletionInProgressText): string => {
   return `${state}${d.overdue ? ", overdue" : ""}${d.noMeta === true ? ", started without the tenant's storage" : ""}`;
 };
 
+interface DerivedCounts {
+  readonly checked: number;
+  readonly behind: number;
+  readonly notChecked: number;
+}
+
 export const TEXTS = {
   initDone: (home: string) =>
     [
@@ -640,7 +646,7 @@ export const TEXTS = {
   // variable, never its value: a connection URL may hold a password.
   server: {
     usage:
-      "usage: saveslot server init [--user <name> [--password-file <path>]] | start | restore --tenant <tenant> | --user <name> | user add|list|disable|enable|passwd | web revoke-all | tenant delete | downgrade",
+      "usage: saveslot server init [--user <name> [--password-file <path>]] | start | restore --tenant <tenant> | --user <name> | user add|list|disable|enable|passwd | web revoke-all | tenant delete | tenant check-derived | downgrade",
     webUsage: "usage: saveslot server web revoke-all",
     downgradeUsage: "usage: saveslot server downgrade [--yes]",
     downgradeNeedsAlone:
@@ -708,6 +714,24 @@ export const TEXTS = {
     nothingDone: "nothing was done",
     tenantUsage:
       "usage: saveslot server tenant delete --tenant <tenant> | --user <name> | --subject <account ID> [--issuer <issuer>] [--preview] [--grace <seconds>] [--yes] [--database-missing] | --cancel <deletion> | --status <deletion or tenant> | --list; --grace is 0 to 1814400",
+    checkDerivedUsage:
+      "usage: saveslot server tenant check-derived [--after <tenant>] [--pause <ms>] [--timeout <seconds>]; --pause is 0 to 60000 (100 by default), --timeout, for each tenant, 1 to 3600 (30 by default)",
+    /** The three numbers; `cut`: it did not come to the last tenant. */
+    derivedChecked: (n: DerivedCounts, after: string | undefined, cut: boolean) =>
+      [
+        `Tenants checked: ${n.checked}`,
+        `With a derived table that is not what its rule gives: ${n.behind}`,
+        `Not checked: ${n.notChecked}`,
+        ...(cut
+          ? [
+              after === undefined || after === ""
+                ? "Stopped before the first tenant."
+                : `Stopped. To go on from there: saveslot server tenant check-derived --after ${after} (its numbers add to these)`,
+            ]
+          : []),
+      ].join("\n"),
+    derivedSoFar: (n: DerivedCounts, after: string) =>
+      `so far: ${n.checked} checked, ${n.behind} behind, ${n.notChecked} not checked; at ${after}`,
     tenantUserExternal:
       "error: with the external login configured, there are no local account names: name the account with --subject <account ID> [--issuer <issuer>], or the tenant with --tenant; nothing was done",
     tenantLockHeld:
