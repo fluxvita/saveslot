@@ -14,6 +14,7 @@ import {
   Check,
   everySlot,
   Fresh,
+  NotHere,
   SlotChoices,
 } from "./AskDialogs.tsx";
 
@@ -180,6 +181,7 @@ function WidenDialog({ client, connection: c, onDone, place, ...p }: DialogProps
         else onDone(t.doneUpdate(c.name));
       }}
     >
+      <NotHere client={client} locale={p.locale} />
       <p className="wv-hint-text">{t.widenAsk(c.name)}</p>
       <Fresh failed={now.failed} loading={now.value === undefined} locale={p.locale}>
         {range === undefined ? (

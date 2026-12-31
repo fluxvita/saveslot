@@ -8,6 +8,8 @@ import type { AutoApplyClass, Scope } from "@fluxvita/saveslot-contract";
 export interface AskedStrings {
   readonly submit: string;
   readonly notYet: string;
+  /** Above a command to copy: this session cannot confirm in the browser. */
+  readonly notHere: string;
   readonly noAnswer: string;
   /** Of a narrowing, which is done at once. */
   readonly noAnswerNarrow: string;
@@ -102,6 +104,7 @@ export interface AskedStrings {
 export const ASKED_ZH: AskedStrings = {
   submit: "提交，等待确认",
   notYet: "按下之后还不会执行：要在这一页之外确认一次。",
+  notHere: "这个账户不能在网页上确认。可以照常提交，再到终端运行：",
   noAnswer: "没有收到回答，不知道这项操作有没有记下。内容不改、再按一次，不会重复记下。",
   noAnswerNarrow:
     "没有收到回答，它的范围可能已经收窄。请先关闭并刷新列表，看现在的范围，再决定要不要重试。",
@@ -220,6 +223,8 @@ const s = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many
 export const ASKED_EN: AskedStrings = {
   submit: "Submit for confirmation",
   notYet: "This does not do it yet: it has to be confirmed once, outside this page.",
+  notHere:
+    "This account cannot confirm in the browser. Submit here as usual, then run in a terminal:",
   noAnswer:
     "No answer came, so it is not known whether this was recorded. Sent again unchanged, it is not recorded twice.",
   noAnswerNarrow:

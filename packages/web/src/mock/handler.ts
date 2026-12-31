@@ -282,6 +282,8 @@ export interface MockScenario {
   readonly state: "ok" | "unauthenticated" | "csrf_once" | "code_used";
   /** Whose service state this is, with a token and a CSRF token of their own; by default alex's. */
   readonly user?: { readonly id: string; readonly name: string };
+  /** Whether the confirmation page can carry out what the session asks for; by default it can. */
+  confirmsInBrowser?: boolean;
   /** For `csrf_once`: whether the mismatch was answered already. */
   csrfAnswered?: boolean;
   /** Server mode: the codes the login entry issued, each with its `code_challenge`, and used ones. */
@@ -377,6 +379,7 @@ const session = (scenario: MockScenario): WebSession => ({
   expires_at: EXPIRES,
   ...(scenario.mode === "server" ? { csrf: own(CSRF, scenario) } : {}),
   features: [],
+  ...(scenario.confirmsInBrowser === false ? { confirms_in_browser: false } : {}),
   version: MOCK_SERVICE_VERSION,
 });
 
