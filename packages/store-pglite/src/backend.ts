@@ -259,6 +259,7 @@ export class PgliteBackend implements StorageBackend {
     tenant: TenantRef,
     opts: {
       readonly create?: boolean;
+      readonly upgrade?: boolean;
       readonly beforeUpgrade?: BeforeUpgrade;
       /**
        * Told, at each open, of the files in the database directory that belong to no relation
@@ -331,6 +332,12 @@ export class PgliteBackend implements StorageBackend {
       writeOwner(dir, { token, startedAt, epoch: r.epoch });
       let formatVersion = r.formatVersion;
       if (r.upgrade !== undefined) {
+        if (opts.upgrade === false) {
+          throw new PgliteStoreError(
+            "format_too_old",
+            `the storage is of format ${r.upgrade.from}, and this opening upgrades none`,
+          );
+        }
         // An older format: upgraded now, before the store is returned (and the service ready).
         // Under the directory's lock, owned: no other process writes it meanwhile.
         this.#onEvent?.("upgrading", { from: r.upgrade.from, to: r.upgrade.to });

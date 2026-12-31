@@ -63,6 +63,11 @@ import {
   UnknownTableGroup,
   WebFilesMissing,
 } from "./run-server.ts";
+import {
+  type CheckDerivedTarget,
+  checkDerivedTarget,
+  serverCheckDerived,
+} from "./server-check-derived-command.ts";
 import type { ServerCommandIO } from "./server-command-io.ts";
 import { readServerConfig, type ServerConfig, ServerConfigInvalid } from "./server-config.ts";
 import {
@@ -166,6 +171,7 @@ export async function serverCommand(argv: readonly string[], io: ServerRestoreIO
   let target: Exclude<ReturnType<typeof restoreTarget>, number> | undefined;
   let user: UserTarget | undefined;
   let tenantDelete: TenantDeleteTarget | undefined;
+  let checking: CheckDerivedTarget | undefined;
   let first: FirstUser = {};
   let web: "revoke-all" | undefined;
   let downgrade: DowngradeTarget | undefined;
@@ -185,6 +191,10 @@ export async function serverCommand(argv: readonly string[], io: ServerRestoreIO
     const t = userTarget(rest, io);
     if (typeof t === "number") return t;
     user = t;
+  } else if (sub === "tenant" && rest[0] === "check-derived") {
+    const t = checkDerivedTarget(rest.slice(1), io);
+    if (typeof t === "number") return t;
+    checking = t;
   } else if (sub === "tenant") {
     const t = tenantTarget(rest, io);
     if (typeof t === "number") return t;
@@ -215,6 +225,13 @@ export async function serverCommand(argv: readonly string[], io: ServerRestoreIO
     if (user !== undefined) return await serverUser(config, user, io);
     if (web !== undefined) return await serverWeb(config, io);
     if (downgrade !== undefined) return await serverDowngrade(config, downgrade, io);
+    if (checking !== undefined)
+      return await serverCheckDerived(
+        config,
+        checking,
+        io,
+        io.stopped === undefined ? stopSignal() : { stopped: io.stopped(), cancel: () => {} },
+      );
     if (tenantDelete !== undefined) return await serverTenant(config, tenantDelete, io);
     return sub === "start" ? await serverStart(config, io) : await serverInit(config, first, io);
   } catch (e) {
