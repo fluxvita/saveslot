@@ -934,6 +934,14 @@ describe("a state table, two switches each filling a constant", () => {
     ]);
   });
 
+  const undone = (n: number, target: number) => ({
+    kind: "undo",
+    op: n * 10,
+    event: n * 10 + 1,
+    target: target * 10,
+    seen: n * 10 - 1,
+    acknowledge: ["overwrite"],
+  });
   /**
    * A write of S4 on `f1`, whose stretch the constant of `f3` begins with; the write of S5 on `f3`,
    * where it ends; a candidate on `f2` that ends with it, taken after `f2` was written over it. With
@@ -944,33 +952,49 @@ describe("a state table, two switches each filling a constant", () => {
     own: ReturnType<typeof days>;
     value: string;
     cut?: readonly [string, string] | undefined;
-    /** Another value written over S4's, and that undone. */
+    /** Another value written over S4's from the second day on, that undone, the first day revoked. */
     putBack?: boolean;
     end?: string;
     over?: string;
     source?: string;
   }) => {
-    const next = { ...days("2026-11-01"), to: { mode: "next_change" } };
+    const begins = o.putBack === true ? "2026-11-02" : "2026-11-01";
+    const next = { ...days(begins), to: { mode: "next_change" } };
     const end = o.end ?? "2026-11-07";
-    const first = [
-      wrote(1, days("2026-11-01"), F1, "1"),
-      ...(o.cut === undefined ? [] : [wrote(2, days(...o.cut), F1, "2")]),
-      {
-        ...wrote(4, o.own, F1, o.value, o.value === "1" ? 1 : 3),
-        fields: { [F1]: { value: o.value, sources: [o.source ?? "S4"], explicit: true } },
-        acknowledge: o.value === "1" ? undefined : ["overwrite"],
+    const cut = o.cut === undefined ? [] : [wrote(2, days(...o.cut), F1, "2")];
+    const own = {
+      ...wrote(4, o.own, F1, o.value, o.value === "1" ? 1 : 3),
+      fields: {
+        [F1]: {
+          value: o.value,
+          sources: [o.source ?? "S4"],
+          explicit: true,
+        },
       },
+      acknowledge: o.value === "1" ? undefined : ["overwrite"],
+    };
+    const first = [
       ...(o.putBack === true
         ? [
-            wrote(5, days("2026-11-01", "2026-11-11"), F1, "5"),
-            { kind: "undo", op: 60, event: 61, target: 50, seen: 59 },
+            { ...own, op: 5, event: 6, seen: 0 },
+            ...cut,
+            wrote(5, days("2026-11-02", "2026-11-11"), F1, "5"),
+            undone(6, 5),
+            {
+              kind: "revoke",
+              op: 65,
+              event: 66,
+              seen: 61,
+              valid: days("2026-11-01", "2026-11-02"),
+              validSources: ["S6"],
+            },
           ]
-        : []),
-      { ...wrote(7, days(end, "2026-11-11"), F3, "2"), event: 71 },
+        : [wrote(1, days("2026-11-01"), F1, "1"), ...cut, own]),
+      wrote(7, days(end, "2026-11-11"), F3, "2"),
     ];
     const all = [
       ...first,
-      wrote(8, days("2026-11-01"), F2, "3"),
+      wrote(8, days(begins), F2, "3"),
       { ...wrote(9, next, F2, "9", 0), acknowledge: undefined },
       wrote(10, days(o.over ?? "2026-11-03"), F2, "2"),
       { ...wrote(11, days(end, "2026-11-11"), F2, "9", 8), acknowledge: undefined },
@@ -1006,13 +1030,67 @@ describe("a state table, two switches each filling a constant", () => {
     ["whole, and written back by an undo", { value: "3", putBack: true }],
   ] as const)("a day a source stated itself, %s", (_, o) => {
     const own = days("2026-11-01", "2026-11-07");
+    const from = "putBack" in o ? "2026-11-02" : "2026-11-01";
     const [x, ...rest] = taken(cutHistory({ own, ...o }), "S7");
     expect(rest).toEqual([]);
-    expect(x?.valid).toEqual([{ from: "2026-11-01", to: "2026-11-07" }]);
-    expect(x?.deps.map((d) => `${d.event}/${d.target}`)).toContain("41/f1");
+    expect(x?.valid).toEqual([{ from, to: "2026-11-07" }]);
+    const by = "putBack" in o ? ["6/f1", "61/f1"] : ["41/f1"];
+    expect(by).toContain(x?.deps.map((d) => `${d.event}/${d.target}`).find((d) => by.includes(d)));
     // With who stated it deleted too, nobody does: it runs on, cut or not.
     const [y] = taken(cutHistory({ own, ...o, source: "S7" }), "S7");
-    expect(y?.valid).toEqual([{ from: "2026-11-01", to: null }]);
+    expect(y?.valid).toEqual([{ from, to: null }]);
+  });
+
+  // No constant. The write of S3 states 11-07 itself, cut by that of S2, undone since, into a
+  // candidate up to 11-11 and a corroboration after it: what S6 repeated from 11-07 on rests on the
+  // latter. With S5 deleted the day is stated all the same, and the later value of S7 stays.
+  const stale = (n: number, valid: object, value: string, seen: number) => ({
+    ...wrote(n, valid, F2, value, seen),
+    fields: { [F2]: { value, sources: [`S${n}`], explicit: true } },
+    acknowledge: undefined,
+  });
+  const takenOf = (all: readonly unknown[], source: string) => {
+    const x = deletedAfterFilling(requiring(), all as Op[], [], source);
+    expect(x?.ops).toBe(all.length);
+    return x?.items.filter((y) => y.event === 81) ?? [];
+  };
+  const take = (n: number) => ({
+    kind: "resolve",
+    op: 80,
+    event: 81,
+    decision: "take_candidate",
+    candidates: [n * 10 + 1],
+    unit: F2,
+    take: n * 10 + 1,
+  });
+  it("a day a write cut in two stated, no constant: a later value there stays", () => {
+    const all = [
+      wrote(1, days("2026-10-01"), F2, "1"),
+      wrote(2, days("2026-11-01", "2026-11-11"), F2, "2"),
+      stale(3, days("2026-11-07", "2026-11-13"), "1", 1),
+      undone(4, 2),
+      wrote(5, days("2026-11-01", "2026-11-07"), F2, "4"),
+      stale(6, { ...days("2026-11-01"), to: { mode: "next_change" } }, "1", 4),
+      wrote(7, days("2026-11-05", "2026-11-11"), F2, "5"),
+      take(6),
+    ];
+    const [x] = takenOf(all, "S5");
+    expect(x?.valid).toEqual([{ from: "2026-11-05", to: "2026-11-07" }]);
+    // Only parts that end there are named for it.
+    expect(x?.deps.map((d) => `${d.event}/${d.k}`)).toContain("31/0");
+  });
+  it("a day a write cut in two stated, no constant: a correction of a stretch that ends there", () => {
+    const all = [
+      wrote(1, days("2026-10-01"), F2, "1"),
+      wrote(2, days("2026-11-05", "2026-11-20"), F2, "2"),
+      stale(3, days("2026-10-10", "2026-11-10"), "1", 1),
+      wrote(4, days("2026-11-10", "2026-11-15"), F2, "4"),
+      { ...stale(5, days("2026-11-07"), "2", 3), valid: "corrected_span", now: "2026-11-07" },
+      wrote(6, days("2026-11-06", "2026-11-12"), F2, "5"),
+      take(5),
+    ];
+    const [x] = takenOf(all, "S4");
+    expect(x?.valid).toEqual([{ from: "2026-11-10", to: "2026-11-12" }]);
   });
 
   // Whether another write cut a source in two says nothing of who states a day: what was taken has
@@ -1037,6 +1115,8 @@ describe("a state table, two switches each filling a constant", () => {
           const own = days("2026-11-01", o.to);
           const [from, to] = [...cut].sort() as [string, string];
           fc.pre(o.source !== deleted || deleted !== "S4");
+          // There S2 is written over S4 and an undo puts both back: it must leave S4 both its ends.
+          fc.pre(!o.putBack || (from > "2026-11-02" && to < (o.to ?? "2026-12-01")));
           const history = (c?: readonly [string, string]) => cutHistory({ ...o, own, cut: c });
           const lands = (c?: readonly [string, string]) =>
             deletedAfterFilling(requiring(), history(c).all, history(c).fill, deleted)
