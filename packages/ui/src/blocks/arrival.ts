@@ -161,3 +161,29 @@ export function matchRows(before: readonly QueryRow[], after: readonly QueryRow[
   for (let k = end; k > 0; k--) out.push({ kind: "same", from: a.length - k, to: b.length - k });
   return out;
 }
+
+/** A key for each of `names`, those of the same name apart. */
+export function keysOf(names: readonly string[]): string[] {
+  const seen = new Map<string, number>();
+  return names.map((name) => {
+    const n = (seen.get(name) ?? 0) + 1;
+    seen.set(name, n);
+    return `${n}:${name}`;
+  });
+}
+
+/** The key and the value of each item of a chart, the largest first. */
+export type Ranked = readonly (readonly [string, string])[];
+
+/**
+ * What changed in a chart that adds up all but its `top` largest items as "other": the keys of the items, and
+ * whether something in "other" did. An item that only went into it or came out of it is as it was.
+ */
+export function changedRanks(before: Ranked, after: Ranked, top: number) {
+  const [was, is] = [new Map(before), new Map(after)];
+  const items = new Set(after.filter(([key, v]) => was.get(key) !== v).map(([key]) => key));
+  const other =
+    after.slice(top).some(([key]) => items.has(key)) ||
+    before.slice(top).some(([key]) => !is.has(key));
+  return { items, other };
+}

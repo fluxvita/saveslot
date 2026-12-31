@@ -5,7 +5,8 @@ import type { Block } from "@fluxvita/saveslot-artifact";
 import type { ArtifactColumn } from "@fluxvita/saveslot-contract";
 import { useMemo } from "react";
 import { formatValue, getStrings, labelText, type ViewerLocale } from "../i18n.ts";
-import { Tint, useChangedKeys, useMoving, useRows } from "./ArrivalMarks.tsx";
+import { Tint, useChangedRanks, useMoving, useRows } from "./ArrivalMarks.tsx";
+import { keysOf } from "./arrival.ts";
 import { highlightColor, rankedBarColor, type ThemeMode } from "./chart-theme.ts";
 import type { CellValue, QueryRow } from "./StateParts.tsx";
 
@@ -59,7 +60,7 @@ export function HbarBlockView({
   const highlightCol = block.highlight_column;
   const sep = locale === "en" ? ": " : "：";
 
-  const entries = useMemo(() => {
+  const { entries, all } = useMemo(() => {
     const withNum = rows.map((r, index) => ({
       row: r,
       index,
@@ -77,24 +78,20 @@ export function HbarBlockView({
       return a.index - b.index;
     });
 
-    const seen = new Map<string, number>();
-    const makeKey = (label: string, suffix: string) => {
-      const base = `${label}:${suffix}`;
-      const n = (seen.get(base) ?? 0) + 1;
-      seen.set(base, n);
-      return `${base}:${n}`;
-    };
-
-    return withNum.slice(0, HBAR_MAX).map((item): HbarEntry => {
-      const label = labelText(item.row[block.x], xMeta, s.untitled, locale);
+    const nameOf = (r: QueryRow) => labelText(r[block.x], xMeta, s.untitled, locale);
+    const keys = keysOf(withNum.map((item) => nameOf(item.row)));
+    // All of them, not only those drawn: one that came up among the largest is not new.
+    const all = withNum.map((item, i) => [keys[i] ?? "", item.rawValue] as const);
+    const largest = withNum.slice(0, HBAR_MAX).map((item, i): HbarEntry => {
       return {
-        key: makeKey(label, "row"),
-        label,
+        key: keys[i] ?? "",
+        label: nameOf(item.row),
         rawValue: item.rawValue,
         numValue: item.numValue,
         highlighted: highlightCol !== undefined && Boolean(item.row[highlightCol]),
       };
     });
+    return { entries: largest, all };
   }, [rows, block.x, xMeta, yKey, highlightCol, s, locale]);
 
   const maxVal = Math.max(
@@ -102,7 +99,7 @@ export function HbarBlockView({
     ...entries.map((e) => (e.numValue !== null && e.numValue > 0 ? e.numValue : 0)),
   );
   const hlColor = highlightColor(mode);
-  const changed = useChangedKeys(entries.map((e) => [e.key, e.rawValue]));
+  const changed = useChangedRanks(all, HBAR_MAX).items;
   const moving = useMoving();
 
   return (

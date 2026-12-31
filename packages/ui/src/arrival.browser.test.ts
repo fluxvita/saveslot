@@ -73,6 +73,7 @@ type Data = Partial<
 > & {
   readonly rows?: readonly Row[];
   readonly days?: Days;
+  readonly spans?: readonly Row[];
 };
 type Row = readonly [string, string, string, string];
 const ROWS: readonly Row[] = [
@@ -876,6 +877,124 @@ it(
     expect([await on(".ss-hbar-list"), await on(".ss-funnel"), await on(".ss-cal-weeks")]).toEqual([
       1, 1, 1,
     ]);
+    await page.close();
+  },
+  T,
+);
+
+it(
+  "the ring of a donut is whole in every frame, and other is not marked for what is only pushed into it",
+  async (ctx) => {
+    if (skip) return ctx.skip();
+    const page = await open({ viewport: { width: 1000, height: 1400 } }, "donut,hbar");
+    await page.locator(".ss-donut-canvas canvas").waitFor();
+    await page.waitForTimeout(300);
+    const got = await page.evaluate(
+      async (days) => {
+        // biome-ignore lint/suspicious/noExplicitAny: the page's globals
+        const g = globalThis as any;
+        const box = g.document.querySelector(".ss-donut-canvas-inner");
+        /** The longest stretch of the ring's middle, in degrees, with nothing drawn on any canvas. */
+        const gap = () => {
+          const layers = [...box.querySelectorAll("canvas")].map((c) => ({
+            at: c.getContext("2d"),
+            shown: Number(g.getComputedStyle(c).opacity),
+            w: c.width,
+            h: c.height,
+          }));
+          let [longest, run] = [0, 0];
+          for (let a = 0; a < 720; a++) {
+            const drawn = layers.reduce((most, { at, shown, w, h }) => {
+              const r = (Math.min(w, h) / 2) * 0.77;
+              const angle = (a * Math.PI) / 360;
+              const x = Math.round(w / 2 + r * Math.cos(angle));
+              const y = Math.round(h / 2 + r * Math.sin(angle));
+              return Math.max(most, (at.getImageData(x, y, 1, 1).data[3] / 255) * shown);
+            }, 0);
+            run = drawn > 0.9 ? 0 : run + 1;
+            longest = Math.max(longest, run);
+          }
+          return longest / 2;
+        };
+        const still = gap();
+        const gaps: number[] = [];
+        let layers = 0;
+        g.__arrive({ days });
+        const until = g.performance.now() + 1_100;
+        while (g.performance.now() < until) {
+          await new Promise((r) => g.requestAnimationFrame(r));
+          gaps.push(gap());
+          layers = Math.max(layers, box.querySelectorAll("canvas").length);
+        }
+        return {
+          still,
+          most: Math.max(...gaps),
+          layers,
+          left: box.querySelectorAll("canvas").length,
+        };
+      },
+      [...DAYS, ["2026-12-27", 45]] as Days,
+    );
+    // It did fade, and nothing of it is left.
+    expect([got.layers, got.left]).toEqual([2, 1]);
+    // Between two parts there is always a little room.
+    expect(got.still).toBeGreaterThan(0);
+    expect(got.most).toBeLessThanOrEqual(got.still + 2);
+    // The new one is marked; what it pushed out of the first six is as it was.
+    const marked = (sel: string) =>
+      page
+        .locator(`${sel}:has(.ss-arrival-tint)`)
+        .evaluateAll((all) =>
+          all.map((e) => (e as unknown as { textContent: string }).textContent.trim()),
+        );
+    expect([await marked(".ss-donut-val"), await marked(".ss-hbar-val")]).toEqual([["45"], ["45"]]);
+    await page.close();
+  },
+  T,
+);
+
+it(
+  "a bar across that comes up among the largest is not new, and how many there are is said anew",
+  async (ctx) => {
+    if (skip) return ctx.skip();
+    const page = await open({ viewport: { width: 1000, height: 1400 } }, "hbar");
+    const values = () => page.locator(".ss-hbar-val").allInnerTexts();
+    const foot = page.locator(".ss-note-foot");
+    // A seventh, the smallest: it is counted and not drawn, so nothing is marked.
+    await arrive(page, { days: [...DAYS, ["2026-12-27", 20]] });
+    await expect.poll(() => foot.innerText()).toMatch(/6.*7/);
+    expect(await values()).toEqual(["90", "80", "60", "55", "40", "30"]);
+    expect(await page.locator(".ss-hbar-list .ss-arrival-tint").count()).toBe(0);
+    // The largest goes and it comes up, while another one changes: that one alone is marked.
+    const next = DAYS.filter(([, v]) => v !== 90).map(([d, v]) => [d, v === 30 ? 35 : v] as const);
+    await arrive(page, { days: [...next, ["2026-12-27", 20]] });
+    await expect.poll(values).toEqual(["80", "60", "55", "40", "35", "20"]);
+    expect(await page.locator(".ss-hbar-val:has(.ss-arrival-tint)").allInnerTexts()).toEqual([
+      "35",
+    ]);
+    expect(await foot.count()).toBe(0);
+    await page.close();
+  },
+  T,
+);
+
+it(
+  "a row of spans is marked when a stretch of it changed, and the others are not",
+  async (ctx) => {
+    if (skip) return ctx.skip();
+    const page = await open({}, "stats,spans");
+    const spans = (to: string): readonly Row[] => [
+      ["Kitchen", "Plan", "2026-11-01", "2026-11-20"],
+      ["Kitchen", "Build", "2026-11-21", to],
+      ["Garden", "Plan", "2026-12-01", "2026-12-15"],
+    ];
+    await arrive(page, { spans: spans("2026-12-20") });
+    await page.waitForTimeout(500);
+    expect(await marks(page)).toBe(0);
+    await arrive(page, { spans: spans("2026-12-24") });
+    const marked = page.locator(".ss-span-row:has(.ss-arrival-tint)");
+    await expect.poll(() => marked.count()).toBe(1);
+    expect(await marked.textContent()).toContain("Kitchen");
     await page.close();
   },
   T,

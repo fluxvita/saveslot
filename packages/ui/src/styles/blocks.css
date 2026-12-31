@@ -493,6 +493,9 @@ p.ss-note-foot {
   width: 100%;
   height: 100%;
 }
+.ss-donut-old {
+  pointer-events: none;
+}
 .ss-donut-center {
   position: absolute;
   inset: 0;

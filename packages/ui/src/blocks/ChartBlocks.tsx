@@ -10,8 +10,15 @@ import {
   type ShownColumn,
   type ViewerLocale,
 } from "../i18n.ts";
-import { Arrival, ArrivedText, Tint, useChangedKeys, useSame } from "./ArrivalMarks.tsx";
-import { MOVE_MS } from "./arrival.ts";
+import {
+  Arrival,
+  ArrivedText,
+  Tint,
+  useChangedKeys,
+  useChangedRanks,
+  useSame,
+} from "./ArrivalMarks.tsx";
+import { keysOf, MOVE_MS } from "./arrival.ts";
 import { markOnChart } from "./arrival-on-chart.ts";
 import {
   bandColors,
@@ -59,6 +66,26 @@ const motion = (moves: boolean) =>
       }
     : { animation: false };
 
+/**
+ * The ring as it is drawn now, over the new one, and fades. The parts are ordered and colored by rank: one that
+ * moved to its new place would take the color of another there, and a ring that opens for a new part has a gap.
+ */
+function fadeOld(el: HTMLElement) {
+  for (const old of el.querySelectorAll(".ss-donut-old")) old.remove();
+  const drawn = el.querySelector("canvas");
+  const old = drawn?.cloneNode() as HTMLCanvasElement | undefined;
+  const context = old?.getContext("2d");
+  if (!drawn || !old || !context) return;
+  context.drawImage(drawn, 0, 0);
+  old.className = "ss-donut-old";
+  el.append(old);
+  const fade = old.animate([{ opacity: 1 }, { opacity: 0 }], {
+    duration: MOVE_MS,
+    fill: "forwards",
+  });
+  fade.onfinish = () => old.remove();
+}
+
 function DonutBlockView({
   block,
   rows,
@@ -83,7 +110,7 @@ function DonutBlockView({
   const chartRef = useRef<echarts.ECharts | null>(null);
   const sep = locale === "en" ? ": " : "：";
 
-  const { items, total } = useMemo(() => {
+  const { items, total, all } = useMemo(() => {
     const valid: Array<{ name: string; value: number }> = [];
     for (const r of rows) {
       const raw = r[ySpec.column];
@@ -95,22 +122,26 @@ function DonutBlockView({
     }
     valid.sort((a, b) => b.value - a.value);
 
+    const keys = keysOf(valid.map((x) => x.name));
+    const all = valid.map((x, i) => [keys[i] ?? "", x.value] as const);
     const top = valid.slice(0, 6).map((x, idx) => ({
       ...x,
-      key: `${x.name}:${idx}`,
+      key: keys[idx] ?? "",
+      isOther: false,
       color: paletteColor(mode, idx),
     }));
     if (valid.length > 6) {
       top.push({
         key: "__other__",
+        isOther: true,
         name: s.otherN(valid.length - 6),
         value: valid.slice(6).reduce((sum, x) => sum + x.value, 0),
         color: otherColor(mode),
       });
     }
-    return { items: top, total: top.reduce((sum, x) => sum + x.value, 0) };
+    return { items: top, total: top.reduce((sum, x) => sum + x.value, 0), all };
   }, [rows, block.x, xMeta, ySpec.column, mode, s, locale]);
-  const changed = useChangedKeys(items.map((x) => [x.name, x.value]));
+  const changed = useChangedRanks(all, 6);
   const moves = useMoves();
 
   const empty = items.length === 0;
@@ -136,9 +167,10 @@ function DonutBlockView({
     if (truncated || items.length === 0) return;
     const chart = chartRef.current;
     if (chart === null) return;
+    if (moves() && ref.current !== null) fadeOld(ref.current);
     chart.setOption(
       {
-        ...motion(moves()),
+        animation: false,
         tooltip: {
           trigger: "item",
           renderMode: "richText",
@@ -205,7 +237,7 @@ function DonutBlockView({
                 </span>
               </span>
               <span className="ss-donut-val num">
-                <Tint on={changed.has(it.name)} />
+                <Tint on={it.isOther ? changed.other : changed.items.has(it.key)} />
                 {formatValue(it.value, valMeta, { compact: false, locale })}
               </span>
               <span className="ss-donut-pct num">{pct}%</span>
@@ -422,16 +454,6 @@ function CartesianChartBox({
       ))}
     </>
   );
-}
-
-/** A key for each of `names`, those of the same name apart. */
-function keysOf(names: readonly string[]): string[] {
-  const seen = new Map<string, number>();
-  return names.map((name) => {
-    const n = (seen.get(name) ?? 0) + 1;
-    seen.set(name, n);
-    return `${n}:${name}`;
-  });
 }
 
 /** The points of a chart that has no line to draw (`tooFewPoints`), written out. */

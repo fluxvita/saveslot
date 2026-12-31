@@ -11,7 +11,15 @@ import {
   useRef,
   useState,
 } from "react";
-import { changedColumns, createGate, type Gate, MARK_MS, MOVE_MS, matchRows } from "./arrival.ts";
+import {
+  changedColumns,
+  changedRanks,
+  createGate,
+  type Gate,
+  MARK_MS,
+  MOVE_MS,
+  matchRows,
+} from "./arrival.ts";
 import type { QueryRow, ShownEvaluation } from "./outcome.ts";
 
 /**
@@ -164,6 +172,18 @@ export function useChangedKeys(values: Iterable<readonly [string, unknown]>): Re
   if (before === undefined) return NO_KEYS;
   const was = new Map(JSON.parse(before.value) as [string, string][]);
   return new Set(now.filter(([key, value]) => was.get(key) !== value).map(([key]) => key));
+}
+
+const NO_RANKS = { items: NO_KEYS, other: false };
+
+/** What new data changed in a chart with an "other" beside its `top` largest items, while that is marked. */
+export function useChangedRanks(
+  items: readonly (readonly [string, unknown])[],
+  top: number,
+): { readonly items: ReadonlySet<string>; readonly other: boolean } {
+  const now = items.map(([key, value]) => [key, JSON.stringify(value)] as const);
+  const before = useBefore(JSON.stringify(now));
+  return before === undefined ? NO_RANKS : changedRanks(JSON.parse(before.value), now, top);
 }
 
 /** `value` as long as `key` is the same: a result that says the same draws nothing anew. */

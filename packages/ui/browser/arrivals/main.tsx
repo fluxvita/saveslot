@@ -20,6 +20,11 @@ const ROWS: readonly Row[] = [
   ["2026-12-24", t("Train", "火车票"), t("Station", "车站"), "553.00"],
 ];
 const DAYS = [40, 60, 30, 80, 55, 90].map((v, i) => [`2026-12-${i + 21}`, v] as const);
+const SPANS: readonly Row[] = [
+  [t("Kitchen", "厨房"), t("Plan", "计划"), "2026-11-01", "2026-11-20"],
+  [t("Kitchen", "厨房"), t("Build", "施工"), "2026-11-21", "2026-12-20"],
+  [t("Garden", "花园"), t("Plan", "计划"), "2026-12-01", "2026-12-15"],
+];
 interface Data {
   readonly spent: string;
   readonly runs: number;
@@ -27,12 +32,21 @@ interface Data {
   readonly read: number;
   readonly rows: readonly Row[];
   readonly days: readonly (readonly [string, number])[];
+  readonly spans: readonly Row[];
   /** A parameter's value: another one is another view. */
   readonly month?: string;
   /** Another Artifact, given to the same view. */
   readonly artifact?: string;
 }
-const FIRST: Data = { spent: "1234.50", runs: 12, saved: 3200, read: 7, rows: ROWS, days: DAYS };
+const FIRST: Data = {
+  spent: "1234.50",
+  runs: 12,
+  saved: 3200,
+  read: 7,
+  rows: ROWS,
+  days: DAYS,
+  spans: SPANS,
+};
 
 const columns = (...cs: [string, string, string?][]) =>
   cs.map(([name, type, unit]) => ({ name, type, ...(unit !== undefined ? { unit } : {}) }));
@@ -147,6 +161,16 @@ const BLOCKS = [
     date_column: "d",
     value_column: "v",
   },
+  {
+    id: "spans",
+    type: "spans",
+    title: "spans",
+    query: "spans",
+    label_column: "who",
+    stage_column: "stage",
+    start_column: "from",
+    end_column: "to",
+  },
 ];
 /** `?show=table,list`: only these blocks. */
 const shown = (asked.get("show") ?? "hero,stats,goals,text").split(",");
@@ -158,6 +182,7 @@ const spec = {
     goals: { sql: "SELECT 1" },
     spent: { sql: "SELECT 1" },
     days: { sql: "SELECT 1" },
+    spans: { sql: "SELECT 1" },
   },
   blocks: BLOCKS.filter((b) => shown.includes(b.id)),
 };
@@ -184,6 +209,12 @@ const evaluate = (d: Data) => ({
         [t("Saved", "存款"), d.saved, 5000],
         [t("Books read", "读完的书"), d.read, 12],
       ],
+      truncated: false,
+    },
+    spans: {
+      status: "ok",
+      columns: columns(["who", "text"], ["stage", "text"], ["from", "date"], ["to", "date"]),
+      rows: d.spans,
       truncated: false,
     },
     days: {
