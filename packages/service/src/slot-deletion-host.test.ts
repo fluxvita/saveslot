@@ -280,6 +280,45 @@ describe("a deletion refused for the register, the storage gone back under an op
   );
 });
 
+describe("a cancellation that puts damaged rows right (03-deletion «Cancelling a deletion and the grace period»)", () => {
+  it(
+    "rows_settled_again logged with the tenant, the slot and how many; not where none was",
+    async () => {
+      const say = async (text: string, op: object, set: object = {}) =>
+        (
+          await run("write", {
+            sv: 1,
+            evidence: [{ kind: "user_message", text }],
+            ops: [{ table: "rows", set: { b: text, ...set }, ...op }],
+          })
+        ).ops[0];
+      const { target, ver } = await say("lunch was 45", { intent: "insert" }, { c: "lunch" });
+      await say("lunch was 46", { ...target, ver, intent: "update" });
+      const cancelled = async (damage?: string) => {
+        const source = (
+          await store.read((tx) =>
+            tx.query<{ source_id: string }>("SELECT source_id FROM sources ORDER BY seq DESC"),
+          )
+        ).rows[0]?.source_id;
+        const { confirm } = await run("deletion_preview", { kind: "privacy", sources: [source] });
+        const { id } = (await run("delete", { confirm })).deletion;
+        if (damage !== undefined) await store.write((tx) => tx.query(damage));
+        const warned: [string, Readonly<Record<string, string>>][] = [];
+        const warn = (e: string, f: Readonly<Record<string, string>>) => {
+          if (e === "rows_settled_again") warned.push([e, f]);
+        };
+        await run("resolve", { id, decision: "cancel" }, { warn });
+        return warned;
+      };
+      expect(await cancelled()).toEqual([]);
+      expect(await cancelled("DELETE FROM t_t1_v1__ver WHERE rec_to IS NULL")).toEqual([
+        ["rows_settled_again", { tenant: TENANT, slot: await slotId(), rows: "1" }],
+      ]);
+    },
+    T,
+  );
+});
+
 describe("delete with immediate, its execution failing", () => {
   it(
     "deferred by an error: the error logged as internal with an incident (its name and code, never its text), the overdue line naming that incident",

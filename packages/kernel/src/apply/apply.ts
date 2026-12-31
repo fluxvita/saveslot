@@ -1003,7 +1003,7 @@ function inShapeOf(
  * its source table items, its open version cells and row count. The events' blocks are read from
  * `log_content` directly, pending ones too: a deletion's rows are rebuilt from every block they have.
  */
-async function readDeletion(
+export async function readDeletion(
   tx: ReadTx,
   ev: ApplyEvent,
   p: Parsed,
@@ -1013,7 +1013,12 @@ async function readDeletion(
    * the log last gave without that deletion's blocks (09 §5.9 `deletion.cancelled`), and the
    * blocks read no more are those the other pending deletions list.
    */
-  cancel?: { readonly seq: Seq; readonly positions: readonly { seq: Seq; path: string }[] },
+  cancel?: {
+    readonly seq: Seq;
+    readonly positions: readonly { seq: Seq; path: string }[];
+    /** Of no deletion, and nothing taken from the source table (./from-log.ts). */
+    readonly fromLog?: true;
+  },
   /** The values put back as the blocks have them (`checkVersion`). */
   asInBlocks = false,
 ): Promise<DeletionInput & { readonly listed?: ReadonlySet<string> }> {
@@ -1119,6 +1124,7 @@ async function readDeletion(
       state,
       seqs,
       ev.seq,
+      cancel?.fromLog,
     );
     /** As the source table has them, before this event. */
     const held = new Map<string, StoredItem>();
@@ -1145,7 +1151,7 @@ async function readDeletion(
     const read = await cellsOf(tx, table, rowId);
     const { openCells, count } = read;
     const openValues =
-      asInBlocks || rebuildsOf(versions, tableId).length === 0
+      cancel?.fromLog !== true && (asInBlocks || rebuildsOf(versions, tableId).length === 0)
         ? undefined
         : (await withValues(tx, table, rowId, read)).openValues;
     const origin = await tx.query<{ origin_seq: unknown }>(
@@ -2062,7 +2068,7 @@ export function writeChangeForTests(tx: Tx, seq: Seq, c: Change): Promise<void> 
   return write(tx, seq, c);
 }
 
-async function write(tx: Tx, seq: Seq, c: Change, opts: ApplyOptions = {}): Promise<void> {
+export async function write(tx: Tx, seq: Seq, c: Change, opts: ApplyOptions = {}): Promise<void> {
   switch (c.kind) {
     case "tenant_id":
       // The current tenant ID follows the latest genesis or import event (§8 `meta`).

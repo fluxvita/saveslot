@@ -389,6 +389,10 @@ export function contractError(
       warn("not_implemented", {
         error: loggedName(e),
         ...(typeof detail["param"] === "string" ? { param: structuralPath(detail["param"]) } : {}),
+        // A stop that stands for another error (a row whose tables could not be put right, say).
+        ...((e as { cause?: unknown }).cause instanceof Error
+          ? { cause: loggedName((e as { cause?: unknown }).cause) }
+          : {}),
       });
       return new ContractError("not_in_this_version", message, detail);
     }

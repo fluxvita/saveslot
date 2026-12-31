@@ -1433,6 +1433,7 @@ interface AnchorStore {
   | `deletion_overdue` | 一项已到期的删除没有执行成（租户、删除 ID、原因码；整个 slot 的立即删除因出错而推迟时，另给记下这个错误的 `internal` 那一行的事故编号）；它仍待执行，下次扫描或打开时再试（§7「物理删除按时执行」） |
   | `deletion_registry_mismatch` | 一次删除的确认或撤回被拒（`internal`），因为删除登记里有日志不可能到过的状态：租户存储被换成了旧的而没走恢复流程，要走的就是恢复流程。写着 `executed/cancelled` 的，撤回没有被拒：提交之前读不到登记；先放回一份撤回之前的备份，再走恢复流程（`tenant`、`deletions`：每次删除的 ID、登记的状态与日志的状态、种类，整个 slot 的另给 slot 的 ID；03-deletion「删除登记：恢复备份不让删除复活」） |
   | `row_not_repaired` | 打开租户时，有一行的来源表与日志给出的不同而没有修好，或旧版本留在退役表里的已删内容没有去掉（租户、行或实体 ID，查找本身失败时为空，以及错误码或 `differs`）；租户照常服务，下次打开再试（§4 `openTenant`） |
+  | `rows_settled_again` | 撤回一次删除时，有几行的版本单元格与日志给出的不同，修好后撤回才得以完成（`tenant`、`slot`、`rows`：几行；03-deletion「撤回与宽限期」）。这几行不需要再做什么；是什么弄坏的并不知道：请查一查存储。`server restore` 写到它自己的标准错误 |
   | `deletion_scan_failed` | 跨租户找已到期删除的扫描失败（错误名，不写错误信息）；下一个间隔再跑 |
   | `control_database_lost` | 控制面库的连接断了（§9「一个部署多个进程」） |
   | `control_database_reconnected` | 控制面库断开之后重新连上、取到共享的锁、代数没变，接着服务（`ms`：断开了多久，§7「控制面库断开」） |
@@ -1450,7 +1451,7 @@ interface AnchorStore {
   | `sql_database_error` | 受限 SQL 的一条语句被数据库拒绝（只带 SQLSTATE） |
   | `linked_catalog` | `catalog` 向外部只读表的提供方要概况时提供方有缺陷：`linked_problem`（`key_refused`、`answer_shape` 或 `provider_error`）；`catalog` 照常回答，概况标为取不到 |
   | `internal` | 契约调用以 `internal` 回答（事故编号，错误的名字与码；外部只读表的提供方给回的东西用不了时另带 `linked_problem`：哪一项不对，取值固定（`answer_shape`、`provider_error`、`key_refused`、`no_fields`、`too_many_fields`、`field_name`、`duplicate_field`、`field_type`、`description`、`enum_without_values`、`enum_values`、`aliases`、`quantity_without_unit`、`decimal_without_scale`、`scale`、`time_type`、`time_field`、`no_structure_version`、`structure_version`、`default_window`），不带提供方的文字，§4「外部只读表的提供方」） |
-  | `not_implemented` | 契约调用走到这一版没有做的路径，回 `not_in_this_version`（按结构写出的参数路径） |
+  | `not_implemented` | 契约调用走到这一版没有做的路径，回 `not_in_this_version`（按结构写出的参数路径；它代表另一个错误时，还有那个错误的名字 `cause`） |
   | `tool_result_observer_failed` | 观察工具结果的那一方出错（只在评测时有） |
   | `oauth.authorize_failed` | 授权页以没有处理的错误结束 |
   | `oauth.device_verify_failed` | 设备码验证页以没有处理的错误结束 |

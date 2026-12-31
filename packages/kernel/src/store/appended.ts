@@ -37,6 +37,18 @@ export function takeAppended(tx: object): readonly AppendedHead[] {
   return list ?? [];
 }
 
+/**
+ * What `tx` has noted until now, to go back to with a savepoint: the function returned leaves out what
+ * was noted since.
+ */
+export function notedUntilNow(tx: object): () => void {
+  const had = [...(noted.get(tx) ?? [])];
+  return () => {
+    noted.delete(tx);
+    noteAppended(tx, had);
+  };
+}
+
 /** A store's listeners, called in turn; a listener that throws stops none of the others. */
 export class AppendListeners {
   readonly #listeners = new Set<AppendListener>();

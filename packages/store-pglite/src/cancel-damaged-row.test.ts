@@ -1,0 +1,469 @@
+// A pending deletion is cancelled where a row it touches is not what the log gives: some of what the
+// tables hold of it is lost or changed by something other than an operation (03-deletion
+// «Cancelling a deletion and the grace period»). The row is settled anew from the log, and reads
+// after the cancellation as the log replayed from empty gives it.
+
+import {
+  appendCancellation,
+  type CancellationPlan,
+  deletionRow,
+  importIntoStaging,
+  planCancellation,
+  query,
+  reconcileLog,
+  writeExport,
+} from "@fluxvita/saveslot-kernel";
+import { describe, expect, it } from "vitest";
+import { bodyOf } from "./testing/export-file.fixture.ts";
+import {
+  AMOUNT,
+  type Any,
+  budget,
+  ctx,
+  draft,
+  drop,
+  end,
+  FILLED,
+  holding,
+  type Kind,
+  now,
+  type Op,
+  ra,
+  rows,
+  s,
+  same,
+  T,
+  text,
+  useFilledConstants,
+  w,
+} from "./testing/filled-constants.fixture.ts";
+
+useFilledConstants();
+
+const NOTE = text("note");
+/** What the tables hold of every row now. */
+const HELD = {
+  business: "SELECT to_jsonb(x) AS r FROM t_t1_v1 x",
+  cells: "SELECT to_jsonb(x) AS r FROM t_t1_v1__ver x WHERE rec_to IS NULL",
+  sources: "SELECT to_jsonb(x) AS r FROM base_sources x",
+  origins: "SELECT to_jsonb(x) AS r FROM row_origins x",
+  keys: "SELECT to_jsonb(x) AS r FROM entity_keys x",
+};
+const held = async (store = s.store) => {
+  const out: Record<string, string[]> = {};
+  for (const [name, sql] of Object.entries(HELD))
+    out[name] = (await store.read((tx) => tx.query<Any>(sql))).rows
+      .map((x) => JSON.stringify(x.r))
+      .sort();
+  return out;
+};
+const replayed = async () => {
+  const lines: string[] = [];
+  await s.store.read((tx) =>
+    writeExport(tx, { exportedAt: now() as never }, async (l) => {
+      lines.push(l.replace(/\n$/, ""));
+    }),
+  );
+  await ra.reset();
+  await importIntoStaging({ staging: ra.store, body: bodyOf(lines) });
+  return held(ra.store);
+};
+
+/** The tables in which the store differs from a replay of its log. */
+const differing = async () => {
+  await ra.reset();
+  const { mismatches } = await reconcileLog({ live: s.store, scratch: ra.store });
+  return [...new Set(mismatches.map((m) => m.table))];
+};
+
+const V = "t_t1_v1__ver";
+const DAMAGES: Record<string, readonly string[]> = {
+  "all its open cells lost": [`DELETE FROM ${V} WHERE rec_to IS NULL`],
+  "the open cells of the note lost": [
+    `DELETE FROM ${V} v WHERE rec_to IS NULL AND field_id = (SELECT max(field_id) FROM ${V})`,
+  ],
+  "its cells naming no giver": [
+    `UPDATE ${V} SET src_event = NULL, src_field = NULL, src_k = NULL WHERE rec_to IS NULL`,
+  ],
+  "a cell of its closed": [
+    `UPDATE ${V} SET rec_to = rec_from + 1 WHERE rec_to IS NULL AND field_id = (SELECT max(field_id) FROM ${V})`,
+  ],
+  "its cells opened later, by another write": [
+    `UPDATE ${V} SET rec_from = (SELECT max(seq) + 1 FROM log_events), src_event = 1
+     WHERE rec_to IS NULL`,
+  ],
+  "its row lost": ["DELETE FROM t_t1_v1"],
+  "its sources lost": ["DELETE FROM base_sources"],
+  "everything the tables hold of it lost": [
+    `DELETE FROM ${V}`,
+    "DELETE FROM t_t1_v1",
+    "DELETE FROM base_sources",
+    "DELETE FROM row_origins",
+  ],
+};
+
+const lose = async (sqls: readonly string[]) => {
+  for (const sql of sqls) {
+    const done = await s.store.write((tx) => tx.query(`${sql} RETURNING 1`));
+    expect(done.rows).not.toEqual([]);
+  }
+};
+const op = (kind: Kind, target: Op, set: Op): Op => ({
+  table: "budget",
+  ...target,
+  ...(kind === "state" ? { valid_from: "2026-03-25" } : {}),
+  set: { ...set, ...(kind === "event" ? { on: "2026-05-05" } : {}) },
+});
+/** Two rows three things were said of, the second waiting to be deleted. */
+const pendingOn = async (kind: Kind, more: readonly Op[] = [], third: readonly Op[] = []) => {
+  await draft([budget([AMOUNT, NOTE, ...third], kind), ...more]);
+  const sets = async (words: string, seen: readonly Any[], set: (n: number) => Op) =>
+    (
+      await w(
+        words,
+        seen.map((x, i) => ({
+          ...op(kind, x === null ? {} : { ...x.target, ver: x.ver }, set(i)),
+          intent: x === null ? "insert" : "update",
+        })),
+      )
+    ).ops;
+  const one = await sets("said one", [null, null], (i) => ({
+    amount: `a${i}`,
+    note: `n${i}`,
+    ...(third.length > 0 ? { more: `x${i}` } : {}),
+  }));
+  const two = await sets("said two", one, (i) => ({ amount: `b${i}` }));
+  const three = await sets("said three", two, (i) => ({ note: `m${i}` }));
+  return { id: (await drop("said two")).id, target: three[0].target };
+};
+const states = async () =>
+  (await rows("SELECT state FROM deletions ORDER BY confirmed_seq")).map((x) => x.state);
+const plan = (id: string) =>
+  s.store.read(async (tx) => planCancellation(tx, (await deletionRow(tx, id)) as never));
+const append = (of: CancellationPlan) =>
+  s.store.write((tx) =>
+    appendCancellation(tx, of, {
+      actor: "system" as never,
+      now: now() as never,
+      origin: "restore_cancel",
+    }),
+  );
+
+describe.each(["state", "event", "none"] as const)("on a table of kind %s", (kind) => {
+  it(
+    "whole: is cancelled",
+    async () => {
+      await end("cancelled", (await pendingOn(kind)).id);
+      expect(await held()).toEqual(await replayed());
+      await same();
+    },
+    T,
+  );
+  it.each(Object.keys(DAMAGES))(
+    "%s: is cancelled, and the rows are what the log gives",
+    async (damage) => {
+      const { id } = await pendingOn(kind);
+      await lose(DAMAGES[damage] as readonly string[]);
+      await end("cancelled", id);
+      expect(await states()).toEqual(["cancelled"]);
+      expect(await held()).toEqual(await replayed());
+      // The cells closed before are not put back: a comparison with a replay still tells that.
+      // Where only the business row was lost nothing stops: the row is written anew, and counted
+      // once more than it was taken off.
+      const own =
+        damage === "its row lost"
+          ? ["counts"]
+          : damage === "its sources lost"
+            ? []
+            : damage === "everything the tables hold of it lost"
+              ? ["t_t1_v1__ver"]
+              : [];
+      expect(await differing()).toEqual(own);
+    },
+    T,
+  );
+  it(
+    "goes on as any other: deleted from, that cancelled and carried out, and written to",
+    async () => {
+      const { id, target } = await pendingOn(kind);
+      await lose(DAMAGES["everything the tables hold of it lost"] as readonly string[]);
+      await end("cancelled", id);
+      await end("cancelled", (await drop("said three")).id);
+      await end("executed", (await drop("said three")).id);
+      expect(await holding(["m0", "m1"])).toEqual([]);
+      const seen: Any = await query(s.store, ctx(), { table: "budget" } as never);
+      const { ver } = seen.rows.find(
+        (x: Any) => (x.row ?? x.entity) === (target.row ?? target.entity),
+      );
+      await w("said four", [{ ...op(kind, { ...target, ver }, { note: "n4" }), intent: "update" }]);
+      expect(await states()).toEqual(["cancelled", "cancelled", "executed"]);
+      expect(await held()).toEqual(await replayed());
+    },
+    T,
+  );
+  // The note of the second is deleted, and then the third: its confirmation opens the first's amount.
+  it.each(["closed", "gone", "closed long before"])(
+    "a cell the last deletion of the row opened, %s: the earlier deletion is cancelled",
+    async (how) => {
+      await draft([budget([AMOUNT, NOTE], kind)]);
+      const one = await w("said one", [
+        { ...op(kind, {}, { amount: "a", note: "n" }), intent: "insert" },
+      ]);
+      const at = async (words: string, seen: Any, set: Op) => {
+        const next = seen.ops[0];
+        return w(words, [
+          { ...op(kind, { ...next.target, ver: next.ver }, set), intent: "update" },
+        ]);
+      };
+      const two = await at("said two", one, { note: "m" });
+      await at("said three", two, { amount: "b" });
+      const { id } = await drop("said two");
+      await drop("said three");
+      const open = `${V} WHERE rec_to IS NULL AND field_id = (SELECT min(field_id) FROM ${V} WHERE field_id LIKE 'f%')`;
+      await lose([
+        how === "gone"
+          ? `DELETE FROM ${open}`
+          : `UPDATE ${open.replace(" WHERE", ` SET rec_to = rec_from + ${how === "closed" ? 1 : 100} WHERE`)}`,
+      ]);
+      await end("cancelled", id);
+      // Not with an export, which leaves out what the later deletion lists.
+      expect(await differing()).toEqual([]);
+    },
+    T,
+  );
+  it(
+    "a deletion of what later writes cover: the row keeps the version it has",
+    async () => {
+      await draft([budget([AMOUNT, NOTE], kind)]);
+      let seen: Any = null;
+      for (const n of ["one", "two", "three"])
+        seen = (
+          await w(`said ${n}`, [
+            {
+              ...op(kind, seen === null ? {} : { ...seen.target, ver: seen.ver }, {
+                amount: n,
+                note: n,
+              }),
+              intent: seen === null ? "insert" : "update",
+            },
+          ])
+        ).ops[0];
+      const { id } = await drop("said two");
+      await lose(DAMAGES["all its open cells lost"] as readonly string[]);
+      await end("cancelled", id);
+      expect(await held()).toEqual(await replayed());
+      await w("said four", [
+        { ...op(kind, { ...seen.target, ver: seen.ver }, { note: "four" }), intent: "update" },
+      ]);
+      expect(await held()).toEqual(await replayed());
+    },
+    T,
+  );
+  const verOf = async () => {
+    const seen: Any = await query(s.store, ctx(), { table: "budget" } as never);
+    return seen.rows.map((x: Any) => x.ver);
+  };
+  /** One row, each of `sets` said of it in turn: one, two, three. */
+  const sayAll = async (sets: readonly Op[], third: readonly Op[] = []) => {
+    await draft([budget([AMOUNT, NOTE, ...third], kind)]);
+    let seen: Any = null;
+    for (const [i, set] of sets.entries())
+      seen = (
+        await w(`said ${["one", "two", "three"][i]}`, [
+          {
+            ...op(kind, seen === null ? {} : { ...seen.target, ver: seen.ver }, set),
+            intent: seen === null ? "insert" : "update",
+          },
+        ])
+      ).ops[0];
+    return seen;
+  };
+  it(
+    "older cells whose closing was lost: closed where they were, and the row keeps its version",
+    async () => {
+      const { ver } = await sayAll(["one", "two", "three"].map((n) => ({ amount: n, note: n })));
+      const { id } = await drop("said two");
+      await lose([
+        `UPDATE ${V} SET rec_to = NULL WHERE src_event = (SELECT min(src_event) FROM ${V})`,
+      ]);
+      await end("cancelled", id);
+      expect(await verOf()).toEqual([ver]);
+      expect(await held()).toEqual(await replayed());
+      expect(await differing()).toEqual([]);
+    },
+    T,
+  );
+  it(
+    "two open cells of one giver: one is left, and a later deletion of the row is carried out",
+    async () => {
+      const more = [text("more")];
+      await sayAll(
+        [{ amount: "a", note: "n", more: "x" }, { amount: "b" }, { note: "third" }],
+        more,
+      );
+      const { id } = await drop("said two");
+      const { id: other } = await drop("said three");
+      const field = (n: number) =>
+        `(SELECT DISTINCT field_id FROM ${V} WHERE field_id LIKE 'f%' ORDER BY 1 LIMIT 1 OFFSET ${n})`;
+      // The note as it was before the third, opened again by its deletion; and nothing of `more`.
+      await lose([
+        `UPDATE ${V} SET rec_to = NULL WHERE field_id = ${field(1)}
+           AND src_event = (SELECT min(src_event) FROM ${V}) AND rec_to IS NOT NULL`,
+        `DELETE FROM ${V} WHERE rec_to IS NULL AND field_id = ${field(2)}`,
+      ]);
+      await end("cancelled", id);
+      // Not with an export, which leaves out what the later deletion lists.
+      expect(await differing()).toEqual([]);
+      await end("executed", other);
+      expect(await holding(["third"])).toEqual([]);
+      expect(await held()).toEqual(await replayed());
+    },
+    T,
+  );
+  it(
+    "is cancelled again by a restore as well",
+    async () => {
+      const { id } = await pendingOn(kind);
+      await lose(DAMAGES["all its open cells lost"] as readonly string[]);
+      const told: number[] = [];
+      const off = (s.store as Any).listen((heads: Any) =>
+        told.push(...heads.map((x: Any) => x.seq)),
+      );
+      const { settledAgain, seq } = await append(await plan(id));
+      off();
+      expect(settledAgain).toBe(2);
+      // Who waits on the log is told of it once, not of the try taken back as well.
+      expect(told.filter((x) => x === seq)).toEqual([seq]);
+      expect(await held()).toEqual(await replayed());
+    },
+    T,
+  );
+  // As a defect of this kernel would have it: a replay of the log would stop at such an event.
+  it.each(["whole", "damaged"])(
+    "a cancellation that does not list what it changes stops, the rows %s, and changes nothing",
+    async (is) => {
+      const { id } = await pendingOn(kind);
+      const of = await plan(id);
+      const [first, ...rest] = of.rows as readonly Any[];
+      const silent = { ...first.result.result, stretches: [] };
+      const wrong = {
+        ...of,
+        rows: [{ ...first, result: { ...first.result, result: silent } }, ...rest],
+      };
+      if (is === "damaged") await lose(DAMAGES["all its open cells lost"] as readonly string[]);
+      const all = async () => [
+        await held(),
+        await rows("SELECT count(*)::int AS n FROM log_events"),
+      ];
+      const before = await all();
+      await expect(append(wrong as never)).rejects.toThrow("but is not listed");
+      expect(await all()).toEqual(before);
+      expect(await states()).toEqual(["pending"]);
+    },
+    T,
+  );
+});
+
+it(
+  "a value changed where cells are lost: the row is what the log gives",
+  async () => {
+    const { id } = await pendingOn("state", [], [text("more")]);
+    await lose([
+      `UPDATE ${V} SET f_f3 = 'wrong' WHERE rec_to IS NULL AND field_id = 'f3'`,
+      `DELETE FROM ${V} WHERE rec_to IS NULL AND field_id = 'f2'`,
+    ]);
+    await end("cancelled", id);
+    expect(JSON.stringify(await held())).not.toContain("wrong");
+    expect(await held()).toEqual(await replayed());
+  },
+  T,
+);
+
+it(
+  "a derived table is worked out from the rows put right",
+  async () => {
+    const { id } = await pendingOn("none", [
+      {
+        name: "by_amount",
+        kind: "derived",
+        description: "how many of each amount",
+        rule: {
+          sql: "SELECT amount, count(*) AS n FROM budget GROUP BY amount",
+          time_dependency: "none",
+        },
+        fields: [
+          { name: "amount", description: "the amount" },
+          { name: "n", description: "how many" },
+        ],
+      },
+    ]);
+    await lose(DAMAGES["everything the tables hold of it lost"] as readonly string[]);
+    await end("cancelled", id);
+    const read: Any = await query(s.store, ctx(), { table: "by_amount" } as never);
+    expect(read.rows.map((x: Any) => x.values.amount).sort()).toEqual(["b0", "b1"]);
+    expect(await held()).toEqual(await replayed());
+  },
+  T,
+);
+
+it(
+  "where the rows cannot be put right, the refusal says when the deletion is carried out",
+  async () => {
+    const { id } = await pendingOn("state");
+    await lose([`DELETE FROM ${V} WHERE rec_to IS NULL AND field_id = 'f2'`]);
+    // As a storage that takes no more cells would have it.
+    await s.store.write((tx) =>
+      tx.query(`ALTER TABLE ${V} ADD CONSTRAINT full_up CHECK (rec_from < 0) NOT VALID`),
+    );
+    const [d] = await rows("SELECT due_at FROM deletions");
+    await expect(end("cancelled", id)).rejects.toMatchObject({
+      message: expect.stringContaining(d.due_at),
+      detail: { reason: "not_implemented", kind: "row_changes_unlisted" },
+    });
+    expect(await states()).toEqual(["pending"]);
+  },
+  T,
+);
+
+it(
+  "an entity with a key: found by it again",
+  async () => {
+    await draft([{ ...budget([AMOUNT, NOTE]), entity_key: ["amount"] }]);
+    const by = {
+      table: "budget",
+      entity_key: { amount: "a" },
+      valid_from: "2026-03-25",
+      intent: "update",
+    };
+    await w("said one", [{ ...by, set: { note: "n" } }]);
+    await w("said two", [{ ...by, set: { note: "m" } }]);
+    const { id } = await drop("said two");
+    const whole = await held();
+    expect(whole["keys"]).toHaveLength(1);
+    // The register of first creations is left: the key alone is lost with the cells.
+    await lose([`DELETE FROM ${V} WHERE rec_to IS NULL`, "DELETE FROM entity_keys"]);
+    await end("cancelled", id);
+    expect((await held())["keys"]).toHaveLength(1);
+    expect(await held()).toEqual(await replayed());
+    expect(await differing()).toEqual([]);
+  },
+  T,
+);
+
+// The rebuild opens no cell for the field it adds, on a row it does not fill: the write after it does.
+it(
+  "a cell without a value of a field added since is that of the write after the rebuild",
+  async () => {
+    await draft([budget([AMOUNT, NOTE], "none")]);
+    const { target, ver } = (
+      await w("said one", [{ table: "budget", set: { amount: "a" }, intent: "insert" }])
+    ).ops[0];
+    await w("said two", [{ table: "budget", ...target, ver, intent: "revoke" }]);
+    await draft([budget([AMOUNT, NOTE, FILLED], "none")]);
+    await w("said three", [
+      { table: "budget", ...target, ver, set: { amount: "b" }, intent: "update" },
+    ]);
+    await same();
+  },
+  T,
+);
