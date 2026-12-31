@@ -309,7 +309,8 @@ it(
     await button(other, s.signOut).click();
     await signedOut(other).waitFor();
     await show(page, "visible");
-    await signedOut(page).waitFor();
+    // What a link shows to somebody who is not signed in.
+    await page.getByRole("heading", { name: "Sign in to view" }).waitFor();
     expect(went).toHaveLength(2);
     store().addressExpired = false;
     store().signedOut = false;
