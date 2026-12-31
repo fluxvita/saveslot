@@ -222,6 +222,140 @@ describe("a handle is bound to the dependent rows its preview tells of", () => {
   );
 });
 
+describe("what a mark would be is not told, a deletion carried out having erased what it goes by", () => {
+  const HOUR = 3_600_000;
+  const days = { fields: ["word"], valid_during: NOVEMBER };
+  const removeSources = async (...sources: string[]) =>
+    confirm(await previewDeletion(s.store, { sources }));
+  const execute = (d: Any) =>
+    executeDeletion(s.store, anchor, {
+      tenant: TENANT,
+      id: d.deletion.id,
+      now: instant(),
+    } as never);
+
+  it(
+    "what it saw erased, its days listed by two deletions, one before and one after: since the cancellation",
+    async () => {
+      const t = await insert("things", { word: "a" }, { valid_from: "2026-10-01" });
+      const x = await change("things", t, { word: "c" }, NOVEMBER);
+      const y = await change("things", t, { word: "a" }, NOVEMBER);
+      // Its days rest on two sources, each deleted by itself.
+      const r: Any = await write(s.store, ctx(), {
+        sv: 1,
+        evidence: ["one", "two"].map((w) => ({ kind: "user_message", text: `plan ${w}` })),
+        ops: [
+          {
+            table: "plans",
+            intent: "insert",
+            set: { title: "t" },
+            ...on("things", t, y.ver, days),
+          },
+        ],
+      } as never);
+      const p = { op: r.seq } as Written;
+      const [one, two] = (
+        await rows(
+          "SELECT s.source_id AS id FROM sources s JOIN log_events e ON e.seq = s.seq WHERE e.op = $1 ORDER BY s.seq",
+          [r.seq],
+        )
+      ).map((z) => z.id);
+      const d1 = await removeSources(one);
+      clock += HOUR;
+      // The value is what the first write gave: none is moved, and what was seen is being deleted.
+      const e = await removeSources(x.source, y.source);
+      clock += 15 * HOUR;
+      const d2 = await removeSources(two);
+      expect(await mark(p)).toEqual({ state: "current", reason: null, since: null });
+      // Without the first, its days went when what it saw was being deleted already: not comparable.
+      await cancel(d1);
+      expect(await mark(p)).toEqual({ state: "changed", reason: "deleted", since: d2.seq });
+      clock += 12 * HOUR;
+      await execute(e);
+      const c = await cancel(d2);
+      expect(await mark(p)).toEqual({ state: "changed", reason: "deleted", since: c });
+      await same();
+    },
+    T,
+  );
+
+  it(
+    "since the cancellation of a deletion of its days alone, taken off and given back: since the later one",
+    async () => {
+      const JANUARY = ["2027-01-01", "2027-02-01"] as const;
+      const t = await insert("things", { word: "a" }, { valid_from: "2026-10-01" });
+      const p = await insert("plans", {}, on("things", t, t.ver, days));
+      const memo = await change("things", t, { memo: "m" }, NOVEMBER);
+      const x = await change("things", t, { word: "c" }, ["2026-12-01", "2027-01-01"]);
+      await change("things", t, { word: "c" }, JANUARY);
+      const d0 = await remove(memo);
+      clock += HOUR;
+      const e = await remove(x);
+      clock += 15 * HOUR;
+      const d1 = await remove(p);
+      expect(await mark(p)).toEqual({ state: "changed", reason: "deleted", since: d1.seq });
+      await cancel(d0);
+      clock += 12 * HOUR;
+      await execute(e);
+      const c1 = await cancel(d1);
+      expect(await mark(p)).toEqual({ state: "changed", reason: "deleted", since: c1 });
+      await same();
+      // As it was seen on the whole time line: a deletion of its days takes the mark off.
+      await change("things", t, { word: "a" }, JANUARY);
+      const d2 = await remove(p);
+      expect(await mark(p)).toEqual({ state: "current", reason: null, since: null });
+      // Replay takes a mark since a cancellation only where that one touched the row.
+      const c2 = await cancel(d2);
+      expect(await mark(p)).toEqual({ state: "changed", reason: "deleted", since: c2 });
+      await same();
+    },
+    T,
+  );
+});
+
+it(
+  "a constant filled in while a deletion of its days alone is pending: cancelled, the mark is as it was",
+  async () => {
+    const t = await insert("things", { word: "a" }, { valid_from: "2026-10-01" });
+    await change("things", t, { note: "n" }, NOVEMBER);
+    const p = await insert(
+      "plans",
+      {},
+      on("things", t, t.ver, { fields: ["memo"], valid_during: NOVEMBER }),
+    );
+    const d = await remove(p);
+    const r: Any = await schemaDraft(s.store, ctx(), {
+      document: {
+        slot: "home",
+        base_version: 1,
+        timezone: "UTC",
+        tables: tables().map((x) =>
+          x.name === "things"
+            ? {
+                ...x,
+                fields: x.fields.map((y) =>
+                  y.name === "memo" ? { ...y, required: true, backfill: { const: "k" } } : y,
+                ),
+              }
+            : x,
+        ),
+      },
+    } as never);
+    if (r.outcome === "pending")
+      await resolve(s.store, ctx(), {
+        id: r.item.id,
+        decision: "confirm",
+        item_ver: r.item.item_ver,
+      } as never);
+    const was = { state: "current", reason: null, since: null };
+    expect(await mark(p)).toEqual(was);
+    await cancel(d);
+    expect(await mark(p)).toEqual(was);
+    await same();
+  },
+  T,
+);
+
 describe("a field declared was dropped since: the mark stays", () => {
   const dropWord = async (): Promise<number> => {
     const [slot] = await rows("SELECT current_sv::int AS sv FROM slots");
