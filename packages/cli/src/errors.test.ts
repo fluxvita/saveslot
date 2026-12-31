@@ -447,6 +447,26 @@ describe("an error's text (06 §6.3)", () => {
     );
   });
 
+  it("an Artifact's query refused: what `sql` says of it, inside the boundary", () => {
+    const e = new ContractCallError(422, {
+      code: "validation_failed",
+      reason: "artifact",
+      message: "the Spec does not validate",
+      details: [
+        {
+          path: "/queries/a/sql",
+          code: "query_failed",
+          sql_reason: "function",
+          line: 1,
+          sql_message: "concat(): its result is not determined by the data",
+        },
+      ],
+    });
+    expect(text(e).split("\n")).toContain(
+      `  query_failed (${TEXTS.detailSqlReason} function, 「concat(): its result is not determined by the data」)${TEXTS.detail} path 「/queries/a/sql」, line 1`,
+    );
+  });
+
   it("a write's stretches without a value: open at the start, all time, a moment; the values inside", () => {
     const gap = (valid: Record<string, unknown>) => ({
       op: 1,

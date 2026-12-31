@@ -827,6 +827,20 @@ export const ERRORS: Readonly<Record<string, Record<string, unknown>>> = {
     ],
     message: "a linked table's target does not resolve",
   },
+  error_query_failed: {
+    code: "validation_failed",
+    reason: "artifact",
+    details: [
+      {
+        path: "/queries/a/sql",
+        code: "query_failed",
+        sql_reason: "function",
+        line: 1,
+        sql_message: "concat(): its result is not determined by the data",
+      },
+    ],
+    message: "the Spec does not validate",
+  },
   error_unknown_table: {
     param: "table",
     name: "expensez",

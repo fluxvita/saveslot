@@ -5681,6 +5681,8 @@ function errorLines(error: R, now: Date, takes: Takes): Line[] {
         : []),
       ...(x["line"] !== undefined ? [t`line ${count(x["line"])}`] : []),
       ...(x["sql_reason"] !== undefined ? [t`${codeIn(x["sql_reason"], SQL_REASON)}`] : []),
+      // What `sql` says of an Artifact's query: it can quote the SQL's names, so inside the boundary.
+      ...(x["sql_message"] !== undefined ? [t`${untrusted(String(x["sql_message"]))}`] : []),
       // A binding's query as it is (04-contract-types §9 `columns`): what the block can bind to.
       ...(arr(x["columns"]).length > 0
         ? [

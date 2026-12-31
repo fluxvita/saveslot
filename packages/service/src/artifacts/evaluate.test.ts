@@ -2,8 +2,9 @@
 // checks (§7): what is cut, and what is counted. Fictional data.
 
 import type { QueryOutcome } from "@fluxvita/saveslot-contract";
+import { ReadError } from "@fluxvita/saveslot-kernel";
 import { describe, expect, it } from "vitest";
-import { boundColumns, columnsOf, cutToSize } from "./evaluate.ts";
+import { boundColumns, columnsOf, cutToSize, failureOf } from "./evaluate.ts";
 import { CheckIntervals } from "./interval.ts";
 import { readsOnlyTheLog } from "./reads.ts";
 
@@ -106,6 +107,37 @@ describe("readsOnlyTheLog", () => {
     ["rules depending on each other, over nothing else", ["t7"], true],
   ])("%s", (_n, read, ok) => {
     expect(readsOnlyTheLog(tables, read)).toBe(ok);
+  });
+});
+
+describe("failureOf", () => {
+  it("says what the read says of the SQL, and the fix", () => {
+    const e = new ReadError("sql_rejected", "concat(): not determined", {
+      reason: "function",
+      line: 1,
+      suggestion: "join text with ||",
+    });
+    expect(failureOf(e)).toEqual({
+      code: "sql_rejected",
+      reason: "function",
+      line: 1,
+      message: "concat(): not determined",
+      suggestion: "join text with ||",
+    });
+  });
+
+  it("gives no words of a timeout, nor of a fault of our own, as `sql` gives none", () => {
+    expect(failureOf(new ReadError("sql_timeout", "over 5 s"))).toEqual({ code: "sql_timeout" });
+    const role = "restricted SQL would run with another role";
+    expect(failureOf(new ReadError("internal", role))).toEqual({ code: "internal" });
+    expect(failureOf(new ReadError("internal", role, { reason: "inconsistent" }))).toEqual({
+      code: "internal",
+      reason: "inconsistent",
+    });
+    // Told by `sql` too, as `not_in_this_version`.
+    expect(
+      failureOf(new ReadError("internal", "a path not built yet", { reason: "not_implemented" })),
+    ).toMatchObject({ message: "a path not built yet" });
   });
 });
 

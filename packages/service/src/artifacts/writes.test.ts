@@ -298,6 +298,24 @@ describe("artifact.create", () => {
           sql_reason: "unknown_name",
         }),
       ]);
+      // Said as `sql` says it of the same SQL, so that the Spec can be put right from it alone.
+      const concat = { sql: "SELECT concat('#', amount) AS x FROM spend" };
+      const said = await refusal(
+        artifactCreate(
+          call({ slot: "money", spec: { ...SPEND, queries: { ...SPEND.queries, daily: concat } } }),
+        ),
+      );
+      expect((said as Loose).details).toEqual([
+        {
+          path: "/queries/daily/sql",
+          code: "query_failed",
+          sql_reason: "function",
+          line: 1,
+          sql_message: expect.stringMatching(/^concat\(\): ./),
+          suggestion:
+            "join text with ||; it takes text only, so select a number as a column of its own",
+        },
+      ]);
       const missing = {
         ...SPEND,
         blocks: [{ ...SPEND.blocks[0], items: [{ label: "Spent", column: "sum" }] }],
