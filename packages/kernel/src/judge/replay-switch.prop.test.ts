@@ -1180,41 +1180,79 @@ describe("a state table, two switches each filling a constant", () => {
 
   // Whether another write cut a source in two says nothing of who states a day: what was taken has
   // the same days with it and without. The write that cuts has days nobody else has.
-  it("a write that only cuts a source moves no end of what was taken", () => {
-    const h = new Hits(0.01);
-    const odd = ["2026-11-03", "2026-11-05", "2026-11-07", "2026-11-09"] as const;
-    const even = ["2026-11-02", "2026-11-04", "2026-11-06", "2026-11-08"] as const;
-    fc.assert(
-      fc.property(
-        fc.record({
-          to: fc.option(fc.constantFrom(...odd), { nil: undefined }),
-          value: fc.constantFrom("1", "3"),
-          putBack: fc.boolean(),
-          end: fc.constantFrom(...odd),
-          over: fc.constantFrom(...odd),
-          source: fc.constantFrom("S4", "S7"),
-        }),
-        fc.uniqueArray(fc.constantFrom(...even), { minLength: 2, maxLength: 2 }),
-        fc.constantFrom("S1", "S4", "S7", "S8", "S10"),
-        h.track((o, cut, deleted) => {
-          const own = days("2026-11-01", o.to);
-          const [from, to] = [...cut].sort() as [string, string];
-          fc.pre(o.source !== deleted || deleted !== "S4");
-          // There S2 is written over S4 and an undo puts both back: it must leave S4 both its ends.
-          fc.pre(!o.putBack || (from > "2026-11-02" && to < (o.to ?? "2026-12-01")));
-          const history = (c?: readonly [string, string]) => cutHistory({ ...o, own, cut: c });
-          const lands = (c?: readonly [string, string]) =>
-            deletedAfterFilling(requiring(), history(c).all, history(c).fill, deleted)
-              ?.items.filter((x) => x.target === F2)
-              .map((x) => [x.event, x.status, x.valid]);
-          const whole = lands();
-          expect(lands([from, to])).toEqual(whole);
-          if (o.to === o.end && to < o.end && deleted === "S7") h.hit();
-        }),
-      ),
-      { numRuns: propRuns(300) },
-    );
-    h.check();
+  describe("a write that only cuts a source moves no end of what was taken", () => {
+    const ODD = ["2026-11-03", "2026-11-05", "2026-11-07", "2026-11-09"] as const;
+    const EVEN = ["2026-11-02", "2026-11-04", "2026-11-06", "2026-11-08"] as const;
+    type Day = (typeof ODD)[number];
+    interface Shape {
+      readonly to: Day | undefined;
+      readonly value: "1" | "3";
+      readonly putBack: boolean;
+      readonly end: Day;
+      readonly over: Day;
+      readonly source: "S4" | "S7";
+    }
+    /** An undo that puts S2 back over S4 as well has to leave S4 both its ends. */
+    const possible = (o: Shape, [from, to]: readonly [string, string]) =>
+      !o.putBack || (from > "2026-11-02" && to < (o.to ?? "2026-12-01"));
+    /** The source ends where the other write does, and is cut before that. */
+    const cutBeforeEnd = (o: Shape, [, to]: readonly [string, string]) =>
+      o.to === o.end && to < o.end;
+    const check = (o: Shape, cut: readonly [string, string], deleted: string) => {
+      const own = days("2026-11-01", o.to);
+      const lands = (c?: readonly [string, string]) => {
+        const h = cutHistory({ ...o, own, cut: c });
+        return deletedAfterFilling(requiring(), h.all, h.fill, deleted)
+          ?.items.filter((x) => x.target === F2)
+          .map((x) => [x.event, x.status, x.valid]);
+      };
+      expect(lands(cut), JSON.stringify({ ...o, cut, deleted })).toEqual(lands());
+    };
+
+    it("cut before the end two of them have, S7 deleted: every such case", () => {
+      let cases = 0;
+      for (const to of ODD)
+        for (const value of ["1", "3"] as const)
+          for (const putBack of [false, true])
+            for (const over of ODD)
+              for (const source of ["S4", "S7"] as const)
+                for (const a of EVEN)
+                  for (const b of EVEN.filter((x) => x > a)) {
+                    const o: Shape = { to, value, putBack, end: to, over, source };
+                    if (!cutBeforeEnd(o, [a, b]) || !possible(o, [a, b])) continue;
+                    check(o, [a, b], "S7");
+                    cases++;
+                  }
+      expect(cases).toBe(224);
+    });
+
+    it("any of them, any source deleted", () => {
+      // The cases that matter most are all above: this only guards against the generator degrading.
+      const h = new Hits(0.02);
+      fc.assert(
+        fc.property(
+          fc.record({
+            to: fc.option(fc.constantFrom(...ODD), { nil: undefined }),
+            value: fc.constantFrom("1" as const, "3" as const),
+            putBack: fc.boolean(),
+            end: fc.constantFrom(...ODD),
+            over: fc.constantFrom(...ODD),
+            source: fc.constantFrom("S4" as const, "S7" as const),
+          }),
+          fc.uniqueArray(fc.constantFrom(...EVEN), { minLength: 2, maxLength: 2 }),
+          fc.constantFrom("S1", "S4", "S7", "S8", "S10"),
+          h.track((o, picked, deleted) => {
+            const cut = [...picked].sort() as unknown as readonly [string, string];
+            fc.pre(o.source !== deleted || deleted !== "S4");
+            fc.pre(possible(o, cut));
+            check(o, cut, deleted);
+            if (cutBeforeEnd(o, cut)) h.hit();
+          }),
+        ),
+        { numRuns: propRuns(300) },
+      );
+      h.check();
+    });
   });
 
   // The undo confirmed last puts the revoke of S5 back up to 11-09, where the revoke of S9 begins.
