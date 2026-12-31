@@ -2760,7 +2760,8 @@ interface LogVerifyResult {
       };
   /** State tables only: periods where a deletion let a choice made in a conflict (take_candidate, take_previous) stand over another write, as they read now. The deletion listed them in its preview (now_overridden).
    *  None is wrong by itself: a person says which value is right. A deletion that was cancelled gives none, nor does a period written again since.
-   *  The write covered was made after what the choice took and before the choice, is still there and in effect, and says another value; the latest such write is given. */
+   *  The write covered was made before the choice, is still there and in effect, and says another value. Days something was said about since the choice are left out. A revoke the choice covers is not listed: the preview has it.
+   *  The days given are ones a write that is still there states, never one that only what was deleted stated: a period may be longer for that than the days covered, and is then not certain. */
   covered?:             // given from 0.7.2; earlier services do not have it
     | { failed: true }    // could not be worked out; the rest of the result stands
     | {
@@ -2773,7 +2774,7 @@ interface LogVerifyResult {
           deletion: ItemId;
           now: Value | null;              // what reads there now
           covered: { seq: number; at: Instant; value: Value | null };   // the write covered: its operation, its time and its value
-          /** false: what read there before the deletion is no longer kept, as once the deletion is carried out. The choice may have given some of these days, or all of them, before it. */
+          /** true: on the whole period the write covered read before the deletion, and the choice right after it. false: that cannot be shown, as once the deletion is carried out, where the store has not the content of what it deletes (after an import), or for a part of the period only. The choice may have given some of these days, or all of them, before the deletion. */
           certain: boolean;
           converted_since?: true;         // the field's type, dimension, unit or precision changed after the write: its value is given as written
         }>;

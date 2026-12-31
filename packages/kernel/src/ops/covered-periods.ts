@@ -4,14 +4,19 @@
 // (`now_overridden`). None is wrong by itself: which value is right, a person says. Reads only.
 //
 // From the tables and the log, with no replay. On each stretch a choice gives now, whose item a
-// deletion not cancelled gave again: the latest write of the field that is still in effect there, was made
-// after what the choice took and before the choice, and says another value.
+// deletion not cancelled gave again: a write of the field that is still in effect there and says
+// another value, and no write since the choice says anything there. A revoke covered is not listed.
 //
-// `certain`: the version table still has what read there before the deletion, and the choice did not
-// give it. Where the choice gave it already, nothing was covered and nothing is listed. Carrying a
-// deletion out clears that history, and with it the days the choice was made for: what the choice
-// covered from the start cannot be told then, and is listed too, not certain. More is listed, never
-// less, but for a write whose own content was deleted since: nothing of it is left to give.
+// `certain`: on the whole of the period, what read right before the deletion was that write, and
+// right after it the choice, by the version table. Not certain wherever that cannot be shown: the deletion was carried out, which
+// clears the history; the store no longer has the content of a block the deletion lists, as after an
+// import; it holds for a part only. More is listed, never less, but for a write whose own content
+// was deleted since: nothing of it is left to give.
+//
+// A period is cut only at days a write that is still there states: the ends of the items there now,
+// and those the writes recorded. A recorded interval that rests on what a deletion takes is a block
+// it lists, not read here. Those of the version table may be days that only what was deleted stated,
+// and are never given.
 
 import {
   type CompiledBaseTable,
@@ -20,14 +25,18 @@ import {
 } from "@fluxvita/saveslot-contract-core";
 import { convertingSwitches } from "../delete/left-in-entries.ts";
 import type { CoveredPeriodEntry } from "../log/verify.ts";
+import { cellValue, rowCellsAsOf } from "../read/item-state.ts";
 import { visibleSlots } from "../read/slots.ts";
 import type { ReadTx } from "../store/ports.ts";
-import { READABLE_CONTENT } from "../store/readable-content.ts";
+import { READABLE_CONTENT, readableContentOf } from "../store/readable-content.ts";
 import { restoreCount } from "../store/restore-point.ts";
+import { valueOut } from "../time/index.ts";
 import { verOf, versionsAt } from "./deletion.ts";
 
 /** The most entries `log.verify` lists; `total` counts them all. */
 const LISTED_MAX = 100;
+/** Every operation so far. */
+const NOW = Number.MAX_SAFE_INTEGER;
 
 type Until = string | null;
 interface Stretch {
@@ -35,7 +44,7 @@ interface Stretch {
   readonly to: Until;
 }
 
-/** One pair of a stretch a choice gives now and a write below it. */
+/** A stretch a choice gives now, with an item of the field on the entity. */
 interface Pair extends Stretch {
   row_id: string;
   field_id: string;
@@ -45,23 +54,29 @@ interface Pair extends Stretch {
   write: unknown;
   op: unknown;
   at: string;
+  status: string;
   value: string | null;
   write_from: string | null;
   write_to: string | null;
   reverted: string | null;
+  /** Made after what the choice took: what the choice covers though it was said later. */
+  since: boolean;
 }
 
-/** What read on a stretch right before a deletion. */
-interface Before extends Stretch {
+/** What read on a stretch right before a deletion, right after it, or both. */
+interface Around extends Stretch {
   row_id: string;
   field_id: string;
   confirmed: unknown;
   src_event: unknown;
+  before: boolean;
+  after: boolean;
 }
 
 interface Deletion {
   readonly id: string;
   readonly confirmed: number;
+  readonly state: string;
 }
 
 const body = (s: string | null): JsonValue | undefined =>
@@ -96,19 +111,24 @@ const block = (b: string) =>
 
 async function pairsOf(tx: ReadTx, table: CompiledBaseTable): Promise<readonly Pair[]> {
   const { cell, stored } = bounds(table);
+  const base = (path: string, key: string) =>
+    `(t.path = '${path}' AND t.body::jsonb ->> '${key}' IS NOT NULL)`;
   const r = await tx.query<Pair>(
     `SELECT v.row_id, v.field_id, ${cell("v.valid_from")} AS "from", ${cell("v.valid_to")} AS "to",
        v.src_event AS choice, ce.op AS choice_op, ${block("ci")} AS now,
-       b.event_seq AS write, we.op, we.at, ${block("b")} AS value,
-       ${stored("b.valid_from")} AS write_from, ${stored("b.valid_to")} AS write_to, b.reverted
+       b.event_seq AS write, we.op, we.at, b.status, ${block("b")} AS value,
+       ${stored("b.valid_from")} AS write_from, ${stored("b.valid_to")} AS write_to, b.reverted,
+       CASE WHEN t.path = 'take' AND ci.carried_event IS NOT NULL THEN b.event_seq > ci.carried_event
+         ELSE we.op > COALESCE(t.body::jsonb ->> 'merge_base_op', t.body::jsonb ->> 'as_of_op')::bigint
+       END AS since
      FROM "${table.physical.table}__ver" v
-     JOIN ${READABLE_CONTENT} t ON t.seq = v.src_event AND t.path = 'take' AND t.body IS NOT NULL
+     JOIN ${READABLE_CONTENT} t ON t.seq = v.src_event
+       AND (${base("take", "merge_base_op")} OR ${base("revert", "as_of_op")})
      JOIN log_events ce ON ce.seq = v.src_event
      JOIN base_sources ci ON ci.event_seq = v.src_event AND ci.row_id = v.row_id
        AND ci.field_id = v.src_field AND ci.k = v.src_k AND ci.n = 0
      JOIN base_sources b ON b.row_id = v.row_id AND b.field_id = v.field_id AND b.n = 0
-       AND b.status IN ('applied', 'corroborated') AND b.event_seq < v.src_event
-       AND b.event_seq > COALESCE(ci.carried_event, (t.body::jsonb ->> 'merge_base_op')::bigint)
+       AND b.status IN ('applied', 'corroborated', 'candidate') AND b.event_seq <> v.src_event
      JOIN log_events we ON we.seq = b.event_seq AND we.type = 'write.base'
      WHERE v.rec_to IS NULL AND v.field_id <> 'existence'
      ORDER BY v.row_id, v.field_id, v.valid_from, b.event_seq DESC, b.k`,
@@ -116,54 +136,99 @@ async function pairsOf(tx: ReadTx, table: CompiledBaseTable): Promise<readonly P
   return r.rows;
 }
 
-/**
- * The deletions not cancelled that gave a choice's item again, by `<row>/<field>/<choice>`, in the
- * order of the log. One whose block was cleared since does not say which item it was: it counts for
- * every choice on the rows it lists.
- */
+/** The deletions that gave a choice's item again, in the order of the log, the cancelled ones too. */
 async function givenAgain(tx: ReadTx, table: string): Promise<(p: Pair) => Deletion[]> {
-  const r = await tx.query<{ id: string; confirmed: unknown; row_id: string; body: string | null }>(
-    `SELECT d.id, d.confirmed_seq AS confirmed, t.body::jsonb ->> 'entity' AS row_id, x.body
+  const r = await tx.query<{ id: string; confirmed: unknown; state: string; body: string | null }>(
+    `SELECT d.id, d.confirmed_seq AS confirmed, d.state, x.body
      FROM deletions d
-     JOIN ${READABLE_CONTENT} t ON t.seq = d.confirmed_seq AND t.path LIKE 'results/%/target'
-       AND t.body::jsonb ->> 'table' = $1
      JOIN ${READABLE_CONTENT} x ON x.seq = d.confirmed_seq AND x.path LIKE 'restated/%'
-     WHERE d.kind <> 'slot' AND d.state <> 'cancelled' ORDER BY d.confirmed_seq`,
-    [table],
+     WHERE d.kind <> 'slot' ORDER BY d.confirmed_seq`,
   );
-  const by = new Map<string, Deletion[]>();
-  for (const x of r.rows) {
-    const item =
-      x.body === null ? undefined : (JSON.parse(x.body) as { event: number; field?: string });
-    const key = `${x.row_id}/${item === undefined ? "" : `${item.field}/${item.event}`}`;
-    const ds = by.get(key) ?? [];
-    if (ds.at(-1)?.id !== x.id) ds.push({ id: x.id, confirmed: Number(x.confirmed) });
-    by.set(key, ds);
+  // An event is of one entity: the item alone says which.
+  const byItem = new Map<string, Deletion[]>();
+  // A block cleared since does not say which item it was: it counts for every choice on the
+  // entities its deletion lists.
+  const cleared = new Map<number, Deletion>();
+  const add = (at: Map<string, Deletion[]>, key: string, d: Deletion) => {
+    const ds = at.get(key) ?? [];
+    if (ds.at(-1)?.confirmed !== d.confirmed) at.set(key, [...ds, d]);
+  };
+  for (const { body: x, ...row } of r.rows) {
+    const d = { ...row, confirmed: Number(row.confirmed) };
+    if (x === null) cleared.set(d.confirmed, d);
+    else {
+      const item = JSON.parse(x) as { event: number; field?: string };
+      add(byItem, `${item.event}/${item.field}`, d);
+    }
   }
-  return (p) =>
-    [
-      ...(by.get(`${p.row_id}/${p.field_id}/${Number(p.choice)}`) ?? []),
-      ...(by.get(`${p.row_id}/`) ?? []),
-    ].sort((a, b) => a.confirmed - b.confirmed);
+  const byRow = new Map<string, Deletion[]>();
+  if (cleared.size > 0) {
+    const rows = await tx.query<{ seq: unknown; row_id: string }>(
+      `SELECT t.seq, t.body::jsonb ->> 'entity' AS row_id FROM ${READABLE_CONTENT} t
+       WHERE t.seq = ANY($1) AND t.path LIKE 'results/%/target' AND t.body::jsonb ->> 'table' = $2
+       ORDER BY t.seq`,
+      [[...cleared.keys()], table] as never,
+    );
+    for (const x of rows.rows) add(byRow, x.row_id, cleared.get(Number(x.seq)) as Deletion);
+  }
+  return (p) => {
+    const own = byItem.get(`${Number(p.choice)}/${p.field_id}`) ?? [];
+    const known = new Set(own.map((d) => d.confirmed));
+    return [...own, ...(byRow.get(p.row_id) ?? []).filter((d) => !known.has(d.confirmed))].sort(
+      (a, b) => a.confirmed - b.confirmed,
+    );
+  };
 }
 
-/** What read on each row right before each of the deletions that gave a choice there again. */
-async function readBefore(
+/** Of the deletions given by `confirmed`: those that list a block whose content is not in the store. */
+async function withoutContent(tx: ReadTx, confirmed: readonly number[]): Promise<Set<number>> {
+  const r = await tx.query<{ seq: unknown }>(
+    `SELECT DISTINCT p.deletion_seq AS seq FROM pending_blocks p
+     LEFT JOIN ${READABLE_CONTENT} c ON c.seq = p.seq AND c.path = p.path
+     WHERE p.deletion_seq = ANY($1) AND c.held IS NOT TRUE`,
+    [confirmed] as never,
+  );
+  return new Set(r.rows.map((x) => Number(x.seq)));
+}
+
+/** What read on each row right before and right after each deletion that gave a choice there again. */
+async function readAround(
   tx: ReadTx,
   table: CompiledBaseTable,
   at: readonly { readonly row: string; readonly confirmed: number }[],
-): Promise<readonly Before[]> {
+): Promise<readonly Around[]> {
   const { cell } = bounds(table);
-  const r = await tx.query<Before>(
+  const r = await tx.query<Around>(
     `SELECT v.row_id, v.field_id, x.confirmed, v.src_event,
+       v.rec_from < x.confirmed AS before, v.rec_to IS NULL OR v.rec_to > x.confirmed AS after,
        ${cell("v.valid_from")} AS "from", ${cell("v.valid_to")} AS "to"
      FROM "${table.physical.table}__ver" v
      JOIN unnest($1::text[], $2::bigint[]) AS x(row_id, confirmed) ON v.row_id = x.row_id
-       AND v.rec_from < x.confirmed AND (v.rec_to IS NULL OR v.rec_to >= x.confirmed)
+       AND v.rec_from <= x.confirmed AND (v.rec_to IS NULL OR v.rec_to >= x.confirmed)
      WHERE v.field_id <> 'existence'`,
     [at.map((x) => x.row), at.map((x) => x.confirmed)] as never,
   );
   return r.rows;
+}
+
+/** The ends of the intervals the given events recorded, by `<event>/<field>`: those still readable. */
+async function recordedEnds(tx: ReadTx, events: readonly number[]): Promise<Map<string, Until[]>> {
+  const r = await tx.query<{ seq: unknown; path: string; body: string | null }>(
+    `SELECT c.seq, c.path, c.body FROM ${readableContentOf("$1", "x.path LIKE 'span/%'")} c`,
+    [events] as never,
+  );
+  const out = new Map<string, Until[]>();
+  for (const x of r.rows) {
+    if (x.body === null) continue;
+    type Span = { from?: string; to?: string };
+    const b = JSON.parse(x.body) as { valid?: Span | Span[]; seen_valid?: Span | Span[] };
+    const key = `${Number(x.seq)}/${x.path.split("/")[1]}`;
+    const ends = [b.valid ?? [], b.seen_valid ?? []]
+      .flat()
+      .flatMap((v) => [padded(v.from), padded(v.to)]);
+    out.set(key, [...(out.get(key) ?? []), ...ends]);
+  }
+  return out;
 }
 
 /** The parts of a stretch between the given ends. */
@@ -173,6 +238,18 @@ function cut(p: Stretch, ends: readonly Until[]): Stretch[] {
     .sort();
   const at: Until[] = [p.from, ...inside, p.to];
   return at.slice(0, -1).map((from, i) => ({ from: from as string, to: at[i + 1] as Until }));
+}
+
+const meets = (p: Stretch, x: Stretch) =>
+  (x.to === null || p.from < x.to) && (p.to === null || x.from < p.to);
+/** Whether `xs`, which do not overlap, lie on the whole of `p`. */
+function fills(p: Stretch, xs: readonly Stretch[]): boolean {
+  let at: Until = p.from;
+  for (const x of xs.filter((y) => meets(p, y)).sort((a, b) => (a.from < b.from ? -1 : 1))) {
+    if (at === null || x.from > at) return false;
+    at = x.to;
+  }
+  return at === null || (p.to !== null && at >= p.to);
 }
 
 /** Whether an undo or a later choice took the write back on the part; the choice's own does not count. */
@@ -187,6 +264,7 @@ const takenBack = (w: Pair, part: Stretch) =>
 
 type Covered = Omit<CoveredPeriodEntry, "slot" | "table" | "field" | "sv" | "ver"> & {
   field: string;
+  readonly choice: number;
 };
 
 async function inTable(
@@ -197,57 +275,79 @@ async function inTable(
   const found = await pairsOf(tx, table);
   if (found.length === 0) return [];
   const deletionsOf = await givenAgain(tx, table.id);
-  const pairs = found.filter((p) => deletionsOf(p).length > 0);
+  const standing = (p: Pair) => deletionsOf(p).filter((d) => d.state !== "cancelled");
+  const pairs = found.filter((p) => standing(p).length > 0);
   if (pairs.length === 0) return [];
   const asked = new Map(
     pairs.flatMap((p) =>
-      deletionsOf(p).map(
-        ({ confirmed }) => [`${p.row_id}/${confirmed}`, { row: p.row_id, confirmed }] as const,
-      ),
+      standing(p)
+        .filter((d) => d.state === "pending")
+        .map(
+          ({ confirmed }) => [`${p.row_id}/${confirmed}`, { row: p.row_id, confirmed }] as const,
+        ),
     ),
   );
-  const before = Map.groupBy(
-    await readBefore(tx, table, [...asked.values()]),
-    (x) => `${x.row_id}/${x.field_id}`,
+  const around = Map.groupBy(
+    await readAround(tx, table, [...asked.values()]),
+    (x) => `${x.row_id}/${x.field_id}/${Number(x.confirmed)}`,
   );
-  const byCell = new Map<string, Pair[]>();
-  for (const p of pairs) {
-    const key = `${p.row_id}/${p.field_id}/${p.from}`;
-    byCell.set(key, [...(byCell.get(key) ?? []), p]);
-  }
+  const lost = await withoutContent(tx, [...new Set([...asked.values()].map((x) => x.confirmed))]);
+  const recorded = await recordedEnds(tx, [...new Set(pairs.map((p) => Number(p.write)))]);
+  const byCell = Map.groupBy(pairs, (p) => `${p.row_id}/${p.field_id}/${p.from}`);
   const out: Covered[] = [];
-  for (const writes of byCell.values()) {
-    const [first] = writes as [Pair, ...Pair[]];
-    const deletions = deletionsOf(first);
-    const now = body(first.now);
-    if (now === undefined) continue;
-    const was = before.get(`${first.row_id}/${first.field_id}`) ?? [];
-    const reverts = writes.flatMap((w) =>
-      (JSON.parse(w.reverted ?? "[]") as { valid: { from?: string; to?: string }[] }[]).flatMap(
-        (x) => x.valid.flatMap((v) => [padded(v.from), padded(v.to)]),
-      ),
-    );
-    const ends = [
-      ...writes.flatMap((w) => [w.write_from, w.write_to]),
-      ...was.flatMap((x) => [x.from, x.to]),
-      ...reverts,
-    ];
-    for (const part of cut(first, ends)) {
-      const w = writes.find((x) => within(part, x.write_from, x.write_to) && !takenBack(x, part));
-      const value = w === undefined ? undefined : body(w.value);
-      if (w === undefined || value === undefined) continue;
-      const converted = convertedAfter(first.field_id, Number(w.write));
-      if (!converted && same(value, now)) continue;
-      // By each deletion: whether the choice gave the part before it already; not known: undefined.
-      const read = deletions.map((d) => {
-        const x = was.find(
-          (y) => Number(y.confirmed) === d.confirmed && within(part, y.from, y.to),
-        );
-        return { d, covered: x && Number(x.src_event) !== Number(first.choice) };
+  for (const items of byCell.values()) {
+    const [first] = items as [Pair, ...Pair[]];
+    if (first.now === null) continue;
+    const now = body(first.now) ?? null;
+    const all = deletionsOf(first);
+    const inEffect = items.filter((x) => x.status !== "candidate");
+    const there = (x: Pair, part: Stretch) =>
+      within(part, x.write_from, x.write_to) && !takenBack(x, part);
+    for (const part of cut(
+      first,
+      items.flatMap((x) => [
+        x.write_from,
+        x.write_to,
+        ...(recorded.get(`${Number(x.write)}/${x.field_id}`) ?? []),
+      ]),
+    )) {
+      const on = inEffect.filter((x) => there(x, part));
+      // Said since: what reads there is no longer the choice's doing alone.
+      if (on.some((x) => Number(x.write) > Number(first.choice))) continue;
+      const other = on.flatMap((w) => {
+        const value = body(w.value);
+        const converted = convertedAfter(first.field_id, Number(w.write));
+        return value === undefined || (!converted && same(value, now))
+          ? []
+          : [{ w, value, converted }];
       });
-      const by = read.find((x) => x.covered === true) ?? read.find((x) => x.covered === undefined);
+      // By each deletion, the write that read there before it: on the whole of the part, or a piece
+      // of it. Not known: the latest made after what the choice took.
+      const read = standing(first).flatMap((d) => {
+        const latest = other.find((x) => x.w.since);
+        const unknown = latest === undefined ? [] : [{ d, x: latest, certain: false }];
+        if (d.state !== "pending" || lost.has(d.confirmed)) return unknown;
+        const near = around.get(`${first.row_id}/${first.field_id}/${d.confirmed}`) ?? [];
+        const was = near.filter((y) => y.before);
+        // Not so where the choice was given back since, by a cancellation: it is not this deletion
+        // that let it stand there.
+        const mine = fills(
+          part,
+          near.filter((y) => y.after && Number(y.src_event) === Number(first.choice)),
+        );
+        const of = (x: (typeof other)[number]) =>
+          was.filter((y) => Number(y.src_event) === Number(x.w.write));
+        const whole = other.find((x) => fills(part, of(x)));
+        if (whole !== undefined) return [{ d, x: whole, certain: mine }];
+        const piece = other.find((x) => of(x).some((y) => meets(part, y)));
+        if (piece !== undefined) return [{ d, x: piece, certain: false }];
+        // The choice read there already: by another deletion before this one, or from the start.
+        return all.some((y) => y.confirmed < d.confirmed) ? unknown : [];
+      });
+      const by = read.find((x) => x.certain) ?? read[0];
       if (by === undefined) continue;
-      const certain = by.covered === true;
+      const { certain, x } = by;
+      const { w, value, converted } = x;
       const last = out.at(-1);
       if (
         last !== undefined &&
@@ -266,14 +366,23 @@ async function inTable(
         field: first.field_id,
         valid: { from: part.from, to: part.to },
         deletion: by.d.id,
-        now,
-        covered: { seq: Number(w.op), at: w.at, value },
+        now: null,
+        choice: Number(first.choice),
+        covered: { seq: Number(w.op), at: w.at, value: valueOut(value as never) as JsonValue },
         certain,
         ...(converted ? { converted_since: true as const } : {}),
       });
     }
   }
   return out;
+}
+
+/** The value that reads there now, as a read gives it: after a conversion, the one converted. */
+async function valueNow(tx: ReadTx, table: CompiledBaseTable, x: Covered): Promise<JsonValue> {
+  const f = table.fields.find((y) => y.id === x.field);
+  const cells = await rowCellsAsOf(tx, table, x.entity, NOW);
+  const c = cells.find((y) => y.field_id === x.field && Number(y.src_event) === x.choice);
+  return c === undefined || f === undefined ? null : (valueOut(cellValue(f, c)) as JsonValue);
 }
 
 /** Every such period, those that are certain first. */
@@ -286,7 +395,7 @@ export async function coveredPeriods(
   if (any.rows.length === 0) return { periods: [], certain: 0, total: 0 };
   const switches = await convertingSwitches(tx);
   const count = await restoreCount(tx);
-  const all: CoveredPeriodEntry[] = [];
+  const all: { entry: CoveredPeriodEntry; table: CompiledBaseTable; from: Covered }[] = [];
   for (const slot of await visibleSlots(tx, { kind: "all" })) {
     for (const table of slot.compiled.tables) {
       if (table.kind !== "base" || table.time.type !== "state") continue;
@@ -301,15 +410,16 @@ export async function coveredPeriods(
         tx,
         slot.slot,
         ids.map((id) => ({ table: table.id, id })),
-        Number.MAX_SAFE_INTEGER as never,
+        NOW as never,
       );
       const name = new Map<string, string>(table.fields.map((f) => [f.id, f.name]));
-      for (const { field, ...x } of found) {
+      for (const from of found) {
+        const { field, choice: _, ...x } = from;
         const named = name.get(field);
         const ver = vers.get(x.entity);
         // A field removed since reads nowhere.
         if (named === undefined || ver === undefined) continue;
-        all.push({
+        const entry = {
           slot: slot.name,
           table: table.name,
           field: named,
@@ -317,11 +427,16 @@ export async function coveredPeriods(
           ver: verOf(ver as never, count),
           ...x,
           valid: { from: shown(x.valid.from), to: shown(x.valid.to) },
-        });
+        };
+        all.push({ entry, table, from });
       }
     }
   }
-  all.sort((a, b) => Number(b.certain) - Number(a.certain));
-  const certain = all.filter((x) => x.certain).length;
-  return { periods: all.slice(0, LISTED_MAX), certain, total: all.length };
+  all.sort((a, b) => Number(b.entry.certain) - Number(a.entry.certain));
+  const periods: CoveredPeriodEntry[] = [];
+  // Read for those listed only.
+  for (const { entry, table, from } of all.slice(0, LISTED_MAX))
+    periods.push({ ...entry, now: await valueNow(tx, table, from) });
+  const certain = all.filter((x) => x.entry.certain).length;
+  return { periods, certain, total: all.length };
 }

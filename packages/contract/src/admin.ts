@@ -369,7 +369,7 @@ export interface CoveredPeriod {
   now: unknown;
   /** The write covered: its operation, when it was recorded, and its value. */
   covered: { seq: number; at: Instant; value: unknown };
-  /** False: the choice may have given some of these days before the deletion already. */
+  /** False: it cannot be shown that the deletion covered the whole period; the choice may have given some of these days before it already. */
   certain: boolean;
   /** The field was converted after the write: its value is as written, in the form of then. */
   converted_since?: true;

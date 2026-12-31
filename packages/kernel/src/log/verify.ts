@@ -140,7 +140,7 @@ export interface CoveredPeriodEntry {
   readonly now: JsonValue;
   /** The write covered: its operation, when it was recorded, and its value there. */
   readonly covered: { readonly seq: number; readonly at: string; readonly value: JsonValue };
-  /** False: the choice may have given some of these days before the deletion already. */
+  /** False: not shown for the whole period; the choice may have given some of these days before. */
   readonly certain: boolean;
   /** The field was converted after the write: its value is as written, in the form of then. */
   readonly converted_since?: true;

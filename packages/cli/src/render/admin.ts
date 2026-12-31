@@ -252,7 +252,8 @@ function writeAgain(p: CoveredPeriod): Line {
         entity: p.entity,
         ver: p.ver,
         valid_from: p.valid.from,
-        ...(p.valid.to === null ? {} : { valid_to: p.valid.to }),
+        // Left out, it would end at the next change.
+        valid_to: p.valid.to ?? "open",
         set: { [p.field]: p.covered.value },
       },
     ],
@@ -277,9 +278,13 @@ export function periodsCovered(r: NonNullable<LogVerifyResult["covered"]>): Line
     t`  ${untrusted(`${p.slot}.${p.table}`)} ${untrusted(p.entity)}, ${untrusted(p.field)}, ${untrusted(p.valid.from)} to ${untrusted(p.valid.to ?? "…")} (deletion ${untrusted(p.deletion)})`,
     t`    reads now: ${untrusted(shownValue(p.now))}`,
     t`    written by ${op(p.covered.seq)} on ${untrusted(p.covered.at)}: ${untrusted(shownValue(p.covered.value))}`,
-    p.converted_since === true
-      ? t`    the field was converted since; to write the value again, give it in the form the field has now`
-      : writeAgain(p),
+    ...(p.certain
+      ? [
+          p.converted_since === true
+            ? t`    the field was converted since; to write the value again, give it in the form the field has now`
+            : writeAgain(p),
+        ]
+      : []),
   ];
   const certain = periods.filter((p) => p.certain);
   const perhaps = periods.filter((p) => !p.certain);
@@ -289,12 +294,16 @@ export function periodsCovered(r: NonNullable<LogVerifyResult["covered"]>): Line
     ...(certain.length > 0 ? [t`covered by the deletion:`, ...certain.flatMap(entry)] : []),
     ...(perhaps.length > 0
       ? [
-          t`these days, or some of them, may have been meant to read so (what read there before the deletion is no longer kept):`,
+          t`these days, or some of them, may have been meant to read so (that the deletion covered them cannot be shown), so no command is given:`,
           ...perhaps.flatMap(entry),
         ]
       : []),
     ...(total > periods.length ? [t`  and ${num(total - periods.length)} more`] : []),
-    t`The commands need a connection's token (SAVESLOT_TOKEN). After one is run, list again before the next on the same entity: its ver has changed.`,
+    ...(certain.length > 0
+      ? [
+          t`The commands need a connection's token (SAVESLOT_TOKEN). After one is run, list again before the next on the same entity: its ver has changed.`,
+        ]
+      : []),
   ];
 }
 

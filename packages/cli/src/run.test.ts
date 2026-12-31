@@ -1172,6 +1172,8 @@ describe("pending, reads, verify", () => {
           .toString()
           .split("\0")[3] as string,
       );
+      // The one that is not certain has none.
+      expect(shown.out.match(/--args/g)).toHaveLength(1);
       expect(args).toMatchObject({
         sv: 3,
         ops: [
@@ -1186,6 +1188,13 @@ describe("pending, reads, verify", () => {
           },
         ],
       });
+    });
+
+    it("writes a period with no end to no end", async () => {
+      const on = { ...period, valid: { from: "2026-02-07", to: null } };
+      answering({ ...VERIFY, covered: { certain: 1, total: 1, periods: [on] } });
+      const r = await cli(["verify", "--covered"], { env: {}, tty: true });
+      expect(r.out).toContain('"valid_to":"open"');
     });
 
     it("gives no command that would write another value", async () => {
