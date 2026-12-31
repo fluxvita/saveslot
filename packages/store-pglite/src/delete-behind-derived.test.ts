@@ -50,7 +50,7 @@ const refused = {
 
 // A state table's derived table is computed when read: nothing is stored to be behind.
 describe.each(["none", "event"] as const)("a table of kind %s", (kind: Kind) => {
-  /** Two rows, only the second of which gives `owner`; then `owner` made required, with a constant. */
+  /** Two rows, only the first of which gives `owner`; then `owner` made required, with a constant. */
   const made = async (derived?: Any) => {
     const more = derived === undefined ? [] : [derived];
     await draft([budget([AMOUNT, text("owner"), text("note")], kind), ...more]);
@@ -62,8 +62,9 @@ describe.each(["none", "event"] as const)("a table of kind %s", (kind: Kind) => 
           set: { ...set, ...(kind === "event" ? { on: "2026-01-02" } : {}) },
         },
       ]);
-    await put("keepword", { amount: "a1", note: "n1" });
+    // The one deleted first: a replay looks again at the groups written since.
     await put("goneword", { amount: "secret2", note: "n2", owner: "ann" });
+    await put("keepword", { amount: "a1", note: "n1" });
     await draft([budget([AMOUNT, FILLED, text("note")], kind), ...more]);
   };
   const read = async () =>
