@@ -326,6 +326,7 @@ An open page takes in new data by itself ([`../13-web-viewer/02-sessions.md`](..
 | The evaluation instant | It says "Just updated" while the marks are there |
 
 - **Nothing moves where the person is**: a row that would move or take away what is under the pointer or has the focus waits, while cells change at once. A button beside the block's title says how many rows wait, and shows them when pressed. A pointer counts until it has been still for 5 seconds, the focus for 30 seconds after the last key or press. A finger counts while it is on the screen and for 5 seconds after.
+- **What is in sight keeps its place** when rows come or go above it, out of sight, also in a browser that does not see to it by itself.
 - **Which row is which**: a query's rows have no ID. Rows holding the same are the same row, also at another place. Between two of those, rows in the same order with at least half of their values in common are one row that changed. A column the block does not show changes nothing.
 - **Folded rows**: only the rows in sight move. A row that goes behind the "show more" button, or comes out from behind it, moves without a mark. When what changed is behind it only, the total is tinted. The block does not open by itself.
 - **A table that scrolls sideways** does not scroll by itself. When every changed cell of a row is out of sight, the row's first cell is tinted too.

@@ -655,3 +655,48 @@ it(
   },
   T,
 );
+
+it.each([
+  ["above the screen", ".ss-hbar-list", {}],
+  ["above the screen, with reduced motion", ".ss-hbar-list", { reducedMotion: "reduce" }],
+  ["in a table that is in sight", "tbody tr:nth-child(3)", {}],
+] as const)(
+  "a row that comes %s leaves what is in sight in its place, in a browser that does not anchor",
+  async (_, sel, more) => {
+    if (skip) return;
+    const page = await open({ ...more, viewport: { width: 900, height: 400 } }, "table,stats");
+    const got = await page.evaluate(
+      async ([selector, rows]) => {
+        // biome-ignore lint/suspicious/noExplicitAny: the page's globals
+        const g = globalThis as any;
+        const root = g.document.documentElement;
+        // As Safari 26 is.
+        root.style.overflowAnchor = "none";
+        const supports = g.CSS.supports.bind(g.CSS);
+        g.CSS.supports = (...a: string[]) => a[0] !== "overflow-anchor" && supports(...a);
+        const below = g.document.createElement("div");
+        below.className = "ss-hbar-list";
+        below.style.cssText = "grid-column: 1 / -1; height: 1500px";
+        g.document.querySelector(".ss-bento").append(below);
+        const el = g.document.querySelector(selector);
+        g.scrollTo(0, el.getBoundingClientRect().top + g.scrollY - 20);
+        await new Promise((r) => setTimeout(r, 100));
+        const [top, height] = [el.getBoundingClientRect().top, root.scrollHeight];
+        let off = 0;
+        g.__arrive({ rows });
+        const until = g.performance.now() + 1_300;
+        while (g.performance.now() < until) {
+          await new Promise((r) => g.requestAnimationFrame(r));
+          off = Math.max(off, Math.abs(el.getBoundingClientRect().top - top));
+        }
+        return { off, higher: root.scrollHeight - height };
+      },
+      [sel, [NEW, ...ROWS]] as const,
+    );
+    // The row did come.
+    expect(got.higher).toBeGreaterThan(20);
+    expect(got.off).toBeLessThanOrEqual(1);
+    await page.close();
+  },
+  T,
+);

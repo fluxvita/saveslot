@@ -120,6 +120,49 @@ function measure(box: HTMLElement) {
   return { rows, height: at.height };
 }
 
+/** A browser that keeps what is on the screen in place when something above it changes its height. */
+const anchors = () => CSS.supports("overflow-anchor", "auto");
+
+/** What the rows scroll in, and where its upper edge is on the screen. */
+function scroller(box: HTMLElement): { el: Element; edge: number } {
+  for (let el = box.parentElement; el !== null && el !== document.body; el = el.parentElement)
+    if (el.scrollHeight > el.clientHeight && /auto|scroll/.test(getComputedStyle(el).overflowY))
+      return { el, edge: Math.max(0, el.getBoundingClientRect().top) };
+  return { el: document.scrollingElement ?? document.documentElement, edge: 0 };
+}
+
+/**
+ * For a browser that does not do it itself (Safari before 27): notes the first thing in sight, and gives
+ * what scrolls it back to its place once the rows are others. That says whether the rows are to keep from
+ * moving: they are out of sight, or what is in sight would move with them.
+ */
+function holdPlace(box: HTMLElement): () => boolean {
+  const { el, edge } = scroller(box);
+  const above = box.getBoundingClientRect().bottom <= edge;
+  const own = box.closest(".ss-bento > *");
+  const top = (e: Element) => e.getBoundingClientRect().top;
+  const bottom = (e: Element) => e.getBoundingClientRect().bottom;
+  // Of a block whose rows are out of sight, the lower edge may still be in it.
+  const first = [...(own?.parentElement?.children ?? [])].find(
+    (b) => bottom(b) > edge && !(above && b === own),
+  );
+  const inSight: (readonly [Element, (e: Element) => number])[] =
+    first === own
+      ? [...box.querySelectorAll("[data-row]")].filter((e) => top(e) >= edge).map((e) => [e, top])
+      : first !== undefined
+        ? [[first, top]]
+        : [[box, bottom]];
+  const were = inSight.map(([e, at]) => ({ e, at, was: at(e) }));
+  // At its start there is nothing above.
+  if (el.scrollTop <= 0 || box.getBoundingClientRect().top >= edge) return () => false;
+  return () => {
+    const kept = were.find(({ e }) => e.isConnected);
+    const by = kept === undefined ? 0 : kept.at(kept.e) - kept.was;
+    if (Math.abs(by) > 0.5) el.scrollTop += by;
+    return above || Math.abs(by) > 0.5;
+  };
+}
+
 /** The rows of the block move from where they were to where they are. */
 function play(box: HTMLElement, before: ReturnType<typeof measure>) {
   const now = measure(box);
@@ -250,6 +293,7 @@ export function useArrivingRows(
 
   const box = useRef<HTMLDivElement>(null);
   const before = useRef<ReturnType<typeof measure>>(undefined);
+  const hold = useRef<() => boolean>(undefined);
   const [tick, setTick] = useState(0);
   const [head, setHead] = useState<Element | null>(null);
   const now = useRef(false);
@@ -259,8 +303,10 @@ export function useArrivingRows(
   useLayoutEffect(() => {
     const el = box.current;
     if (el === null) return;
-    if (before.current !== undefined) play(el, before.current);
+    const held = hold.current?.() ?? false;
+    if (before.current !== undefined && !held) play(el, before.current);
     before.current = undefined;
+    hold.current = undefined;
     const t = performance.now();
     const free = new Set<number>();
     let wait = Number.POSITIVE_INFINITY;
@@ -302,6 +348,7 @@ export function useArrivingRows(
     }
     if (changed) {
       if (moves) before.current = measure(el);
+      if (!anchors()) hold.current = holdPlace(el);
       setState((s) => (s.items === items ? { ...s, items: left } : s));
       return;
     }
