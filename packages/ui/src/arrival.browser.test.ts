@@ -116,9 +116,17 @@ it(
         MutationObserver: new (f: () => void) => { observe(e: unknown, o: object): void };
       };
       g.__texts = [];
-      new g.MutationObserver(() =>
-        g.__texts.push((e as unknown as { textContent: string }).textContent),
-      ).observe(e, { subtree: true, childList: true, characterData: true });
+      // biome-ignore lint/suspicious/noExplicitAny: an element
+      const seen = (of: any) => {
+        const copy = of.cloneNode(true);
+        for (const hidden of copy.querySelectorAll(".ss-arrival-read")) hidden.remove();
+        return copy.textContent;
+      };
+      new g.MutationObserver(() => g.__texts.push(seen(e))).observe(e, {
+        subtree: true,
+        childList: true,
+        characterData: true,
+      });
     });
     const before = await page.locator(HERO).textContent();
     await arrive(page, { spent: "1362.50" });
@@ -301,7 +309,8 @@ it(
       await arrive(page, { spent: "1390.00" });
       await page.locator(".ss-kpi-card .ss-arrival-gone").first().waitFor({ state: "attached" });
       // Drawn, and no text; the first and last characters are in place at once.
-      expect((await page.locator(HERO).textContent())?.length).toBeLessThan((long ?? "").length);
+      const now = await page.locator(`${HERO} .ss-arrival-read`).textContent();
+      expect(now?.length).toBeLessThan((long ?? "").length);
       expect(new Set(await seen).size).toBe(1);
       const at = await page.evaluate(() => {
         // biome-ignore lint/suspicious/noExplicitAny: the page's globals
@@ -375,6 +384,27 @@ it(
       "35 characters, 900 px": true,
       "35 characters, 320 px": true,
     });
+  },
+  T,
+);
+
+it(
+  "a screen reader has a moving number as one text, the new value, and as it was before and after",
+  async (ctx) => {
+    if (skip) return ctx.skip();
+    const page = await open();
+    const read = () => page.locator(HERO).ariaSnapshot();
+    const before = await read();
+    await arrive(page, { spent: "7362.75" });
+    await page.locator(`${HERO} .ss-arrival-ch`).first().waitFor({ state: "attached" });
+    const moving = await read();
+    expect(await page.locator(`${HERO} .ss-arrival-ch`).count()).toBeGreaterThan(0);
+    await page.locator(`${HERO} .ss-arrival-ch`).first().waitFor({ state: "detached" });
+    expect(moving).toBe(await read());
+    expect(moving).toContain("7,362.75");
+    expect(moving).not.toBe(before);
+    expect(await page.locator(".ss-arrival-read").count()).toBe(0);
+    await page.close();
   },
   T,
 );

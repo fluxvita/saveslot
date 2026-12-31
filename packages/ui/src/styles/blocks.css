@@ -1793,13 +1793,18 @@ button.ss-mark-item-tag:hover {
 }
 
 /* New data on an open page (ArrivalMarks.tsx): only what changed is marked. */
-.ss-arrival-told {
+.ss-arrival-told,
+.ss-arrival-read {
   position: absolute;
   width: 1px;
   height: 1px;
   overflow: hidden;
   clip-path: inset(50%);
   white-space: nowrap;
+}
+/* It is there beside the same text, which is the one to select. */
+.ss-arrival-read {
+  user-select: none;
 }
 .ss-arrival-tint {
   position: absolute;

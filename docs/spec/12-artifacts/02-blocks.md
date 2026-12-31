@@ -333,6 +333,6 @@ An open page takes in new data by itself ([`../13-web-viewer/02-sessions.md`](..
 - **Many at once**: when more than 12 rows come or go together, they are marked and do not move.
 - **Short**: a movement takes about half a second, and the marks are gone about 2.6 seconds after the result is shown.
 - **The numbers are right at every moment**: the text is the new value from the start. What is read, copied or searched is never the old value or one in between.
-- **A screen reader is told once**, in one sentence with how many blocks changed, not for each value.
+- **A screen reader is told once**, in one sentence with how many blocks changed, not for each value. A number that moves is one text to it, the new value.
 - **With reduced motion** (`prefers-reduced-motion`) nothing moves or fades: the same places have a still tint, for about 4 seconds.
 - The tint is one color of the theme.
