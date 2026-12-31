@@ -48,13 +48,7 @@ import {
 } from "../log/index.ts";
 import { SQL_TIMEOUT_MS } from "../read/sql.ts";
 import { computedAtRead, type RecomputedPartition, RuleEvaluationError } from "../rules/index.ts";
-import {
-  type ReadTx,
-  type SqlValue,
-  sqlStateOf,
-  type TenantStore,
-  type Tx,
-} from "../store/ports.ts";
+import type { ReadTx, TenantStore, Tx } from "../store/ports.ts";
 import { READABLE_CONTENT } from "../store/readable-content.ts";
 import { restoreHistory } from "../store/restore-point.ts";
 import { compareMarks, impactOf, recordMarks } from "../write/affected-reads.ts";
@@ -67,6 +61,7 @@ import type { OpsContext } from "./context.ts";
 import { randomCrockford } from "./ids.ts";
 import { begin } from "./management.ts";
 import { orFailed } from "./or-failed.ts";
+import { within } from "./within.ts";
 import { asStored, ruleFailed, type WrongPartition } from "./wrong-partitions.ts";
 import type { WrongRow } from "./wrong-rows.ts";
 import { type UncheckedTable, uncheckedOf, type WrongInSlot, wrongValues } from "./wrong-values.ts";
@@ -296,35 +291,6 @@ export async function repairValues(
       held.set(e.slot, tables);
     }
   }
-}
-
-/** Set again once this much of the limit is used: a statement runs at most so much past it. */
-const REARM_MS = 1_000;
-
-/**
- * `tx` for at most `ms` in all, each statement within what is left of it (`statement_timeout`):
- * every other write of the tenant waits meanwhile. Past it, throws `late`.
- */
-function within(tx: Tx, ms: number, late: Error): Tx {
-  const begun = performance.now();
-  let armed = Number.POSITIVE_INFINITY;
-  const query = async (sql: string, params?: readonly SqlValue[]) => {
-    const elapsed = performance.now() - begun;
-    const left = Math.floor(ms - elapsed);
-    if (left < 1) throw late;
-    if (armed - left >= REARM_MS) {
-      await tx.query(`SET LOCAL statement_timeout = ${left}`);
-      armed = left;
-    }
-    // Rolling back to a savepoint takes back a setting made after it.
-    if (sql.startsWith("ROLLBACK TO")) armed = Number.POSITIVE_INFINITY;
-    try {
-      return await tx.query(sql, params);
-    } catch (e) {
-      throw sqlStateOf(e) === "57014" ? late : e;
-    }
-  };
-  return { query: query as Tx["query"], exec: (sql) => tx.exec(sql) };
 }
 
 /** The repair done and undone: what it finds, nothing written; undefined past `limitMs`. */
