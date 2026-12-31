@@ -55,6 +55,7 @@ import {
   FillFailed,
   heldMappings,
   switchFill,
+  switchFollow,
   tablesToBuild,
   writtenTables,
 } from "./schema-common.ts";
@@ -422,6 +423,16 @@ async function buildAndSwitch(
   let fill: Awaited<ReturnType<typeof switchFill>>;
   try {
     fill = await switchFill(tx, from.compiled, to.compiled, switchedSeq, held);
+    fill.events.push(
+      ...(await switchFollow(
+        tx,
+        from.compiled,
+        to.compiled,
+        filledIn(Object.keys(fills)),
+        switchedSeq,
+        fill.recomputed,
+      )),
+    );
   } catch (e) {
     if (!(e instanceof FillFailed)) throw e;
     throw new MigrationFailed(
@@ -443,6 +454,16 @@ async function buildAndSwitch(
   await applyEvents(tx, eventsOf(op), { recomputed: fill.recomputed });
   await clearCount(tx, m.id);
   return { outcome: "switched", migration: m.id, to: m.to };
+}
+
+/** By table, the fields the switch gave a constant somewhere: from the paths of its blocks. */
+function filledIn(paths: readonly string[]): Map<string, Set<string>> {
+  const out = new Map<string, Set<string>>();
+  for (const p of paths) {
+    const [, table, field] = p.split("/") as [string, string, string];
+    out.set(table, (out.get(table) ?? new Set()).add(field));
+  }
+  return out;
 }
 
 /**

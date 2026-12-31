@@ -113,6 +113,11 @@ export interface DerivedWritesInput {
    * the partitions whose result changed.
    */
   readonly everyPartition?: boolean;
+  /**
+   * The derived tables to compute whole even where the changes narrow them: a write for each
+   * partition as without it, and for any other whose result changed.
+   */
+  readonly whole?: ReadonlySet<string>;
   /** When given, only these derived tables are refreshed, of those the changes reach. */
   readonly tables?: ReadonlySet<string>;
 }
@@ -203,6 +208,8 @@ async function refreshTable(
   t: CompiledDerivedTable,
   /** The groups to recompute, by key text; undefined: all of them. */
   affected: ReadonlyMap<string, readonly FieldValue[]> | undefined,
+  /** With `everyPartition`, the groups written though their result is as it was: these only, by key text. */
+  always?: ReadonlyMap<string, readonly FieldValue[]>,
 ): Promise<DerivedWrite[]> {
   const { query } = input;
   const e = evaluateRule(input.schema, t.id);
@@ -319,7 +326,12 @@ async function refreshTable(
       .filter((x) => !sameValue(x.before, x.after));
     // The same result: no write (06: results that did not change are not passed on), but for a
     // deletion's, which writes every partition it recomputes.
-    if (before !== undefined && changes.length === 0 && input.everyPartition !== true) continue;
+    if (
+      before !== undefined &&
+      changes.length === 0 &&
+      (input.everyPartition !== true || always?.has(k) === false)
+    )
+      continue;
     writes.push({
       target: target(partition, false),
       ...(known === undefined || reRegister.has(known) ? { key: { values: c.key } } : {}),
@@ -517,7 +529,11 @@ export async function derivedWrites(input: DerivedWritesInput): Promise<DerivedW
     const union =
       before === undefined || now === undefined ? undefined : new Map([...before, ...now]);
     const affected = union !== undefined && union.size <= NARROWED_KEYS_MAX ? union : undefined;
-    out.push(...(await refreshTable(input, t, affected)));
+    out.push(
+      ...(affected !== undefined && input.whole?.has(t.id) === true
+        ? await refreshTable(input, t, undefined, affected)
+        : await refreshTable(input, t, affected)),
+    );
   }
   return out;
 }

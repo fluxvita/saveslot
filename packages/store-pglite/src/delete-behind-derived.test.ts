@@ -1,8 +1,8 @@
-// A stored derived table that reads a field a schema switch filled a constant into is not computed
-// again by the switch (its rule has not changed), and is behind its base table. After a deletion on
-// that table a replay, or an import of the export, would stop at the group that has no row any more:
-// this version refuses the deletion (07-scope-v1 «7. Deletion», `schema_const`), and no other. One
-// an earlier release confirmed is cancelled, after which the log replays, or carried out. Fictional data.
+// A stored derived table that reads a field a schema switch filled a constant into follows the
+// switch, in its operation (06-derived «How they are filled at a schema switch»; 09-event-format
+// §4.5). One that a release before 0.7.3 left as it was is computed whole by a deletion on its base
+// table and by a cancellation, so that nothing deleted stays in a group no row is in any more, and
+// the log replays. Fictional data.
 
 import {
   applyEvents,
@@ -13,8 +13,8 @@ import {
   repairValues,
   restoreTenant,
 } from "@fluxvita/saveslot-kernel";
-import { filledRowsForTests } from "@fluxvita/saveslot-kernel/testing";
-import { beforeAll, describe, expect, it } from "vitest";
+import { filledRowsForTests, fillsNotFollowedForTests } from "@fluxvita/saveslot-kernel/testing";
+import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { insertRows } from "./testing/copy-log.fixture.ts";
 import {
   AMOUNT,
@@ -45,6 +45,16 @@ useFilledConstants(false);
 beforeAll(async () => {
   await loadRsql();
 }, T);
+afterEach(() => fillsNotFollowedForTests(false));
+/** `step` as a release before 0.7.3 did it. */
+const asBefore = async <R>(step: () => Promise<R>): Promise<R> => {
+  fillsNotFollowedForTests(true);
+  try {
+    return await step();
+  } finally {
+    fillsNotFollowedForTests(false);
+  }
+};
 
 const tally = (sql: string, ...fields: string[]) => ({
   name: "tally",
@@ -56,62 +66,195 @@ const tally = (sql: string, ...fields: string[]) => ({
 const BY_OWNER = tally("SELECT owner, count(*) AS n FROM budget GROUP BY owner", "owner", "n");
 const BY_NOTE = tally("SELECT note, count(*) AS n FROM budget GROUP BY note", "note", "n");
 const MAX_BY_NOTE = tally("SELECT note, max(owner) AS n FROM budget GROUP BY note", "note", "n");
-const refused = {
-  code: "internal",
-  detail: { reason: "not_implemented", kind: "schema_const", table: "t2" },
-};
+const WHOLE = tally("SELECT count(owner) AS n FROM budget", "n");
+const HAVING = tally(
+  "SELECT note, count(*) AS n FROM budget GROUP BY note HAVING count(owner) = 0",
+  "note",
+  "n",
+);
+/** What each gives of the two rows, before the constant and with it, and once the first is deleted. */
+const RULES: readonly [string, Any, { was: Any[]; is: Any[]; left: Any[]; writes: number }][] = [
+  [
+    "grouped by the field",
+    BY_OWNER,
+    {
+      was: [
+        { owner: "ann", n: "1" },
+        { owner: null, n: "1" },
+      ],
+      is: [
+        { owner: "ann", n: "1" },
+        { owner: "unset", n: "1" },
+      ],
+      left: [{ owner: "unset", n: "1" }],
+      writes: 2,
+    },
+  ],
+  [
+    "the field aggregated",
+    MAX_BY_NOTE,
+    {
+      was: [
+        { note: "n1", n: null },
+        { note: "n2", n: "ann" },
+      ],
+      is: [
+        { note: "n1", n: "unset" },
+        { note: "n2", n: "ann" },
+      ],
+      left: [{ note: "n1", n: "unset" }],
+      writes: 1,
+    },
+  ],
+  [
+    "the table in one row",
+    WHOLE,
+    { was: [{ n: "1" }], is: [{ n: "2" }], left: [{ n: "1" }], writes: 1 },
+  ],
+  ["HAVING on the field", HAVING, { was: [{ note: "n1", n: "1" }], is: [], left: [], writes: 1 }],
+  [
+    "the field not read",
+    BY_NOTE,
+    {
+      was: [
+        { note: "n1", n: "1" },
+        { note: "n2", n: "1" },
+      ],
+      is: [
+        { note: "n1", n: "1" },
+        { note: "n2", n: "1" },
+      ],
+      left: [{ note: "n1", n: "1" }],
+      writes: 0,
+    },
+  ],
+];
 
 // A state table's derived table is computed when read: nothing is stored to be behind.
 describe.each(["none", "event"] as const)("a table of kind %s", (kind: Kind) => {
-  /** Two rows, only the first of which gives `owner`; then `owner` made required, with a constant. */
-  const made = async (derived?: Any) => {
-    const more = derived === undefined ? [] : [derived];
-    await draft([budget([AMOUNT, text("owner"), text("note")], kind), ...more]);
-    const put = (word: string, set: Any) =>
-      w(`we said ${word}`, [
-        {
-          table: "budget",
-          intent: "insert",
-          set: { ...set, ...(kind === "event" ? { on: "2026-01-02" } : {}) },
-        },
-      ]);
+  const put = (word: string, set: Any) =>
+    w(`we said ${word}`, [
+      {
+        table: "budget",
+        intent: "insert",
+        set: { ...set, ...(kind === "event" ? { on: "2026-01-02" } : {}) },
+      },
+    ]);
+  const written = async (derived: Any) => {
+    await draft([budget([AMOUNT, text("owner"), text("note")], kind), derived]);
     // The one deleted first: a replay looks again at the groups written since.
     await put("goneword", { amount: "secret2", note: "n2", owner: "ann" });
-    const keep = await put("keepword", { amount: "a1", note: "n1" });
-    await draft([budget([AMOUNT, FILLED, text("note")], kind), ...more]);
-    return keep.ops[0];
+    return (await put("keepword", { amount: "a1", note: "n1" })).ops[0];
+  };
+  const filled = (derived: Any) => draft([budget([AMOUNT, FILLED, text("note")], kind), derived]);
+  /** Two rows, only the first of which gives `owner`; then `owner` made required, with a constant. */
+  const made = async (derived: Any, how: "followed" | "left" = "left") => {
+    const keep = await written(derived);
+    await (how === "left" ? asBefore(() => filled(derived)) : filled(derived));
+    return keep;
   };
   const read = async () =>
     ((await query(s.store, ctx(), { table: "tally" } as never)) as Any).rows
       .map((x: Any) => x.values)
       .sort((a: Any, b: Any) => (JSON.stringify(a) < JSON.stringify(b) ? -1 : 1));
-  const putRight = async () => {
-    const { confirm: shown } = await repairValues(s.store, ctx());
-    expect(shown).toBeDefined();
-    await repairValues(s.store, ctx(), { confirm: shown } as never);
-  };
-  const events = async () => (await rows("SELECT count(*)::int AS n FROM log_events"))[0].n;
+  const sorted = (x: readonly Any[]) =>
+    [...x].sort((a, b) => (JSON.stringify(a) < JSON.stringify(b) ? -1 : 1));
+  /** Every derived table is what its rule gives. */
+  const right = async () => expect((await repairValues(s.store, ctx())).wrong).toEqual([]);
+  /** The derived writes of the last operation holding a `type`: emptied or not, with a key or not. */
+  const writesOf = async (type: string) =>
+    (
+      await rows(
+        `SELECT c.body, EXISTS (SELECT 1 FROM log_content k WHERE k.seq = e.seq AND k.path = 'key') AS key
+         FROM log_events e JOIN log_content c ON c.seq = e.seq AND c.path = 'target'
+         WHERE e.type = 'write.derived' AND e.op = (SELECT max(op) FROM log_events WHERE type = $1)
+         ORDER BY e.seq`,
+        [type],
+      )
+    ).map((x) => ({ emptied: JSON.parse(x.body).emptied as boolean, key: x.key as boolean }));
   const deleted = async (handle = "dc_1") => {
     const d = await confirm(await preview("goneword"), handle);
+    await right();
     await same();
     await end("executed", d.deletion.id);
     expect(await holding(["secret2", "goneword"])).toEqual([]);
+    await right();
     await same();
   };
 
-  it(
-    "grouped by the field filled: refused, nothing changed; put right first, deleted",
-    async () => {
-      await made(BY_OWNER);
-      const n = await events();
-      await expect(preview("goneword")).rejects.toMatchObject(refused);
-      await expect(preview("goneword")).rejects.toThrow(/derived table "tally"/);
-      expect(await events()).toBe(n);
+  it.each(RULES)(
+    "the switch computes it again, and records what changed: %s",
+    async (_what, rule, { was, is, left, writes }) => {
+      await written(rule);
+      expect(await read()).toEqual(sorted(was));
+      await filled(rule);
+      expect(await read()).toEqual(sorted(is));
+      await right();
+      const of = await writesOf("schema.switched");
+      expect(of).toHaveLength(writes);
+      // Only the group no row was in before is registered.
+      expect(of.filter((x) => x.key)).toHaveLength(rule === BY_OWNER ? 1 : 0);
       await same();
-      await putRight();
+      await deleted();
+      expect(await read()).toEqual(sorted(left));
+    },
+    T,
+  );
+
+  it.each(RULES.flatMap(([what, rule, x]) => HOW.map((how) => [what, how, rule, x] as const)))(
+    "left behind by an earlier release: put right by the deletion (%s, %s)",
+    async (_what, how, rule, { was, is, left }) => {
+      await made(rule);
+      expect(await read()).toEqual(sorted(was));
+      const d = await confirm(await preview("goneword"));
+      expect(await read()).toEqual(sorted(left));
+      await right();
+      await same();
+      await end(how, d.deletion.id);
+      expect(await read()).toEqual(sorted(how === "executed" ? left : is));
+      if (how === "executed") expect(await holding(["secret2", "goneword"])).toEqual([]);
+      await right();
+      await same();
+    },
+    T,
+  );
+
+  it.each([
+    ["followed", BY_OWNER],
+    ["left", BY_OWNER],
+    ["followed", MAX_BY_NOTE],
+    ["left", MAX_BY_NOTE],
+  ] as const)(
+    "required from the start, made optional, left out, then required again with a constant (%s)",
+    async (how, rule) => {
+      const required = text("owner", { required: true });
+      await draft([budget([AMOUNT, required, text("note")], kind), rule]);
+      await put("goneword", { amount: "secret2", note: "n2", owner: "ann" });
+      const [keep] = (await put("keepword", { amount: "a1", note: "n1", owner: "bob" })).ops;
+      await draft([budget([AMOUNT, text("owner"), text("note")], kind), rule]);
+      await w("we said nobody", [
+        { table: "budget", ...keep.target, ver: keep.ver, intent: "correct", set: { owner: null } },
+      ]);
+      await (how === "left" ? asBefore(() => filled(rule)) : filled(rule));
+      if (how === "followed") await right();
+      else expect((await repairValues(s.store, ctx())).wrong).not.toEqual([]);
+      await deleted();
+    },
+    T,
+  );
+
+  it(
+    "written to since it was left behind: computed whole by the deletion",
+    async () => {
+      const keep = await made(BY_OWNER);
+      await w("we said more", [
+        { table: "budget", ...keep.target, ver: keep.ver, intent: "correct", set: { note: "n3" } },
+      ]);
+      // The row counted twice: in its group of now, and in the one of before the constant.
       expect(await read()).toEqual([
         { owner: "ann", n: "1" },
         { owner: "unset", n: "1" },
+        { owner: null, n: "1" },
       ]);
       await deleted();
       expect(await read()).toEqual([{ owner: "unset", n: "1" }]);
@@ -120,88 +263,110 @@ describe.each(["none", "event"] as const)("a table of kind %s", (kind: Kind) => 
   );
 
   it(
-    "the field filled is the one aggregated: refused; put right first, deleted",
+    "the switch made between the preview and the confirmation: outdated where it filled a row to be deleted, the same deletion where not",
     async () => {
-      await made(MAX_BY_NOTE);
-      const behind = [
-        { note: "n1", n: null },
-        { note: "n2", n: "ann" },
-      ];
-      expect(await read()).toEqual(behind);
-      await expect(preview("goneword")).rejects.toMatchObject(refused);
-      await putRight();
-      expect(await read()).toEqual([
-        { note: "n1", n: "unset" },
-        { note: "n2", n: "ann" },
-      ]);
-      await deleted();
-      expect(await read()).toEqual([{ note: "n1", n: "unset" }]);
-    },
-    T,
-  );
-
-  it(
-    "the same let through, as by an earlier release: once carried out, a replay gives the other group another value",
-    async () => {
-      await made(MAX_BY_NOTE);
-      filledRowsForTests(true);
-      const d = await confirm(await preview("goneword"));
-      filledRowsForTests(false);
+      await written(BY_OWNER);
+      const [gone, both] = [await preview("goneword"), await preview("goneword", "keepword")];
+      await filled(BY_OWNER);
+      await expect(confirm(both)).rejects.toMatchObject({ code: "preview_outdated" });
+      const d = await confirm(gone);
       await end("executed", d.deletion.id);
-      // A replay computes again each group written since what was deleted; the store had not.
-      expect(await read()).toEqual([{ note: "n1", n: null }]);
-      await expect(same()).rejects.toThrow(/replayed from empty/);
+      expect(await read()).toEqual([{ owner: "unset", n: "1" }]);
+      await right();
+      await same();
     },
     T,
   );
 
   it(
-    "written to since: behind all the same, refused, and put right as a whole",
+    "a filled row deleted: nothing of it stays in the group it was in before the constant",
     async () => {
-      const keep = await made(BY_OWNER);
-      await w("we said more", [
-        {
-          table: "budget",
-          ...keep.target,
-          ver: keep.ver,
-          intent: "correct",
-          set: { note: "n3" },
-        },
-      ]);
-      // The row counted twice: in its group of now, and in the one of before the constant.
-      expect(await read()).toEqual([
-        { owner: "ann", n: "1" },
-        { owner: "unset", n: "1" },
-        { owner: null, n: "1" },
-      ]);
-      await expect(preview("goneword")).rejects.toMatchObject(refused);
-      await putRight();
-      expect(await read()).toEqual([
-        { owner: "ann", n: "1" },
-        { owner: "unset", n: "1" },
-      ]);
-      await deleted();
+      const TOP = tally("SELECT owner, max(amount) AS n FROM budget GROUP BY owner", "owner", "n");
+      await draft([budget([AMOUNT, text("owner"), text("note")], kind), TOP]);
+      await put("goneword", { amount: "secret2", note: "n2" });
+      await put("keepword", { amount: "a1", owner: "ann" });
+      await asBefore(() => filled(TOP));
+      expect(await read()).toContainEqual({ owner: null, n: "secret2" });
+      filledRowsForTests(true);
+      try {
+        await deleted();
+      } finally {
+        filledRowsForTests(false);
+      }
+      expect(await read()).toEqual([{ owner: "ann", n: "a1" }]);
     },
     T,
   );
 
-  it.each([
-    ["confirmed by an earlier release, pending", false, "confirmed"],
-    ["confirmed by an earlier release, carried out", false, "executed"],
-    ["put right, then deleted and carried out", true, "executed"],
-  ] as const)(
+  describe("the rule failing with the constant filled in", () => {
+    const SUM = tally("SELECT note, sum(laps) AS n FROM budget GROUP BY note", "note", "n");
+    const laps = (more: Any = {}) => ({
+      name: "laps",
+      type: "integer",
+      description: "laps",
+      ...more,
+    });
+    const fill = () =>
+      draft([
+        budget(
+          [
+            AMOUNT,
+            laps({ required: true, backfill: { const: "9223372036854775807" } }),
+            text("note"),
+          ],
+          kind,
+        ),
+        SUM,
+      ]);
+    /** Two rows of one group that get the constant, their sum then past what the type holds. */
+    const two = async () => {
+      await draft([budget([AMOUNT, laps(), text("note")], kind), SUM]);
+      await put("goneword", { amount: "secret2", note: "n2", laps: "1" });
+      await put("one", { amount: "a1", note: "n1" });
+      await put("two", { amount: "a2", note: "n1" });
+    };
+
+    it(
+      "the switch fails, and the earlier version stays",
+      async () => {
+        await two();
+        await fill();
+        expect(await rows("SELECT sv, state FROM schema_versions ORDER BY sv")).toEqual([
+          { sv: 1, state: "current" },
+          { sv: 2, state: "failed" },
+        ]);
+        await right();
+        await same();
+      },
+      T,
+    );
+
+    it(
+      "left so by an earlier release: a deletion is refused; one confirmed before is cancelled",
+      async () => {
+        await two();
+        await asBefore(fill);
+        const d = await asBefore(async () => confirm(await preview("goneword")));
+        await end("cancelled", d.deletion.id);
+        await expect(preview("goneword")).rejects.toMatchObject({
+          code: "validation_failed",
+          detail: { details: [{ code: "rule_eval_failed" }] },
+        });
+      },
+      T,
+    );
+  });
+
+  it.each(["confirmed", "executed"] as const)(
     "a backup from before the deletion, the derived table behind in it: made up at its restore (%s)",
-    async (_what, right, reached) => {
+    async (reached) => {
       await made(BY_OWNER);
       const taken = await s.store.read(async (tx) => ({
         events: (await tx.query("SELECT * FROM log_events ORDER BY seq")).rows,
         content: (await tx.query("SELECT * FROM log_content ORDER BY seq, path")).rows,
         upto: (await readTail(tx))?.seq ?? 0,
       }));
-      if (right) await putRight();
-      filledRowsForTests(!right);
       const d = await confirm(await preview("goneword"));
-      filledRowsForTests(false);
       if (reached === "executed") await end("executed", d.deletion.id);
       await s.reset();
       await s.store.write(async (tx) => {
@@ -216,60 +381,23 @@ describe.each(["none", "event"] as const)("a table of kind %s", (kind: Kind) => 
         now: now() as never,
       });
       expect(r.deletions[reached]).toEqual([d.deletion.id]);
+      await right();
+      await same();
       if (reached === "confirmed") await end("executed", d.deletion.id);
       expect(await holding(["secret2", "goneword"])).toEqual([]);
-    },
-    T,
-  );
-
-  it.each([
-    ["no derived table", undefined],
-    ["one that does not read the field", BY_NOTE],
-  ])(
-    "%s: deleted",
-    async (_what, derived) => {
-      await made(derived);
-      await deleted();
+      await same();
     },
     T,
   );
 
   it(
-    "its rule changed since, and so filled again: deleted",
+    "confirmed by an earlier release, cancelled: the whole of it is right, and the log replays again",
     async () => {
       await made(BY_OWNER);
-      await draft([
-        tally(
-          "SELECT owner, count(*) AS n, max(note) AS m FROM budget GROUP BY owner",
-          "owner",
-          "n",
-          "m",
-        ),
-      ]);
-      await deleted();
-    },
-    T,
-  );
-
-  it.each(HOW)(
-    "confirmed by an earlier release: carried out, nothing of it is left; cancelled, the log replays again, and put right, it is deleted (%s)",
-    async (how) => {
-      await made(BY_OWNER);
-      const confirmed = async (handle: string) => {
-        filledRowsForTests(true);
-        const d = await confirm(await preview("goneword"), handle);
-        filledRowsForTests(false);
-        await expect(same()).rejects.toThrow("apply stopped at this event");
-        return d.deletion.id;
-      };
-      if (how === "executed") {
-        await end("executed", await confirmed("dc_1"));
-        expect(await holding(["secret2", "goneword"])).toEqual([]);
-        return;
-      }
-      await end("cancelled", await confirmed("dc_1"));
-      await same();
-      await putRight();
+      const d = await asBefore(async () => confirm(await preview("goneword")));
+      await expect(same()).rejects.toThrow("apply stopped at this event");
+      await end("cancelled", d.deletion.id);
+      await right();
       await same();
       await deleted("dc_2");
     },

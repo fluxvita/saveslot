@@ -1368,6 +1368,7 @@ export async function appendDeletion(
       rows: plan.rows.map((r) => ({ table: r.table.id as TableId, row: r.id })),
       actor: d.actor,
       newPartitionId: d.newPartitionId ?? (() => `p_${randomCrockford(16)}` as PartitionId),
+      failWhole: plan.asked,
     },
     async () => {
       const op = await appendOperation(tx, {

@@ -6,7 +6,9 @@
 //
 // `refreshDerivedAround` is the one entry both use: it reads the groups the affected rows are in
 // before, lets the caller append and apply its own events, then refreshes the derived tables those
-// rows reach on the state they left and appends the derived writes to that operation.
+// rows reach on the state they left and appends the derived writes to that operation. One that reads
+// a field a schema switch filled is computed whole: before 0.7.3 the switch left it as it was, with
+// what it holds under groups the rows are no longer in.
 
 import type {
   CompiledDerivedTable,
@@ -17,6 +19,7 @@ import type {
   TableId,
 } from "@fluxvita/saveslot-contract-core";
 import { applyEvents, eventsOf } from "../apply/index.ts";
+import { slotVersions } from "../apply/shapes.ts";
 import { type BaseChange, type DerivedWrite, derivedWrites, memberKeys } from "../derive/index.ts";
 import type { BlockAddress } from "../judge/index.ts";
 import { contributionKey } from "../judge/model.ts";
@@ -26,6 +29,9 @@ import { type RecomputedPartition, RuleEvaluationError } from "../rules/index.ts
 import { derivedLayout } from "../rules/rsql/index.ts";
 import type { ReadTx, Tx } from "../store/ports.ts";
 import { WriteError } from "../write/errors.ts";
+import { readsFilled } from "./filled-rows.ts";
+import { orFailed } from "./or-failed.ts";
+import { ruleFailed } from "./wrong-partitions.ts";
 
 /** A row a deletion (or its cancellation) affects, by its table's ID. */
 export interface AffectedRow {
@@ -77,6 +83,12 @@ export async function refreshDerivedAround(
     readonly rows: readonly AffectedRow[];
     readonly actor: PrincipalId;
     readonly newPartitionId: () => PartitionId;
+    /**
+     * Where the rule of a table to compute whole fails on some other group: fail, so that nothing
+     * deleted stays in a group not computed; otherwise (a cancellation, a deletion a restore makes
+     * up) go on with the groups of the rows alone.
+     */
+    readonly failWhole: boolean;
   },
   append: () => Promise<PreparedOperation>,
 ): Promise<DerivedAround> {
@@ -95,9 +107,14 @@ export async function refreshDerivedAround(
   // The groups the rows are in before: read before the caller's events are applied.
   const before = await asWriteError(() => memberKeys({ query, schema: input.schema, changes }));
   const appended = await append();
-  const recomputed = new Map<PartitionId, RecomputedPartition>();
-  const derived = await asWriteError(() =>
-    derivedWrites({
+  const whole = readsFilled(
+    input.schema,
+    await slotVersions(tx, input.schema.slot),
+    new Set(input.rows.map((r) => r.table)),
+  );
+  const compute = async (only: ReadonlySet<string>) => {
+    const recomputed = new Map<PartitionId, RecomputedPartition>();
+    const derived = await derivedWrites({
       query,
       schema: input.schema,
       changes,
@@ -106,8 +123,15 @@ export async function refreshDerivedAround(
       readPos: appended.events.at(-1)?.seq as Seq,
       recomputed,
       everyPartition: true,
-    }),
-  );
+      whole: only,
+    });
+    return { derived, recomputed };
+  };
+  const { derived, recomputed } = await asWriteError(async () => {
+    if (whole.size === 0 || input.failWhole) return compute(whole);
+    const r = await orFailed(tx, () => compute(whole), ruleFailed);
+    return "failed" in r ? compute(new Set()) : r;
+  });
   if (derived.length === 0) return { last: appended, derived };
   const more = await continueOperation(
     tx,
