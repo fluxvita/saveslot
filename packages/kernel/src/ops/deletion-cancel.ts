@@ -73,7 +73,7 @@ import { type SameKey, sameKeysOf } from "../write/keys.ts";
 import { droppedIn, replayShape } from "../write/plan.ts";
 import { everConfirmsOthers, readSlots, rowEvents } from "../write/reads.ts";
 import { type DerivedChange, derivedChangesOf } from "../write/receipt.ts";
-import type { RowContext, StoredEvent } from "../write/record.ts";
+import { creationInLog, type RowContext, type StoredEvent } from "../write/record.ts";
 import { findRequest, type RequestKey, requestKeyOf } from "../write/request-key.ts";
 import type { ResolveReceipt } from "../write/resolve.ts";
 import { recordsAsGiven } from "../write/row-as-given.ts";
@@ -749,6 +749,7 @@ async function rowCancellation(
         },
         replayOthers,
         storedOtherwise(ctx, id, events, prior, before),
+        { origin: creationInLog(events, prior.events) },
       ),
     );
   } catch (e) {
