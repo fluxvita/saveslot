@@ -123,7 +123,7 @@ export interface ErrorDetails {
    * A deletion's `cancel` that did not go through, whatever the code: the deletion is still pending,
    * and what it deletes is erased at `expires_at`. `others`: the other deletions pending on its
    * rows, where cancelling one of them first may let this one be cancelled; `cancellable_until`,
-   * with them: one of them is carried out then, and after it neither way is left.
+   * with them: until when that can be tried.
    */
   uncancelled?: {
     deletion: ItemId;

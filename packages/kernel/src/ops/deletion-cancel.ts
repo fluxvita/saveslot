@@ -58,7 +58,7 @@ import { onlyCancelledGave } from "../judge/restate.ts";
 import type { NewEvent } from "../log/build.ts";
 import { type CallEffect, noteEffect } from "../log/effect.ts";
 import { appendOperation, continueOperation, readEvents, readTail } from "../log/log.ts";
-import { cancellableUntil } from "../pending/cancellable-until.ts";
+import { othersFirstUntil } from "../pending/cancellable-until.ts";
 import { type PendingDeletionRef, stillPending } from "../read/deletion-order.ts";
 import { privacyDeletionSeen } from "../read/sources.ts";
 import type { AnchorStore, TenantId } from "../store/anchor.ts";
@@ -211,8 +211,7 @@ const refuse = (kind: string, message: string, detail: Record<string, unknown> =
  * What the caller is told of a cancellation that did not go through, whatever stopped it: the
  * deletion is still pending and is carried out at `expires_at`. `others`, where cancelling one of
  * them first may let this one be cancelled: the other deletions pending on its rows; given with
- * `cancellable_until`, after which one of them is carried out and neither way is left
- * (`cancellableUntil`).
+ * `cancellable_until`, until when that can be tried (`othersFirstUntil`).
  */
 export interface Uncancelled {
   readonly deletion: string;
@@ -248,7 +247,7 @@ async function withUncancelled(store: TenantStore, e: unknown, d: DeletionRow): 
       const base = { deletion: d.id, expires_at: d.dueAt as Instant };
       if (!mayHelp) return base;
       const rows = await rowsTouched(tx, [await deletionMetadata(tx, d.confirmed)]);
-      const { until, others } = await cancellableUntil(tx, {
+      const { until, others } = await othersFirstUntil(tx, {
         slot: d.slot,
         rows: rows.keys(),
         dueAt: d.dueAt as Instant,

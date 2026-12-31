@@ -5,6 +5,7 @@
 // tells them: by the events a deletion's `positions` point at.
 
 import type { Instant, ItemId } from "@fluxvita/saveslot-contract-core";
+import { deletionMetadata, rowsTouched } from "../apply/deletion-version.ts";
 import type { ReadTx } from "../store/ports.ts";
 import { rawContentOf } from "../store/readable-content.ts";
 
@@ -73,4 +74,31 @@ export async function cancellableUntil(
       : {}),
     others: others.map((x) => x.id as ItemId),
   };
+}
+
+/**
+ * Until when cancelling others first, and then a deletion that touches `rows`, can be tried: each of
+ * the others has to be cancelled itself, so what touches its other rows counts too, and so on until
+ * no deletion is new. `others`: those on the deletion's own rows, as `cancellableUntil` gives them;
+ * that function's `until`, for the deletion alone, can be later.
+ */
+export async function othersFirstUntil(
+  tx: ReadTx,
+  d: Parameters<typeof cancellableUntil>[1],
+): Promise<Pick<CancellableUntil, "until" | "others">> {
+  const rows = new Set(d.rows);
+  const own = await cancellableUntil(tx, { ...d, rows });
+  const followed = new Set<string>();
+  for (let reached = own; ; reached = await cancellableUntil(tx, { ...d, rows })) {
+    const added = reached.others.filter((x) => !followed.has(x));
+    if (added.length === 0) return { until: reached.until, others: own.others };
+    const at = await tx.query<{ seq: unknown }>(
+      "SELECT confirmed_seq AS seq FROM deletions WHERE id = ANY($1)",
+      [added] as never,
+    );
+    for (const x of at.rows)
+      for (const row of (await rowsTouched(tx, [await deletionMetadata(tx, Number(x.seq))])).keys())
+        rows.add(row);
+    for (const x of added) followed.add(x);
+  }
 }

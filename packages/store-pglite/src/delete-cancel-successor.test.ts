@@ -1491,6 +1491,27 @@ describe("a refused cancellation names the row's later pending deletions to canc
   }
 });
 
+it.each([false, true])(
+  "until when cancelling another first can be tried: the deletion of another row that one touches counts, due first (03-deletion «Cancelling a deletion and the grace period»); carried out: %s",
+  async (out) => {
+    await h.history(false);
+    await h.history(false, false, " #2");
+    const z = await h.deleteAll(["nine early #2"], "Z");
+    const d = await h.deleteAll(["nine wide"], "d");
+    const x = await h.deleteAll(["five", "five #2"], "X");
+    const [due] = await h.rows("SELECT due_at FROM deletions WHERE id = $1", [z.id]);
+    const e: Any = await h.refused(d.id);
+    // Z touches no row of d, so it is not among the others; X cannot be cancelled once Z is carried out.
+    expect(e.uncancelled).toMatchObject({ cancellable_until: due?.due_at, others: [x.id] });
+    if (out) await h.carryOut(z.id);
+    expect((await h.refused(x.id))?.detail?.kind).toBe(
+      out ? "executed_deletion_on_row" : undefined,
+    );
+    expect((await h.refused(d.id)) === undefined).toBe(!out);
+  },
+  T,
+);
+
 it(
   "an earlier deletion cancelled first: one of the two left is refused for the other, and none is named (07-scope-v1 «Cancellations in this version»); that one cancelled, it goes through",
   async () => {
