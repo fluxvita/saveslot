@@ -25,8 +25,6 @@
 //   candidate after (its new conflict item's candidate entry is not made yet)
 //   (./deletion-items.ts);
 // - `external_key`: the table has an external key (keys with deletion);
-// - `schema_const`: a schema switch filled a constant `backfill` into an affected row (the whole of it
-//   is written, and is reached by the tests alone: `filledRowsForTests`);
 // - `item_numbered_anew`: a restatement gives an (event, target) an item index it did not have
 //   (apply does not number items anew);
 // - `day_without_source`: on a row a switch filled a constant into, a day would stay in a block that
@@ -122,7 +120,6 @@ import { crossingsOf, withFills } from "../write/switched.ts";
 import { type NowOverridden, nowOverridden } from "./choice-covers.ts";
 import { type DaysInput, leftAt, type OtherDeletion, unsaidAt } from "./deletion-days.ts";
 import { type ItemEventsOut, itemEventsOf, itemsFromLog, type LogItem } from "./deletion-items.ts";
-import { refusedForConstant } from "./filled-rows.ts";
 import { gapsClosed, type RevertedTo, revertedTo } from "./reverted-to.ts";
 import { misreadFields, storedThere } from "./wrong-rows.ts";
 
@@ -132,7 +129,6 @@ export type RefusedKind =
   | "executed_deletion_on_row"
   | "referenced_revoke_awaiting"
   | "external_key"
-  | "schema_const"
   | "item_numbered_anew"
   | "pending_items_touched"
   | "items_restored"
@@ -1090,8 +1086,8 @@ async function writeBacksResting(
 }
 
 /**
- * The shapes of an affected row this version refuses before replaying it (see the file's head):
- * `external_key`, `schema_const`. A cancellation refuses the same.
+ * The shape of an affected row this version refuses before replaying it (see the file's head):
+ * `external_key`. A cancellation refuses the same.
  */
 export async function refuseRowShapes(
   tx: ReadTx,
@@ -1100,9 +1096,6 @@ export async function refuseRowShapes(
 ): Promise<void> {
   if (table.external_key !== undefined) {
     throw refuse("external_key", "on a table with an external key", { table: table.id });
-  }
-  if (await refusedForConstant(tx, id)) {
-    throw refuse("schema_const", "on a row holding a schema constant", { row: id });
   }
 }
 

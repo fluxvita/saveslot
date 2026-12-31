@@ -22,7 +22,6 @@ import {
 import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
 import { constantsNamedForTests, registerActors } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, afterEach, beforeAll, beforeEach, expect } from "vitest";
-import { takeFilledRows } from "./filled-rows-taken.fixture.ts";
 import { listedOfOtherRows } from "./listed-rows.fixture.ts";
 import { replaysAsLive } from "./replays-as-live.fixture.ts";
 import { openReusable, type ReusableStore } from "./reusable-store.fixture.ts";
@@ -166,6 +165,7 @@ export const end = (how: "executed" | "cancelled", id: string): Promise<Any> =>
           request: { content: "cancel" },
         } as never,
       );
+
 /** An empty tenant in the store: before every test, and before every history of a property. */
 export const startOver = async (): Promise<void> => {
   await s.reset();
@@ -179,12 +179,9 @@ export const startOver = async (): Promise<void> => {
   await createTenant(s.store, ctx());
   await registerActors(s.store, [A, B]);
 };
-/**
- * The stores and the tenant, for a file of these tests: call it once, at the top. Deleting from the
- * rows a switch filled is let through, unless the file is about its refusal.
- */
-export function useFilledConstants(taken = true): void {
-  if (taken) takeFilledRows();
+
+/** The stores and the tenant, for a file of these tests: call it once, at the top. */
+export function useFilledConstants(): void {
   beforeAll(async () => {
     s = await openReusable("saveslot-delete-filled-");
     ra = await openReusable("saveslot-delete-filled-a-");

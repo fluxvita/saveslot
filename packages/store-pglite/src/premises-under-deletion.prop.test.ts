@@ -32,7 +32,6 @@ import {
 import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
 import fc from "fast-check";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { takeFilledRows } from "./testing/filled-rows-taken.fixture.ts";
 import { replaysAsLive } from "./testing/replays-as-live.fixture.ts";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
 
@@ -65,7 +64,6 @@ const ctx = () => {
 const rows = (sql: string, p: unknown[] = []): Promise<Any[]> =>
   s.store.read(async (tx) => (await tx.query(sql, p as never)).rows as Any[]);
 
-takeFilledRows();
 beforeAll(async () => {
   s = await openReusable("saveslot-premises-deletion-prop-");
   scratch = await openReusable("saveslot-premises-deletion-prop-scratch-");

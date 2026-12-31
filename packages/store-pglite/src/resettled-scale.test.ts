@@ -16,7 +16,6 @@ import {
 } from "@fluxvita/saveslot-kernel";
 import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
 import { afterAll, describe, expect, it } from "vitest";
-import { takeFilledRows } from "./testing/filled-rows-taken.fixture.ts";
 import {
   type Any,
   ctx,
@@ -34,8 +33,6 @@ import {
   TENANT,
   useResettledSample,
 } from "./testing/resettled-sample.fixture.ts";
-
-takeFilledRows();
 
 useResettledSample();
 

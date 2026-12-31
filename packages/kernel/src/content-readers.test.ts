@@ -445,10 +445,6 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
     },
     "read/timeline.ts": { why: META, readers: { timelineInTx: 1 } },
     "schema/changed-since.ts": { why: META, readers: { switchedVersions: 1 } },
-    "schema/source-deletion.ts": {
-      why: `${META} (a switch's \`target\`)`,
-      readers: { lostAtSwitch: 1 },
-    },
     "write/detect-premises.ts": { why: META, readers: { scopeOf: 1 } },
     "write/pipeline.ts": {
       why: `${META}; and ${SCHEMA_TEXT} (definitionsAt: the earlier versions of slots visibleSlots gave); and the candidate indices an item's events gave (nextCandidates): the addresses of their \`candidates/<k>\` blocks only, never a body, those a deletion lists or cleared included, since a removed candidate keeps its index`,

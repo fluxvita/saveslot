@@ -563,7 +563,7 @@ describe("each kind of change on a written table, confirmed: the new table as wo
           ],
         },
       ]);
-      expect(r.schema).toEqual({ switched: true, sv: 2, source_deletion_lost: ["runs"] });
+      expect(r.schema).toEqual({ switched: true, sv: 2 });
       expect((await runRows()).map((x: Any) => x.who)).toEqual(["me", "me"]);
       await replaysTheSame();
     },
@@ -636,7 +636,7 @@ describe("each kind of change on a written table, confirmed: the new table as wo
           fields: [{ ...BUDGET.fields[0], min: 95, backfill: { const: "95" } }, BUDGET.fields[1]],
         },
       ]);
-      expect(r.schema).toEqual({ switched: true, sv: 2, source_deletion_lost: ["budget"] });
+      expect(r.schema).toEqual({ switched: true, sv: 2 });
       expect((await budget()).map((x: Any) => [x.valid_from, x.valid_to, x.values.amount])).toEqual(
         [
           ["2026-10-01", "2026-11-01", "100"],
@@ -1665,7 +1665,7 @@ describe("a constant backfill on an entity a deletion touched", () => {
           ],
         },
       ]);
-      expect(r.schema).toEqual({ switched: true, sv: 2, source_deletion_lost: ["budget"] });
+      expect(r.schema).toEqual({ switched: true, sv: 2 });
       const blocks = await one<{ path: string; body: string }>(
         `SELECT c.path, c.body FROM log_content c JOIN log_events e ON e.seq = c.seq
            WHERE e.type = 'schema.switched' AND c.path LIKE 'backfill/%' ORDER BY c.path`,

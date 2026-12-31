@@ -154,10 +154,9 @@ export interface SchemaImpact {
   free_text_group_keys?: Array<{ table: TableName; field: FieldName }>;
   estimated_seconds?: number;
   /**
-   * A draft that waits: the tables, written already, that it gives a constant `backfill` for. A
-   * source that recorded a row the switch fills the constant into can then no longer be deleted,
-   * whatever else it recorded, nor can one that later changes such a row; any other row can be
-   * deleted by its source. Absent when there are none.
+   * The tables a source that wrote there can no longer be deleted from once the draft is
+   * confirmed. There are none since 0.7.2, which does not give it; a server before it may.
+   * @deprecated Not given any more; to be removed in a later minor version.
    */
   source_deletion_lost?: TableName[];
 }

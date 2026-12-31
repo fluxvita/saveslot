@@ -1131,29 +1131,6 @@ describe.each(KINDS)("two people, a table of kind %s dropped", (kind) => {
   });
 });
 
-// This also keeps a day from being left behind: a constant's fill block does not name every write that
-// stated its days (#1764). What lifts `schema_const` turns the case red: that has to be right first.
-it(
-  "what no table takes yet, a dropped one does not either: a constant filled in",
-  async () => {
-    await draft([RUNS, notes("none")]);
-    await w("we said secretword", [added("none", "marmalade")]);
-    await draft([
-      RUNS,
-      base("notes", [
-        text("body"),
-        text("extra"),
-        text("z", { required: true, backfill: { const: "z" } }),
-      ]),
-    ]);
-    const refused = { detail: { reason: "not_implemented", kind: "schema_const" } };
-    await expect(preview("secretword")).rejects.toMatchObject(refused);
-    await draft([RUNS], ["notes"]);
-    await expect(preview("secretword")).rejects.toMatchObject(refused);
-  },
-  T,
-);
-
 it.each(["executed", "cancelled"] as const)(
   "a row of a dropped table a premise names: deleted, the mark still the switch's, %s",
   async (how) => {
