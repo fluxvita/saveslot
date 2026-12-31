@@ -5,8 +5,9 @@
 //
 // - `add <name>` makes the account and its tenant.
 // - `list` gives each account's name, state and tenant, by name.
-// - `disable <name>` / `enable <name>` change its state only: while disabled, every credential of
-//   its tenant is refused at authentication; nothing is revoked, nothing written to its log.
+// - `disable <name>` / `enable <name>` change its state. A disable ends its sign-ins, in the same
+//   transaction; while disabled, every credential of its tenant is refused at authentication. No
+//   connection is revoked, nothing written to its log.
 // - `passwd <name>` sets its password through `setLocalPassword`, which ends its web logins and user
 //   sessions in the same transaction (and refreshes of sessions granted until now); its connections
 //   keep authenticating.

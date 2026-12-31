@@ -38,8 +38,8 @@
 //   source.
 // - A user session is issued from a login while it lasts, from an assertion just taken, or from a
 //   refresh, for an account still active: the account's row in `external_users` locked, then the
-//   login's, the order a disable keeps too. A disabled account is `account_inactive` (enabled
-//   again, it is issued as before); nothing but a disable stops its refreshes.
+//   login's, the order a disable keeps too. A disabled account is `account_inactive`, and
+//   its sign-ins ended with the disable; a refresh stops with that, or with a sign-out.
 // - A platform session or account the platform signed out is kept in `external_ended` for a while
 //   (02-architecture §12 «Assertions that arrive after a sign-out»): an assertion of that session, or of that account
 //   issued no later than its end and the clock skew allowed, makes no login and no session. The

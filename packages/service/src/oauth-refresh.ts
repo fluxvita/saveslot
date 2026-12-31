@@ -12,10 +12,11 @@
 // What an exchange gives is the same connection instance, or the same user signed in: a new
 // credential of the same principal and grant. A user's is issued by the identity provider, as a
 // refresh of a grant made when it was: none for an account whose sessions were ended since (a
-// password change), and the grant is voided; none for an account not active now (disabled), the
-// grant kept, so that the same refresh token works again once it is enabled. A connection's is
-// refused alike while its tenant's owner is not active, the grant kept (02-architecture §5: while
-// an account is disabled, refreshing issues nothing).
+// password change), and the grant is voided; none while its tenant is frozen by a whole tenant's
+// deletion, the grant kept, so that the same refresh token works again once that is withdrawn. A
+// disable voids a user's grants itself. A connection's is refused while its tenant's owner is not
+// active, the grant kept (02-architecture §5: while an account is disabled, refreshing issues
+// nothing).
 
 import { createOpsContext, revokeConnection } from "@fluxvita/saveslot-kernel";
 import { principalFromRow, principalRow, SCOPES } from "./auth.ts";
@@ -139,7 +140,7 @@ export async function exchangeRefreshToken(
   const kind = g.kind === "connection" ? "connection" : "session";
   // A connection's account (its tenant's owner) not active, or its tenant gone: refused for now,
   // before anything is written and before the tenant is opened; the grant and the refresh token
-  // kept, as a user's while the account is disabled.
+  // kept.
   if (kind === "connection") {
     const tenant = await deps.control.tenant(g.tenant);
     const state = tenant === undefined ? "unknown" : await deps.identity.userState(tenant.owner);
@@ -172,7 +173,8 @@ export async function exchangeRefreshToken(
       });
     } catch (e) {
       if (!(e instanceof UserSessionError)) throw e;
-      // A disabled account is refused for now only: an enable restores its sign-ins as they were.
+      // `account_inactive` leaves the grant: a tenant frozen by a whole tenant's deletion is refused
+      // for now only, and a withdrawal gives its sign-ins back. A disable has voided it already.
       if (e.code === "login_ended") await deps.store.voidGrant(g.id, now);
       throw new TokenError("invalid_grant", "the sign-in has ended, or its account is not active");
     }
