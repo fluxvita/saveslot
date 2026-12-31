@@ -1,0 +1,37 @@
+<!doctype html><html lang="zh-CN" data-theme="light"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>新数据自动到了（#2084）</title>
+<link rel="stylesheet" href="tokens.css"><link rel="stylesheet" href="arrival.css">
+<style>
+*{box-sizing:border-box}body{margin:0;background:var(--ssui-bg);color:var(--ssui-ink);font:14px/1.5 var(--ssui-sans);font-variant-numeric:tabular-nums}
+.bar{padding:14px 24px;border-bottom:1px solid var(--ssui-line-2);display:flex;flex-wrap:wrap;gap:8px;align-items:center}.bar b{margin-right:8px}
+button{font:inherit;color:var(--ssui-ink-2);background:var(--ssui-card);border:1px solid var(--ssui-line-2);border-radius:6px;padding:4px 11px;cursor:pointer}button:not(.name):hover{background:var(--ssui-row-hover)}button[aria-pressed=true]{background:var(--ssui-ink);color:var(--ssui-bg)}
+main{max-width:720px;margin:0 auto;padding:12px 24px 40px}.fresh{height:26px;text-align:right;font-size:12.5px;color:var(--ssui-ink-4)}
+.card{background:var(--ssui-card);border:1px solid var(--ssui-line-2);border-radius:6px;padding:14px 16px;margin-bottom:12px}.two{display:grid;grid-template-columns:1.3fr 1fr;gap:12px}
+h3{font-size:13px;font-weight:500;margin:0;color:var(--ssui-ink-3)}.v{font-size:28px;font-weight:600;line-height:40px;white-space:nowrap}.v>.n{display:inline-block;padding:0 5px;margin-left:-5px;border-radius:4px}.v>.arr-delta{font-size:13.5px;font-weight:500;color:var(--ssui-ink-3);margin-left:6px;vertical-align:4px}
+.head{display:flex;justify-content:space-between;align-items:center;height:26px;margin-bottom:4px}.head button{padding:1px 9px;font-size:12.5px}.head .arr-delta{font-size:12.5px;color:var(--ssui-ink-3)}
+table{width:100%;border-collapse:collapse}th{font-weight:400;font-size:12.5px;color:var(--ssui-ink-4);text-align:left;padding:4px 8px}td{padding:0;border-top:1px solid var(--ssui-line-1)}tbody tr:hover>td{background:var(--ssui-row-hover)}.arr-in>div{padding:6px 8px}.num{text-align:right}.num .c{display:inline-block;padding:0 5px;margin-right:-5px;border-radius:4px}
+.name{border:0;background:none;padding:0;color:inherit}:focus-visible{outline:2px solid var(--ssui-ink);outline-offset:2px}
+svg text{font:11.5px var(--ssui-sans);fill:var(--ssui-ink-4)}.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+#say{color:var(--ssui-ink-3);flex-basis:100%;min-height:21px}
+</style>
+<div class="bar"><b>来新数据</b>
+<button type="button" data-do="add">多一条</button>
+<button type="button" data-do="edit">改一格</button>
+<button type="button" data-do="remove">删一条</button>
+<button type="button" data-do="burst">连着来四次</button>
+<button type="button" data-do="none">没有变化</button>
+<span style="width:10px"></span><button type="button" id="away" aria-pressed="false">当作切到后台</button>
+<button type="button" id="still" aria-pressed="false">减少动态效果</button>
+<button type="button" id="theme">深浅色</button><span id="say">数据都是虚构的。鼠标停在表格某一行，或用 Tab 选中一行，再点键盘 1 到 5 来新数据。</span></div>
+<main><div class="fresh" id="fresh">数据更新于 18:02</div>
+<div class="two"><div class="card" data-block><h3>12 月支出（元）</h3>
+<div class="v"><span class="n" id="total"></span><span class="arr-delta" id="delta" aria-hidden="true"></span></div></div>
+<div class="card" data-block><h3>固定支出（元，不会变）</h3>
+<div class="v">1,912.00</div></div></div>
+<div class="card" data-block><h3>每日支出（元）</h3>
+<svg id="line" viewBox="0 0 640 170" width="100%" role="img" aria-label="每日支出"></svg></div>
+<div class="card" data-block id="tablecard"><div class="head"><h3>最近的记录</h3><span><button type="button" id="held" hidden></button><span class="arr-delta" id="removed"></span></span></div>
+<table><thead><tr><th>日期</th><th>商户</th><th>类别</th><th class="num">金额</th></tr></thead>
+<tbody id="rows"></tbody></table></div>
+<div class="card" data-block><h3>备注</h3>表格变高变矮时，这一块会跟着移动。鼠标停在这里时，表格也等着。</div>
+<div class="sr" aria-live="polite" id="live"></div></main>
+<script src="arrival.js"></script><script src="demo.js"></script></html>

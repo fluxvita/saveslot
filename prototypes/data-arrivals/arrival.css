@@ -1,0 +1,144 @@
+/* The marks of new data (#2084). The tint is a value of the style (#1700): here the amber of the tokens. */
+:root {
+  --arr-tint: 217, 149, 26;
+  --arr-strength: 0.26;
+}
+[data-theme="dark"] {
+  --arr-tint: 242, 179, 61;
+}
+
+/* Stays for half a second, then fades: about 2 s in all after the movement. */
+@keyframes arr-tint {
+  0%,
+  19% {
+    background-color: rgba(var(--arr-tint), var(--arr-strength));
+  }
+}
+.arrived {
+  animation: arr-tint 2.6s linear;
+}
+tr.arrived {
+  animation: none;
+}
+tr.arrived > td {
+  animation: arr-tint 2.6s linear;
+}
+/* The edge of a row that came. */
+@keyframes arr-edge {
+  0%,
+  19% {
+    box-shadow: inset 3px 0 rgb(var(--arr-tint));
+  }
+}
+tr.arrived > td:first-child {
+  animation:
+    arr-tint 2.6s linear,
+    arr-edge 2.6s linear;
+}
+tr.arr-goes > td {
+  background-color: rgba(var(--arr-tint), var(--arr-strength));
+}
+
+/* By how much a number changed. */
+.arr-delta {
+  opacity: 0;
+}
+@keyframes arr-delta {
+  0% {
+    opacity: 0;
+  }
+  12%,
+  60% {
+    opacity: 1;
+  }
+}
+.arr-delta.arrived {
+  animation: arr-delta 2.6s linear;
+}
+
+/* A character that changed: the new one is the text, the old one is drawn and is no text. */
+.arr-ch {
+  position: relative;
+  display: inline-block;
+  overflow: hidden;
+  vertical-align: bottom;
+}
+.arr-ch::before {
+  content: attr(data-old);
+  position: absolute;
+  inset: 0;
+  text-align: center;
+  animation: arr-out 0.45s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+.arr-ch > span {
+  display: inline-block;
+  min-width: 0.3em;
+  animation: arr-in 0.45s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+@keyframes arr-out {
+  to {
+    opacity: 0;
+    transform: translateY(-55%);
+  }
+}
+@keyframes arr-in {
+  from {
+    opacity: 0;
+    transform: translateY(55%);
+  }
+}
+.arr-in {
+  overflow: hidden;
+}
+
+/* Without motion: the same places, marked and still for 4 s. */
+@keyframes arr-still-tint {
+  0%,
+  100% {
+    background-color: rgba(var(--arr-tint), 0.15);
+  }
+}
+@keyframes arr-still-edge {
+  0%,
+  100% {
+    box-shadow: inset 3px 0 rgb(var(--arr-tint));
+  }
+}
+@keyframes arr-still-shown {
+  0%,
+  100% {
+    opacity: 1;
+  }
+}
+[data-still="1"] .arrived,
+[data-still="1"] tr.arrived > td {
+  animation: arr-still-tint 4s;
+}
+[data-still="1"] tr.arrived {
+  animation: none;
+}
+[data-still="1"] tr.arrived > td:first-child {
+  animation:
+    arr-still-tint 4s,
+    arr-still-edge 4s;
+}
+[data-still="1"] .arr-delta.arrived {
+  animation: arr-still-shown 4s;
+}
+@media (prefers-reduced-motion: reduce) {
+  .arrived,
+  tr.arrived > td {
+    animation: arr-still-tint 4s;
+  }
+  tr.arrived {
+    animation: none;
+  }
+  tr.arrived > td:first-child {
+    animation:
+      arr-still-tint 4s,
+      arr-still-edge 4s;
+  }
+  .arr-delta.arrived {
+    animation: arr-still-shown 4s;
+  }
+}
