@@ -143,8 +143,9 @@ export const TEXTS = {
       "  channel tables <channel>  a source's tables, each with the target a linked table takes",
       "  skill read [<id>] [--file <path>]  SaveSlot's guides to a new kind of record, or one of them",
       "  reads [--connection <name or ID>] [--since 10m] [--per-connection n]",
-      "  verify [--repair [--yes]]   check the log: chain, checksums, index, gaps; --repair: show the values",
-      "                            that differ from what the log gives, and put them right once confirmed",
+      "  verify [--repair [--yes] | --covered]   check the log: chain, checksums, index, gaps; --repair: show the values",
+      "                            that differ from what the log gives, and put them right once confirmed;",
+      "                            --covered: periods where a deletion covered another write, to check",
       "  export [-o file [--force]] [--after-seq n] [--include-pending-deletion [--yes]] [--encrypt [--passphrase-file p]]",
       "                            the whole log as NDJSON; --encrypt: an age file under a passphrase",
       "  approve [<cf_…> [--reject] [--yes] [-o file [--force] [--encrypt [--passphrase-file p]]]] | --reject-all",
@@ -860,6 +861,10 @@ export const TEXTS = {
   sinceBad: s("--since takes a moment (RFC 3339) or how long ago: 30s, 10m, 2h, 1d"),
   verifyArgs: s("saveslot verify takes no arguments"),
   verifyYes: s("--yes goes with --repair: saveslot verify --repair --yes"),
+  verifyCoveredAlone: s("--covered goes by itself: saveslot verify --covered"),
+  verifyCoveredOlderService: s(
+    "this service cannot list these periods; update the service, then run saveslot verify --covered again",
+  ),
   verifyRepairNoTerminal: s(
     "nothing was changed: no terminal to ask on; look at the list with saveslot verify, then run saveslot verify --repair --yes",
   ),

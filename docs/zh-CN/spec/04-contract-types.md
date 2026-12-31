@@ -2711,6 +2711,10 @@ interface ReadsListResult extends PageResult {
 ### 8.4 `log.verify` / `log.reconcile` / `export` / `import`
 
 ```ts
+interface LogVerifyParams {
+  covered?: boolean;             // true：`covered` 逐条列出时段，连同值
+}
+
 interface LogVerifyResult {
   events: number;
   chain: { intact: true } | { intact: false; broken_at: number /* 事件的 seq */ };
@@ -2753,6 +2757,27 @@ interface LogVerifyResult {
         }>;
         wrong_total: number;
         unchecked?: Array<{ slot: SlotName; table: TableName }>;   // 规则在现有数据上求值失败的、存下来的派生表；有才给
+      };
+  /** 只看状态类表：删除之后由冲突里选的值（take_candidate、take_previous）盖住了另一次写入的时段，按现在读到的给。那次删除的预览里列过（now_overridden）。
+   *  单凭这一点不算有错：哪个值对由人判断。已撤回的删除不算，之后又写过的时段也不算。
+   *  被盖住的写入在那次选择之前写下，仍在且仍生效，值不同。那次选择之后又有写入说过的日子不列。被选择盖住的撤销不列：预览里有。
+   *  给出的日期都是仍在的写入说过的，绝不是只有被删内容说过的：时段可能因此比实际盖住的日子长，这时算不确定。 */
+  covered?:             // 0.7.3 起给；更早的服务没有
+    | { failed: true }    // 没能算出来；结果的其余部分照常
+    | {
+        certain: number;            // 其中确定的有几处（见下）
+        total?: number;             // 连不确定的一起算；只在 covered: true 时给
+        periods?: Array<{ // 只在 covered: true 时给，最多 100 条，确定的在前
+          slot: SlotName; table: TableName; entity: EntityId; field: FieldName;
+          sv: number; ver: string;        // slot 现在的 schema 版本与实体现在的 ver，供把值写回去
+          valid: Interval;
+          deletion: ItemId;
+          now: Value | null;              // 那里现在读到的
+          covered: { seq: number; at: Instant; value: Value | null };   // 被盖住的写入：操作号、时间与它的值
+          /** true：整段时间里，删除之前读到的是被盖住的写入，删除之后随即读到那次选择。false：证明不了，例如删除已执行、库里没有被删的内容（导入之后），或只有一部分是这样。其中有些天，或全部，可能在删除之前就由那次选择给值。 */
+          certain: boolean;
+          converted_since?: true;         // 字段的类型、量纲、单位或精度在那次写入之后改过：值按写入时的样子给
+        }>;
       };
 }
 

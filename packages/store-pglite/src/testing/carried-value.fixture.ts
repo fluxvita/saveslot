@@ -97,11 +97,11 @@ export async function restart(after = 0): Promise<void> {
   anchor = openFileAnchorStore(join(dir, `anchor-${++anchors}.json`));
 }
 
-const table = (name: string, kind: Kind) => ({
+const table = (name: string, kind: Kind, granularity: "date" | "instant" = "date") => ({
   name,
   kind: "base",
   description: name,
-  time: TIME[kind],
+  time: kind === "state" ? { ...TIME.state, granularity } : TIME[kind],
   fields: [
     { name: "title", type: "text", required: true, description: "a title" },
     ...(kind === "event"
@@ -113,9 +113,9 @@ const table = (name: string, kind: Kind) => ({
 
 /**
  * One row with the field `word`; every request has a source of its own. With `beside`, another table
- * of that kind too, `other`, holding nothing.
+ * of that kind too, `other`, holding nothing. `granularity`: a state table's, by days unless given.
  */
-export async function row(kind: Kind, beside?: Kind) {
+export async function row(kind: Kind, beside?: Kind, granularity?: "date" | "instant") {
   await createTenant(s.store, ctx());
   const agent = (await issueConnection(s.store, ctx(), { name: "agent", via: "token" })).id;
   await schemaDraft(s.store, ctx(), {
@@ -123,11 +123,17 @@ export async function row(kind: Kind, beside?: Kind) {
       slot: "home",
       base_version: null,
       timezone: "UTC",
-      tables: [table("t", kind), ...(beside === undefined ? [] : [table("other", beside)])],
+      tables: [
+        table("t", kind, granularity),
+        ...(beside === undefined ? [] : [table("other", beside)]),
+      ],
     },
   } as never);
   await policySet(s.store, ctx(), { slot: "home", undo_revoke_others: "user_confirms" });
-  const span = kind === "state" ? { valid_from: "2026-01-04" } : {};
+  const span =
+    kind === "state"
+      ? { valid_from: `2026-01-04${granularity === "instant" ? "T00:00:00Z" : ""}` }
+      : {};
   const said = () => [{ kind: "user_message", text: `said ${++n}.` }];
   const send = async (op: Any, actor = USER): Promise<Any> =>
     write(s.store, ctx(actor), { sv: 1, evidence: said(), ops: [{ table: "t", ...op }] } as never);

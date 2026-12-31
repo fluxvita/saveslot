@@ -2,6 +2,7 @@
 // options, the forms of the output, an error's text and exit code, the usage errors. The real
 // service is the entry package's tests'.
 
+import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
@@ -1131,6 +1132,111 @@ describe("pending, reads, verify", () => {
     expect(held.out.trimEnd().split("\n").at(-1)).toBe(
       "no problems found in the log; values that differ from it: 1",
     );
+  });
+
+  describe("verify --covered", () => {
+    const period = {
+      slot: "home",
+      table: "food",
+      entity: "e_1",
+      sv: 3,
+      ver: "v40.0",
+      field: "word",
+      valid: { from: "2026-02-07", to: "2026-02-11" },
+      deletion: "pi_1",
+      now: "one",
+      covered: { seq: 33, at: "2026-11-10T08:00:12.000Z", value: "it's five" },
+      certain: true,
+    };
+
+    it("gives both values and a command a shell takes as it is", async () => {
+      const perhaps = {
+        ...period,
+        entity: "e_2",
+        valid: { from: "2026-03-01", to: null },
+        certain: false,
+      };
+      answering({ ...VERIFY, covered: { certain: 1, total: 2, periods: [period, perhaps] } });
+      seen.length = 0;
+      const r = await cli(["verify", "--covered"], { env: {} });
+      expect(r.code).toBe(0);
+      expect(seen.at(-1)?.url).toContain("covered=true");
+      expect(r.out).toContain("please check which value is right");
+      expect(r.out.indexOf("e_1")).toBeLessThan(r.out.indexOf("may have been meant to read so"));
+      expect(r.out.indexOf("e_2")).toBeGreaterThan(r.out.indexOf("may have been meant to read so"));
+      // As a person copies it, from a terminal.
+      const shown = await cli(["verify", "--covered"], { env: {}, tty: true });
+      const command = /saveslot (record write --args '.*')$/m.exec(shown.out)?.[1] as string;
+      const args = JSON.parse(
+        execFileSync("sh", ["-c", `for x in ${command}; do printf '%s\\0' "$x"; done`])
+          .toString()
+          .split("\0")[3] as string,
+      );
+      // The one that is not certain has none.
+      expect(shown.out.match(/--args/g)).toHaveLength(1);
+      expect(args).toMatchObject({
+        sv: 3,
+        ops: [
+          {
+            intent: "update",
+            table: "home.food",
+            entity: "e_1",
+            ver: "v40.0",
+            valid_from: "2026-02-07",
+            valid_to: "2026-02-11",
+            set: { word: "it's five" },
+          },
+        ],
+      });
+    });
+
+    it("writes a period with no end to no end", async () => {
+      const on = { ...period, valid: { from: "2026-02-07", to: null } };
+      answering({ ...VERIFY, covered: { certain: 1, total: 1, periods: [on] } });
+      const r = await cli(["verify", "--covered"], { env: {}, tty: true });
+      expect(r.out).toContain('"valid_to":"open"');
+    });
+
+    it("gives no command that would write another value", async () => {
+      const said = { ...period, covered: { ...period.covered, value: 'he said "five"' } };
+      answering({ ...VERIFY, covered: { certain: 1, total: 1, periods: [said] } });
+      const r = await cli(["verify", "--covered"], { env: {}, tty: true });
+      expect(r.out).toContain("give this value to saveslot record write");
+      expect(r.out).not.toContain("--args");
+    });
+
+    it("keeps the value inside the marks for an agent", async () => {
+      answering({ ...VERIFY, covered: { certain: 1, total: 1, periods: [period] } });
+      const r = await cli(["verify", "--covered"], { env: {} });
+      expect(r.out).toMatch(/to write it again: <[^>]+>saveslot record write --args .*<\/[^>]+>$/m);
+    });
+
+    it("gives no command where the field was converted since", async () => {
+      answering({
+        ...VERIFY,
+        covered: { certain: 1, total: 1, periods: [{ ...period, converted_since: true }] },
+      });
+      const r = await cli(["verify", "--covered"], { env: {} });
+      expect(r.out).toContain("converted since");
+      expect(r.out).not.toContain("--args");
+    });
+
+    it("verify itself says where to look, and only when there is something", async () => {
+      answering({ ...VERIFY, covered: { certain: 2 } });
+      const r = await cli(["verify"], { env: {} });
+      expect(r.code).toBe(0);
+      expect(r.out).toContain("another write: 2; to check them: saveslot verify --covered");
+      answering({ ...VERIFY, covered: { certain: 0 } });
+      expect((await cli(["verify"], { env: {} })).out).not.toContain("--covered");
+    });
+
+    it("goes by itself, and says so of a service from before it", async () => {
+      expect((await cli(["verify", "--covered", "--repair"], { env: {} })).code).toBe(2);
+      answering();
+      const r = await cli(["verify", "--covered"], { env: {} });
+      expect(r.code).toBe(1);
+      expect(r.err).toContain("update the service");
+    });
   });
 
   describe("verify --repair, from the command line", () => {
