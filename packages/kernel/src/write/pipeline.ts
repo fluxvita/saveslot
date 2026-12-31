@@ -1538,7 +1538,12 @@ export async function loadRow(tx: Tx, given: RowContext, param: string): Promise
   const replayed = read.replayed;
   // In the current version's shape, with the constants schema switches gave it.
   const state = stateFromRecord(ctx.shape, await recordsInShape(tx, ctx.table, id, read.records));
-  state.marked = registered?.creation;
+  // Marked twice by the writes themselves: by 0.6.1, or created again after a deletion.
+  const twice =
+    asWritten.filter(
+      (e) => (e.blocks["target"] as { created?: boolean } | undefined)?.created === true,
+    ).length > 1;
+  state.marked = twice ? (await recordedCreation(tx, ctx.table, id)).held : registered?.creation;
   if (replayed !== undefined || (read.given?.touchedBy.length ?? 0) > 0)
     await heldToSource(tx, ctx, id, asWritten, state, param);
   // The replay's first creation and the register of first creations agree (03-deletion

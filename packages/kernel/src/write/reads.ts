@@ -27,7 +27,7 @@ import {
 import { rowNamedBy } from "../store/restating.ts";
 import { tableIdOf, versionOpsApart } from "../store/version-ops.ts";
 import { WriteError } from "./errors.ts";
-import { type CreationMark, lastCreation, type StoredEvent } from "./record.ts";
+import { type CreationMark, heldCreation, lastCreation, type StoredEvent } from "./record.ts";
 
 /** The versions of a version-table row `v` (../store/version-ops.ts). */
 
@@ -380,13 +380,18 @@ export async function registeredRow(
  * The write that first created a row or entity by what the log recorded of it, as `apply` registers
  * it: `target.created` of its writes, and `recreated/<k>` of the deletions and cancellations since,
  * one cancelled later included (09-event-format «`recreated/<k>`»). `at`: the event that
- * made it so, 0 when none did. All of it is metadata, which no deletion clears.
+ * made it so, 0 when none did. `held`: the same without the marks 0.6.1 gave a second time
+ * (`heldCreation`). All of it is metadata, which no deletion clears.
  */
 export async function recordedCreation(
   tx: ReadTx,
   table: string,
   row: string,
-): Promise<{ readonly origin: Seq | undefined; readonly at: number }> {
+): Promise<{
+  readonly origin: Seq | undefined;
+  readonly at: number;
+  readonly held: Seq | undefined;
+}> {
   const writes = await tx.query<{ seq: unknown; body: string | null }>(
     `SELECT e.seq, c.body FROM log_events e
      LEFT JOIN log_content c ON c.seq = e.seq AND c.path = 'target'
@@ -408,7 +413,7 @@ export async function recordedCreation(
     const b = JSON.parse(x.body) as { event: number; created: boolean };
     if (own.has(b.event)) marks.push({ at: Number(x.seq), ...b });
   }
-  return lastCreation(marks);
+  return { ...lastCreation(marks), held: heldCreation(marks) };
 }
 
 /** The task a head event recorded (`task`), as SQL on head event `e`: NULL when it has none. */
