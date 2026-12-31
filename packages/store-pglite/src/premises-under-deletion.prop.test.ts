@@ -250,19 +250,23 @@ class Reference {
     for (let to = earlier(start); to !== undefined; to = earlier(start)) start = to;
     return start;
   }
-  /** Whether cancelling `x` now has to be refused: what it needs to know is erased. */
-  refuses(x: Deletion): boolean {
-    this.#lost = false;
-    x.cancelled = Math.max(...this.#ops(this.#live), ...this.declarations.map((d) => d.op)) + 1;
-    for (const d of this.declarations) {
-      if (!this.#touches(x, d)) continue;
-      const start = this.#startOf(x, d);
-      this.#known = d.op < start ? start - 1 : 0;
-      this.#walked(d, x);
-    }
-    this.#known = 0;
-    delete x.cancelled;
-    return this.#lost;
+  /**
+   * `d`'s mark after the cancellation of `x`, where what it would be cannot be told (the decision
+   * record §2): the mark it has where that one still counts, none where it has none and the words
+   * stayed as they were and can be compared with those seen, and else one since the cancellation.
+   */
+  #untold(d: Declaration, x: Deletion): Mark {
+    const c = x.cancelled as number;
+    const here = { reason: "deleted", since: c };
+    const { mark } = d;
+    if (mark !== null)
+      return this.deletions.some((y) => y.cancelled !== undefined && y.op === mark.since)
+        ? here
+        : mark;
+    const was = this.#on(d, c, this.view(c - 1, this.#live));
+    const now = this.#on(d, c, this.view(c, KEPT));
+    const stayed = was.every((y, n) => y.word === now[n]?.word);
+    return stayed && this.#comparable(d, c) ? null : here;
   }
   /**
    * The deletions since cancelled that count for how long what was seen reaches: every one as the
@@ -281,9 +285,12 @@ class Reference {
   }
   /** Whether `d` sees at `v` what it saw, and that can still be told. */
   #asSeen(d: Declaration, v: number, world: World): boolean {
+    return this.#sameAsSeen(d, v, world) && this.#comparable(d, v);
+  }
+  /** Whether what `d` saw can still be read at `v`, every write that gave it there. */
+  #comparable(d: Declaration, v: number): boolean {
     const at = this.#seenBy(d, v);
     const seen = this.view(at, this.#live);
-    if (!this.#sameAsSeen(d, v, world)) return false;
     const gone = this.#at(v, KEPT);
     return (
       this.#readableFrom(d.seen, v) === d.seen &&
@@ -604,10 +611,41 @@ class Reference {
     for (const d of this.declarations) d.mark = this.#judged(d, d.mark, x.op, KEPT);
     this.#logged(x.op);
   }
-  cancelled(x: Deletion, c: number) {
+  /**
+   * `given`: the mark the store has by declaration. Where what a mark goes by may be gone (`#lost`,
+   * which is wider than what the store cannot tell), it is the one worked out from the whole history or
+   * the one for what cannot be told. Answers how many were the latter alone.
+   */
+  cancelled(x: Deletion, c: number, given: ReadonlyMap<number, Mark>): number {
     x.cancelled = c;
-    for (const d of this.declarations) if (this.#touches(x, d)) d.mark = this.#walked(d, x);
+    let untold = 0;
+    for (const d of this.declarations) {
+      if (!this.#touches(x, d)) continue;
+      const start = this.#startOf(x, d);
+      this.#known = d.op < start ? start - 1 : 0;
+      this.#lost = false;
+      let mark = this.#given(d, this.#walked(d, x), c);
+      this.#known = 0;
+      if (this.#lost) {
+        const other = this.#given(d, this.#untold(d, x), c);
+        const has = given.get(d.op) ?? null;
+        const is = (x: Mark) => x?.since === has?.since && x?.reason === has?.reason;
+        if (!is(mark) && is(other)) {
+          mark = other;
+          untold++;
+        }
+      }
+      d.mark = mark;
+    }
     this.#logged(c);
+    return untold;
+  }
+  /** `mark` as an event gives it: since a cancellation that gave back days alone, it is since `c`. */
+  #given(d: Declaration, mark: Mark, c: number): Mark {
+    if (mark === null || (mark.since === d.mark?.since && mark.reason === d.mark.reason))
+      return mark;
+    const by = this.deletions.find((y) => y.cancelled === mark.since);
+    return by === undefined || this.#onRow(by) ? mark : { reason: "deleted", since: c };
   }
   /** Whether the row is affected by a deletion still pending: such a switch is refused then. */
   held(): boolean {
@@ -789,52 +827,45 @@ const did = {
   outlived: 0,
   marked: 0,
   refused: 0,
-  /** Refused over a premise, what it needs being erased. */
-  lost: 0,
+  /** Marked by what the log still tells, what a mark would be being erased. */
+  untold: 0,
   /** A constant filled in, and what was done on the row after it. */
   switched: 0,
   deletedAfterFill: 0,
   cancelledAfterFill: 0,
 };
 
-/**
- * None for what this version refuses; anything else is thrown. A refusal over a premise passes only
- * where `lost` says what it needs is erased.
- */
-async function unlessRefused<X>(
-  f: () => Promise<X>,
-  lost: () => boolean = () => false,
-): Promise<X | undefined> {
+/** None for what this version refuses; anything else is thrown, and a refusal over a premise. */
+async function unlessRefused<X>(f: () => Promise<X>): Promise<X | undefined> {
   try {
     return await f();
   } catch (e) {
     const x = e as { code?: string; detail?: { reason?: string; kind?: string } };
-    if (x.detail?.kind === "premise") {
-      expect(lost(), "refused over a premise without need").toBe(true);
-      did.lost++;
-      return undefined;
-    }
-    if (x.detail?.reason === "not_implemented" || x.code === "item_closed") {
-      did.refused++;
-      return undefined;
-    }
-    throw e;
+    const refused = x.detail?.reason === "not_implemented" && x.detail.kind !== "premise";
+    if (!refused && x.code !== "item_closed") throw e;
+    did.refused++;
+    return undefined;
   }
 }
 
-async function run(state: boolean, steps: readonly Step[]) {
+/** Answers the declarations' marks at the end. */
+async function run(state: boolean, steps: readonly Step[]): Promise<Any[]> {
   await s.reset();
   await scratch.reset();
   clock = Date.UTC(2026, 10, 5, 8);
   const dir = mkdtempSync(join(tmpdir(), "saveslot-premises-deletion-prop-"));
   try {
-    await history(openFileAnchorStore(join(dir, "anchor.json")), state, steps);
+    return await history(openFileAnchorStore(join(dir, "anchor.json")), state, steps);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 }
 
-async function history(anchor: AnchorStore, state: boolean, steps: readonly Step[]) {
+async function history(
+  anchor: AnchorStore,
+  state: boolean,
+  steps: readonly Step[],
+): Promise<Any[]> {
   await createTenant(s.store, ctx());
   const text = (name: string, required = false) => ({
     name,
@@ -990,27 +1021,34 @@ async function history(anchor: AnchorStore, state: boolean, steps: readonly Step
     await check(x.op, "deleted");
     return x;
   };
-  const cancel = async (x: Deletion): Promise<boolean> => {
-    const r = await unlessRefused(
-      () =>
-        cancelDeletion(s.store, anchor, ctx(), {
-          id: x.id,
-          request: { content: JSON.stringify({ id: x.id, decision: "cancel" }) },
-        } as never),
-      () => ref.refuses(x),
+  /** How many marks could not be told; none where the cancellation was refused. */
+  const cancel = async (x: Deletion): Promise<number | undefined> => {
+    const r = await unlessRefused(() =>
+      cancelDeletion(s.store, anchor, ctx(), {
+        id: x.id,
+        request: { content: JSON.stringify({ id: x.id, decision: "cancel" }) },
+      } as never),
     );
-    if (r === undefined) return false;
+    if (r === undefined) return undefined;
     const [end] = await rows(
       "SELECT max(seq)::int AS seq FROM log_events WHERE type = 'deletion.cancelled'",
     );
-    ref.cancelled(x, end.seq);
+    const given = await rows("SELECT op::int, reason, since::int FROM premise_decls");
+    const untold = ref.cancelled(
+      x,
+      end.seq,
+      new Map(
+        given.map((y) => [y.op, y.since === null ? null : { reason: y.reason, since: y.since }]),
+      ),
+    );
+    did.untold += untold;
     did.cancelled++;
     if (ref.switched !== undefined) did.cancelledAfterFill++;
     if (ref.deletions.some((y) => y !== x && !y.executed && (y.cancelled ?? end.seq) > x.op))
       did.interleaved++;
     if (ref.deletions.some((y) => y.executed !== undefined)) did.outlived++;
     await check(end.seq, "cancelled");
-    return true;
+    return untold;
   };
 
   for (const x of steps) {
@@ -1100,7 +1138,8 @@ async function history(anchor: AnchorStore, state: boolean, steps: readonly Step
       if (all.length === 0) continue;
       const before = await rows("SELECT * FROM premise_decls ORDER BY op");
       const d = await remove([...new Set(x.pick.map((p) => all.at(p % all.length) as string))]);
-      if (d !== undefined && x.undo && (await cancel(d)))
+      // One that cannot be told can be left since the cancellation (the decision record §2).
+      if (d !== undefined && x.undo && (await cancel(d)) === 0)
         expect(await rows("SELECT * FROM premise_decls ORDER BY op")).toEqual(before);
     } else if (open.length > 0) {
       const d = open.at(x.pick % open.length) as Deletion;
@@ -1122,6 +1161,7 @@ async function history(anchor: AnchorStore, state: boolean, steps: readonly Step
     }
   }
   await replaysAsLive(s.store, scratch, second, { exportedAt: instant() });
+  return rows("SELECT state, reason, since::int FROM premise_decls ORDER BY op");
 }
 
 it.each([
@@ -1133,7 +1173,9 @@ it.each([
     for (const k of Object.keys(did) as (keyof typeof did)[]) did[k] = 0;
     const runs = Number(process.env["PROP_RUNS"] ?? 25);
     await fc.assert(
-      fc.asyncProperty(histories, (steps) => run(state, steps)),
+      fc.asyncProperty(histories, async (steps) => {
+        await run(state, steps);
+      }),
       {
         numRuns: runs,
         // A given seed is run as it is, to its first failure, without shrinking it.
@@ -1347,19 +1389,37 @@ it.each<readonly [string, boolean, readonly Step[]]>([
   "%s",
   async (_, state, steps) => {
     did.refused = 0;
-    did.lost = 0;
+    did.untold = 0;
     await run(state, steps);
-    expect(did.refused + did.lost).toBe(0);
+    expect(did.refused + did.untold).toBe(0);
   },
   T,
 );
 
-// What the marks would be goes by the word seen, which is erased: refused, whatever could be made
-// out of the log's marks (the decision record §2).
+// What the marks would be goes by the word seen, which is erased: the cancellation goes through, and
+// the premise has the mark for what cannot be told (the decision record §2).
 const DECEMBER = [4, 5] as const;
-it.each<readonly [string, readonly Step[]]>([
+const NOVEMBER = [2, 3] as const;
+it.each<readonly [string, "kept" | "unchanged" | "since the cancellation", readonly Step[]]>([
+  [
+    "a mark since the deletion now cancelled",
+    "since the cancellation",
+    [
+      ...[wrote("b", [0, 1]), wrote("a", [1, 5]), declares(0, NOVEMBER), deletes(0), waits],
+      ...[deletes(-1), wrote("c", NOVEMBER), wrote("a", NOVEMBER), executes(0), cancels(0)],
+    ],
+  ],
+  [
+    "not changed, nothing on its days moved and what was seen still there",
+    "unchanged",
+    [
+      ...[wrote("a"), declares(0, NOVEMBER), wrote(null, [0, 1]), wrote(null, DECEMBER)],
+      ...[deletes(2), deletes(1), waits, deletes(-1), cancels(0), executes(0), cancels(0)],
+    ],
+  ],
   [
     "a deletion that took the word seen is carried out, and a write came between",
+    "kept",
     [
       ...[wrote("a"), wrote("b"), declares(0), deletes(1), waits, deletes(1)],
       ...[wrote("c"), executes(0), cancels(0)],
@@ -1367,6 +1427,7 @@ it.each<readonly [string, readonly Step[]]>([
   ],
   [
     "one that took a word outside the range, while another cancelled since had taken the days",
+    "since the cancellation",
     [
       ...[wrote("a", [0, 4]), wrote("c", DECEMBER), declares(0)],
       ...[deletes(-1), deletes(1), waits, cancels(0)],
@@ -1375,6 +1436,7 @@ it.each<readonly [string, readonly Step[]]>([
   ],
   [
     "changed and put back between the version seen and that deletion",
+    "kept",
     [
       ...[wrote("a"), declares(0), wrote("b"), wrote("a")],
       ...[{ do: "delete", pick: [0, 1, 2], undo: false } as const, waits, deletes(-1)],
@@ -1383,17 +1445,31 @@ it.each<readonly [string, readonly Step[]]>([
   ],
   [
     "another deletion between the version seen and that one",
+    "kept",
     [
       ...[wrote("a"), declares(0), wrote("b"), deletes(1), deletes(0), waits, deletes(-1)],
       ...[wrote("c"), executes(1), cancels(-1)],
     ],
   ],
 ])(
-  "refused: %s",
-  async (_, steps) => {
-    did.lost = 0;
-    await run(true, steps);
-    expect(did.lost).toBe(1);
+  "not told: %s: %s",
+  async (_, expected, steps) => {
+    did.refused = 0;
+    const [mark] = await run(true, steps);
+    expect(did.refused).toBe(0);
+    if (expected === "unchanged") {
+      expect(mark).toEqual({ state: "current", reason: null, since: null });
+      return;
+    }
+    const [end] = await rows(
+      "SELECT max(seq)::int AS seq FROM log_events WHERE type = 'deletion.cancelled'",
+    );
+    // Kept: the last deletion of the row confirmed before that one, which has been carried out.
+    const [stands] = await rows(
+      "SELECT confirmed_seq::int AS seq FROM deletions WHERE state = 'executed'",
+    );
+    const since = expected === "kept" ? stands.seq : end.seq;
+    expect(mark).toEqual({ state: "changed", reason: "deleted", since });
   },
   T,
 );

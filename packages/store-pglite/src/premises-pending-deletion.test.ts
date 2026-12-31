@@ -108,8 +108,9 @@ interface Written {
   readonly on: Any;
 }
 const send = async (op: Any): Promise<Written> => {
+  const [slot] = await rows("SELECT current_sv::int AS sv FROM slots");
   const r: Any = await write(s.store, ctx(), {
-    sv: 1,
+    sv: slot.sv,
     evidence: [{ kind: "user_message", text: `said ${++n}` }],
     ops: [op],
   } as never);
@@ -247,7 +248,7 @@ describe("marks after cancellations", () => {
     T,
   );
   it(
-    "an operation walked over whose values were erased since: refused, nothing changed",
+    "an operation walked over whose values were erased since: the mark it has stays",
     async () => {
       const t = await insert("things", { word: "a" }, { valid_from: "2026-10-01" });
       const p = await insert(
@@ -260,18 +261,24 @@ describe("marks after cancellations", () => {
       const y = await change("things", t, { word: "c" }, NOVEMBER);
       const dk = await remove(x);
       expect(await mark(p)).toMatchObject({ since: y.op });
-      const was = await mark(p);
       // Carried out ahead of the first one's time: its values are gone while that one is pending.
-      await s.store.write((tx) =>
-        tx.query("UPDATE deletions SET due_at = $1 WHERE id = $2", [instant(), dk.deletion.id]),
-      );
+      const [due] = await rows("SELECT due_at::text AS at FROM deletions WHERE id = $1", [
+        dk.deletion.id,
+      ]);
+      const dueAt = (at: string) =>
+        s.store.write((tx) =>
+          tx.query("UPDATE deletions SET due_at = $1 WHERE id = $2", [at, dk.deletion.id]),
+        );
+      await dueAt(instant());
       await executeDeletion(s.store, anchor, {
         tenant: TENANT,
         id: dk.deletion.id,
         now: instant(),
       } as never);
-      await expect(cancel(d1)).rejects.toMatchObject({ detail: { kind: "premise" } });
-      expect(await mark(p)).toEqual(was);
+      await dueAt(due.at);
+      await cancel(d1);
+      expect(await mark(p)).toEqual({ state: "changed", reason: "retroactive", since: y.op });
+      await same();
     },
     T,
   );
@@ -334,14 +341,14 @@ describe("marks after cancellations", () => {
     const days = { fields: ["word"], valid_during: NOVEMBER };
 
     it(
-      "its days taken and a write before the switch: which range that write changed is not told, refused",
+      "its days taken and a write before the switch: which range that write changed is not told, the mark stays",
       async () => {
         const t = await insert("things", { word: "a" }, { valid_from: "2026-10-01" });
         const p = await insert("plans", {}, on("things", t, t.ver, days));
         const d = await remove(p);
         const x = await change("things", t, { word: "b" }, NOVEMBER);
         await drop();
-        await expect(cancel(d)).rejects.toMatchObject({ detail: { kind: "premise" } });
+        await cancel(d);
         expect(await mark(p)).toEqual({ state: "changed", reason: "retroactive", since: x.op });
         await same();
       },
@@ -378,7 +385,7 @@ describe("marks after cancellations", () => {
       T,
     );
     it.each(["the value it took", "the value it brought back"])(
-      "declared under a deletion cancelled since, on a version before it, with %s: refused",
+      "declared under a deletion cancelled since, on a version before it, with %s: the mark stays",
       async (which) => {
         const t = await insert("things", { word: "a" }, { valid_from: "2026-10-01" });
         const x = await change("things", t, { word: "b" }, NOVEMBER);
@@ -389,12 +396,89 @@ describe("marks after cancellations", () => {
         await cancel(d1);
         await drop();
         const was = await mark(p);
-        await expect(cancel(d2)).rejects.toMatchObject({ detail: { kind: "premise" } });
+        await cancel(d2);
         expect(await mark(p)).toEqual(was);
         await same();
       },
       T,
     );
+    it(
+      "marked by a write before the switch: a deletion of the row after it leaves the mark",
+      async () => {
+        const t = await insert("things", { word: "a" }, { valid_from: "2026-10-01" });
+        const p = await insert("plans", {}, on("things", t, t.ver, days));
+        const x = await change("things", t, { word: "b" }, NOVEMBER);
+        const y = await change("things", t, { note: "n" }, NOVEMBER);
+        await drop();
+        const since = { state: "changed", reason: "retroactive", since: x.op };
+        for (const w of [y, x]) {
+          const d = await remove(w);
+          expect(await mark(p)).toEqual(since);
+          await cancel(d);
+          expect(await mark(p)).toEqual(since);
+        }
+        await same();
+      },
+      T,
+    );
+    it(
+      "marked by the deletion alone, and the row written before the switch: since the cancellation",
+      async () => {
+        const t = await insert("things", { word: "a" }, { valid_from: "2026-10-01" });
+        const p = await insert("plans", {}, on("things", t, t.ver, days));
+        const x = await change("things", t, { word: "b" }, ["2026-12-01", "2027-01-01"]);
+        const d1 = await remove(p);
+        expect(await mark(p)).toMatchObject({ since: d1.seq });
+        await change("things", t, { note: "n" }, NOVEMBER);
+        await drop();
+        const c1 = await cancel(d1);
+        expect(await mark(p)).toEqual({ state: "changed", reason: "deleted", since: c1 });
+        await same();
+        // Nothing later takes it off or moves it.
+        for (const w of [x, p]) {
+          const d = await remove(w);
+          expect(await mark(p)).toEqual({ state: "changed", reason: "deleted", since: c1 });
+          await cancel(d);
+          expect(await mark(p)).toEqual({ state: "changed", reason: "deleted", since: c1 });
+          await same();
+        }
+      },
+      T,
+    );
+    if (what === "the field") {
+      it(
+        "one of two declared fields dropped, the write to the other that it is since deleted: the mark stays",
+        async () => {
+          const t = await insert("things", { word: "a", note: "n" }, { valid_from: "2026-10-01" });
+          const both = { ...days, fields: ["word", "note"] };
+          const p = await insert("plans", {}, on("things", t, t.ver, both));
+          const x = await change("things", t, { note: "m" }, NOVEMBER);
+          await drop();
+          const since = { state: "changed", reason: "retroactive", since: x.op };
+          const d = await remove(x);
+          expect(await mark(p)).toEqual(since);
+          await cancel(d);
+          expect(await mark(p)).toEqual(since);
+          await same();
+        },
+        T,
+      );
+      it(
+        "one of two declared fields dropped, the other changed and put back: the mark stays",
+        async () => {
+          const t = await insert("things", { word: "a", note: "n" }, { valid_from: "2026-10-01" });
+          const both = { ...days, fields: ["word", "note"] };
+          const p = await insert("plans", {}, on("things", t, t.ver, both));
+          const to = await drop();
+          const since = { state: "changed", reason: "schema_switched", since: to };
+          await change("things", t, { note: "m" }, NOVEMBER);
+          await change("things", t, { note: "n" }, NOVEMBER);
+          expect(await mark(p)).toEqual(since);
+          await same();
+        },
+        T,
+      );
+    }
     // Dropping a field waits for the deletions on its table's rows; a table does not.
     if (what === "the field") return;
     it.each([false, true])(
@@ -414,9 +498,9 @@ describe("marks after cancellations", () => {
       },
       T,
     );
-    it(
-      "another deletion of the row between: refused until that one is cancelled",
-      async () => {
+    it.each(["the later", "the earlier"])(
+      "another deletion of the row between, %s one cancelled first: once both are, the mark is back",
+      async (which) => {
         const t = await insert("things", { word: "z" }, { valid_from: "2026-10-01" });
         const saw = await change("things", t, { word: "a" }, NOVEMBER);
         const p = await insert("plans", {}, on("things", t, saw.ver, days));
@@ -424,10 +508,18 @@ describe("marks after cancellations", () => {
         const d1 = await remove(x);
         const d2 = await remove(saw);
         const to = await drop();
-        await expect(cancel(d1)).rejects.toMatchObject({ detail: { kind: "premise" } });
-        await cancel(d2);
-        expect(await mark(p)).toEqual({ state: "changed", reason: "schema_switched", since: to });
-        await cancel(d1);
+        if (which === "the later") {
+          await cancel(d2);
+          expect(await mark(p)).toEqual({ state: "changed", reason: "schema_switched", since: to });
+          await cancel(d1);
+        } else {
+          // What the mark would be without the earlier one alone cannot be told, the value being
+          // dropped: it stays since the later one, which still counts.
+          await cancel(d1);
+          expect(await mark(p)).toEqual({ state: "changed", reason: "deleted", since: d2.seq });
+          await same();
+          await cancel(d2);
+        }
         expect(await mark(p)).toEqual({ state: "changed", reason: "retroactive", since: x.op });
         await same();
       },

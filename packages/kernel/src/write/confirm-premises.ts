@@ -9,7 +9,8 @@
 //   Else its mark is moved to this deletion when it changed what is on the range, or when the write
 //   it was since changes nothing there any more.
 //
-// A mark of a schema switch stays: the field declared is gone, whatever is deleted.
+// The mark of a declaration whose field a schema switch dropped stays, whatever it is since: what
+// it saw can no longer be read.
 
 import type { CompiledBaseTable, Seq, TableId } from "@fluxvita/saveslot-contract-core";
 import { deletionMetadata, PREMISE_TIME, rowsTouched } from "../apply/deletion-version.ts";
@@ -20,7 +21,7 @@ import { inErasedStretch } from "../store/erased.ts";
 import type { ReadTx } from "../store/ports.ts";
 import { restoreAt, restoreHistory, seenOfVer } from "../store/restore-point.ts";
 import { comparable, holds, meets } from "./comparable-premise.ts";
-import { inForce, type StoredDecl, scopeOf } from "./detect-premises.ts";
+import { fieldDropped, inForce, type StoredDecl, scopeOf } from "./detect-premises.ts";
 import { stretchesOf } from "./erased-versions.ts";
 import { seenThroughSwitches } from "./seen-state.ts";
 
@@ -117,7 +118,7 @@ export async function premisesOfConfirmation(
     const matched: Ref[] = [];
     const repointed: Ref[] = [];
     for (const d of decls) {
-      if (d.reason === "schema_switched") continue;
+      if (d.state === "changed" && fieldDropped(d, t)) continue;
       const scope = await scopeOf(tx, d, t);
       const ref = { op: d.op, i: d.op_index, j: d.decl_index };
       const widened =

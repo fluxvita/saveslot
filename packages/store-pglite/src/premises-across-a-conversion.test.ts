@@ -155,7 +155,7 @@ describe.each(CASES)(
     );
 
     it(
-      "refused where a deletion carried out has touched the row: the values of then are not told",
+      "a deletion carried out has touched the row, the values of then are not told: the mark it has stays",
       async () => {
         await draft([budget([TITLE, field]), PLAN]);
         await start("we said one", "2026-10-01", { title: "t", ...was });
@@ -166,9 +166,11 @@ describe.each(CASES)(
         const d = await drop("planword");
         await say("we said two", { ...NOV, set: is }, await seenNow());
         await change();
-        await expect(end("cancelled", d.id)).rejects.toMatchObject({
-          detail: { reason: "not_implemented", kind: "premise", row: entity },
-        });
+        const held = await mark();
+        expect(held).toMatchObject({ state: "changed" });
+        await end("cancelled", d.id);
+        expect(await mark()).toEqual(held);
+        await same();
       },
       T,
     );
