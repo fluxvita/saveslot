@@ -2764,7 +2764,8 @@ interface LogVerifyResult {
   covered?:             // 0.7.2 起给；更早的服务没有
     | { failed: true }    // 没能算出来；结果的其余部分照常
     | {
-        total: number;
+        certain: number;            // 其中确定的有几处（见下）
+        total?: number;             // 连不确定的一起算；只在 covered: true 时给
         periods?: Array<{ // 只在 covered: true 时给，最多 100 条，确定的在前
           slot: SlotName; table: TableName; entity: EntityId; field: FieldName;
           sv: number; ver: string;        // slot 现在的 schema 版本与实体现在的 ver，供把值写回去

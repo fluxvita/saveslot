@@ -164,15 +164,17 @@ it("lists the days an earlier release's deletion covered, and those alone while 
       certain: true,
     },
   ]);
-  // Not asked for: how many there are, and no value.
-  expect(await covered(false)).toEqual({ total: 1 });
+  // Not asked for: how many are certain, and no value.
+  expect(await covered(false)).toEqual({ certain: 1 });
   await cancel(id);
-  expect(await covered()).toEqual({ total: 0, periods: [] });
+  expect(await covered()).toEqual({ certain: 0, total: 0, periods: [] });
 });
 
 it("lists them once it was carried out, with days that may have read so before; written again, they go", async () => {
   const { id } = await confirmedEarlier();
   await carryOutUnchecked(id);
+  // Not certain: said only when asked for.
+  expect(await covered(false)).toEqual({ certain: 0 });
   const { periods } = await covered();
   expect(periods).toMatchObject([
     {
@@ -208,9 +210,9 @@ it("lists them once it was carried out, with days that may have read so before; 
 
 it("a deletion by the rule of now covers nothing, and lists nothing while it is pending", async () => {
   const { four } = await history();
-  expect(await covered()).toEqual({ total: 0, periods: [] });
+  expect(await covered()).toEqual({ certain: 0, total: 0, periods: [] });
   await remove(four);
-  expect(await covered()).toEqual({ total: 0, periods: [] });
+  expect(await covered()).toEqual({ certain: 0, total: 0, periods: [] });
 });
 
 it("lists instants as a write takes them", async () => {
@@ -240,5 +242,5 @@ it("lists instants as a write takes them", async () => {
       },
     ],
   } as never);
-  expect(await covered()).toEqual({ total: 0, periods: [] });
+  expect(await covered()).toEqual({ certain: 0, total: 0, periods: [] });
 });

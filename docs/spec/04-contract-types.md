@@ -2764,7 +2764,8 @@ interface LogVerifyResult {
   covered?:             // given from 0.7.2; earlier services do not have it
     | { failed: true }    // could not be worked out; the rest of the result stands
     | {
-        total: number;
+        certain: number;            // how many are certain (below)
+        total?: number;             // those that are not counted too; only with covered: true
         periods?: Array<{ // only with covered: true, at most 100, those certain first
           slot: SlotName; table: TableName; entity: EntityId; field: FieldName;
           sv: number; ver: string;        // the slot's schema version and the entity's ver now, for writing the value again

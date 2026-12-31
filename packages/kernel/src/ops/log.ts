@@ -38,8 +38,8 @@ export async function logVerify(
       left_values: await orFailed(tx, valuesLeftBehind),
       values: await orFailed(tx, async (t) => wrongEntries(await wrongValues(t))),
       covered: await orFailed(tx, async (t) => {
-        const { total, periods } = await coveredPeriods(t);
-        return { total, ...(listed ? { periods } : {}) };
+        const { certain, total, periods } = await coveredPeriods(t);
+        return { certain, ...(listed ? { total, periods } : {}) };
       }),
     };
   });

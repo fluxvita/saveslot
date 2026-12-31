@@ -106,12 +106,16 @@ export interface LogVerifyResult {
       };
   /**
    * Periods where a deletion let a choice made in a conflict stand over another write; none is wrong
-   * by itself. Worked out by `log.verify` (../ops/covered-periods.ts), `failed` as above. `periods`
-   * only when asked for: it holds values.
+   * by itself. Worked out by `log.verify` (../ops/covered-periods.ts), `failed` as above. `certain`:
+   * how many are; the others are counted (`total`) and `periods` given, with values, only when asked for.
    */
   readonly covered:
     | { readonly failed: true }
-    | { readonly total: number; readonly periods?: readonly CoveredPeriodEntry[] };
+    | {
+        readonly certain: number;
+        readonly total?: number;
+        readonly periods?: readonly CoveredPeriodEntry[];
+      };
 }
 
 /** A copy of a deleted value: the block, and what kind of copy it is. */

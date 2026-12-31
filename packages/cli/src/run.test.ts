@@ -1156,7 +1156,7 @@ describe("pending, reads, verify", () => {
         valid: { from: "2026-03-01", to: null },
         certain: false,
       };
-      answering({ ...VERIFY, covered: { total: 2, periods: [period, perhaps] } });
+      answering({ ...VERIFY, covered: { certain: 1, total: 2, periods: [period, perhaps] } });
       seen.length = 0;
       const r = await cli(["verify", "--covered"], { env: {} });
       expect(r.code).toBe(0);
@@ -1190,14 +1190,14 @@ describe("pending, reads, verify", () => {
 
     it("gives no command that would write another value", async () => {
       const said = { ...period, covered: { ...period.covered, value: 'he said "five"' } };
-      answering({ ...VERIFY, covered: { total: 1, periods: [said] } });
+      answering({ ...VERIFY, covered: { certain: 1, total: 1, periods: [said] } });
       const r = await cli(["verify", "--covered"], { env: {}, tty: true });
       expect(r.out).toContain("give this value to saveslot record write");
       expect(r.out).not.toContain("--args");
     });
 
     it("keeps the value inside the marks for an agent", async () => {
-      answering({ ...VERIFY, covered: { total: 1, periods: [period] } });
+      answering({ ...VERIFY, covered: { certain: 1, total: 1, periods: [period] } });
       const r = await cli(["verify", "--covered"], { env: {} });
       expect(r.out).toMatch(/to write it again: <[^>]+>saveslot record write --args .*<\/[^>]+>$/m);
     });
@@ -1205,7 +1205,7 @@ describe("pending, reads, verify", () => {
     it("gives no command where the field was converted since", async () => {
       answering({
         ...VERIFY,
-        covered: { total: 1, periods: [{ ...period, converted_since: true }] },
+        covered: { certain: 1, total: 1, periods: [{ ...period, converted_since: true }] },
       });
       const r = await cli(["verify", "--covered"], { env: {} });
       expect(r.out).toContain("converted since");
@@ -1213,11 +1213,11 @@ describe("pending, reads, verify", () => {
     });
 
     it("verify itself says where to look, and only when there is something", async () => {
-      answering({ ...VERIFY, covered: { total: 2 } });
+      answering({ ...VERIFY, covered: { certain: 2 } });
       const r = await cli(["verify"], { env: {} });
       expect(r.code).toBe(0);
       expect(r.out).toContain("another write: 2; to check them: saveslot verify --covered");
-      answering({ ...VERIFY, covered: { total: 0 } });
+      answering({ ...VERIFY, covered: { certain: 0 } });
       expect((await cli(["verify"], { env: {} })).out).not.toContain("--covered");
     });
 

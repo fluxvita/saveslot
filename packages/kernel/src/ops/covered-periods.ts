@@ -266,11 +266,11 @@ async function inTable(
 /** Every such period, those that are certain first. */
 export async function coveredPeriods(
   tx: ReadTx,
-): Promise<{ periods: CoveredPeriodEntry[]; total: number }> {
+): Promise<{ periods: CoveredPeriodEntry[]; certain: number; total: number }> {
   const any = await tx.query(
     "SELECT 1 FROM deletions WHERE kind <> 'slot' AND state <> 'cancelled' LIMIT 1",
   );
-  if (any.rows.length === 0) return { periods: [], total: 0 };
+  if (any.rows.length === 0) return { periods: [], certain: 0, total: 0 };
   const switches = await convertingSwitches(tx);
   const count = await restoreCount(tx);
   const all: CoveredPeriodEntry[] = [];
@@ -309,5 +309,6 @@ export async function coveredPeriods(
     }
   }
   all.sort((a, b) => Number(b.certain) - Number(a.certain));
-  return { periods: all.slice(0, LISTED_MAX), total: all.length };
+  const certain = all.filter((x) => x.certain).length;
+  return { periods: all.slice(0, LISTED_MAX), certain, total: all.length };
 }

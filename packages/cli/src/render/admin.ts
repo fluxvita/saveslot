@@ -209,7 +209,8 @@ export function logVerified(r: LogVerifyResult): Line[] {
   const covered = obj(x["covered"]);
   if (covered["failed"] === true)
     out.push(t`  periods where a deletion covered another write: could not be worked out`);
-  const periods = int(covered["total"]) ?? 0;
+  // Those not certain may be what the user chose, and would be said at every run: `--covered` alone.
+  const periods = int(covered["certain"]) ?? 0;
   if (periods > 0)
     out.push(
       t`  periods where a deletion let a choice made in a conflict cover another write: ${num(periods)}; to check them: saveslot verify --covered`,
@@ -269,6 +270,7 @@ function writeAgain(p: CoveredPeriod): Line {
 export function periodsCovered(r: NonNullable<LogVerifyResult["covered"]>): Line[] {
   if ("failed" in r) return [t`these periods could not be worked out`];
   const periods = r.periods ?? [];
+  const total = r.total ?? periods.length;
   if (periods.length === 0)
     return [t`no period where a deletion let a choice made in a conflict cover another write`];
   const entry = (p: CoveredPeriod): Line[] => [
@@ -282,7 +284,7 @@ export function periodsCovered(r: NonNullable<LogVerifyResult["covered"]>): Line
   const certain = periods.filter((p) => p.certain);
   const perhaps = periods.filter((p) => !p.certain);
   return [
-    t`periods where a deletion let a choice made in a conflict cover another write: ${num(r.total)}`,
+    t`periods where a deletion let a choice made in a conflict cover another write: ${num(total)}`,
     t`None of them is wrong for that alone: please check which value is right.`,
     ...(certain.length > 0 ? [t`covered by the deletion:`, ...certain.flatMap(entry)] : []),
     ...(perhaps.length > 0
@@ -291,7 +293,7 @@ export function periodsCovered(r: NonNullable<LogVerifyResult["covered"]>): Line
           ...perhaps.flatMap(entry),
         ]
       : []),
-    ...(r.total > periods.length ? [t`  and ${num(r.total - periods.length)} more`] : []),
+    ...(total > periods.length ? [t`  and ${num(total - periods.length)} more`] : []),
     t`The commands need a connection's token (SAVESLOT_TOKEN). After one is run, list again before the next on the same entity: its ver has changed.`,
   ];
 }
