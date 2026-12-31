@@ -406,14 +406,15 @@ export function view(
       fields[f] = out;
     }
   } else {
-    // A schema switch's constant keeps no row (03-deletion «Existence of a row or entity»).
+    // A schema switch's constant keeps no row, written back or not (03-deletion «Existence of a row
+    // or entity»).
     const contributes = (f: FieldId, nonNull: boolean) =>
       state.items.some(
         (x) =>
           x.target === f &&
           effective(x.status) &&
           x.content.kind === "value" &&
-          (!nonNull || (x.content.value !== null && x.schemaConst === undefined)),
+          (!nonNull || (x.content.value !== null && state.constantOf(x) === undefined)),
       );
     exists =
       !state.revoked(at) &&

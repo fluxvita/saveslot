@@ -35,6 +35,7 @@ import {
   type SettleItem,
   type SettleTable,
   settle,
+  valueFrom,
 } from "./settle.ts";
 
 type Obj = Readonly<Record<string, JsonValue>>;
@@ -158,6 +159,7 @@ export function itemsOf(
         valid,
         content,
         reverted: [],
+        ...valueFrom(present[`sources/${f[1]}/${f[2]}`] as Obj[] | undefined),
       });
     } else if (e !== null) {
       const valid = b["scope"] === "interval" ? span("existence", e[1] as string) : [WHOLE];

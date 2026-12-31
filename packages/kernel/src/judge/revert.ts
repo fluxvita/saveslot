@@ -242,6 +242,7 @@ function compute(state: RowState, r: Revert) {
       if (run === undefined) return;
       const valid = canonical(run.valid);
       const giver = run.giver;
+      const constant = giver === undefined ? undefined : state.constantOf(giver);
       drafts.push({
         target: t,
         status: "applied",
@@ -250,8 +251,8 @@ function compute(state: RowState, r: Revert) {
         // A value a schema switch's constant gives is written back as that constant, never
         // carried (09-event-format §5.7: "值落回 schema 切换的补值时，来源写 `schema_const` 条目").
         ...(run.content.kind === "value" && giver !== undefined
-          ? giver.schemaConst !== undefined
-            ? { constSource: giver.schemaConst }
+          ? constant !== undefined
+            ? { constSource: constant }
             : { carried: [refOf(giver)] }
           : {}),
         deps: withoutConstants(

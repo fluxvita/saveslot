@@ -3,7 +3,7 @@
 // field but those filled. On an event table the day is required, and on a state table the constant's
 // stretch goes with the days it rests on. Fictional data.
 
-import { query } from "@fluxvita/saveslot-kernel";
+import { pending, query, resolve } from "@fluxvita/saveslot-kernel";
 import { describe, expect, it } from "vitest";
 import {
   AMOUNT,
@@ -199,6 +199,119 @@ describe.each(["none", "event"] as const)("no deletion anywhere, a table of kind
       await write("said two", { ...target, ver: (await read())[0].ver }, { note: "n2" });
       expect(await values()).toEqual([{ note: "n2", owner: "unset", ...on }]);
       await same();
+    },
+    T,
+  );
+});
+
+// What gives the constant back says nothing new: it is still no value anybody gave. On a state table
+// the constant's stretch, and so what was written back of it, goes with the days it rests on.
+describe.each(["none", "event", "state"] as const)("a constant written back, kind %s", (kind) => {
+  const on = (day: string): Op => (kind === "event" ? { on: day } : {});
+  const from: Op = kind === "state" ? { valid_from: "2026-05-05" } : {};
+  const read = async () =>
+    ((await query(s.store, ctx(), { table: "budget" } as never)) as Any).rows as Any[];
+  const values = async () => (await read()).map((r) => r.values);
+  let target: Op = {};
+  const say = async (words: string, set: Op, ver?: string) =>
+    w(words, [
+      {
+        table: "budget",
+        intent: "update",
+        ...target,
+        ver: ver ?? (await read())[0].ver,
+        ...from,
+        set,
+      },
+    ]);
+  const undo = async (r: Any) =>
+    w("undo that", [{ table: "budget", ...target, ver: r.ops[0].ver, revert: { undo: r.seq } }]);
+  const decide = async (decision: string) => {
+    const [o] = await rows("SELECT id FROM pending_items WHERE state = 'open'");
+    const i: Any = await pending(s.store, ctx(), { id: o.id } as never);
+    await resolve(s.store, ctx(), {
+      id: o.id,
+      item_ver: i.item_ver,
+      decision,
+      ...(decision === "take_candidate" ? { candidate: 0 } : {}),
+    } as never);
+  };
+  /** `owner` written after the row was read, then `second` written on what was read. */
+  const conflict = async (first: string | null, second: string) => {
+    const seen = (await read())[0].ver;
+    await say("said first", { owner: first });
+    await say("said second", { owner: second }, seen);
+  };
+
+  const BACK: Record<string, () => Promise<void>> = {
+    "by an undo": async () => {
+      await undo(await say("said cleared", { owner: null }));
+    },
+    "by an undo, cleared again and written back again": async () => {
+      await undo(await say("said cleared", { owner: null }));
+      await undo(await say("said cleared again", { owner: null }));
+    },
+    "by going back to the previous value": async () => {
+      await conflict(null, "emil");
+      await decide("take_previous");
+    },
+  };
+  const begun = async () => {
+    await draft([budget([amount, note], kind as Kind)]);
+    const r = await w("said one", [
+      {
+        table: "budget",
+        intent: "insert",
+        ...from,
+        set: { amount: "secret1", ...on("2026-05-05") },
+      },
+    ]);
+    target = r.ops[0].target;
+    await draft([budget([amount, note, filled], kind as Kind)]);
+    await draft([budget([amount, note, text("owner")], kind as Kind)]);
+  };
+
+  describe.each(Object.keys(BACK))("%s", (how) => {
+    it.each(HOW)(
+      "the only write that gave the row a value deleted, the row goes: %s",
+      async (end) => {
+        await begun();
+        await BACK[how]?.();
+        const before = await values();
+        expect(before).toMatchObject([{ amount: "secret1", owner: "unset" }]);
+        const p = await preview("said one");
+        expect(p.preview.rows).toMatchObject([{ result: "deleted" }]);
+        const d = await confirm(p, "dc_1");
+        expect(await values()).toEqual([]);
+        await finish(end, d.deletion.id, ["secret1"]);
+        expect(await values()).toEqual(end === "cancelled" ? before : []);
+      },
+      T,
+    );
+  });
+
+  // The same value, said by somebody. (On an event table the row goes with its day.)
+  it.runIf(kind === "none").each(["written over another", "taken from a conflict"] as const)(
+    "the constant's value %s: the row stays with it",
+    async (said) => {
+      await begun();
+      const all = ["said one"];
+      if (said === "written over another") {
+        await say("said cleared", { owner: null });
+        await say("said the same", { owner: "unset" });
+      } else {
+        await say("said cleared", { owner: null });
+        await conflict("emil", "unset");
+        await decide("take_candidate");
+        // Of what gave a value, only the write taken is left.
+        all.push("said first");
+      }
+      expect(await values()).toMatchObject([{ amount: "secret1", owner: "unset" }]);
+      const p = await preview(...all);
+      expect(p.preview.rows).toMatchObject([{ result: "kept_fields_cleared" }]);
+      const d = await confirm(p, "dc_1");
+      await finish("executed", d.deletion.id, ["secret1"]);
+      expect(await values()).toMatchObject([{ amount: null, owner: "unset" }]);
     },
     T,
   );

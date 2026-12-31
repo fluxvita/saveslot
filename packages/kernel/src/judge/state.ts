@@ -73,6 +73,8 @@ export interface Item {
    * given back from it is a schema constant, not carried.
    */
   readonly schemaConst?: { readonly sv: number; readonly field: FieldId };
+  /** A write-back whose value a schema switch's constant gives (`RecordedItem.constSource`). */
+  readonly constSource?: { readonly sv: number; readonly field: FieldId };
   /**
    * The start and explicit end the caller gave that lie on the item's interval: its
    * corroboration endpoints when it is a corroboration (09 §5.7).
@@ -216,6 +218,7 @@ function itemsOf(records: readonly OpRecord[], start = 0): Item[] {
         ...(x.onExistence ? { onExistence: true as const } : {}),
         ...(r.kind === "write" && r.byKey === true ? { sync: true as const } : {}),
         ...(x.schemaConst !== undefined ? { schemaConst: x.schemaConst } : {}),
+        ...(x.constSource !== undefined ? { constSource: x.constSource } : {}),
         explicitEnds: ends.filter((p) => bounds(x.valid, p)),
         defaultEnd: nextChange && x.target !== "existence",
       });
@@ -520,6 +523,25 @@ export class RowState {
     // current shape, the row at any version seen, a merge base before the switch included, has it.
     if (x.schemaConst !== undefined) return true;
     return at.request !== undefined && x.op === at.request.op && x.index < at.request.below;
+  }
+
+  /**
+   * The schema constant the value of `x` is: a switch's own, or one an undo or a decision wrote back
+   * (09-event-format §5.7), also where it says so only through what it carries, as releases before
+   * 0.7.2 wrote it back a second time. Undefined: somebody said it.
+   */
+  constantOf(x: Item): Item["schemaConst"] {
+    let y: Item | undefined = x;
+    while (y !== undefined) {
+      const own = y.schemaConst ?? y.constSource;
+      if (own !== undefined) return own;
+      const [c, ...more]: readonly ItemRef[] = y.carried ?? [];
+      if (c === undefined || more.length > 0) return undefined;
+      const of = refKey(c);
+      const op: number = y.event;
+      y = this.items.find((z) => z.event < op && refKey(refOf(z)) === of);
+    }
+    return undefined;
   }
 
   unitKey(u: Unit): string {

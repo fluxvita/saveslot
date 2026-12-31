@@ -3295,6 +3295,15 @@ class Replay {
     );
   }
 
+  /** Whether the value of `x` is a schema switch's constant, or that constant written back. */
+  saidByNobody(x: Item): boolean {
+    if (x.constant === true) return true;
+    const from = (x.carried ?? []).map((c) =>
+      this.items.find((y) => y.event === c.event && y.target === c.target && y.k === c.k),
+    );
+    return from.length > 0 && from.every((y) => y !== undefined && this.saidByNobody(y));
+  }
+
   /** Whether the row or entity would exist with no revoke counted, nor a "no value" given back. */
   existsWithRevokesAside(): boolean {
     const values = this.items.filter((x) => x.target !== "existence" && x.content.kind === "value");
@@ -3303,7 +3312,7 @@ class Replay {
       return (
         this.schema.required.every((f) => given.some((x) => x.target === f)) &&
         given.some(
-          (x) => x.content.kind === "value" && x.content.value !== null && x.constant !== true,
+          (x) => x.content.kind === "value" && x.content.value !== null && !this.saidByNobody(x),
         )
       );
     }
@@ -3325,10 +3334,10 @@ class Replay {
           x.target === f &&
           effective(x.status) &&
           x.content.kind === "value" &&
-          (!nonNull || (x.content.value !== null && x.constant !== true)),
+          (!nonNull || (x.content.value !== null && !this.saidByNobody(x))),
       );
     // Every required field has a contribution and some field has a non-empty one that is not a
-    // schema switch's constant (03-deletion «Replay rules», «Existence of a row or entity»).
+    // schema switch's constant, written back or not (03-deletion «Existence of a row or entity»).
     return (
       this.schema.required.every((f) => contributes(f, false)) &&
       this.fieldIds.some((f) => contributes(f, true))
