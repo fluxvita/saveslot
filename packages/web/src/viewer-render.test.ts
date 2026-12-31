@@ -909,6 +909,28 @@ describe("Viewer React rendering contracts", () => {
     expect(orderHtml).not.toContain("style=");
     expect(delOpenHtml).not.toContain("may leave them impossible to cancel");
 
+    // One of them can be limited itself: its own time would be too late to say.
+    const due = "2026-12-28T09:00:00.000Z";
+    const orderOf = (limit: object, locale: "en" | "zh-CN") =>
+      renderToStaticMarkup(
+        createElement(PendingDetailContent, {
+          ...baseProps,
+          detail: {
+            ...mustDetail(MOCK_PENDING_4_ID),
+            cancel_first: [{ deletion: first[0], expires_at: due, ...limit }],
+          } as PendingDetailResult,
+          sessionMode: "local",
+          locale,
+        }),
+      );
+    const until = { cancellable_until: "2026-12-24T09:00:00.000Z", cancellable_until_by: first[1] };
+    expect(orderOf(until, "en")).toMatch(/· due [^<]*· can be cancelled only until Dec 24, 2026/);
+    expect(orderOf(until, "zh-CN")).toContain("只能撤回到 2026年12月24日");
+    const ended = { uncancellable: { reason: "row_erased", deletion: first[1] } };
+    expect(orderOf(ended, "en")).toMatch(/· due [^<]*· can no longer be cancelled/);
+    expect(orderOf(ended, "en")).not.toContain("only until");
+    expect(orderOf({}, "en")).not.toMatch(/only until|can no longer be cancelled/);
+
     // Another deletion ends the way back sooner (04-contract-types §4.8 `CancelLimit`): its time counts
     // down, and the item's own is when the content is erased.
     const limited = (limit: object, locale: "en" | "zh-CN" = "en", at = baseProps.nowMs) =>

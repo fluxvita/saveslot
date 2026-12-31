@@ -445,6 +445,9 @@ export interface ViewerStrings extends UiStrings {
   deletionCancelFirst: string;
   deletionStillPending: string;
   deletionDue: (at: string) => string;
+  /** After `deletionDue`, where its way back ends sooner, or has ended. */
+  deletionDueSooner: (until: string) => string;
+  deletionDueUncancellable: string;
   pendingDeletionSourcesHeading: string;
   pendingDeletionRowsHeading: string;
   pendingDeletionTruncated: (shown: number, total: number) => string;
@@ -1078,6 +1081,8 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     deletionStillPending:
       "同样的记录上，或与之牵连的记录上，还有下面这些删除没有执行，它们现在可能互相挡住。也想撤回的话，请按这个次序撤回（最后确认的在前）；不能撤回的，到期就会执行。",
     deletionDue: (at) => `${at} 到期`,
+    deletionDueSooner: (until) => `只能撤回到 ${until}`,
+    deletionDueUncancellable: "已不能撤回",
     pendingDeletionSourcesHeading: "会删掉的原始内容",
     pendingDeletionRowsHeading: "受影响的记录",
     pendingDeletionTruncated: (shown, total) => `仅显示前 ${shown} 条（共 ${total} 条）`,
@@ -1773,6 +1778,8 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     deletionStillPending:
       "These deletions of the same or connected rows are still pending and may now hold each other up. To have them back too, cancel them in this order, the last confirmed first; one that cannot be cancelled is carried out when it is due.",
     deletionDue: (at) => `due ${at}`,
+    deletionDueSooner: (until) => `can be cancelled only until ${until}`,
+    deletionDueUncancellable: "can no longer be cancelled",
     pendingDeletionSourcesHeading: "Sources to delete",
     pendingDeletionRowsHeading: "Affected rows",
     pendingDeletionTruncated: (shown, total) => `Showing first ${shown} of ${total}`,
