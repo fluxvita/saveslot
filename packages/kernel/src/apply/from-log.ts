@@ -311,11 +311,13 @@ async function historyOf(tx: Tx, slot: string, d: RowFromLog): Promise<History> 
   const writes = new Set<number>(d.row.events.map((e) => e.seq));
   // A rebuild opens and closes no cell that says nothing: it carries those there are (./rebuild.ts).
   // Nor does a deletion or a cancellation on a field added since the row was last written to
-  // (./deletion.ts, `withoutAddedFields`): the next write opens it.
+  // (./deletion.ts, `withoutAddedFields`): the next write opens it. A `values.resettled` opens those
+  // of the fields it lists (./resettle.ts, `withoutBlanks`).
   const passes = (s: Settler, key: string) => {
     if (!saysNothing(key)) return false;
     if (s.intent === SWITCH) return true;
     const [field] = JSON.parse(key) as [string];
+    if (s.fields?.includes(field) === true) return false;
     const wrote = settlers.findLast((x) => x.seq <= s.seq && writes.has(x.seq));
     return !writes.has(s.seq) && wrote?.by.fields.some((f) => f.id === field) === false;
   };
