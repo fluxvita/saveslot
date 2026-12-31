@@ -315,24 +315,33 @@ const REACHED = [
   "a deletion cancelled",
 ];
 
-it("a stored derived table is what its rule gives after every step of a fixed history", async () => {
-  for (const h of FIXED) await run(h);
+it.each(FIXED.map((h, i) => [i + 1, h.kind, h.rule + 1, h] as const))(
+  "a stored derived table is what its rule gives after every step of fixed history %i (%s, rule %i)",
+  async (_i, _kind, _rule, h) => {
+    await run(h);
+  },
+);
+it("the fixed histories reach what they are for", () => {
   for (const k of REACHED) expect([k, tally[k] ?? 0]).not.toEqual([k, 0]);
   // None of the steps of these is refused: they would then reach less than they say.
   expect(tally["a step refused"] ?? 0).toBe(0);
 });
 
-it("a stored derived table is what its rule gives after every step of a random history", async () => {
-  await fc.assert(
-    fc.asyncProperty(
-      fc.record({
-        kind: fc.constantFrom("none" as const, "event" as const),
-        rule: fc.nat({ max: RULES.length - 1 }),
-        steps: fc.array(step, { minLength: 6, maxLength: 14 }),
-      }),
-      run,
-    ),
-    // A soak takes many more (scripts/soak-props.ts); on a pull request, the fixed ones are the guard.
-    { numRuns: propRuns(soaking() ? 40 : 10) },
-  );
-});
+// A search, and so the soak's (scripts/soak-props.ts, nightly on main), or a seed's given by hand: on a
+// pull request the fixed histories are the guard.
+it.runIf(soaking() || SEED !== undefined)(
+  "a stored derived table is what its rule gives after every step of a random history",
+  async () => {
+    await fc.assert(
+      fc.asyncProperty(
+        fc.record({
+          kind: fc.constantFrom("none" as const, "event" as const),
+          rule: fc.nat({ max: RULES.length - 1 }),
+          steps: fc.array(step, { minLength: 6, maxLength: 14 }),
+        }),
+        run,
+      ),
+      { numRuns: propRuns(40) },
+    );
+  },
+);
