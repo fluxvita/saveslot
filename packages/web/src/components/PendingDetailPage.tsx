@@ -59,6 +59,7 @@ import { useViewerTitle } from "../viewer-title.ts";
 import { ActivityBanner } from "./ActivityBanner.tsx";
 import { Breadcrumb } from "./Breadcrumb.tsx";
 import { DeletionOrderNote } from "./DeletionOrderNote.tsx";
+import { GraceBox } from "./GraceBox.tsx";
 import { RefreshIcon } from "./Icons.tsx";
 import { NotFoundView } from "./NotFoundView.tsx";
 import { deadlineText, InstantText, segmentText, valueHover, ZoneNote } from "./Zones.tsx";
@@ -646,9 +647,6 @@ function DeletionSection({
 }) {
   const shape = useContext(Shape);
   const s = getStrings(locale);
-  const countdown = computeGraceCountdown(detail.expires_at, nowMs);
-  const localClockPast = detail.overdue !== true && countdown.expired;
-  const formattedDeadline = deadlineText(detail.expires_at, locale, shape.timeZone);
   const sources = detail.sources ?? [];
   const rows = detail.rows ?? [];
 
@@ -666,19 +664,17 @@ function DeletionSection({
               )}
             </span>
           </div>
-          <div
-            className={`wv-grace-box ${detail.overdue === true || localClockPast ? "is-expired" : ""}`}
-          >
-            <span className="wv-meta-k">{s.pendingDeletionCountdownLabel}</span>
-            <div className="wv-grace-countdown num">{formatGraceCountdown(countdown, locale)}</div>
-            <div className="wv-grace-deadline num">
-              {s.pendingDeletionAbsoluteDeadline(formattedDeadline)}
-            </div>
-            {localClockPast && <div className="wv-rev-meta">{s.pendingDeletionGraceEndedNote}</div>}
-            {detail.overdue !== true && !localClockPast && (
-              <div className="wv-rev-meta">{s.deletionCancelCondition}</div>
-            )}
-          </div>
+          <GraceBox
+            limit={detail}
+            expiresAt={detail.expires_at}
+            label={s.pendingDeletionCountdownLabel}
+            overdue={detail.overdue === true}
+            tryAnyway
+            nowMs={nowMs}
+            locale={locale}
+            timeZone={shape.timeZone}
+            onOpenPendingItem={onOpenPendingItem}
+          />
           <DeletionOrderNote
             text={s.deletionCancelFirst}
             deletions={detail.cancel_first}
@@ -1234,6 +1230,14 @@ export function PendingDetailPage({
     return () => window.clearInterval(timer);
   }, [detail]);
 
+  // Once the other deletion is due, whether this one can still be cancelled is the service's to say.
+  const limitedUntil =
+    detail?.type === "deletion" && detail.status === "open" ? detail.cancellable_until : undefined;
+  const limitPast = limitedUntil !== undefined && nowMs > Date.parse(limitedUntil) + 2_000;
+  useEffect(() => {
+    if (limitPast) void loadDetail();
+  }, [limitPast, loadDetail]);
+
   // The table the item is about: the types of its values and the slot's time zone.
   const slot = detail?.slot;
   const table =
@@ -1405,6 +1409,8 @@ export function PendingDetailPage({
         return;
       }
       setActionError(err instanceof WebError ? `${err.message} (${err.code})` : String(err));
+      // Another deletion of the same row may have been carried out by now: the item says so.
+      if (detail?.type === "deletion") await loadDetail();
     } finally {
       setSubmitting(false);
     }

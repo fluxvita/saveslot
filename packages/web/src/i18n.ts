@@ -315,7 +315,8 @@ export interface ViewerStrings extends UiStrings {
   sourceProducedTruncated: (shown: number, total: number) => string;
   sourceProducedRole: (role: "value" | "operation" | "interval") => string;
   sourceNoProduced: string;
-  sourceDeletionPending: (expiresAt: string) => string;
+  sourceDeletionPending: (until: string) => string;
+  sourceDeletionUncancellable: (erasedAt: string) => string;
   sourceDeletionRemoved: (at: string, reason: string) => string;
   sourceViewPendingItem: string;
   sourceNotFound: string;
@@ -434,6 +435,13 @@ export interface ViewerStrings extends UiStrings {
   pendingDeletionGraceEndedNote: string;
   /** What takes the way back away before the grace period ends. */
   deletionCancelCondition: string;
+  /** Another deletion ends the way back sooner; its link follows. */
+  deletionCancelSooner: string;
+  deletionErasedAt: (at: string) => string;
+  deletionUncancellable: string;
+  /** Its link follows. */
+  deletionUncancellableErased: string;
+  deletionUncancellableWritten: string;
   deletionCancelFirst: string;
   deletionStillPending: string;
   deletionDue: (at: string) => string;
@@ -904,7 +912,9 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     sourceProducedRole: (role) =>
       role === "value" ? "字段值" : role === "operation" ? "操作" : "时间区间",
     sourceNoProduced: "没有可见的关联写入。",
-    sourceDeletionPending: (expiresAt) => `等待删除，内容已隐藏。${expiresAt} 前还可以撤回。`,
+    sourceDeletionPending: (until) => `等待删除，内容已隐藏。${until} 前还可以撤回。`,
+    sourceDeletionUncancellable: (at) =>
+      `等待删除，内容已隐藏，已经不能撤回。内容将在 ${at} 抹除。`,
     sourceDeletionRemoved: (at, reason) => `已于 ${at} 删除（原因：${reason}）。`,
     sourceViewPendingItem: "查看待处理事项",
     sourceNotFound: "找不到该源数据，或当前会话无法查看。",
@@ -1057,6 +1067,12 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     pendingDeletionGraceEndedNote: "按你设备的时间已经到期；如果服务那边还没到，仍可以试着撤回。",
     deletionCancelCondition:
       "到期之前可以撤回；但删除涉及的记录只要又有写入，就不能再撤回。可能反悔的话，先撤回，再写入。",
+    deletionCancelSooner:
+      "到那时，同一条记录上的另一项删除会先执行，之后这一项就不能再撤回。想留下内容，请在那之前撤回这一项。先执行的是：",
+    deletionErasedAt: (at) => `内容将在 ${at} 抹除`,
+    deletionUncancellable: "已经不能撤回",
+    deletionUncancellableErased: "同一条记录上的另一项删除已经执行：",
+    deletionUncancellableWritten: "确认删除之后，它涉及的记录又有写入。",
     deletionCancelFirst:
       "同样的记录上，或与之牵连的记录上，还有比这一项更晚确认的删除。那些也想撤回的话，请按下面的次序先撤回它们：先撤回这一项，可能让它们再也不能撤回，到期就会执行。",
     deletionStillPending:
@@ -1577,8 +1593,10 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     sourceProducedRole: (role) =>
       role === "value" ? "Value" : role === "operation" ? "Operation" : "Interval",
     sourceNoProduced: "No visible produced writes.",
-    sourceDeletionPending: (expiresAt) =>
-      `Deletion pending (grace ends ${expiresAt}); content withheld.`,
+    sourceDeletionPending: (until) =>
+      `Deletion pending; content withheld. It can be cancelled until ${until}.`,
+    sourceDeletionUncancellable: (at) =>
+      `Deletion pending; content withheld. It can no longer be cancelled, and the content is erased at ${at}.`,
     sourceDeletionRemoved: (at, reason) => `Removed at ${at} (reason: ${reason}).`,
     sourceViewPendingItem: "Open pending item",
     sourceNotFound: "Source not found, or not available in this session.",
@@ -1744,6 +1762,12 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
       "Your device clock is past the deadline. If the service still has time left, you can still try cancelling below.",
     deletionCancelCondition:
       "It can be cancelled until then, unless a row it changes is written to. If you may change your mind, cancel first, then write.",
+    deletionCancelSooner:
+      "Another deletion of the same row is carried out then, and this one can no longer be cancelled after it. To keep the content, cancel this one before that. Carried out first:",
+    deletionErasedAt: (at) => `The content is erased at ${at}`,
+    deletionUncancellable: "It can no longer be cancelled",
+    deletionUncancellableErased: "Another deletion of the same row was carried out:",
+    deletionUncancellableWritten: "A row it changes was written to after it was confirmed.",
     deletionCancelFirst:
       "Other deletions of the same or connected rows were confirmed after this one. To have those back too, cancel them first, in this order: cancelling this one first may leave them impossible to cancel, and each is then carried out when it is due.",
     deletionStillPending:
