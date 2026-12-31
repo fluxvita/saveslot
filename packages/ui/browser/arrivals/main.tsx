@@ -32,7 +32,7 @@ const spec = {
     {
       id: "hero",
       type: "hero",
-      title: t("This month", "这个月"),
+      title: asked.get("title") ?? t("This month", "这个月"),
       query: "month",
       value: { label: t("Spent", "花了"), column: "spent" },
     },

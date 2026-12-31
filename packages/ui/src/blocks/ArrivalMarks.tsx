@@ -227,7 +227,8 @@ const BY_GAP = 9;
 
 /**
  * By how much a number changed: `by` writes the difference, `undefined` for what is no number. It stands
- * beside the number, and at the end of the label's line (where it is in the document) without room there.
+ * beside the number; without room there on the label's line (where it is in the document), beside the label;
+ * and nowhere where it would cover another text.
  */
 export function ArrivedBy({
   raw,
@@ -247,22 +248,50 @@ export function ArrivedBy({
     const area = line?.closest<HTMLElement>(".ss-kpi-card, .ss-hero-top");
     const number = area?.querySelector<HTMLElement>(".ss-kpi-num");
     if (el == null || line == null || area == null || number == null) return;
+    const label = line.firstElementChild;
+    // The number of a hero is at the right edge, with its title before it or, on a narrow page, above.
+    const title = area.matches(".ss-hero-top") ? area.firstElementChild : null;
     const place = () => {
-      const [l, a, v] = [line, area, number].map((e) => e.getBoundingClientRect()) as [
-        DOMRect,
-        DOMRect,
-        DOMRect,
-      ];
-      const width = el.offsetWidth + BY_GAP;
-      // The number of a hero is at the right edge, and has its title before it.
-      const title = area.matches(".ss-hero-top") ? area.firstElementChild : null;
-      const apart = title?.getBoundingClientRect();
-      const taken = apart !== undefined && apart.bottom > v.top ? apart.right : a.left;
-      const left = title !== null ? v.left - width : v.right + BY_GAP;
-      const fits = title !== null ? left > taken : left + el.offsetWidth <= l.right;
-      el.style.left = fits ? `${left - l.left}px` : "";
-      el.style.right = fits ? "auto" : "";
-      el.style.top = fits ? `${v.bottom - l.top - el.offsetHeight - 3}px` : "";
+      const box = (e: Element | null) => e?.getBoundingClientRect();
+      const [l, a, v] = [line, area, number].map(box) as [DOMRect, DOMRect, DOMRect];
+      const [name, head] = [box(label), box(title)];
+      const width = el.offsetWidth;
+      const low = v.bottom - l.top - el.offsetHeight - 3;
+      /** Where the room before the number begins, at a height. */
+      const from = (y: number) => (head !== undefined && head.bottom > y ? head.right : a.left);
+      // A card keeps what is between it and the next one free.
+      const end = title === null ? l.right : a.right;
+      const after = { at: v.right + BY_GAP, top: low, fits: v.right + BY_GAP + width <= end };
+      const spots =
+        title === null
+          ? [
+              after,
+              { at: l.right - width, top: 0, fits: l.right - width >= (name?.right ?? l.left) },
+            ]
+          : [
+              {
+                at: v.left - BY_GAP - width,
+                top: low,
+                fits: v.left - BY_GAP - width > from(v.top),
+              },
+              after,
+              ...(name === undefined
+                ? []
+                : [
+                    {
+                      at: name.left - width - 3,
+                      top: 0,
+                      fits: name.left - width - 3 > from(l.top),
+                    },
+                  ]),
+            ];
+      const spot = spots.find((s) => s.fits);
+      // Without room anywhere it is left out: it would cover the label or the title.
+      el.style.visibility = spot === undefined ? "hidden" : "";
+      if (spot === undefined) return;
+      el.style.right = "auto";
+      el.style.left = `${spot.at - l.left}px`;
+      el.style.top = `${spot.top}px`;
     };
     // The number may take a smaller size after this, and the card another width.
     const ro = new ResizeObserver(place);

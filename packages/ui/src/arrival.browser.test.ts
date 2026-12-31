@@ -308,6 +308,65 @@ it(
 );
 
 it(
+  "by how much a number changed covers neither the label nor the title nor the number, at any width",
+  async (ctx) => {
+    if (skip) return ctx.skip();
+    const shown: Record<string, boolean> = {};
+    for (const title of [
+      "A",
+      "Everything we spent in the month so",
+      "A title of many more words, which takes more than one line on a phone and a good part of a wide page",
+    ])
+      for (const width of [900, 500, 400, 390, 360, 320, 240]) {
+        const page = await open({ viewport: { width, height: 900 } });
+        await page.goto(`${origin}/?title=${encodeURIComponent(title)}`);
+        await page.locator(HERO).waitFor();
+        await arrive(page, { spent: "7362.75" });
+        await page.locator(".ss-hero .ss-arrival-by").waitFor({ state: "attached" });
+        const got = await page.evaluate(() => {
+          // biome-ignore lint/suspicious/noExplicitAny: the page's globals
+          const g = globalThis as any;
+          return [...g.document.querySelectorAll(".ss-hero-top, .ss-kpi-card")].map((area) => {
+            const by = area.querySelector(".ss-arrival-by");
+            if (by === null || g.getComputedStyle(by).visibility === "hidden") return null;
+            const b = by.getBoundingClientRect();
+            const over = [".ss-hero-title", ".ss-kpi-lbl", ".ss-kpi-num"].filter((q) => {
+              const e = area.querySelector(q);
+              if (e === null) return false;
+              const text = g.document.createRange();
+              text.selectNodeContents(e);
+              return [...text.getClientRects()].some(
+                // biome-ignore lint/suspicious/noExplicitAny: a DOMRect
+                (r: any) =>
+                  r.left < b.right - 0.5 &&
+                  b.left < r.right - 0.5 &&
+                  r.top < b.bottom - 0.5 &&
+                  b.top < r.bottom - 0.5,
+              );
+            });
+            const inside = b.left >= -0.5 && b.right <= g.innerWidth + 0.5;
+            return inside ? over : [...over, "outside"];
+          });
+        });
+        const where = `${title.length} characters, ${width} px`;
+        expect(
+          got.filter((o) => o !== null && o.length > 0),
+          where,
+        ).toEqual([]);
+        shown[where] = got[0] !== null;
+        await page.close();
+      }
+    // It is not left out where there is room: beside the number on a wide page, after it on a line of its own.
+    expect(shown).toMatchObject({
+      "1 characters, 390 px": true,
+      "35 characters, 900 px": true,
+      "35 characters, 320 px": true,
+    });
+  },
+  T,
+);
+
+it(
   "what came while the page was hidden is shown once it is seen again, as one, and marked",
   async (ctx) => {
     if (skip) return ctx.skip();
