@@ -24,11 +24,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { activityHubFor, browserSharing } from "../activity-hub.ts";
 import { type RefreshOutcome, RefreshScheduler } from "../artifact-refresh.ts";
 import { type WebClient, WebError } from "../client.ts";
+import { errorText } from "../error-text.ts";
 import { EvaluationShare, paramsKey, type SharedEvaluation } from "../evaluation-share.ts";
 import { dropShareHash, useShareHash } from "../hooks/useShareHash.ts";
 import { type Seen, seenBy, sharedWith, useShares } from "../hooks/useShares.ts";
 import { formatInstantShort, getStrings, type ViewerLocale } from "../i18n.ts";
+import { artifactsPath } from "../routes.ts";
 import { useViewerTitle } from "../viewer-title.ts";
+import { Breadcrumb } from "./Breadcrumb.tsx";
 import { DeleteConfirmModal } from "./DeleteConfirmModal.tsx";
 import { HealthDrawer } from "./HealthDrawer.tsx";
 import { ActivityIcon, HistoryIcon, LayoutIcon, MoreIcon, ShareIcon, TrashIcon } from "./Icons.tsx";
@@ -184,7 +187,7 @@ export function ArtifactDetailPage({
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [notFound, setNotFound] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<unknown>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [lastCheckedAt, setLastCheckedAt] = useState<Date | null>(null);
   const [wasUnchanged, setWasUnchanged] = useState(false);
@@ -348,7 +351,7 @@ export function ArtifactDetailPage({
         }
         // Tried again as an evaluation is, once the page has the Artifact.
         schedulerRef.current?.failed(startedAt);
-        setError(err instanceof WebError ? `${err.message} (${err.code})` : String(err));
+        setError(err);
       } finally {
         setLoading(false);
       }
@@ -574,7 +577,7 @@ export function ArtifactDetailPage({
           await loadArtifact(true);
           return { kind: "done" };
         }
-        setError(err instanceof WebError ? `${err.message} (${err.code})` : String(err));
+        setError(err);
         return { kind: "failed" };
       } finally {
         setRefreshing(false);
@@ -682,7 +685,7 @@ export function ArtifactDetailPage({
     return (
       <section className="wv-center-stage">
         <h1>{s.genericErrorTitle}</h1>
-        <p>{error ?? ""}</p>
+        <p>{error === null ? "" : errorText(error, locale)}</p>
         <div className="wv-center-actions">
           <button
             type="button"
@@ -734,15 +737,10 @@ export function ArtifactDetailPage({
   const externalLink = externalArtifactLink(data.artifact.link, window.location.origin);
   return (
     <div className="wv-detail-page">
-      <nav className="wv-breadcrumb" aria-label="Breadcrumb">
-        <button type="button" className="wv-crumb-link" onClick={onBack}>
-          {s.navArtifacts}
-        </button>
-        <span className="wv-crumb-sep" aria-hidden="true">
-          /
-        </span>
-        <span className="wv-crumb-current">{displayTitle}</span>
-      </nav>
+      <Breadcrumb
+        above={[{ label: s.navArtifacts, href: artifactsPath(), onOpen: onBack }]}
+        locale={locale}
+      />
 
       <header className="wv-detail-head">
         <ArtifactDetailTitleBlock
@@ -846,7 +844,7 @@ export function ArtifactDetailPage({
 
       {error !== null && (
         <div className="wv-banner wv-banner-bad" role="alert">
-          <span>{error}</span>
+          <span>{errorText(error, locale)}</span>
           <button
             type="button"
             className="wv-btn wv-btn-sm"

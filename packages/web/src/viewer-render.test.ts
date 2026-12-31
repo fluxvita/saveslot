@@ -455,11 +455,11 @@ describe("Viewer React rendering contracts", () => {
         onSignOut: () => {},
       }),
     );
-    expect(html).toContain("Slots");
+    expect(html).toContain("Data");
     expect(html).toContain("Pending");
     expect(html).toContain(">3<");
     expect(html).toContain("Artifacts");
-    expect(html).toContain("Read audit");
+    expect(html).toContain("Access log");
     expect(html).toContain("Connections");
     expect(html.toLowerCase()).not.toContain("export");
     expect(html.toLowerCase()).not.toContain("template");
@@ -521,12 +521,17 @@ describe("Viewer React rendering contracts", () => {
     expect(html).toContain('href="/pending/pi_deletion"');
     expect(html).toContain('href="/pending/pi_input_1"');
     expect(html).toContain("Corrected");
-    expect(html).toContain("Revoked #12");
-    expect(html).toContain("Possibly affected (correct)");
+    expect(html).toContain("Revoked");
+    expect(html).toContain("Possibly affected");
+    // The operation and the reason are said when a mark is pointed at.
+    expect(html).toContain('title="#12"');
+    expect(html).toContain('title="correct"');
+    expect(html).toContain('title="update · #8"');
+    expect(html).toContain('title="#9"');
     expect(html).toContain("Partly deleted");
     expect(html).toContain("Dangling ref (budget_ref: deleted)");
     expect(html).toContain("Premise changed (ledger.monthly_budgets");
-    expect(html).toContain("hidden target");
+    expect(html).toContain("a table you cannot see");
     expect(html).toContain("12 premise changes total (2 shown)");
     expect(html).toContain("Computed at read");
     expect(html).toContain("Linked");

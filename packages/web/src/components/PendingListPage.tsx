@@ -6,15 +6,16 @@ import type { ItemStatus, ItemType, PendingListItem } from "@fluxvita/saveslot-c
 import { type MouseEvent, useCallback, useEffect, useRef, useState } from "react";
 import type { BrowsingCatalogSlot } from "../browsing-contract.ts";
 import type { WebClient } from "../client.ts";
+import { errorText } from "../error-text.ts";
 import { useActivityPoll } from "../hooks/useActivityPoll.ts";
 import { useWho } from "../hooks/useWho.ts";
 import { getStrings, type ViewerLocale } from "../i18n.ts";
+import { pickDisplayName, shortTableName } from "../labels.ts";
 import { mergePendingListItems, runPendingListLoad } from "../pending-helpers.ts";
-import { formatTargetLabel } from "../record-format.ts";
 import { RequestGate } from "../request-gate.ts";
 import { pendingItemPath } from "../routes.ts";
 import { ActivityBanner } from "./ActivityBanner.tsx";
-import { RefreshIcon } from "./Icons.tsx";
+import { ChevronRightIcon, RefreshIcon } from "./Icons.tsx";
 import { InstantText } from "./Zones.tsx";
 
 const ITEM_TYPE_OPTIONS: readonly ItemType[] = [
@@ -61,10 +62,13 @@ function statusPillClass(status: ItemStatus): string {
  */
 export function PendingListRow({
   item,
+  slots = [],
   locale,
   onOpenItem,
 }: {
   readonly item: PendingListItem;
+  /** For the names a reader knows the tables by. */
+  readonly slots?: readonly BrowsingCatalogSlot[];
   readonly locale: ViewerLocale;
   readonly onOpenItem: (itemId: string) => void;
 }) {
@@ -72,6 +76,14 @@ export function PendingListRow({
   const who = useWho(locale);
   const summaryText = renderSummaryText(item, locale);
   const href = pendingItemPath(item.id);
+  const name = item.target?.table;
+  const table = slots
+    .find((x) => x.slot === item.slot)
+    ?.tables.find((x) => `${item.slot}.${x.table}` === name);
+  const place =
+    name === undefined
+      ? item.slot
+      : `${item.slot} / ${pickDisplayName(table?.label, shortTableName(name), locale)}`;
 
   const handleClick = (e: MouseEvent<HTMLAnchorElement>) => {
     if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
@@ -83,9 +95,12 @@ export function PendingListRow({
     <a className="wv-pending-row" href={href} onClick={handleClick}>
       <div className="wv-pending-row-main">
         <div className="wv-pending-row-head">
-          <span className="wv-meta-chip">{s.pendingTypeLabels[item.type]}</span>
-          <span className={statusPillClass(item.status)}>{s.pendingStatusLabels[item.status]}</span>
-          <span className="wv-mono-sub num">{item.slot}</span>
+          <span className="wv-pending-title">{s.pendingTypeLabels[item.type]}</span>
+          {item.status !== "open" && (
+            <span className={statusPillClass(item.status)}>
+              {s.pendingStatusLabels[item.status]}
+            </span>
+          )}
           {item.blocked === true && (
             <span className="wv-mark-chip is-bad">{s.pendingBadgeBlocked}</span>
           )}
@@ -94,18 +109,14 @@ export function PendingListRow({
           )}
         </div>
 
-        {summaryText !== undefined && <div className="wv-pending-summary">{summaryText}</div>}
+        {summaryText !== undefined && (
+          <div className="wv-pending-summary" title={item.summary?.fields?.join(", ")}>
+            {summaryText}
+          </div>
+        )}
 
         <div className="wv-pending-meta num">
-          <span className="wv-mono-text">{item.id}</span>
-          <span>
-            {s.pendingReasonLabel}: {item.reason}
-          </span>
-          {item.target !== undefined && (
-            <span className="wv-mono-text">
-              {item.target.table} · {formatTargetLabel(item.target, locale)}
-            </span>
-          )}
+          <span>{place}</span>
           <span>
             {who(item.opened_by)} · <InstantText at={item.opened_at} locale={locale} />
           </span>
@@ -113,7 +124,8 @@ export function PendingListRow({
       </div>
 
       <div className="wv-pending-row-aside">
-        <span>{s.pendingOpenDetail} →</span>
+        <span>{s.pendingOpenDetail}</span>
+        <ChevronRightIcon />
       </div>
     </a>
   );
@@ -142,7 +154,7 @@ export function PendingListPage({
   const [nextCursor, setNextCursor] = useState<string | undefined>(undefined);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<unknown>(null);
   const listGateRef = useRef<RequestGate | null>(null);
   if (listGateRef.current === null) listGateRef.current = new RequestGate();
 
@@ -193,7 +205,7 @@ export function PendingListPage({
             }
           },
           onUnauthorized,
-          onError: (msg) => setError(msg),
+          onError: setError,
           onFinally: (append) => {
             if (append) {
               setLoadingMore(false);
@@ -254,10 +266,6 @@ export function PendingListPage({
         onRefresh={handleManualRefresh}
       />
 
-      <div className="wv-banner wv-banner-neutral" role="note">
-        <span>{s.pendingListNotice}</span>
-      </div>
-
       <div className="wv-pending-filters">
         <label className="wv-field wv-pending-filter-field">
           <span>{s.pendingStatusFilterLabel}</span>
@@ -311,7 +319,7 @@ export function PendingListPage({
 
       {error !== null && (
         <div className="wv-banner wv-banner-bad" role="alert">
-          <span>{error}</span>
+          <span>{errorText(error, locale)}</span>
           <button type="button" className="wv-btn wv-btn-sm" onClick={() => void loadPage()}>
             {s.retry}
           </button>
@@ -327,13 +335,16 @@ export function PendingListPage({
         </section>
       ) : (
         <>
-          <div className="wv-section-head">
-            <h2>{s.pendingHeading}</h2>
-            <span className="wv-section-count num">{total}</span>
-          </div>
+          <p className="wv-list-count num">{s.browse.totalItems(total)}</p>
           <div className="wv-pending-list">
             {items.map((item) => (
-              <PendingListRow key={item.id} item={item} locale={locale} onOpenItem={onOpenItem} />
+              <PendingListRow
+                key={item.id}
+                item={item}
+                slots={slots}
+                locale={locale}
+                onOpenItem={onOpenItem}
+              />
             ))}
           </div>
           {nextCursor !== undefined && (

@@ -307,7 +307,7 @@ describe("detail page loaders: route-switch race protection, 403/404 handling, a
 
     // Slot 404 -> NotFound
     let slotNotFound = false;
-    let slotErr: string | null = null;
+    let slotErr: unknown = null;
     await runSlotDetailLoad(new RequestGate(), clientFor(404, "not_found"), "sl_missing", {
       onStart: () => {},
       onSuccess: () => {},
@@ -315,8 +315,8 @@ describe("detail page loaders: route-switch race protection, 403/404 handling, a
         slotNotFound = true;
       },
       onUnauthorized: () => {},
-      onError: (msg) => {
-        slotErr = msg;
+      onError: (err) => {
+        slotErr = err;
       },
       onFinally: () => {},
     });
@@ -333,17 +333,17 @@ describe("detail page loaders: route-switch race protection, 403/404 handling, a
         slotNotFound = true;
       },
       onUnauthorized: () => {},
-      onError: (msg) => {
-        slotErr = msg;
+      onError: (err) => {
+        slotErr = err;
       },
       onFinally: () => {},
     });
     expect(slotNotFound).toBe(false);
-    expect(slotErr).toContain("insufficient_scope");
+    expect(slotErr).toMatchObject({ code: "insufficient_scope" });
 
     // Table 403 -> Error banner (NOT NotFound)
     let tableNotFound = false;
-    let tableErr: string | null = null;
+    let tableErr: unknown = null;
     await runTableDetailLoad(
       new RequestGate(),
       clientFor(403, "insufficient_scope"),
@@ -356,14 +356,14 @@ describe("detail page loaders: route-switch race protection, 403/404 handling, a
           tableNotFound = true;
         },
         onUnauthorized: () => {},
-        onError: (msg) => {
-          tableErr = msg;
+        onError: (err) => {
+          tableErr = err;
         },
         onFinally: () => {},
       },
     );
     expect(tableNotFound).toBe(false);
-    expect(tableErr).toContain("insufficient_scope");
+    expect(tableErr).toMatchObject({ code: "insufficient_scope" });
 
     // Table 404 -> NotFound
     tableNotFound = false;
@@ -375,8 +375,8 @@ describe("detail page loaders: route-switch race protection, 403/404 handling, a
         tableNotFound = true;
       },
       onUnauthorized: () => {},
-      onError: (msg) => {
-        tableErr = msg;
+      onError: (err) => {
+        tableErr = err;
       },
       onFinally: () => {},
     });

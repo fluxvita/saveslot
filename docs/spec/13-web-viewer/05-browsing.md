@@ -80,6 +80,7 @@ Pages have fixed addresses built from IDs only, so a link an Agent gives keeps w
 | The sharing dialog | `/artifacts/{artifact_id}#share` (§13) |
 
 - Names are only shown, never part of an address. `table_id` comes from `catalog`.
+- The filters, the order, the page, the place scrolled to and the record open beside the list of a table's records are not in its address, as a filter carries values. They are kept in the browser's history entry (`history.state`), so going back from a record finds the list as it was; an address given to someone else opens the table without them. The entry says whose it is, and another person who signs in in the same tab does not find them by going back.
 - A slot, table, record or item that was removed, is frozen, is outside what the session can see, or never existed is answered by the same "not found" page; the page does not say which.
 
 ## 9. Residue

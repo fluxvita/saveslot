@@ -133,7 +133,7 @@ it(
     await dialog.getByText(s.slotRemoveNotEmpty).waitFor();
     await page.unroute(`**/web/slots/${MOCK_SCRATCH_SLOT_ID}`);
     await send.click();
-    await page.waitForURL((u) => u.pathname === "/");
+    await page.waitForURL((u) => u.pathname === "/slots");
     expect(await told(page)).toBe(s.slotRemoved("scratch"));
     await page.getByRole("heading", { name: "reading" }).waitFor();
     expect(await page.getByText("scratch", { exact: true }).count()).toBe(0);
@@ -142,8 +142,8 @@ it(
     await page.goForward();
     await page.getByRole("heading", { name: "reading" }).waitFor();
     expect(await page.locator(".wv-told").count()).toBe(0);
-    await page.getByRole("button", { name: s.navConnections }).click();
-    await page.getByRole("button", { name: s.navSlots }).first().click();
+    await page.getByRole("link", { name: s.navConnections }).click();
+    await page.getByRole("link", { name: s.navSlots }).first().click();
     await page.getByRole("heading", { name: "reading" }).waitFor();
     expect(await page.locator(".wv-told").count()).toBe(0);
     await page.context().close();

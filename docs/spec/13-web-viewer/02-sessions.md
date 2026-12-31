@@ -157,7 +157,7 @@ interface WebSession {
   /** The optional capabilities this deployment has turned on. Each item is added by the spec that defines it (such as sharing or public links); for now the array is empty. The viewer decides what to show only from this and mode, and ignores items it does not know. */
   features: string[];
   help_url?: string;                    // the help link the deployer configured (SAVESLOT_WEB_HELP_URL); absent when none is configured
-  home_url?: string;                    // the brand links to SAVESLOT_WEB_HOME_URL when set, otherwise to the Slot list
+  home_url?: string;                    // the brand links to SAVESLOT_WEB_HOME_URL when set, otherwise to the list of Artifacts
   confirms_in_browser?: false;          // server mode only: the confirmation page cannot carry out what this session asks for ([`08-reverification.md`](08-reverification.md) §8 "Known beforehand"); absent when it can, or when it is not known
   version: string;                      // the service's version, the same as /ready's version; the layout editor works only at the viewer's own minor version, and is read-only otherwise
 }

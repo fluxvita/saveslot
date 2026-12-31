@@ -1327,7 +1327,7 @@ describe("the activity hub in a browser", () => {
   const TABLE_PAGE = `/slots/${MOCK_LEDGER_SLOT_ID}/tables/${MOCK_TABLE_EXPENSES_ID}`;
   for (const [what, path, records] of [
     ["a table's records", TABLE_PAGE, ".wv-records-table"],
-    ["a row", `${TABLE_PAGE}/rows/r_${"0".repeat(15)}1`, ".wv-schema-table"],
+    ["a row", `${TABLE_PAGE}/rows/r_${"0".repeat(15)}1`, ".wv-reading"],
   ] as const)
     it(
       `server mode: ${what}, its poll answered 401 or refused for another user's session: the page becomes theirs, with nothing of the user before`,

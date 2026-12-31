@@ -13,6 +13,7 @@ import {
 import type { MouseEvent, ReactNode } from "react";
 import { getStrings, type ViewerLocale } from "../i18n.ts";
 import { pendingItemPath } from "../routes.ts";
+import { ChevronRightIcon } from "./Icons.tsx";
 
 function PendingChipLink({
   itemId,
@@ -40,7 +41,7 @@ function PendingChipLink({
       title={itemId}
     >
       <span>{label}</span>
-      <span className="wv-mark-id num">{itemId}</span>
+      <ChevronRightIcon />
     </a>
   );
 }
@@ -54,6 +55,7 @@ function renderMarkKey(
   marks: Marks,
   locale: ViewerLocale,
   onOpenPendingItem: ((itemId: string) => void) | undefined,
+  label: (field: string) => string,
 ): ReactNode[] {
   const s = getStrings(locale);
   switch (key) {
@@ -62,7 +64,7 @@ function renderMarkKey(
         <PendingChipLink
           key={`disputed-${entry.item}-${entry.fields.join(",")}`}
           itemId={entry.item}
-          label={s.markDisputed(entry.fields)}
+          label={s.markDisputed(entry.fields.map(label))}
           tone="warn"
           onOpenPendingItem={onOpenPendingItem}
         />
@@ -73,7 +75,7 @@ function renderMarkKey(
           key={`awaiting-${entry.item}-${entry.fields.join(",")}-${entry.proposed_revert?.undo ?? ""}`}
           itemId={entry.item}
           label={s.markAwaiting(
-            entry.fields,
+            entry.fields.map(label),
             entry.proposed_revert !== undefined,
             entry.proposed === null,
           )}
@@ -102,16 +104,20 @@ function renderMarkKey(
     case "revoked":
       return marks.revoked !== undefined
         ? [
-            <span key="revoked" className="wv-mark-chip is-bad num">
-              {s.markRevoked(marks.revoked.seq)}
+            <span key="revoked" className="wv-mark-chip is-bad" title={`#${marks.revoked.seq}`}>
+              {s.markRevoked}
             </span>,
           ]
         : [];
     case "possibly_affected":
       return marks.possibly_affected !== undefined
         ? [
-            <span key="possibly_affected" className="wv-mark-chip is-warn">
-              {s.markPossiblyAffected(marks.possibly_affected.reason)}
+            <span
+              key="possibly_affected"
+              className="wv-mark-chip is-warn"
+              title={marks.possibly_affected.reason}
+            >
+              {s.markPossiblyAffected}
             </span>,
           ]
         : [];
@@ -138,7 +144,7 @@ function renderMarkKey(
     case "dangling_ref":
       return (marks.dangling_ref ?? []).map((entry) => (
         <span key={`dangling_ref-${entry.field}-${entry.state}`} className="wv-mark-chip is-bad">
-          {s.markDanglingRef(entry.field, entry.state)}
+          {s.markDanglingRef(label(entry.field), entry.state)}
         </span>
       ));
     case "premise_changed":
@@ -149,11 +155,12 @@ function renderMarkKey(
               ? `premise_changed-hidden-${entry.since}-${entry.fields.join(",")}`
               : `premise_changed-${entry.premise.table}-${entry.premise.row ?? entry.premise.entity ?? ""}-${entry.since}-${entry.fields.join(",")}`
           }
-          className="wv-mark-chip is-warn num"
+          className="wv-mark-chip is-warn"
+          title={"hidden" in entry ? `#${entry.since}` : `${entry.reason} · #${entry.since}`}
         >
           {"hidden" in entry
-            ? s.markPremiseChangedHidden(entry.since)
-            : s.markPremiseChanged(entry.premise.table, entry.reason, entry.since)}
+            ? s.markPremiseChangedHidden
+            : s.markPremiseChanged(entry.premise.table)}
         </span>
       ));
     case "premise_changed_total": {
@@ -246,16 +253,19 @@ export function MarksBadges({
   inputMarks,
   locale,
   onOpenPendingItem,
+  fieldLabel = (field) => field,
 }: {
   readonly marks?: Marks | undefined;
   readonly inputMarks?: InputMarks | undefined;
   readonly locale: ViewerLocale;
   readonly onOpenPendingItem?: ((itemId: string) => void) | undefined;
+  /** The name a reader knows a field by. */
+  readonly fieldLabel?: ((field: string) => string) | undefined;
 }) {
   const s = getStrings(locale);
   const markNodes: ReactNode[] =
     marks !== undefined
-      ? MARK_KEYS.flatMap((key) => renderMarkKey(key, marks, locale, onOpenPendingItem))
+      ? MARK_KEYS.flatMap((key) => renderMarkKey(key, marks, locale, onOpenPendingItem, fieldLabel))
       : [];
   const inputNodes: ReactNode[] =
     inputMarks !== undefined

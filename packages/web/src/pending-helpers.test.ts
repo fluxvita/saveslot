@@ -97,7 +97,7 @@ describe("grace-period countdown & local CLI command helpers", () => {
     const exactZero = computeGraceCountdown(deadline, deadlineMs);
     expect(exactZero).toMatchObject({ valid: true, expired: true, remainingMs: 0 });
     expect(formatGraceCountdown(exactZero, "en")).toBe("Grace period ended");
-    expect(formatGraceCountdown(exactZero, "zh-CN")).toBe("宽限期已过");
+    expect(formatGraceCountdown(exactZero, "zh-CN")).toBe("已过撤回期限");
 
     const past = computeGraceCountdown(deadline, deadlineMs + 60_000);
     expect(past.expired).toBe(true);
@@ -321,7 +321,7 @@ describe("RequestGate race and 403-vs-404 protection for pending & privacy loade
     });
 
     const gate = new RequestGate();
-    const view: { shown: string | null; errors: string[] } = { shown: null, errors: [] };
+    const view: { shown: string | null; errors: unknown[] } = { shown: null, errors: [] };
 
     const loadA = runPendingDetailLoad(gate, client, MOCK_PENDING_1_ID, {
       onStart: () => {},
@@ -388,7 +388,7 @@ describe("RequestGate race and 403-vs-404 protection for pending & privacy loade
 
     const gate = new RequestGate();
     let notFoundCount = 0;
-    const errors: string[] = [];
+    const errors: unknown[] = [];
 
     await runPendingDetailLoad(gate, client, "pi_missing", {
       onStart: () => {},
@@ -428,7 +428,7 @@ describe("RequestGate race and 403-vs-404 protection for pending & privacy loade
     });
     expect(notFoundCount).toBe(2);
     expect(errors).toHaveLength(1);
-    expect(errors[0]).toContain("insufficient_scope");
+    expect(errors[0]).toMatchObject({ code: "insufficient_scope" });
   });
 
   it("enforces summary=true and deduplicates cursor pages in runPendingListLoad", async () => {

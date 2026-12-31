@@ -118,10 +118,10 @@ it(
     expect(await asked(page).innerText()).toContain("saveslot approve");
 
     // Another page of the viewer, and back: it is still there, and only read here.
-    await button(page, s.navSlots).first().click();
+    await page.getByRole("link", { name: s.navSlots, exact: true }).first().click();
     await page.getByRole("heading", { name: s.slotsHeading }).waitFor();
     expect(await asked(page).count()).toBe(0);
-    await button(page, s.navConnections).click();
+    await page.getByRole("link", { name: s.navConnections, exact: true }).click();
     await asked(page).getByText(t.executing).waitFor();
     expect(await button(page, t.issue).isDisabled()).toBe(true);
     await asked(page).getByText(t.doneIssue("Bookkeeping script")).waitFor();
@@ -248,7 +248,7 @@ it(
   "one that was being carried out is told as an earlier status once it cannot be read",
   async (ctx) => {
     if (skipped()) return ctx.skip();
-    const page = await open("/");
+    const page = await open("/slots");
     await statusIs(page, "executing");
     await button(page, t.export).click();
     await send(page, t.submit).click();
@@ -352,7 +352,7 @@ it(
   "an export: no parameters, its page to confirm it on, and its end is not said to be here",
   async (ctx) => {
     if (skipped()) return ctx.skip();
-    const page = await open("/");
+    const page = await open("/slots");
     const sent = sentBy(page);
     await page.route("**/web/export", (r) =>
       waits(r, { confirm_url: "https://saveslot.example/confirm/x" }),
@@ -376,7 +376,7 @@ it(
   "a status that cannot be read, and one the service has no more, are not told as expired",
   async (ctx) => {
     if (skipped()) return ctx.skip();
-    const page = await open("/");
+    const page = await open("/slots");
     let gone = false;
     await page.route("**/web/confirmations/*", (r) =>
       gone
@@ -403,7 +403,7 @@ it.for([
   ["voided", t.notDone.voided],
 ] as const)("one that is %s was not done, and is read no more", { timeout: T }, async (x, ctx) => {
   if (skipped()) return ctx.skip();
-  const page = await open("/");
+  const page = await open("/slots");
   let reads = 0;
   await statusIs(page, x[0]);
   page.on("request", (r) => {
@@ -417,7 +417,7 @@ it.for([
   await page.context().close();
 });
 
-it.for(["/connections", "/", `/slots/${MOCK_LEDGER_SLOT_ID}`])(
+it.for(["/connections", "/slots", `/slots/${MOCK_LEDGER_SLOT_ID}`])(
   "the buttons fit a phone's width: %s",
   { timeout: T },
   async (path, ctx) => {
@@ -429,7 +429,11 @@ it.for(["/connections", "/", `/slots/${MOCK_LEDGER_SLOT_ID}`])(
       await page.reload();
       const words = getStrings(lang === "en" ? "en" : "zh-CN").asked;
       const name =
-        path === "/" ? words.export : path === "/connections" ? words.issue : words.policyChange;
+        path === "/slots"
+          ? words.export
+          : path === "/connections"
+            ? words.issue
+            : words.policyChange;
       await button(page, name).waitFor();
       for (const b of await page.locator("main button:visible").all()) {
         const box = await b.boundingBox();
@@ -506,7 +510,7 @@ it(
     await page.getByRole("button", { name: t.widen, exact: true }).first().click();
     await told();
     await closed();
-    await page.goto(new URL("/", page.url()).href);
+    await page.goto(new URL("/slots", page.url()).href);
     await button(page, t.export).click();
     await told();
     await closed();
@@ -533,7 +537,7 @@ it(
   "signing out tells what is voided from what goes on",
   async (ctx) => {
     if (skipped()) return ctx.skip();
-    const page = await open("/");
+    const page = await open("/slots");
     await statusIs(page, "waiting");
     await button(page, t.export).click();
     await send(page, t.submit).click();
@@ -543,7 +547,7 @@ it(
     await dialogOf(page).getByRole("button", { name: s.cancel }).click();
     await page.unroute("**/web/confirmations/*");
     await statusIs(page, "executing");
-    await button(page, s.navConnections).click();
+    await page.getByRole("link", { name: s.navConnections, exact: true }).click();
     await button(page, s.signOut).click();
     // Read again as the dialog opens, on a page that does not show it.
     await dialogOf(page).getByText(t.leaveExecuting(1)).waitFor();

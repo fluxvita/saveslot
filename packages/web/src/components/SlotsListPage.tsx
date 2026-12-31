@@ -6,12 +6,15 @@ import { flushSync } from "react-dom";
 import type { BrowsingCatalogSlot } from "../browsing-contract.ts";
 import { mergeCatalogSlots } from "../catalog-paging.ts";
 import { type WebClient, WebError } from "../client.ts";
+import { errorText } from "../error-text.ts";
 import { isExecuting, useAskedAt } from "../hooks/useAsked.ts";
 import { getStrings, type ViewerLocale } from "../i18n.ts";
 import { pickDisplayName, shortTableName } from "../labels.ts";
+import { slotPath, tablePath } from "../routes.ts";
 import { ExportDialog } from "./AskDialogs.tsx";
 import { AskedList } from "./AskedList.tsx";
-import { ChevronRightIcon, RefreshIcon, SlotsIcon } from "./Icons.tsx";
+import { ChevronRightIcon, RefreshIcon, TableIcon } from "./Icons.tsx";
+import { PageLink } from "./PageLink.tsx";
 
 /** Of what is asked for here (../asked.ts). */
 const PLACE = "slots";
@@ -39,7 +42,7 @@ export function SlotsListPage({
   const [nextCursor, setNextCursor] = useState<string | undefined>(undefined);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<unknown>(null);
 
   const loadSlots = useCallback(
     async (cursor?: string) => {
@@ -60,7 +63,7 @@ export function SlotsListPage({
           onUnauthorized(err.login, err.reason);
           return;
         }
-        setError(err instanceof WebError ? `${err.message} (${err.code})` : String(err));
+        setError(err);
       } finally {
         setLoading(false);
         setLoadingMore(false);
@@ -121,7 +124,7 @@ export function SlotsListPage({
 
       {error !== null && (
         <div className="wv-banner wv-banner-bad" role="alert">
-          <span>{error}</span>
+          <span>{errorText(error, locale)}</span>
           <button type="button" className="wv-btn wv-btn-sm" onClick={() => void loadSlots()}>
             {s.retry}
           </button>
@@ -139,85 +142,63 @@ export function SlotsListPage({
         <>
           <div className="wv-slot-list">
             {slots.map((slot) => {
-              const rowCount = slot.counts?.rows;
               const pendingCount = slot.counts?.pending ?? 0;
               return (
                 <article key={slot.slot_id} className="wv-slot-card">
                   <div className="wv-slot-card-head">
-                    <button
-                      type="button"
-                      className="wv-slot-open-btn"
-                      onClick={() => onOpenSlot(slot.slot_id)}
-                    >
-                      <span className="wv-artifact-icon" aria-hidden="true">
-                        <SlotsIcon />
-                      </span>
-                      <div className="wv-slot-head-body">
-                        <div className="wv-slot-title-row">
-                          <h2 className="wv-slot-title">{slot.slot}</h2>
-                          <span className="wv-mono-id num">{slot.slot_id}</span>
-                        </div>
-                        {slot.description !== undefined && slot.description !== "" && (
-                          <p className="wv-slot-desc">{slot.description}</p>
-                        )}
-                      </div>
-                      <ChevronRightIcon className="wv-artifact-arrow" />
-                    </button>
-                  </div>
-
-                  <div className="wv-slot-meta-row">
-                    <span className="wv-meta-chip num">
-                      {s.slotTablesCount(slot.tables.length)}
-                    </span>
-                    {rowCount !== undefined && (
-                      <span className="wv-meta-chip num">{s.slotRowsCount(rowCount)}</span>
-                    )}
-                    <span className="wv-meta-chip num">{s.slotSchemaVer(slot.sv)}</span>
-                    <span className="wv-meta-chip">{slot.timezone}</span>
+                    <div className="wv-slot-head-body">
+                      <h2 className="wv-slot-title">
+                        <PageLink
+                          className="wv-row-link"
+                          href={slotPath(slot.slot_id)}
+                          onOpen={() => onOpenSlot(slot.slot_id)}
+                        >
+                          {slot.slot}
+                        </PageLink>
+                      </h2>
+                      {slot.description !== undefined && slot.description !== "" && (
+                        <p className="wv-slot-desc">{slot.description}</p>
+                      )}
+                    </div>
                     {pendingCount > 0 && (
                       <button
                         type="button"
                         className="wv-health-pill is-broken wv-health-btn num"
                         onClick={onOpenPending}
                       >
-                        <span className="ss-lamp warn" />
                         <span>{s.slotPendingCount(pendingCount)}</span>
                       </button>
                     )}
                   </div>
 
-                  {slot.tables.length > 0 && (
-                    <div className="wv-slot-table-pills">
-                      {slot.tables.map((t) => {
-                        const display = pickDisplayName(
-                          t.label,
-                          shortTableName(t.table, slot.slot),
-                          locale,
-                        );
-                        return (
-                          <button
-                            key={t.table_id}
-                            type="button"
-                            className="wv-table-pill"
-                            title={t.table}
-                            onClick={() => onOpenTable(slot.slot_id, t.table_id)}
-                          >
-                            <span
-                              className={`ss-lamp ${
-                                t.kind === "linked"
-                                  ? "unk"
-                                  : t.kind === "derived"
-                                    ? "wv-lamp-derived"
-                                    : "ok"
-                              }`}
-                            />
-                            <span className="wv-table-pill-name">{display}</span>
-                            {t.profile !== undefined && (
-                              <span className="wv-table-pill-count num">{t.profile.rows}</span>
-                            )}
-                          </button>
-                        );
-                      })}
+                  {slot.tables.length === 0 ? (
+                    <p className="wv-slot-none">{s.slotNoTables}</p>
+                  ) : (
+                    <div className="wv-slot-tables">
+                      {slot.tables.map((t) => (
+                        <PageLink
+                          key={t.table_id}
+                          className="wv-slot-table"
+                          href={tablePath(slot.slot_id, t.table_id)}
+                          onOpen={() => onOpenTable(slot.slot_id, t.table_id)}
+                        >
+                          <TableIcon />
+                          <span className="wv-slot-table-name">
+                            {pickDisplayName(t.label, shortTableName(t.table, slot.slot), locale)}
+                          </span>
+                          {t.kind !== "base" && (
+                            <span className="wv-slot-table-kind">
+                              {t.kind === "linked" ? s.tableKindLinked : s.tableKindDerived}
+                            </span>
+                          )}
+                          {t.profile !== undefined && (
+                            <span className="wv-slot-table-rows num">
+                              {s.slotRowsCount(t.profile.rows)}
+                            </span>
+                          )}
+                          <ChevronRightIcon className="wv-artifact-arrow" />
+                        </PageLink>
+                      ))}
                     </div>
                   )}
                 </article>

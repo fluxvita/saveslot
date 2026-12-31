@@ -11,6 +11,7 @@
 //   - `/connections`                                  -> Connections list
 // Unrecognized paths and missing/frozen/unauthorized targets all render the unified NotFoundView.
 
+import type { ArtifactSummary } from "@fluxvita/saveslot-contract";
 import type { ThemeMode } from "@fluxvita/saveslot-ui";
 import { type ReactNode, useCallback, useEffect, useState } from "react";
 import { browserSharing } from "./activity-hub.ts";
@@ -38,6 +39,7 @@ import { TopBar } from "./components/TopBar.tsx";
 import { Me } from "./hooks/useWho.ts";
 import { getStrings, normalizeLocale, type ViewerLocale } from "./i18n.ts";
 import { announceUser } from "./identity.ts";
+import type { HistoryState } from "./records-history.ts";
 import {
   artifactPath,
   artifactsPath,
@@ -115,6 +117,14 @@ function browserBootPlace() {
   };
 }
 
+/** How `navigate` leaves the present page. */
+interface NavigateOptions {
+  /** Kept in the browser's history with the page, and never in its address. */
+  readonly state?: HistoryState | undefined;
+  /** The next page takes the place of this one: going back skips it. */
+  readonly replace?: boolean;
+}
+
 /** How soon to read the session again when reading it failed (no answer, a 5xx). */
 const SESSION_RETRY_MS = 5_000;
 
@@ -142,6 +152,7 @@ export function App({
   const [client, setClient] = useState(first);
   /** The open items' count, and the client it was read with: another's is not shown. */
   const [pending, setPending] = useState<{ of: WebClient; total: number } | undefined>(undefined);
+  const [pages, setPages] = useState<{ of: WebClient; list: ArtifactSummary[] }>();
   const [signingOut, setSigningOut] = useState(false);
   /** Asked about first: something waits for confirmation, or is being carried out. */
   const [leaving, setLeaving] = useState(false);
@@ -229,6 +240,25 @@ export function App({
     };
   }, [client, state?.kind]);
 
+  // The Artifacts the rail names: read again on the list, where one just deleted or made shows.
+  const onList = parseRoute(pathname).kind === "artifacts";
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `onList` says when, not what.
+  useEffect(() => {
+    if (state?.kind !== "ready") return;
+    const gone = new AbortController();
+    client.listArtifacts({ limit: 20, signal: gone.signal }).then(
+      (res) => {
+        if (gone.signal.aborted) return;
+        const list = [...res.artifacts].sort((a, b) => b.updated_at.localeCompare(a.updated_at));
+        setPages({ of: client, list });
+      },
+      () => {
+        // Non-fatal: the list itself says what went wrong.
+      },
+    );
+    return () => gone.abort();
+  }, [client, state?.kind, onList]);
+
   const reloadSession = useCallback(() => {
     setState(undefined);
     const next = client.fresh();
@@ -284,9 +314,11 @@ export function App({
     };
   }, [client, userId, cookieSession]);
 
-  const navigate = useCallback((nextPath: string) => {
-    if (window.location.pathname !== nextPath) {
-      window.history.pushState(null, "", nextPath);
+  const navigate = useCallback((nextPath: string, to?: NavigateOptions) => {
+    if (to?.replace === true) {
+      window.history.replaceState(to.state ?? null, "", nextPath);
+    } else if (window.location.pathname !== nextPath) {
+      window.history.pushState(to?.state ?? null, "", nextPath);
     }
     setPathname(nextPath);
     setRemovedSlot(undefined);
@@ -324,6 +356,9 @@ export function App({
   const s = getStrings(locale);
   const route = parseRoute(pathname);
   const currentPath = viewerPath(window.location);
+  // Nothing is behind what is read: only signing in has the canvas.
+  const reading = state === undefined || state.kind === "ready";
+  const rail = state === undefined || state.kind === "ready";
   useViewerTitle(
     locale,
     state?.kind === "ready"
@@ -342,13 +377,16 @@ export function App({
   const activeSession = state?.kind === "ready" ? state.session : undefined;
 
   return (
-    <div className="wv-shell">
-      <AsciiAmbientCanvas theme={theme} />
+    <div className={`wv-shell ${reading ? "is-data" : ""} ${rail ? "has-rail" : ""}`}>
+      {!reading && <AsciiAmbientCanvas theme={theme} />}
       <TopBar
+        rail={rail}
         session={activeSession}
         theme={theme}
         locale={locale}
         activeSection={routeSection(route)}
+        pages={state?.kind === "ready" && pages?.of === client ? pages.list : []}
+        openPage={route.kind === "artifact" ? route.id : undefined}
         pendingCount={state?.kind === "ready" && pending?.of === client ? pending.total : 0}
         signingOut={signingOut}
         onNavigate={navigate}
@@ -480,7 +518,7 @@ export function App({
             locale={locale}
             onGoSlots={() => navigate(slotsPath())}
             onOpenSlot={(id) => navigate(slotPath(id))}
-            onOpenRow={(sid, tid, rid) => navigate(rowPath(sid, tid, rid))}
+            onOpenRow={(sid, tid, rid, state) => navigate(rowPath(sid, tid, rid), { state })}
             onOpenPendingItem={(itemId) => navigate(pendingItemPath(itemId))}
             onUnauthorized={handleUnauthorized}
           />
@@ -488,7 +526,7 @@ export function App({
 
         {state?.kind === "ready" && route.kind === "row" && (
           <RowDetailPage
-            key={`${route.slotId}/${route.tableId}/${route.rowId}`}
+            key={`${route.slotId}/${route.tableId}`}
             client={client}
             slotId={route.slotId}
             tableId={route.tableId}
@@ -496,7 +534,10 @@ export function App({
             locale={locale}
             onGoSlots={() => navigate(slotsPath())}
             onOpenSlot={(id) => navigate(slotPath(id))}
-            onOpenTable={(sid, tid) => navigate(tablePath(sid, tid))}
+            onOpenTable={(sid, tid, state) => navigate(tablePath(sid, tid), { state })}
+            onStepRow={(rid, state) =>
+              navigate(rowPath(route.slotId, route.tableId, rid), { state, replace: true })
+            }
             onOpenPendingItem={(itemId) => navigate(pendingItemPath(itemId))}
             onPendingMutated={refreshPendingCount}
             onUnauthorized={handleUnauthorized}
@@ -586,7 +627,7 @@ export function App({
         )}
 
         {state?.kind === "ready" && missing && (
-          <NotFoundView locale={locale} onGoHome={() => navigate(slotsPath())} />
+          <NotFoundView locale={locale} onGoHome={() => navigate(artifactsPath())} />
         )}
       </Main>
     </div>

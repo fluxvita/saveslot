@@ -5,9 +5,9 @@ import { AUTO_APPLY_CLASSES, type SlotPolicy } from "@fluxvita/saveslot-contract
 import { useCallback, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { type WebClient, WebError } from "../client.ts";
+import { errorText } from "../error-text.ts";
 import { isExecuting, useAskedAt } from "../hooks/useAsked.ts";
 import { getStrings, type ViewerLocale } from "../i18n.ts";
-import { formatError } from "../pending-helpers.ts";
 import { PolicyDialog } from "./AskDialogs.tsx";
 import { AskedList } from "./AskedList.tsx";
 
@@ -29,7 +29,7 @@ export function PolicySection({
   const t = s.asked;
   const place = `slot:${slotId}`;
   const [policy, setPolicy] = useState<SlotPolicy>();
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<unknown>(null);
   const [changing, setChanging] = useState(false);
   const askedRef = useRef<HTMLHeadingElement>(null);
   const reading = useRef<AbortController | undefined>(undefined);
@@ -51,7 +51,7 @@ export function PolicySection({
         else {
           // An earlier one is not shown as the one in effect.
           setPolicy(undefined);
-          setError(formatError(e));
+          setError(e);
         }
       },
     );
@@ -82,7 +82,7 @@ export function PolicySection({
       <AskedList client={client} list={asks} firstRef={askedRef} locale={locale} />
       {error !== null ? (
         <div className="wv-banner wv-banner-bad" role="alert">
-          <span>{error}</span>
+          <span>{errorText(error, locale)}</span>
           <button type="button" className="wv-btn wv-btn-sm" onClick={load}>
             {s.retry}
           </button>

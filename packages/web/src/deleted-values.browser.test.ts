@@ -34,7 +34,7 @@ it(
   async (ctx) => {
     if (skipped()) return ctx.skip();
     const page = await open(tablePath(MOCK_LEDGER_SLOT_ID, MOCK_TABLE_EXPENSES_ID));
-    const row = page.getByRole("row", { name: id("r", 3) });
+    const row = page.getByRole("row").filter({ has: page.locator(`a[href$="${id("r", 3)}"]`) });
     await row.waitFor();
     expect(await deleted(page).count()).toBe(1);
     expect(await row.locator(".wv-deleted-value").innerText()).toBe("(deleted)");

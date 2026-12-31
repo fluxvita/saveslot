@@ -18,6 +18,7 @@ import {
   type ViewerLocale,
 } from "@fluxvita/saveslot-ui/i18n";
 import { ASKED_EN, ASKED_ZH, type AskedStrings } from "./i18n-asked.ts";
+import { BROWSE_EN, BROWSE_ZH, type BrowseStrings } from "./i18n-browse.ts";
 import { SHARED_EN, SHARED_ZH, type SharedStrings } from "./i18n-shared.ts";
 
 export * from "@fluxvita/saveslot-ui/i18n";
@@ -157,6 +158,7 @@ export interface ViewerStrings extends UiStrings {
   connectionNarrowed: (name: string) => string;
   /** A person's operations that wait for confirmation elsewhere (13-web-viewer/05-browsing §11). */
   asked: AskedStrings;
+  browse: BrowseStrings;
   /** Sharing an Artifact (13-web-viewer/05-browsing §13). */
   shared: SharedStrings;
   slotRemove: string;
@@ -231,16 +233,16 @@ export interface ViewerStrings extends UiStrings {
   markAwaiting: (fields: string[], isRevert: boolean, isRevoke: boolean) => string;
   markFlagged: (reason: string) => string;
   markCorrected: string;
-  markRevoked: (seq: number) => string;
-  markPossiblyAffected: (reason: string) => string;
+  markRevoked: string;
+  markPossiblyAffected: string;
   markPartiallyDeleted: string;
   /** In place of a value a deletion took. */
   valueDeleted: string;
   valueDeletedHint: string;
   markPendingDeletion: string;
   markDanglingRef: (field: string, state: "revoked" | "deleted") => string;
-  markPremiseChanged: (table: string, reason: string, since: number) => string;
-  markPremiseChangedHidden: (since: number) => string;
+  markPremiseChanged: (table: string) => string;
+  markPremiseChangedHidden: string;
   markPremiseChangedTotal: (total: number, shown: number) => string;
   markComputedAtRead: string;
   markLinked: string;
@@ -351,6 +353,7 @@ export interface ViewerStrings extends UiStrings {
   pendingSourceDeletionLost: (tables: string) => string;
   pendingResolveSourceDeletionLost: (tables: string) => string;
   pendingBlockedDeletionsLabel: string;
+  pendingBlockedOpen: (n: number) => string;
   pendingOverdueBanner: (expiresAt: string) => string;
   pendingResolvedBanner: (decision: string, actor: string, at: string, seq: number) => string;
   pendingExecutedBanner: (reason: string, at: string, seq: number) => string;
@@ -381,7 +384,7 @@ export interface ViewerStrings extends UiStrings {
   pendingSubmitting: string;
   pendingNoActionsAvailable: string;
   pendingUserSessionOnlyTitle: string;
-  pendingUserSessionOnlyDesc: (decisions: string[]) => string;
+  pendingUserSessionOnlyDesc: (decisions: string[], local: boolean) => string;
   pendingServerConfirmBtn: string;
   pendingServerConfirmUnavailable: string;
   pendingLocalCommandHint: string;
@@ -401,9 +404,9 @@ export interface ViewerStrings extends UiStrings {
   pendingConflictPreviousHeading: string;
   pendingConflictRevertedByPrevious: string;
   pendingDroppedFields: (fields: string) => string;
-  pendingConflictSelectCandidate: (index: number) => string;
+  pendingConflictSelectCandidate: (name: string) => string;
   pendingConflictCandidateSelected: string;
-  pendingConflictCandidateHeader: (index: number, seq: number) => string;
+  pendingConflictCandidateHeader: (name: string) => string;
   pendingConflictNoExists: string;
   pendingFlaggedKeysHeading: string;
   pendingFlaggedRelatedHeading: string;
@@ -421,6 +424,7 @@ export interface ViewerStrings extends UiStrings {
   pendingSchemaEstimatedSec: (sec: number) => string;
   pendingSchemaTrialSummary: (rows: number, failed: number) => string;
   pendingSchemaMigrationHeading: string;
+  pendingMigrationState: (state: string) => string;
   pendingDeletionGraceHeading: string;
   pendingDeletionCountdownLabel: string;
   pendingDeletionAbsoluteDeadline: (at: string) => string;
@@ -572,15 +576,15 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
   "zh-CN": {
     appTitle: "SaveSlot",
     navAria: "主导航",
-    navSlots: "数据空间",
-    navPending: "待处理",
+    navSlots: "数据",
+    navPending: "待确认",
     navArtifacts: "页面",
-    navReads: "读取审计",
-    navConnections: "连接",
+    navReads: "访问记录",
+    navConnections: "已连接的 AI",
     workbench: "工作台",
     openWorkbench: "在工作台打开",
     backToList: "返回页面列表",
-    backToSlots: "返回数据空间",
+    backToSlots: "返回数据",
     modeLocal: "本地模式",
     modeServer: "服务模式",
     signOut: "退出登录",
@@ -618,30 +622,30 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     notFoundTitle: "找不到内容",
     notFoundDesc: "找不到该内容，或当前会话无法查看。",
 
-    slotsHeading: "数据空间",
-    slotsSubtitle: "只读浏览各个数据空间的表结构、字段与关联页面；写入与修改交由 Agent 完成。",
-    slotsEmptyTitle: "还没有任何数据空间",
-    slotsEmptyDesc: "让已连接的 Agent 创建或写入一个数据空间后，这里会自动列出它的表与记录。",
-    slotRowsCount: (n) => `${n.toLocaleString("zh-CN")} 行`,
+    slotsHeading: "数据",
+    slotsSubtitle: "你的 AI 存下的内容。这里只能看，要改就直接告诉它。",
+    slotsEmptyTitle: "还没有数据",
+    slotsEmptyDesc: "让你的 AI 记下第一条内容，就会显示在这里。",
+    slotRowsCount: (n) => `${n.toLocaleString("zh-CN")} 条`,
     slotTablesCount: (n) => `${n} 张表`,
-    slotPendingCount: (n) => `${n} 项待处理`,
+    slotPendingCount: (n) => `${n} 项待确认`,
     slotSchemaVer: (sv) => `结构 v${sv}`,
     slotReadOnlyBadge: "只读浏览",
-    slotTablesHeading: "数据表",
-    slotArtifactsHeading: "关联页面",
-    slotNoTables: "这个数据空间还没有数据表。",
-    slotNoArtifacts: "这个数据空间还没有关联的 Artifact 页面。",
+    slotTablesHeading: "表格",
+    slotArtifactsHeading: "用到这些数据的页面",
+    slotNoTables: "这里还没有表格。",
+    slotNoArtifacts: "还没有页面用到这些数据。",
     loadMore: "加载更多",
     tableKindBase: "基础表",
-    tableKindDerived: "派生表",
-    tableKindLinked: "外部只读",
-    tableTabFields: "字段与结构",
+    tableKindDerived: "自动汇总",
+    tableKindLinked: "来自外部",
+    tableTabFields: "字段说明",
     tableTabRecords: "记录",
     rowDetailHeading: "记录详情",
-    tableNoFields: "该表暂无已声明的字段。",
+    tableNoFields: "这张表还没有字段。",
     fieldColName: "字段",
     fieldColType: "类型",
-    fieldColConstraints: "约束与参考",
+    fieldColConstraints: "填写要求",
     fieldColDescription: "说明",
     fieldRequired: "必填",
     fieldUnit: (unit) => `单位：${unit}`,
@@ -669,12 +673,12 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     tableScaleBeyond: "超出已测规模",
     tableDescribedBy: (actor, sv) => `最近结构说明由 ${actor} 在 v${sv} 更新`,
 
-    readsHeading: "读取审计",
-    readsSubtitle: "哪个连接实例或用户会话，在什么时候读了哪些数据。只列版本，不列值。",
-    readsSelfNotice: "这里不含你自己在查看器里的查看。",
-    readsCoveredSince: (at) => `读取记录保留自 ${at}。`,
-    readsConnectionFilter: "连接",
-    readsAllReaders: "全部读取方",
+    readsHeading: "访问记录",
+    readsSubtitle: "谁在什么时候看过哪些数据。只记看了哪里，不记内容。",
+    readsSelfNotice: "你自己在这里的查看不会记下来。",
+    readsCoveredSince: (at) => `只保留 ${at} 之后的记录。`,
+    readsConnectionFilter: "谁",
+    readsAllReaders: "全部",
     readsConnectionsMissing: "连接没有取全",
     readsSlotsMissing: "空间没有取全",
     readsSlotNotice:
@@ -686,20 +690,20 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
       member: undefined,
       system: undefined,
     },
-    readsSelfcheck: "连接自检",
-    readsSource: "源数据原文",
-    readsArtifact: "为 Artifact 求值",
-    readsArtifactTrial: "保存 Artifact 时的试运行",
+    readsSelfcheck: "连接测试",
+    readsSource: "原始内容",
+    readsArtifact: "用于显示页面",
+    readsArtifactTrial: "保存页面前的试算",
     readsTask: "任务",
-    readsEmptyTitle: "没有读取记录",
-    readsEmptyDesc: "在当前筛选下没有读取记录。",
-    connectionsHeading: "连接",
-    connectionsSubtitle: "能访问这些数据的连接实例，以及各自的权限、数据空间范围与最近使用。",
+    readsEmptyTitle: "没有访问记录",
+    readsEmptyDesc: "换个筛选条件试试。",
+    connectionsHeading: "已连接的 AI",
+    connectionsSubtitle: "这些 AI 和程序能访问你的数据。不再用的可以随时断开。",
     manageSending: "正在提交…",
-    connectionRevoke: "吊销",
+    connectionRevoke: "断开",
     connectionRevokeAsk: (name) =>
-      `吊销「${name}」后，它的下一次请求起就会被拒绝。吊销不能撤销；要再给它访问，只能重新签发一个连接。它写过的数据不受影响。`,
-    connectionRevoked: (name) => `已吊销「${name}」。`,
+      `断开「${name}」后，它的下一次请求起就会被拒绝。断开不能撤销；要再给它访问，只能重新添加一个连接。它写过的数据不受影响。`,
+    connectionRevoked: (name) => `已断开「${name}」。`,
     connectionRename: "改名",
     connectionNewName: "新名字",
     connectionRenameHint: "只改显示的名字；它的凭据、权限和历史不变。",
@@ -710,12 +714,13 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     connectionNarrowFromAll:
       "它现在可以访问全部空间，包括以后新建的。改成列表后，以后新建的空间它看不到。",
     connectionNarrowKeep: "保留访问",
-    connectionNarrowNone: "至少保留一个空间；要收回全部访问，请吊销它。",
+    connectionNarrowNone: "至少保留一个空间；要收回全部访问，请断开它。",
     connectionNarrowDeleting:
       "正在等待删除的空间不会列在这里，收窄时会一并移出范围。之后若撤回那次删除，要用命令行加回：",
     connectionNarrowRefused: "它的范围已经变了，这样改会放宽范围。请关闭后刷新，再重新选择。",
     connectionNarrowed: (name) => `已收窄「${name}」的范围。`,
     asked: ASKED_ZH,
+    browse: BROWSE_ZH,
     shared: SHARED_ZH,
     slotRemove: "移除空间",
     slotRemoveAsk: (slot) =>
@@ -727,41 +732,41 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     slotRemoveArtifacts: "引用它的 Artifact 会保留，但会标为数据来源已移除。",
     slotRemoveNotEmpty:
       "这个空间有过记录，或有还没处理的结构变更，不是空的，不能在这里移除。要删除整个空间，请用命令行 saveslot slot delete。",
-    connectionsShowInactive: "也列出已吊销与已停用的",
-    connectionsEmptyTitle: "没有连接实例",
-    connectionsEmptyDesc: "在当前筛选下没有连接实例。",
-    connectionScopes: "权限",
-    connectionSlots: "数据空间范围",
+    connectionsShowInactive: "显示已断开的",
+    connectionsEmptyTitle: "还没有连接",
+    connectionsEmptyDesc: "连接一个 AI 后会显示在这里。",
+    connectionScopes: "可以做什么",
+    connectionSlots: "能看到",
     connectionRecentLogin: (inUse) =>
-      `这个连接是你登录后不久，由服务提供方的网页直接签发的，没有再请你确认。${inUse ? "如果不认得它，请吊销。" : ""}`,
+      `这个连接是在你登录后不久自动建立的，当时没有再问你。${inUse ? "如果不认得它，请断开。" : ""}`,
     connectionAllSlots: "全部，含以后新建的",
-    connectionNoSlots: "无，看不到任何数据空间",
+    connectionNoSlots: "什么都看不到",
     connectionLastUsed: "最近使用",
     connectionNoUse: "没有留存的使用记录",
-    connectionLastActivity: "最近查询变化",
-    connectionCreated: "创建于",
-    connectionRevokedAt: "吊销于",
+    connectionLastActivity: "最近检查更新",
+    connectionCreated: "连接时间",
+    connectionRevokedAt: "断开于",
     readsOperations: {
-      query: "查询",
+      query: "查看记录",
       sql: "SQL",
-      history: "历史",
-      sources: "源数据",
-      catalog: "目录",
-      pending: "待处理事项",
+      history: "查看修改记录",
+      sources: "查看原始内容",
+      catalog: "查看有哪些表",
+      pending: "查看待确认",
       deletion_preview: "删除预览",
     },
-    readsRows: (n) => `读到 ${n} 个行版本`,
+    readsRows: (n) => `看了 ${n} 条`,
     readsMoreRows: (n) => `另有 ${n} 个没有列出`,
     readsVersion: (seq) => `版本 ${seq}`,
     readsWholeTable: (table, pos) => `${table}：行数多，只记到表（截至版本 ${pos}）`,
     readsFetched: (n) => `从提供方取回 ${n} 行`,
-    connectionStates: { revoked: "已吊销", disabled: "已停用" },
+    connectionStates: { revoked: "已断开", disabled: "已停用" },
     connectionVia: { token: "令牌", oauth: "OAuth 授权" },
-    pendingHeading: "待处理事项",
-    pendingSubtitle: "确认、裁决冲突、回退与隐私删除撤回；列表不含字段值，需点进详情再处理。",
+    pendingHeading: "待确认",
+    pendingSubtitle: "你的 AI 拿不准或无权决定的事，由你来定。",
 
     recordsFilterHeading: "按字段筛选",
-    recordsAddFilter: "添加条件",
+    recordsAddFilter: "添加筛选",
     recordsRemoveFilter: "移除",
     recordsApplyFilters: "应用筛选",
     recordsClearFilters: "清空",
@@ -804,37 +809,38 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     recordsVerLabel: (ver) => `版本 ${ver}`,
     recordsChangedBy: (actor) => `最近由 ${actor} 写入`,
 
-    markDisputed: (fields) => (fields.length > 0 ? `有争议（${fields.join(", ")}）` : "有争议"),
+    markDisputed: (fields) => (fields.length > 0 ? `${fields.join("、")}有两种说法` : "有两种说法"),
     markAwaiting: (fields, isRevert, isRevoke) => {
       const base = isRevert ? "待确认回退" : isRevoke ? "待确认撤销" : "待确认";
       return fields.length > 0 ? `${base}（${fields.join(", ")}）` : base;
     },
-    markFlagged: (reason) => `已标记（${reason}）`,
+    markFlagged: (reason) => (reason === "duplicate_keys" ? "可能重复" : `要留意（${reason}）`),
     markCorrected: "已更正",
-    markRevoked: (seq) => `已撤销 #${seq}`,
-    markPossiblyAffected: (reason) => `可能受影响（${reason}）`,
+    markRevoked: "已撤销",
+    markPossiblyAffected: "可能受影响",
     markPartiallyDeleted: "部分已删除",
     valueDeleted: "（已删除）",
     valueDeletedHint: "这个值已被删除",
     markPendingDeletion: "待删除",
     markDanglingRef: (field, state) =>
       state === "deleted" ? `引用失效（${field} 已删除）` : `引用失效（${field} 已撤销）`,
-    markPremiseChanged: (table, reason, since) => `前提已变（${table} · ${reason} · #${since}）`,
-    markPremiseChangedHidden: (since) => `前提已变（不可见表 · #${since}）`,
-    markPremiseChangedTotal: (total, shown) => `前提变更共 ${total} 条（已显示 ${shown}）`,
-    markComputedAtRead: "读取时计算",
+    markPremiseChanged: (table) => `依据的内容变了（${table}）`,
+    markPremiseChangedHidden: "依据的内容变了（你看不到的表）",
+    markPremiseChangedTotal: (total, shown) =>
+      `依据的内容共有 ${total} 处变化（显示了 ${shown} 处）`,
+    markComputedAtRead: "现算的",
     markLinked: "外部只读",
-    inputMarksPrefix: "输入标记：",
-    inputMarkDisputed: (n) => `${n} 项争议`,
-    inputMarkAwaiting: (n) => `${n} 项待确认`,
-    inputMarkFlagged: (n) => `${n} 项已标记`,
-    inputMarkPremiseChanged: (n) => `${n} 项前提已变`,
-    inputMarkItemsLabel: "相关待处理",
+    inputMarksPrefix: "用到的记录：",
+    inputMarkDisputed: (n) => `${n} 条有两种说法`,
+    inputMarkAwaiting: (n) => `${n} 条待确认`,
+    inputMarkFlagged: (n) => `${n} 条可能重复`,
+    inputMarkPremiseChanged: (n) => `${n} 条依据变了`,
+    inputMarkItemsLabel: "去确认",
 
-    rowTabValues: "当前值",
-    rowTabHistory: "历史",
-    rowHistoryTimeline: "时间线",
-    rowHistoryAsOf: "历史时刻快照",
+    rowTabValues: "内容",
+    rowTabHistory: "修改记录",
+    rowHistoryTimeline: "每次修改",
+    rowHistoryAsOf: "查看过去某一刻",
     rowSegmentHeading: (from, to) => `生效区间 ${from} — ${to}`,
     rowFieldColValue: "当前值",
     rowFieldColMeta: "来源与状态",
@@ -863,16 +869,16 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     rowHistoryRecordRevoked: "撤销",
     rowHistoryRecordRestored: "恢复",
     rowHistoryPremises: "前提",
-    rowHistoryAsOfInputLabel: "操作序号或 RFC 3339 时间",
-    rowHistoryAsOfInputPlaceholder: "例如 12 或 2026-12-10T08:00:00Z",
+    rowHistoryAsOfInputLabel: "时间，或修改编号",
+    rowHistoryAsOfInputPlaceholder: "例如 2026-12-10T08:00:00Z 或 12",
     rowHistoryAsOfValidAtLabel: "业务时间（可选）",
-    rowHistoryAsOfApply: "查看快照",
+    rowHistoryAsOfApply: "查看",
     rowHistoryAsOfMeta: (seq, recordedAt) =>
       recordedAt !== undefined ? `操作 #${seq} · ${recordedAt}` : `操作 #${seq}`,
     rowHistoryAsOfInvalid: "请输入非负整数序号或有效的 RFC 3339 时间。",
     rowHistoryAsOfEmpty: "该时刻此记录不存在。",
-    rowHistoricalBadge: "历史快照",
-    rowInspectSeq: (seq) => `看 #${seq} 快照`,
+    rowHistoricalBadge: "过去的内容",
+    rowInspectSeq: () => "看当时的内容",
 
     sourceDrawerTitle: "源数据详情",
     sourceKindLabel: "类型",
@@ -892,7 +898,7 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     sourceProducedRole: (role) =>
       role === "value" ? "字段值" : role === "operation" ? "操作" : "时间区间",
     sourceNoProduced: "没有可见的关联写入。",
-    sourceDeletionPending: (expiresAt) => `待删除宽限期内（到期：${expiresAt}），内容已隐藏。`,
+    sourceDeletionPending: (expiresAt) => `等待删除，内容已隐藏。${expiresAt} 前还可以撤回。`,
     sourceDeletionRemoved: (at, reason) => `已于 ${at} 删除（原因：${reason}）。`,
     sourceViewPendingItem: "查看待处理事项",
     sourceNotFound: "找不到该源数据，或当前会话无法查看。",
@@ -905,145 +911,144 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
       "列表仅展示不含字段值的摘要。打开具体事项查看完整详情后，才能执行确认、裁决或撤回。",
     pendingStatusFilterLabel: "状态",
     pendingTypeFilterLabel: "类型",
-    pendingSlotFilterLabel: "数据空间",
+    pendingSlotFilterLabel: "数据",
     pendingAllTypes: "全部类型",
     pendingStatusAll: "全部状态",
     pendingStatusLabels: {
-      open: "待处理",
+      open: "待确认",
       resolved: "已处理",
-      superseded: "已失效",
+      superseded: "不用再管",
     },
     pendingTypeLabels: {
-      awaiting_confirmation: "等待确认",
-      conflict: "冲突裁决",
-      flagged: "重复标记",
-      schema_change: "结构变更",
-      deletion: "隐私删除",
+      awaiting_confirmation: "确认一条内容",
+      conflict: "两个说法对不上",
+      flagged: "可能重复了",
+      schema_change: "新增、修改或删除表格和字段",
+      deletion: "删除内容",
     },
     pendingDecisionLabels: {
       confirm: "确认生效",
       reject: "拒绝",
       keep: "保留记录",
       revoke: "撤销记录",
-      keep_effective: "保留当前生效值",
-      take_candidate: "采用所选候选",
-      take_previous: "回退到合并前",
+      keep_effective: "保留现在的",
+      take_candidate: "用选中的说法",
+      take_previous: "退回之前的",
       cancel: "撤回删除",
     },
-    pendingSummaryFields: (fields) => `涉及字段：${fields.join("、")}`,
-    pendingSummaryWholeRow: "涉及整行存在性",
-    pendingSummaryChanges: (n) => `${n} 项结构变更`,
+    pendingSummaryFields: (fields) => `涉及 ${fields.length} 个字段`,
+    pendingSummaryWholeRow: "关于整条记录",
+    pendingSummaryChanges: (n) => `${n} 处改动`,
     pendingSummaryDeletion: (sources, rows, derived) =>
-      `${sources} 条源数据 · ${rows} 行 · ${derived} 处派生`,
-    pendingEmptyTitle: "暂无符合条件的事项",
-    pendingEmptyDesc: "可切换状态、类型或数据空间筛选条件。",
+      `${sources} 份原始内容 · ${rows} 条记录 · ${derived} 处汇总`,
+    pendingEmptyTitle: "没有需要你确认的事",
+    pendingEmptyDesc: "有新的会显示在这里。",
     pendingOpenDetail: "查看详情",
-    pendingBadgeBlocked: "被删除阻塞",
-    pendingBadgeOverdue: "宽限期已过",
-    pendingBadgeUserSessionOnly: "仅限本人会话",
-    pendingBackToList: "待处理列表",
-    pendingItemVerLabel: "事项版本",
+    pendingBadgeBlocked: "受一次还没执行的删除影响",
+    pendingBadgeOverdue: "已过撤回期限",
+    pendingBadgeUserSessionOnly: "只能你本人确认",
+    pendingBackToList: "待确认",
+    pendingItemVerLabel: "版本",
     pendingReasonLabel: "原因",
-    pendingOpenedByLabel: "发起方",
-    pendingOpenedAtLabel: "创建时间",
-    pendingTargetLabel: "目标",
-    pendingUnitLabel: "冲突单元",
+    pendingOpenedByLabel: "谁提出的",
+    pendingOpenedAtLabel: "提出时间",
+    pendingTargetLabel: "哪条记录",
+    pendingUnitLabel: "涉及的字段",
     pendingBlockedBanner: (expiresAt) =>
-      `该目标正受待执行删除影响，当前无法处理。最晚宽限期到期：${expiresAt}。`,
+      `有一次还没执行的删除涉及这里，现在不能处理。要等那次删除执行完或被撤回，最晚的撤回期限是 ${expiresAt}。`,
     pendingSwitchBlockedBanner: (expiresAt) =>
-      `这项改动会重建一张受待执行删除影响的表，之后那些删除就不能再撤回，所以当前不能确认，仍可拒绝。删除执行或撤回之后，同一份草稿就能确认。最晚宽限期到期：${expiresAt}。`,
+      `这项改动会重建一张表，而有一次还没执行的删除涉及这张表，重建之后那次删除就不能撤回了，所以现在不能确认，但可以拒绝。等删除执行完或被撤回后，同一份改动就能确认。最晚的撤回期限是 ${expiresAt}。`,
     pendingSourceDeletionLost: (tables) =>
       `确认之后，到那时为止在 ${tables} 里写过记录的来源就不能再删除，它在别的表里写的也一样；之后再改这些已有的记录，来源同样删不掉。要删的请先删，等删除执行完再确认。`,
     pendingResolveSourceDeletionLost: (tables) =>
       `到切换为止在 ${tables} 里写过记录的来源不能再删除，它在别的表里写的也一样；之后再改这些已有的记录，来源同样删不掉。之后新增的记录可以按来源删除。`,
-    pendingBlockedDeletionsLabel: "关联删除事项",
+    pendingBlockedDeletionsLabel: "相关的删除",
+    pendingBlockedOpen: (n) => `查看第 ${n} 项`,
     pendingOverdueBanner: (expiresAt) =>
-      `宽限期已于 ${expiresAt} 结束，系统正在等待永久清除，无法再撤回。`,
+      `撤回期限已在 ${expiresAt} 结束，正在等待永久清除，不能再撤回。`,
     pendingResolvedBanner: (decision, actor, at, seq) =>
-      `已于 ${at} 由 ${actor} 处理（决定：${decision}，操作 #${seq}）。`,
+      `已于 ${at} 由 ${actor} 处理（${decision}，第 ${seq} 次操作）。`,
     pendingExecutedBanner: (reason, at, seq) =>
-      `已于 ${at} 永久清除（原因：${reason}，操作 #${seq}）。`,
+      `已于 ${at} 永久清除（原因：${reason}，第 ${seq} 次操作）。`,
     pendingSupersededBanner: (reason, at, by) =>
       by !== undefined
         ? `已于 ${at} 失效（原因：${reason}，操作 #${by}）。`
         : `已于 ${at} 失效（原因：${reason}）。`,
     pendingMismatchBanner:
-      "事项内容在你读取后已发生变化。页面已刷新为最新详情与版本，系统不会自动重发——请核对更新后的内容并勾选下方确认框后再提交。",
-    pendingMismatchReviewAck: "我已核对更新后的详情",
-    pendingMismatchConfirmHint: "请先核对上方更新后的详情并勾选确认框，再重新提交。",
-    pendingClosedErrorBanner: (detail) => `该事项已关闭，无法提交决定：${detail}`,
-    pendingReadFirstBanner: "当前网页会话不沿用历史已读记录，请刷新事项详情后再提交决定。",
-    pendingForbiddenBanner:
-      "此决定现需由本人用户会话执行，无法在网页查看器直接提交。已为你重新加载详情，请按下方指引前往确认页或使用命令行。",
-    pendingResolveSuccessBanner: (decision, itemVer) =>
-      `已提交决定「${decision}」（最新事项版本 ${itemVer}）。`,
-    pendingResolveSuccessCancelled: (rowsCount) => `已撤回隐私删除，恢复 ${rowsCount} 条记录。`,
-    pendingResolveSuccessSchema: (sv) => `结构变更已生效（当前结构版本 v${sv}）。`,
+      "你打开之后，内容又变了。页面已经换成最新的，你刚才的决定没有提交。请核对后勾选下面的框，再提交一次。",
+    pendingMismatchReviewAck: "我看过最新内容了",
+    pendingMismatchConfirmHint: "先核对上面的最新内容并勾选，再提交。",
+    pendingClosedErrorBanner: (detail) => `这件事已经处理过了，不能再提交：${detail}`,
+    pendingReadFirstBanner: "请先刷新，看过最新内容后再提交。",
+    pendingForbiddenBanner: "这个决定要你本人确认，不能在这一页直接提交。请按下面的指引操作。",
+    pendingResolveSuccessBanner: (decision) => `已提交：${decision}。`,
+    pendingResolveSuccessCancelled: (rowsCount) => `已撤回删除，恢复了 ${rowsCount} 条记录。`,
+    pendingResolveSuccessSchema: (sv) => `表格的改动已生效（第 ${sv} 版）。`,
     pendingResolveSchemaNotSwitched: (state, progress) => {
       if (state === "failed") {
-        return "已确认结构变更，但数据迁移失败，结构尚未切换。";
+        return "已确认，但转换原有数据时失败，表格还没有改。";
       }
       const prog = progress !== undefined ? `（进度 ${progress.done}/${progress.total}）` : "";
-      const stateLabel = state === "building" ? "迁移构建中" : (state ?? "处理中");
-      return `已确认结构变更，但结构尚未切换（状态：${stateLabel}${prog}）。`;
+      const stateLabel = state === "building" ? "正在转换原有数据" : (state ?? "处理中");
+      return `已确认，表格还没有改完（${stateLabel}${prog}）。`;
     },
     pendingResolveSchemaFailure: (table, field, row, reason) =>
-      `迁移失败位置：${table}.${field}（记录 ${row}，原因：${reason}）`,
+      `转换失败的位置：${table}.${field}（记录 ${row}，原因：${reason}）`,
     pendingUnknownDecisionsHint: (decisions) =>
       `当前查看器版本暂不支持直接提交以下决定：${decisions.join("、")}。`,
-    pendingActionsHeading: "人工处理",
+    pendingActionsHeading: "你的决定",
     pendingNoteLabel: "备注（可选）",
-    pendingNotePlaceholder: "填写处理说明…",
+    pendingNotePlaceholder: "写一句为什么…",
     pendingSubmitting: "提交中…",
-    pendingNoActionsAvailable: "当前状态下没有可在网页端直接提交的决定。",
-    pendingUserSessionOnlyTitle: "需由本人用户会话确认",
-    pendingUserSessionOnlyDesc: (decisions) =>
-      `以下决定仅允许用户本人会话执行，网页查看器不提供直接提交按钮：${decisions.join("、")}。`,
-    pendingServerConfirmBtn: "前往服务端确认页",
-    pendingServerConfirmUnavailable: "当前未返回确认页链接，请在命令行或重新读取详情后确认。",
-    pendingLocalCommandHint: "当前为本地模式，请复制并在终端执行以下命令完成确认：",
+    pendingNoActionsAvailable: "现在没有可以在这一页提交的决定。",
+    pendingUserSessionOnlyTitle: "要你本人确认",
+    pendingUserSessionOnlyDesc: (decisions, local) =>
+      `为了安全，这些决定${local ? "要在终端里用命令完成" : "要到确认页完成"}：${decisions.join("、")}。`,
+    pendingServerConfirmBtn: "去确认页",
+    pendingServerConfirmUnavailable: "暂时没有拿到确认页的地址，请刷新后再试。",
+    pendingLocalCommandHint: "请复制下面的命令，在终端里执行：",
     pendingCopyCommand: "复制命令",
     pendingCopiedCommand: "已复制",
-    pendingAwaitingProposalHeading: "待确认提议",
-    pendingAwaitingCurrentHeading: "当前行状态",
-    pendingAwaitingImpactHeading: "生效影响",
-    pendingProposalRevoke: "提议撤销该记录",
+    pendingAwaitingProposalHeading: "要改成",
+    pendingAwaitingCurrentHeading: "现在是",
+    pendingAwaitingImpactHeading: "确认后会影响",
+    pendingProposalRevoke: "撤销这条记录",
     pendingProposalRevert: (seq, includeLater) =>
-      includeLater ? `提议回退操作 #${seq}（包含后续关联写入）` : `提议回退操作 #${seq}`,
-    pendingImpactOverwritten: "将被覆盖的值",
-    pendingImpactFilledGaps: "将被填补的空档",
-    pendingImpactReverted: "受影响的后续写入",
-    pendingImpactReferrers: "仍引用此行的记录",
-    pendingConflictEffectiveHeading: "当前生效侧",
-    pendingConflictCandidatesHeading: "待裁决候选",
-    pendingConflictPreviousHeading: "合并前基线",
-    pendingConflictRevertedByPrevious: "选择「回退到合并前」将撤回以下写入",
-    pendingDroppedFields: (fields) => `回退时不会写回这些字段，它们已从 schema 中删除：${fields}`,
-    pendingConflictSelectCandidate: (index) => `选择候选 #${index}`,
+      includeLater ? `撤销第 ${seq} 次操作，连同之后相关的修改` : `撤销第 ${seq} 次操作`,
+    pendingImpactOverwritten: "会被换掉的内容",
+    pendingImpactFilledGaps: "会补上的时间段",
+    pendingImpactReverted: "之后受影响的修改",
+    pendingImpactReferrers: "还在用这条记录的",
+    pendingConflictEffectiveHeading: "现在用的是",
+    pendingConflictCandidatesHeading: "另外的说法",
+    pendingConflictPreviousHeading: "之前是",
+    pendingConflictRevertedByPrevious: "选「退回之前的」会撤掉这些修改",
+    pendingDroppedFields: (fields) => `这些字段已经删掉，退回时不会恢复：${fields}`,
+    pendingConflictSelectCandidate: (name) => `选说法 ${name}`,
     pendingConflictCandidateSelected: "已选",
-    pendingConflictCandidateHeader: (index, seq) => `候选 #${index} · 操作 #${seq}`,
-    pendingConflictNoExists: "该位置不存在记录",
-    pendingFlaggedKeysHeading: "匹配的去重键与字段值",
-    pendingFlaggedRelatedHeading: "疑似重复记录",
-    pendingSchemaDraftLabel: "草稿 ID",
-    pendingSchemaTargetSv: (fromSv, toSv) => `结构版本 v${fromSv} → v${toSv}`,
-    pendingSchemaChangesHeading: "变更明细",
+    pendingConflictCandidateHeader: (name) => `说法 ${name}`,
+    pendingConflictNoExists: "没有记录",
+    pendingFlaggedKeysHeading: "这些内容一样",
+    pendingFlaggedRelatedHeading: "和它一样的记录",
+    pendingSchemaDraftLabel: "草稿编号",
+    pendingSchemaTargetSv: (fromSv, toSv) => `第 ${fromSv} 版 → 第 ${toSv} 版`,
+    pendingSchemaChangesHeading: "要改什么",
     pendingSchemaRenamedFrom: (fromName) => `原名称：${fromName}`,
-    pendingSchemaDestructive: "破坏性变更",
-    pendingSchemaIncompatible: "不兼容旧版写入",
-    pendingSchemaAuto: "可自动生效",
-    pendingSchemaNeverWritten: "未写入表",
-    pendingSchemaImpactHeading: "预估影响",
-    pendingSchemaRowsAffected: (n) => `影响行数：${n}`,
-    pendingSchemaDerivedChanged: "受影响派生表",
-    pendingSchemaEstimatedSec: (sec) => `预计耗时约 ${sec} 秒`,
-    pendingSchemaTrialSummary: (rows, failed) => `试跑校验：${rows} 行，失败 ${failed} 行`,
-    pendingSchemaMigrationHeading: "迁移状态",
-    pendingDeletionGraceHeading: "宽限期倒计时",
+    pendingSchemaDestructive: "会丢掉内容",
+    pendingSchemaIncompatible: "旧的写法会失效",
+    pendingSchemaAuto: "这一项本身不需要确认",
+    pendingSchemaNeverWritten: "还没有内容",
+    pendingSchemaImpactHeading: "确认后会影响",
+    pendingSchemaRowsAffected: (n) => `${n} 条记录`,
+    pendingSchemaDerivedChanged: "会重新算的汇总表",
+    pendingSchemaEstimatedSec: (sec) => `大约要 ${sec} 秒`,
+    pendingSchemaTrialSummary: (rows, failed) => `先试了 ${rows} 条，${failed} 条转换不了`,
+    pendingSchemaMigrationHeading: "转换原有数据",
+    pendingMigrationState: (x) => (x === "building" ? "进行中" : x === "failed" ? "失败了" : x),
+    pendingDeletionGraceHeading: "还能撤回多久",
     pendingDeletionCountdownLabel: "剩余时间",
-    pendingDeletionAbsoluteDeadline: (at) => `绝对到期时刻：${at}`,
-    pendingDeletionGraceEndedNote:
-      "当前设备时钟已过到期时刻；若服务端宽限期尚未结束，仍可点击下方按钮尝试撤回。",
+    pendingDeletionAbsoluteDeadline: (at) => `到 ${at} 为止`,
+    pendingDeletionGraceEndedNote: "按你设备的时间已经到期；如果服务那边还没到，仍可以试着撤回。",
     deletionCancelCondition:
       "到期之前可以撤回；但删除涉及的记录只要又有写入，就不能再撤回。可能反悔的话，先撤回，再写入。",
     deletionCancelFirst:
@@ -1051,20 +1056,20 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     deletionStillPending:
       "同样的记录上，或与之牵连的记录上，还有下面这些删除没有执行，它们现在可能互相挡住。也想撤回的话，请按这个次序撤回（最后确认的在前）；不能撤回的，到期就会执行。",
     deletionDue: (at) => `${at} 到期`,
-    pendingDeletionSourcesHeading: "待删源数据",
-    pendingDeletionRowsHeading: "受影响记录",
+    pendingDeletionSourcesHeading: "会删掉的原始内容",
+    pendingDeletionRowsHeading: "受影响的记录",
     pendingDeletionTruncated: (shown, total) => `仅显示前 ${shown} 条（共 ${total} 条）`,
     pendingDeletionStatesHeading: "清除进度",
-    pendingDeletionUnmanagedBackup: "非 SaveSlot 托管备份",
+    pendingDeletionUnmanagedBackup: "不归 SaveSlot 管的备份",
     pendingDeletionDeferredNextStart: "若到期时服务未运行，将于下次启动时执行",
-    pendingPartialDeletedNote: "部分字段值因待执行删除被隐藏，不会显示为 null。",
+    pendingPartialDeletedNote: "有些内容正在等待删除，这里不显示。",
 
     sourceDeleteAction: "删除此源数据…",
     privacyDeleteTitle: "按源数据隐私删除",
-    privacyDeleteScopeNote: "仅按源数据删除并进入宽限期；网页端不支持整空间删除。",
+    privacyDeleteScopeNote: "只删除这份原始内容和由它得到的记录。确认后有一段时间可以撤回。",
     privacyDeleteTotals: (sources, rows, derived) =>
       `将影响 ${sources} 条源数据 · ${rows} 条记录 · ${derived} 处派生`,
-    privacyDeleteGraceNote: "若现在确认，宽限期将于以下时刻结束：",
+    privacyDeleteGraceNote: "现在确认的话，这个时间之前可以撤回：",
     privacyDeleteHandleExpires: (at) => `本次预览有效至 ${at}`,
     privacyDeleteLocalDeferred: "本地模式：若到期时服务未运行，永久清除将顺延至下次启动。",
     privacyDeleteAffectedSources: "待删除源数据",
@@ -1108,14 +1113,14 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     privacyDeleteExpiredBanner: "本次删除预览已过期，请刷新预览后重新确认。",
     privacyDeleteExecutedBanner: (itemId) => `该删除预览已确认执行（事项 ${itemId}）。`,
     privacyDeleteReplayedBanner:
-      "该删除此前已确认提交。请打开下方删除事项查看最新状态；如仍在宽限期内，可在详情页撤回。",
+      "该删除此前已确认提交。请打开下方删除事项查看最新状态；没到期的话可以在那里撤回。",
     privacyDeleteRefreshPreview: "刷新预览",
-    privacyDeleteReceiptTitle: "已进入删除宽限期",
+    privacyDeleteReceiptTitle: "已确认删除，到期前可以撤回",
     privacyDeleteReceiptDesc: (itemId) => `已创建删除事项 ${itemId}。`,
     privacyDeleteCancelBtn: "撤回删除",
     privacyDeleteCancelling: "撤回中…",
     privacyDeleteCancelledBanner: "删除已撤回，数据已恢复。",
-    privacyDeleteGraceExpiredBanner: "宽限期已过，无法再撤回该删除。",
+    privacyDeleteGraceExpiredBanner: "已过撤回期限，不能再撤回。",
     privacyDeleteShowMoreRows: (remaining) => `展开更多受影响记录（剩余 ${remaining} 条）`,
     privacyDeleteRowResultLabels: {
       deleted: "整行删除",
@@ -1156,12 +1161,12 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     privacyDeleteDanglingRefsCount: (n) => `将失效的跨表引用：${n}`,
     privacyDeleteOrphanedSourcesCount: (n) => `不再关联任何记录的源数据：${n}`,
 
-    listHeading: "我的页面",
-    listSubtitle: "由 Agent 为你生成的实时数据视图，随数据写入自动更新。",
+    listHeading: "页面",
+    listSubtitle: "你的 AI 为你做的页面，数据变了会自动更新。",
     searchPlaceholder: "搜索页面标题…",
-    allSlots: "全部空间",
-    emptyListTitle: "还没有任何页面",
-    emptyListDesc: "可以在对话中让你的 Agent 基于已有数据帮你创建一个可视化页面。",
+    allSlots: "全部数据",
+    emptyListTitle: "还没有页面",
+    emptyListDesc: "跟你的 AI 说“用这些数据做一个页面”，做好后会显示在这里。",
     emptySearchTitle: "没有匹配的页面",
     emptySearchDesc: "试试清空搜索关键词或切换空间筛选。",
     healthOk: "正常",
@@ -1227,15 +1232,15 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
   en: {
     appTitle: "SaveSlot",
     navAria: "Primary navigation",
-    navSlots: "Slots",
+    navSlots: "Data",
     navPending: "Pending",
     navArtifacts: "Artifacts",
-    navReads: "Read audit",
+    navReads: "Access log",
     navConnections: "Connections",
     workbench: "Workbench",
     openWorkbench: "Open in workbench",
     backToList: "All Artifacts",
-    backToSlots: "Back to Slots",
+    backToSlots: "Back to data",
     modeLocal: "Local",
     modeServer: "Server",
     signOut: "Sign out",
@@ -1276,10 +1281,10 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     notFoundTitle: "Not found",
     notFoundDesc: "This item could not be found, or is not available in this session.",
 
-    slotsHeading: "Slots",
+    slotsHeading: "Data",
     slotsSubtitle:
       "Browse slots, tables, fields, and linked Artifacts read-only. Ask your agent to add or change records.",
-    slotsEmptyTitle: "No slots yet",
+    slotsEmptyTitle: "No data yet",
     slotsEmptyDesc:
       "Ask a connected agent to create a slot or record data, then refresh to inspect it here.",
     slotRowsCount: (n) => (n === 1 ? "1 row" : `${n.toLocaleString("en-US")} rows`),
@@ -1288,14 +1293,14 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     slotSchemaVer: (sv) => `Schema v${sv}`,
     slotReadOnlyBadge: "Read-only",
     slotTablesHeading: "Tables",
-    slotArtifactsHeading: "Artifacts in this slot",
+    slotArtifactsHeading: "Artifacts that use this data",
     slotNoTables: "This slot has no tables yet.",
     slotNoArtifacts: "No Artifacts are linked to this slot yet.",
     loadMore: "Load more",
     tableKindBase: "Base",
     tableKindDerived: "Derived",
     tableKindLinked: "Linked",
-    tableTabFields: "Fields & schema",
+    tableTabFields: "About the fields",
     tableTabRecords: "Records",
     rowDetailHeading: "Record detail",
     tableNoFields: "No declared fields on this table.",
@@ -1329,13 +1334,13 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     tableScaleBeyond: "Beyond tested scale",
     tableDescribedBy: (actor, sv) => `Schema described by ${actor} at v${sv}`,
 
-    readsHeading: "Read audit",
+    readsHeading: "Access log",
     readsSubtitle:
       "Which connection or user session read what, and when. Versions only, no values.",
     readsSelfNotice: "Does not include your own views in the web viewer.",
     readsCoveredSince: (at) => `Read records are kept since ${at}.`,
-    readsConnectionFilter: "Connection",
-    readsAllReaders: "All readers",
+    readsConnectionFilter: "Who",
+    readsAllReaders: "Everyone",
     readsConnectionsMissing: "Not all connections could be loaded",
     readsSlotsMissing: "Not all slots could be loaded",
     readsSlotNotice:
@@ -1379,6 +1384,7 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
       "Its range has changed, and this would widen it. Close this, refresh, and choose again.",
     connectionNarrowed: (name) => `The range of “${name}” is narrowed.`,
     asked: ASKED_EN,
+    browse: BROWSE_EN,
     shared: SHARED_EN,
     slotRemove: "Remove slot",
     slotRemoveAsk: (slot) =>
@@ -1391,11 +1397,11 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
       "Artifacts that use it are kept, and are marked as having lost their source.",
     slotRemoveNotEmpty:
       "This slot has had records, or has a schema change still open: it is not empty and cannot be removed here. To delete a whole slot, use the command line: saveslot slot delete.",
-    connectionsShowInactive: "Show revoked and disabled ones too",
+    connectionsShowInactive: "Show revoked and disabled ones",
     connectionsEmptyTitle: "No connections",
     connectionsEmptyDesc: "There is no connection for this filter.",
-    connectionScopes: "Scopes",
-    connectionSlots: "Slot range",
+    connectionScopes: "Can do",
+    connectionSlots: "Can see",
     connectionRecentLogin: (inUse) =>
       `Issued by your provider's web app soon after you signed in, without asking you to confirm.${inUse ? " If you don't recognize it, revoke it." : ""}`,
     connectionAllSlots: "All, later ones included",
@@ -1427,7 +1433,7 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
       "Confirmations, conflict decisions, reverts, and privacy deletion cancellations. Lists carry no values.",
 
     recordsFilterHeading: "Filter by field",
-    recordsAddFilter: "Add condition",
+    recordsAddFilter: "Add filter",
     recordsRemoveFilter: "Remove",
     recordsApplyFilters: "Apply filters",
     recordsClearFilters: "Clear",
@@ -1483,18 +1489,18 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
           : "Awaiting confirmation";
       return fields.length > 0 ? `${base} (${fields.join(", ")})` : base;
     },
-    markFlagged: (reason) => `Flagged (${reason})`,
+    markFlagged: (reason) =>
+      reason === "duplicate_keys" ? "Possible duplicate" : `Flagged (${reason})`,
     markCorrected: "Corrected",
-    markRevoked: (seq) => `Revoked #${seq}`,
-    markPossiblyAffected: (reason) => `Possibly affected (${reason})`,
+    markRevoked: "Revoked",
+    markPossiblyAffected: "Possibly affected",
     markPartiallyDeleted: "Partly deleted",
     valueDeleted: "(deleted)",
     valueDeletedHint: "This value was deleted",
     markPendingDeletion: "Pending deletion",
     markDanglingRef: (field, state) => `Dangling ref (${field}: ${state})`,
-    markPremiseChanged: (table, reason, since) =>
-      `Premise changed (${table} · ${reason} · #${since})`,
-    markPremiseChangedHidden: (since) => `Premise changed (hidden target · #${since})`,
+    markPremiseChanged: (table) => `Premise changed (${table})`,
+    markPremiseChangedHidden: "Premise changed (a table you cannot see)",
     markPremiseChangedTotal: (total, shown) => `${total} premise changes total (${shown} shown)`,
     markComputedAtRead: "Computed at read",
     markLinked: "Linked",
@@ -1505,10 +1511,10 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     inputMarkPremiseChanged: (n) => `${n} premise changed`,
     inputMarkItemsLabel: "Pending item",
 
-    rowTabValues: "Current values",
+    rowTabValues: "Content",
     rowTabHistory: "History",
-    rowHistoryTimeline: "Timeline",
-    rowHistoryAsOf: "As of",
+    rowHistoryTimeline: "Every change",
+    rowHistoryAsOf: "At an earlier moment",
     rowSegmentHeading: (from, to) => `Valid ${from} — ${to}`,
     rowFieldColValue: "Value",
     rowFieldColMeta: "Provenance",
@@ -1607,7 +1613,8 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
       take_previous: "Revert to previous",
       cancel: "Cancel deletion",
     },
-    pendingSummaryFields: (fields) => `Fields: ${fields.join(", ")}`,
+    pendingSummaryFields: (fields) =>
+      fields.length === 1 ? "About 1 field" : `About ${fields.length} fields`,
     pendingSummaryWholeRow: "Whole-row existence",
     pendingSummaryChanges: (n) => (n === 1 ? "1 schema change" : `${n} schema changes`),
     pendingSummaryDeletion: (sources, rows, derived) =>
@@ -1634,6 +1641,7 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     pendingResolveSourceDeletionLost: (tables) =>
       `A source that recorded something in ${tables} until the switch can no longer be deleted, with anything it recorded in other tables, and neither can one that later changes the records already there. Records added after it can be deleted by their source.`,
     pendingBlockedDeletionsLabel: "Blocking deletions",
+    pendingBlockedOpen: (n) => `Open ${n}`,
     pendingOverdueBanner: (expiresAt) =>
       `Grace period ended at ${expiresAt}; awaiting permanent removal. Cancellation is no longer available.`,
     pendingResolvedBanner: (decision, actor, at, seq) =>
@@ -1704,9 +1712,9 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     pendingConflictRevertedByPrevious: "Writes reverted if you choose Revert to previous",
     pendingDroppedFields: (fields) =>
       `Reverting does not write back these fields, dropped from the schema since: ${fields}`,
-    pendingConflictSelectCandidate: (index) => `Select candidate #${index}`,
+    pendingConflictSelectCandidate: (name) => `Select candidate ${name}`,
     pendingConflictCandidateSelected: "Selected",
-    pendingConflictCandidateHeader: (index, seq) => `Candidate #${index} · Op #${seq}`,
+    pendingConflictCandidateHeader: (name) => `Candidate ${name}`,
     pendingConflictNoExists: "No row existed here",
     pendingFlaggedKeysHeading: "Matched duplicate keys & values",
     pendingFlaggedRelatedHeading: "Suspected duplicate rows",
@@ -1723,6 +1731,8 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     pendingSchemaDerivedChanged: "Derived tables updated",
     pendingSchemaEstimatedSec: (sec) => `Estimated pause: ~${sec}s`,
     pendingSchemaTrialSummary: (rows, failed) => `Trial check: ${rows} row(s), ${failed} failed`,
+    pendingMigrationState: (x) =>
+      x === "building" ? "In progress" : x === "failed" ? "Failed" : x,
     pendingSchemaMigrationHeading: "Migration status",
     pendingDeletionGraceHeading: "Grace period countdown",
     pendingDeletionCountdownLabel: "Time remaining",

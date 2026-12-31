@@ -11,5 +11,5 @@ it("lets detail pages supply names and keeps unknown routes generic", () => {
   for (const kind of ["artifact", "slot", "table", "row", "pending_item"] as const)
     expect(routeTitle("en", kind)).toBeNull();
   expect(routeTitle("en", "not_found")).toBe(getStrings("en").notFoundTitle);
-  expect(routeTitle("zh-CN", "artifacts")).toBe("我的页面");
+  expect(routeTitle("zh-CN", "artifacts")).toBe("页面");
 });

@@ -6,6 +6,7 @@ import type { SourcesGetResult } from "@fluxvita/saveslot-contract";
 import { type MouseEvent, useCallback, useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { type WebClient, WebError } from "../client.ts";
+import { errorText } from "../error-text.ts";
 import { useWho } from "../hooks/useWho.ts";
 import { formatInstantShort, getStrings, type ViewerLocale } from "../i18n.ts";
 import { formatTargetLabel } from "../record-format.ts";
@@ -70,7 +71,7 @@ export function SourceDrawer({
           setNotFound(true);
           return;
         }
-        setError(err instanceof WebError ? `${err.message} (${err.code})` : String(err));
+        setError(errorText(err, locale));
       })
       .finally(() => {
         if (!controller.signal.aborted) setLoading(false);
