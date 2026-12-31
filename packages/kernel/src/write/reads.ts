@@ -27,7 +27,7 @@ import {
 import { rowNamedBy } from "../store/restating.ts";
 import { tableIdOf, versionOpsApart } from "../store/version-ops.ts";
 import { WriteError } from "./errors.ts";
-import type { StoredEvent } from "./record.ts";
+import { type CreationMark, lastCreation, type StoredEvent } from "./record.ts";
 
 /** The versions of a version-table row `v` (../store/version-ops.ts). */
 
@@ -372,7 +372,7 @@ export async function recordedCreation(
     [table, row],
   );
   const own = new Set(writes.rows.map((x) => Number(x.seq)));
-  const marks = writes.rows.flatMap((x) =>
+  const marks: CreationMark[] = writes.rows.flatMap((x) =>
     x.body !== null && JSON.parse(x.body).created === true
       ? [{ at: Number(x.seq), event: Number(x.seq), created: true }]
       : [],
@@ -386,16 +386,7 @@ export async function recordedCreation(
     const b = JSON.parse(x.body) as { event: number; created: boolean };
     if (own.has(b.event)) marks.push({ at: Number(x.seq), ...b });
   }
-  // Of one event, what is taken back before what is given: a creation that moved is registered.
-  marks.sort((a, b) => a.at - b.at || Number(a.created) - Number(b.created));
-  let origin: number | undefined;
-  let at = 0;
-  for (const m of marks) {
-    if (!m.created && origin !== m.event) continue;
-    origin = m.created ? m.event : undefined;
-    at = m.at;
-  }
-  return { origin: origin as Seq | undefined, at };
+  return lastCreation(marks);
 }
 
 /** The task a head event recorded (`task`), as SQL on head event `e`: NULL when it has none. */

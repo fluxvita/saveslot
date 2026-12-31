@@ -917,6 +917,55 @@ const recreatedIn = (b: Readonly<Blocks>) =>
     return { event: x.event, created: x.created };
   });
 
+/** A first-creation mark an event gave a write: `at` the event, `event` the write. */
+export interface CreationMark {
+  readonly at: number;
+  readonly event: number;
+  readonly created: boolean;
+}
+
+/**
+ * The write a row's or entity's marks last leave as its first creation, as `apply` registers it, and
+ * the event that made it so (0 when none did): the latest given holds (09-event-format
+ * «`recreated/<k>`»).
+ */
+export function lastCreation(marks: readonly CreationMark[]): {
+  readonly origin: Seq | undefined;
+  readonly at: number;
+} {
+  let origin: number | undefined;
+  let at = 0;
+  // Of one event, what is taken back before what is given: a creation that moved is registered.
+  for (const m of [...marks].sort((a, b) => a.at - b.at || Number(a.created) - Number(b.created))) {
+    if (!m.created && origin !== m.event) continue;
+    origin = m.created ? m.event : undefined;
+    at = m.at;
+  }
+  return { origin: origin as Seq | undefined, at };
+}
+
+/**
+ * The first creation of a row or entity as its log last recorded it: from its events, and from the
+ * deletions and cancellations of its slot, one cancelled later included.
+ */
+export function creationInLog(
+  own: readonly StoredEvent[],
+  deletions: readonly StoredEvent[],
+): Seq | undefined {
+  const writes = own.filter((e) => e.header.type === "write.base");
+  const seqs = new Set<number>(writes.map((e) => e.header.seq));
+  return lastCreation([
+    ...writes
+      .filter((e) => (e.blocks["target"] as { created?: boolean } | undefined)?.created === true)
+      .map((e) => ({ at: e.header.seq, event: e.header.seq, created: true })),
+    ...deletions.flatMap((e) =>
+      recreatedIn(e.blocks)
+        .filter((x) => seqs.has(x.event))
+        .map((x) => ({ at: e.header.seq, ...x })),
+    ),
+  ]).origin;
+}
+
 /**
  * The deletion events of a row's or entity's log as records (09 §5.9), in log order: every
  * `deletion.confirmed`, `deletion.cancelled` and `deletion.executed`, every `values.resettled`

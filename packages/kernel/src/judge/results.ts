@@ -11,6 +11,7 @@ import {
   type FieldId,
   type FieldValue,
   type JsonValue,
+  type Seq,
 } from "@fluxvita/saveslot-contract-core";
 import {
   canonical,
@@ -189,6 +190,10 @@ export function gapGivers(state: RowState, gaps: IntervalSet): ItemRef[] {
  * listed and, on a state table, every stretch meeting them. `misread`: the fields the tables read
  * otherwise than the log gives before this deletion (a cancellation of before 0.7.0 left them so):
  * settling the row puts them right, so where the row is listed their values change, and are listed.
+ * `marked`: the first creation the log last recorded, where the caller has the log. A schema change
+ * records none, so by the definition of now `before` may have another; the change is told from the
+ * one recorded, or a write this deletion takes could stay the first creation (03-deletion
+ * «First-creation mark (recomputed)»).
  */
 export function* rowResultSteps(
   before: RowState,
@@ -196,6 +201,7 @@ export function* rowResultSteps(
   restated: readonly Restatement[],
   existenceTouched: IntervalSet | undefined,
   misread: ReadonlySet<FieldId> = new Set(),
+  marked?: { readonly origin: Seq | undefined },
 ): Steps<RowResult> {
   const vb = view(before, [], true);
   // Every field the row had before, also one no item gives any more (empty after).
@@ -204,12 +210,13 @@ export function* rowResultSteps(
     restated.filter((r) => r.status !== "dropped").map((r) => refKey(r.item)),
   );
   // The giver of existence changed: the creating contribution gone, the row kept by others.
-  const creatorChanged = vb.created !== va.created && va.exists;
+  const creator = marked === undefined ? vb.created : marked.origin;
+  const creatorChanged = creator !== va.created && va.exists;
   const recreated =
-    vb.created === va.created
+    creator === va.created
       ? []
       : [
-          ...(vb.created !== undefined ? [{ event: vb.created, created: false }] : []),
+          ...(creator !== undefined ? [{ event: creator, created: false }] : []),
           ...(va.created !== undefined ? [{ event: va.created, created: true }] : []),
         ];
   // Not one a schema switch removed: its items count for existence only, and give no value.
