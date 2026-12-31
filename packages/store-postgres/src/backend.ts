@@ -461,7 +461,11 @@ export class PostgresBackend implements StorageBackend {
 
   async open(
     tenant: TenantRef,
-    opts: { readonly create?: boolean; readonly lockWaitMs?: number } = {},
+    opts: {
+      readonly create?: boolean;
+      readonly lockWaitMs?: number;
+      readonly upgrade?: boolean;
+    } = {},
   ): Promise<PostgresTenantStore> {
     if (tenant.kind !== "postgres") {
       throw new TypeError(`PostgresBackend cannot open a ${tenant.kind} tenant`);
@@ -523,6 +527,12 @@ export class PostgresBackend implements StorageBackend {
       await checkSessionSettings(conn);
       let formatVersion = await checkFormatLocked(conn, this.#format);
       if (formatVersion < this.#format) {
+        if (opts.upgrade === false) {
+          throw new PostgresStoreError(
+            "format_too_old",
+            `the ${where} is of storage format ${formatVersion}, and this opening upgrades none`,
+          );
+        }
         // An older format, upgraded now, each step under the tenant's lock: an older process still
         // holding the tenant finds the newer format at its next read or write and refuses it
         // (format_too_new), rather than read or write with its format's code tables of this one.

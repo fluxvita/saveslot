@@ -14,6 +14,7 @@ import { checkDerivedTarget } from "./server-check-derived-command.ts";
 import type { ServerRestoreIO } from "./server-command-io.ts";
 import { serverCommand } from "./server-commands.ts";
 
+type TenantRef = Parameters<TenantPoolOptions["backend"]["open"]>[0];
 type TenantStore = Awaited<ReturnType<TenantPoolOptions["backend"]["open"]>>;
 
 const T = 120_000;
@@ -66,14 +67,20 @@ describe("what it counts", () => {
       close: async () => {},
       onLost: () => {},
     };
+    /** Where a tenant's storage stands for its database. */
+    const at = (ref: TenantRef) => {
+      if (ref.kind !== "postgres") throw new Error("a server tenant's storage is a database");
+      return { kind: "pglite" as const, dir: join(dir, ref.cell, ref.database) };
+    };
     const broken = new Set<string>();
     const opened: string[] = [];
     const backend: TenantPoolOptions["backend"] = {
       open: async (ref, opts) => {
-        if (ref.kind !== "postgres") throw new Error("a server tenant's storage is a database");
-        opened.push(ref.database);
-        if (broken.has(ref.database)) throw new Error("secret words of the database");
-        return testBackend().open({ kind: "pglite", dir: join(dir, ref.cell, ref.database) }, opts);
+        const where = at(ref);
+        const { database } = ref as { database: string };
+        opened.push(database);
+        if (broken.has(database)) throw new Error("secret words of the database");
+        return testBackend().open(where, opts);
       },
     };
     mkdirSync(join(dir, "keys"), { mode: 0o700 });
@@ -130,7 +137,7 @@ describe("what it counts", () => {
       );
     const spoiled = (k: number) =>
       inTenant(k, (store) => store.write((tx) => tx.exec("UPDATE d_t2_v1 SET f_f2 = 7")));
-    return { control, tenants, broken, opened, run, inTenant, written, spoiled };
+    return { at, control, tenants, broken, opened, run, inTenant, written, spoiled };
   }
   const check = ["tenant", "check-derived", "--pause", "0"];
   const numbers = (out: string) => out.split("\n").map((l) => l.split(": ").at(-1));
@@ -151,7 +158,11 @@ describe("what it counts", () => {
       expect(r.code).toBe(0);
       expect(numbers(r.out)).toEqual(["3", "1", "1"]);
       expect(r.err).toBe(
-        JSON.stringify({ warning: "derived_not_checked", tenant: d.tenants[2]?.id }),
+        JSON.stringify({
+          warning: "derived_not_checked",
+          tenant: d.tenants[2]?.id,
+          why: "not_opened",
+        }),
       );
       expect(`${r.out}${r.err}`).not.toMatch(/secret|tally|budget/);
       expect((await last()).rows).toEqual(before.rows);
@@ -186,6 +197,51 @@ describe("what it counts", () => {
       expect(again.code).toBe(0);
       expect(d.opened).toEqual(databases);
       expect(numbers(again.out)[0]).toBe(String(databases.length - done));
+      await d.control.close();
+    },
+    T,
+  );
+
+  it(
+    "a tenant of an older storage format: not checked, and left at that format",
+    async () => {
+      const d = await deployment(["ana"]);
+      const format = () =>
+        d.inTenant(0, (store) =>
+          store.read((tx) => tx.query("SELECT value FROM meta WHERE key = 'storage_format'")),
+        );
+      const before = (await format()).rows;
+      expect(before).toHaveLength(1);
+      const newer = testBackend({
+        formatUpgrade: { format: Number((before[0] as { value: string }).value) + 1, steps: [] },
+      } as never);
+      const r = await d.run(check, {
+        backend: { open: (ref, opts) => newer.open(d.at(ref), opts) },
+      });
+      expect(numbers(r.out)).toEqual(["0", "0", "1"]);
+      expect(r.err).toContain('"why":"older_format"');
+      expect((await format()).rows).toEqual(before);
+      await d.control.close();
+    },
+    T,
+  );
+
+  it(
+    "stopped in a pause: no timer is left to keep the process up",
+    async () => {
+      const d = await deployment(["ana", "ben"]);
+      const stop = Promise.withResolvers<void>();
+      const timers = () => process.getActiveResourcesInfo().filter((x) => x === "Timeout").length;
+      const before = timers();
+      const running = d.run(["tenant", "check-derived", "--pause", "60000"], {
+        stopped: () => stop.promise,
+      });
+      await expect.poll(() => d.opened.length, { timeout: 30_000 }).toBe(1);
+      await new Promise((f) => setTimeout(f, 500));
+      stop.resolve();
+      expect((await running).code).toBe(130);
+      expect(d.opened).toHaveLength(1);
+      expect(timers()).toBeLessThanOrEqual(before);
       await d.control.close();
     },
     T,

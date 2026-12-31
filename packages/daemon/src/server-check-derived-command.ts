@@ -8,13 +8,7 @@
 // `--after <tenant>` goes on; so does a line on stderr as it goes, for one killed.
 
 import { parseArgs } from "node:util";
-import {
-  activeTenantsAfter,
-  type DerivedStanding,
-  derivedStandingOf,
-  STORAGE_FORMAT_VERSION,
-  tableFormats,
-} from "@fluxvita/saveslot-service";
+import { activeTenantsAfter, derivedStandingOf, tableFormats } from "@fluxvita/saveslot-service";
 import {
   type ControlDatabase,
   openControlDatabase,
@@ -125,16 +119,10 @@ async function run(
     stop = true;
   });
   const warn = logLine(io);
-  // No upgrade steps: a tenant of an older format is refused at its opening, and left as it is.
-  const backend =
-    io.backend ?? cellBackend(config, () => {}, { format: STORAGE_FORMAT_VERSION, steps: [] });
-  const found: Record<DerivedStanding, number> = { right: 0, behind: 0, not_checked: 0 };
+  // What it reports of an opening names the tenant's database: not passed on.
+  const backend = io.backend ?? cellBackend(config, () => {}, io.formatUpgrade);
+  const found = { checked: 0, behind: 0, notChecked: 0 };
   let after = target.after;
-  const counts = () => ({
-    checked: found.right + found.behind,
-    behind: found.behind,
-    notChecked: found.not_checked,
-  });
   for (let first = true; ; ) {
     let page: Awaited<ReturnType<typeof activeTenantsAfter>>;
     try {
@@ -142,25 +130,42 @@ async function run(
     } catch (e) {
       if (!outOfReach(e)) throw e;
       io.err(TEXTS.server.controlUnreachable);
-      io.out(TEXTS.server.derivedChecked(counts(), after ?? "", true));
+      io.out(TEXTS.server.derivedChecked(found, after ?? "", true));
       return 7;
     }
     for (const t of page) {
-      if (!first) await Promise.race([new Promise((f) => setTimeout(f, target.pauseMs)), stopped]);
+      if (!first) await pause(target.pauseMs, stopped);
       if (stop) break;
       first = false;
       const standing = await derivedStandingOf(backend, t.ref, target.timeoutS * 1_000);
-      found[standing]++;
-      if (standing === "not_checked") warn("derived_not_checked", { tenant: t.id });
+      if (standing === "right" || standing === "behind") {
+        found.checked++;
+        if (standing === "behind") found.behind++;
+      } else {
+        found.notChecked++;
+        warn("derived_not_checked", { tenant: t.id, why: standing });
+      }
       after = t.id;
     }
     if (stop) {
-      io.out(TEXTS.server.derivedChecked(counts(), after, true));
+      io.out(TEXTS.server.derivedChecked(found, after, true));
       return 130;
     }
     if (page.length < PAGE) break;
-    io.err(TEXTS.server.derivedSoFar(counts(), after as string));
+    io.err(TEXTS.server.derivedSoFar(found, after as string));
   }
-  io.out(TEXTS.server.derivedChecked(counts(), after, false));
+  io.out(TEXTS.server.derivedChecked(found, after, false));
   return 0;
+}
+
+/** `ms`, or until `stopped`; its timer does not outlive it, for that would keep the process up. */
+async function pause(ms: number, stopped: Promise<void>): Promise<void> {
+  let timer: NodeJS.Timeout | undefined;
+  await Promise.race([
+    new Promise<void>((done) => {
+      timer = setTimeout(done, ms);
+    }),
+    stopped,
+  ]);
+  clearTimeout(timer);
 }

@@ -4,14 +4,22 @@
 import {
   checkDerived,
   type DerivedStanding,
-  STORAGE_FORMAT_VERSION,
   type StorageBackend,
   type TenantRef,
+  type TenantStore,
 } from "@fluxvita/saveslot-kernel";
 import type { TenantId } from "./control-plane.ts";
 import { type ControlDb, TENANT_COLUMNS, type TenantRow } from "./server-control-plane.ts";
 
-export { type DerivedStanding, STORAGE_FORMAT_VERSION };
+/** Why a tenant was not checked. */
+export type NotChecked =
+  | Exclude<DerivedStanding, "right" | "behind">
+  /** Its storage is of a format older than this version's, and is not upgraded for this. */
+  | "older_format"
+  /** Its storage could not be opened. */
+  | "not_opened"
+  /** Anything else that went wrong while it was read. */
+  | "failed";
 
 /** The active tenants after `after` (none: from the first), by ID: at most `limit` of them. */
 export async function activeTenantsAfter(
@@ -35,20 +43,25 @@ export async function activeTenantsAfter(
 /** How long a tenant's opening waits for a lock another connection holds. */
 const LOCK_WAIT_MS = 5_000;
 
-/** One tenant's, opened for it alone. Whatever keeps it from being checked is not said. */
+/** One tenant's, opened for it alone; of an error, only which kind it is. */
 export async function derivedStandingOf(
   backend: Pick<StorageBackend, "open">,
   ref: TenantRef,
   limitMs: number,
-): Promise<DerivedStanding> {
+): Promise<"right" | "behind" | NotChecked> {
+  let store: TenantStore;
   try {
-    const store = await backend.open(ref, { lockWaitMs: LOCK_WAIT_MS });
-    try {
-      return await checkDerived(store, { limitMs });
-    } finally {
-      await store.close();
-    }
+    store = await backend.open(ref, { lockWaitMs: LOCK_WAIT_MS, upgrade: false });
+  } catch (e) {
+    return (e as { code?: unknown } | null)?.code === "format_too_old"
+      ? "older_format"
+      : "not_opened";
+  }
+  try {
+    return await checkDerived(store, { limitMs });
   } catch {
-    return "not_checked";
+    return "failed";
+  } finally {
+    await store.close().catch(() => {});
   }
 }

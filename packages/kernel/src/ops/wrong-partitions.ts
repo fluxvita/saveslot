@@ -41,16 +41,20 @@ export interface CheckedPartitions {
 /** The rule of a derived table failing on the data; any other error is a defect, and is thrown. */
 export const ruleFailed = (e: unknown): boolean => e instanceof RuleEvaluationError;
 
-/** The wrong partitions of the slot whose current definition is `schema`. */
+/**
+ * The wrong partitions of the slot whose current definition is `schema`. A table whose check fails
+ * with an error `setAside` holds for is named and the others checked.
+ */
 export async function wrongPartitions(
   tx: ReadTx,
   schema: CompiledSchema,
+  setAside: (e: unknown) => boolean = ruleFailed,
 ): Promise<CheckedPartitions> {
   const wrong: WrongPartition[] = [];
   const unchecked: string[] = [];
   for (const t of schema.tables) {
     if (t.kind !== "derived") continue;
-    const r = await orFailed(tx, (part) => wrongIn(part, schema, t), ruleFailed);
+    const r = await orFailed(tx, (part) => wrongIn(part, schema, t), setAside);
     if ("failed" in r) unchecked.push(t.id);
     else wrong.push(...r);
   }
