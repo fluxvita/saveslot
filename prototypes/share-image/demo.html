@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>存成图片（#2085）</title>
+<link rel="stylesheet" href="../../packages/ui/src/styles/tokens.css">
+<link rel="stylesheet" href="../../packages/ui/src/styles/controls.css">
+<link rel="stylesheet" href="../../packages/web/src/styles/viewer.css">
+<link rel="stylesheet" href="../../packages/web/src/styles/sharing.css">
+<link rel="stylesheet" href="preview.css">
+</head>
+<body>
+<div id="demo"><b>演示用</b>
+<label>页面里有<select id="has"><option value="full">8 张图、6 个数，有去年的</option><option value="noYear">8 张图、6 个数，没有去年的</option><option value="one">1 张图、1 个数</option><option value="long">名字和数都很长</option></select></label>
+<label>页面<select id="public"><option value="yes">已公开</option><option value="no">没有公开</option></select></label>
+<label>查看界面<select id="look"><option value="light">浅色</option><option value="dark">深色</option></select></label></div>
+<dialog open class="wv-overlay wv-overlay-center" aria-label="存成图片">
+<form class="wv-modal wv-share wv-picture" onsubmit="return false">
+<div class="wv-drawer-head"><h2>存成图片</h2><button type="button" class="wv-btn wv-btn-sm" id="close">关闭</button></div>
+<div class="wv-drawer-body">
+<div class="wv-picture-stage"><div class="wv-picture-fit"><div class="wv-picture-paper" id="paper"><canvas id="picture" role="img"></canvas><div id="slots"></div></div></div></div>
+<div class="wv-picture-side" id="side">
+<fieldset id="layouts"><legend>版式</legend><div class="wv-segs"><label data-layout="number"><input type="radio" name="layout" value="number">大数</label><label data-layout="compare"><input type="radio" name="layout" value="compare">比去年</label><label data-layout="overview"><input type="radio" name="layout" value="overview">概览</label></div></fieldset>
+<div class="wv-picture-pair">
+<fieldset><legend>方向</legend><div class="wv-segs"><label><input type="radio" name="shape" value="portrait" checked>竖</label><label><input type="radio" name="shape" value="landscape">横</label></div></fieldset>
+<fieldset><legend>颜色</legend><div class="wv-segs"><label><input type="radio" name="theme" value="light" checked>浅色</label><label><input type="radio" name="theme" value="dark">深色</label></div></fieldset>
+</div>
+<p class="wv-hint-text" id="hint">点图上的数字或图，可以换成页面里别的。</p>
+<p class="wv-hint-text" id="code"></p>
+<p class="wv-hint-text">图片发出去就收不回了。以后停止分享或删除数据，已发出的图片不会变。</p>
+</div>
+<div class="wv-picture-side wv-picture-choosing" id="choosing" hidden>
+<div><h3 id="list-title">这个位置放哪个</h3><button type="button" class="wv-btn wv-btn-sm" id="done">完成</button></div>
+<div class="wv-picture-list" id="list" role="radiogroup" aria-labelledby="list-title"></div>
+</div>
+</div>
+<div class="wv-picture-foot"><span role="status" id="told"></span><button type="button" class="wv-btn" id="copy">复制图片</button><button type="button" class="wv-btn wv-picture-share" id="share">分享…</button><button type="button" class="wv-btn wv-btn-primary" id="save">保存图片</button></div>
+</form>
+</dialog>
+<script src="demo-code.js"></script>
+<script src="picture.js"></script>
+<script src="demo.js"></script>
+</body>
+</html>

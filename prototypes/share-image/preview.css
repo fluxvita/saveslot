@@ -1,0 +1,309 @@
+/* The preview of the picture (#2085): only what the viewer's style sheets have no class for. */
+form.wv-modal.wv-picture {
+  width: min(860px, 100%);
+  max-width: none;
+  --stage: min(520px, calc(100dvh - 300px));
+}
+.wv-picture > .wv-drawer-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 272px;
+  gap: 24px;
+  padding: 20px 24px;
+}
+.wv-picture [hidden] {
+  display: none;
+}
+.wv-picture-stage {
+  height: var(--stage);
+  min-height: 220px;
+  padding: 16px;
+  background: var(--ssui-well);
+  border-radius: var(--ssui-radius-card);
+}
+.wv-picture-fit {
+  width: 100%;
+  height: 100%;
+  container-type: size;
+  display: grid;
+  place-items: center;
+}
+.wv-picture-paper {
+  position: relative;
+  width: min(100cqw, 100cqh * var(--ratio));
+  aspect-ratio: var(--ratio);
+  box-shadow:
+    0 0 0 1px var(--ssui-line-2),
+    0 4px 16px rgba(0, 0, 0, 0.12);
+}
+.wv-picture-paper canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* A place that can hold something else. The sign is there without a pointer over it: a phone has none. */
+.wv-picture-slot {
+  position: absolute;
+  padding: 0;
+  border: 1.5px solid transparent;
+  border-radius: 6px;
+  background: none;
+  cursor: pointer;
+}
+.wv-picture-slot::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 17px;
+  height: 17px;
+  border-radius: 50%;
+  background: var(--ssui-blue)
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='white' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5.5 8h9l-2.5-2.5M14.5 12h-9L8 14.5'/%3E%3C/svg%3E");
+  opacity: 0.72;
+}
+.wv-picture-slot:is(:hover, :focus-visible, [aria-expanded="true"])::after {
+  opacity: 1;
+}
+[data-theme="dark"] .wv-picture-slot::after {
+  background-color: #525666;
+}
+.wv-picture-slot:hover {
+  border-color: var(--ssui-ink-4);
+  background: rgba(127, 127, 127, 0.08);
+}
+.wv-picture-slot[aria-expanded="true"] {
+  border-color: #d9951a;
+  border-width: 2px;
+}
+.wv-picture-slot:focus-visible {
+  outline: 2px solid #d9951a;
+  outline-offset: 2px;
+}
+
+.wv-picture-side {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  min-height: 0;
+  max-height: var(--stage);
+}
+.wv-picture-side fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.wv-picture-side legend {
+  margin-bottom: 6px;
+  padding: 0;
+  font-size: 13px;
+  color: var(--ssui-ink-3);
+}
+.wv-picture-side .wv-hint-text {
+  margin: 0;
+}
+.wv-segs {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--ssui-radius-card);
+  background: var(--ssui-well);
+}
+.wv-segs label {
+  position: relative;
+  flex: 1;
+  padding: 4px 6px;
+  border-radius: var(--ssui-radius-inner);
+  text-align: center;
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 20px;
+  color: var(--ssui-ink-3);
+  cursor: pointer;
+}
+.wv-segs label:hover {
+  color: var(--ssui-ink);
+}
+.wv-segs label:has(:checked) {
+  background: var(--ssui-card);
+  box-shadow: 0 0 0 1px var(--ssui-line-1);
+  font-weight: 600;
+  color: var(--ssui-ink);
+}
+.wv-segs label:has(:focus-visible) {
+  outline: 2px solid var(--ssui-blue);
+  outline-offset: 1px;
+}
+.wv-segs input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.wv-picture-choosing {
+  gap: 10px;
+}
+.wv-picture-choosing > div:first-child {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.wv-picture-choosing h3 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+.wv-picture-list {
+  min-height: 0;
+  overflow-y: auto;
+  border: 1px solid var(--ssui-line-2);
+  border-radius: var(--ssui-radius-card);
+}
+.wv-picture-list label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 48px;
+  padding: 6px 12px;
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--ssui-ink);
+  cursor: pointer;
+}
+.wv-picture-list label + label {
+  border-top: 1px solid var(--ssui-line-1);
+}
+.wv-picture-list label:hover {
+  background: var(--ssui-row);
+}
+.wv-picture-list label:has(:checked) {
+  background: var(--ssui-row);
+  font-weight: 600;
+}
+.wv-picture-list input {
+  flex: none;
+  margin: 0;
+  accent-color: var(--ssui-ink);
+}
+.wv-picture-list canvas {
+  flex: none;
+  width: 48px;
+  height: 30px;
+}
+.wv-picture-item {
+  flex: 1;
+  min-width: 0;
+}
+.wv-picture-item > span {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.wv-picture-item small {
+  display: block;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--ssui-ink-3);
+}
+
+.wv-picture-foot {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 14px 24px;
+  border-top: 1px solid var(--ssui-line-2);
+}
+.wv-picture-foot [role="status"] {
+  flex: 1;
+  font-size: 13px;
+  color: var(--ssui-ink-3);
+}
+.wv-picture-share {
+  display: none;
+}
+.wv-picture-pair {
+  display: contents;
+}
+
+@media (max-width: 640px) {
+  form.wv-modal.wv-picture {
+    --stage: min(380px, 42dvh);
+  }
+  .wv-picture > .wv-drawer-head {
+    padding: 12px 16px;
+  }
+  /* The picture stays where it is while the list below it scrolls. */
+  form.wv-modal.wv-picture > .wv-drawer-body {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
+    padding: 14px 16px;
+  }
+  form.wv-modal.wv-picture:has(.wv-picture-choosing:not([hidden])) {
+    height: calc(100dvh - 32px);
+  }
+  form.wv-modal.wv-picture:has(.wv-picture-choosing:not([hidden])) > .wv-drawer-body {
+    flex: 1;
+    grid-template-rows: auto minmax(0, 1fr);
+    overflow: hidden;
+  }
+  .wv-picture-slot::after {
+    top: 1px;
+    right: 1px;
+    width: 14px;
+    height: 14px;
+  }
+  .wv-picture-side {
+    gap: 12px;
+    max-height: none;
+  }
+  .wv-picture-pair {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+  }
+  .wv-picture-foot {
+    flex-wrap: wrap;
+    padding: 12px 16px;
+  }
+  .wv-picture-foot [role="status"] {
+    flex-basis: 100%;
+  }
+  .wv-picture-foot [role="status"]:empty {
+    display: none;
+  }
+  .wv-picture-foot .wv-btn {
+    flex: 1;
+    min-height: 40px;
+  }
+  .wv-picture-share {
+    display: inline-flex;
+  }
+}
+
+/* The demo's own bar. */
+#demo {
+  position: fixed;
+  z-index: 99;
+  inset: 0 0 auto;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  padding: 8px 16px;
+  background: #161a2b;
+  color: #ffffff;
+  font-size: 13px;
+}
+#demo select {
+  margin-left: 6px;
+  font: inherit;
+}
+.wv-overlay-center {
+  padding-top: 56px;
+}
