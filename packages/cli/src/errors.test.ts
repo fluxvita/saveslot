@@ -67,6 +67,7 @@ describe("an error's text (06 §6.3)", () => {
     expect(d.exit).toBe(4);
     expect(text(e).split("\n")).toEqual([
       'error unknown_table: 「unknown table "x\\x1b[2J"」',
+      "  not found: 「x」",
       "  See the tables with saveslot slot list.",
     ]);
   });
@@ -129,6 +130,7 @@ describe("an error's text (06 §6.3)", () => {
     expect(describeError(e).exit).toBe(5);
     expect(text(e).split("\n")).toEqual([
       "error invalid_argument (event_table_valid_at): 「valid_at: event_table_valid_at」",
+      "  parameter: 「valid_at」",
       '  example: 「{"valid_during":["2026-06-06","2026-06-07"]}」',
     ]);
   });
@@ -191,6 +193,7 @@ describe("an error's text (06 §6.3)", () => {
     expect(describeError(e).exit).toBe(5);
     expect(text(e).split("\n")).toEqual([
       "error invalid_argument (event_table_valid_at): 「valid_at: event_table_valid_at」",
+      "  parameter: 「valid_at」",
       '  example: 「{"valid_during":["2026-06-06","2026-06-07"]}」',
     ]);
     // The caller's names in it stay inside the boundary; a control character never reaches the
@@ -216,6 +219,49 @@ describe("an error's text (06 §6.3)", () => {
     }
   });
 
+  it("the parameter refused, by its path in the contract, as MCP names it", () => {
+    const e = new ContractCallError(400, {
+      code: "invalid_argument",
+      reason: "malformed",
+      message: "not a parameter of this tool",
+      param: "ops/0/evidence",
+    });
+    expect(text(e).split("\n")).toEqual([
+      "error invalid_argument (malformed): 「not a parameter of this tool」",
+      "  parameter: 「ops/0/evidence」",
+    ]);
+    // It may hold what the caller wrote: no control character of it reaches the terminal.
+    const nasty = new ContractCallError(400, {
+      code: "invalid_argument",
+      message: "m",
+      param: "ops/0/\u001b[2J",
+    });
+    expect(text(nasty)).toContain("  parameter: 「ops/0/\\x1b[2J」");
+    // None, or an empty one (the request as a whole): no line for it.
+    for (const more of [{}, { param: "" }, { param: 3 }])
+      expect(
+        text(new ContractCallError(400, { code: "invalid_argument", message: "m", ...more })),
+      ).not.toContain("parameter:");
+  });
+
+  it("a write's unknown field: which one, where, and the nearest there are", () => {
+    // A write's message gives no name (`record upsert`), unlike a read's.
+    const e = new ContractCallError(404, {
+      code: "unknown_field",
+      message: "the request is refused: unknown_field",
+      param: "records/12/set/amout",
+      name: "amout",
+      nearest: ["amount"],
+    });
+    expect(text(e).split("\n")).toEqual([
+      "error unknown_field: 「the request is refused: unknown_field」",
+      "  parameter: 「records/12/set/amout」",
+      "  not found: 「amout」",
+      "  nearest: 「amount」",
+      `  ${TEXTS.nextStep.get("unknown_field")}`,
+    ]);
+  });
+
   it("an unknown name that is an alias: the word the caller wrote stays inside, no alias text beside it", () => {
     const e = new ContractCallError(404, {
       code: "unknown_field",
@@ -225,6 +271,7 @@ describe("an error's text (06 §6.3)", () => {
     });
     expect(text(e).split("\n")).toEqual([
       'error unknown_field: 「unknown field "价钱"」',
+      "  nearest: 「amount」, 「fee」",
       `  ${TEXTS.nextStep.get("unknown_field")}`,
     ]);
   });

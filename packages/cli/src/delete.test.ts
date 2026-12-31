@@ -945,13 +945,14 @@ describe("saveslot delete --source", () => {
     expect(r.code).toBe(4);
     expect(asked).toEqual([]);
     const lines = r.err.split("\n").slice(1);
-    expect(lines[1]).toBe(`  source ${OTHER}: a deletion is pending on it (deletion ${DELETION})`);
+    expect(lines[2]).toBe(`  source ${OTHER}: a deletion is pending on it (deletion ${DELETION})`);
     // stderr is no terminal here: the service's values inside the tagged boundary, escaped.
     const n = /<untrusted-data-([0-9a-f]{16})>/.exec(r.err)?.[1] as string;
-    expect(lines[2]).toBe(
+    expect(lines[1]).toBe(`  parameter: <untrusted-data-${n}>sources</untrusted-data-${n}>`);
+    expect(lines[3]).toBe(
       `  source <untrusted-data-${n}>s_\\x1b[2Jx</untrusted-data-${n}>: not there, or not visible to this connection`,
     );
-    expect(lines[3]).toBe(
+    expect(lines[4]).toBe(
       `  source ${SOURCE}: <untrusted-data-${n}><U+202E>gone</untrusted-data-${n}>`,
     );
   });

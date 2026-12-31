@@ -147,6 +147,27 @@ export function describeError(
         ...(typeof message === "string" ? t`: ${untrusted(message)}` : []),
       ],
     ];
+    // Which parameter, what name is not there and the nearest that are, as the MCP text gives them
+    // (05-surfaces «The text of errors»): the path is the contract's, not the command's option.
+    const param = Object.hasOwn(e.body, "param") ? e.body["param"] : undefined;
+    if (typeof param === "string" && param !== "")
+      lines.push(t`  ${words(TEXTS.parameter)} ${untrusted(param)}`);
+    const name = Object.hasOwn(e.body, "name") ? e.body["name"] : undefined;
+    // A read's message quotes the name already; a write's does not.
+    if (
+      (e.code === "unknown_field" || e.code === "unknown_table") &&
+      typeof name === "string" &&
+      !(typeof message === "string" && message.includes(JSON.stringify(name)))
+    )
+      lines.push(t`  ${words(TEXTS.nameNotFound)} ${untrusted(name)}`);
+    const nearest = Object.hasOwn(e.body, "nearest") ? e.body["nearest"] : undefined;
+    if (Array.isArray(nearest) && nearest.length > 0)
+      lines.push(
+        t`  ${words(TEXTS.nearestNames)} ${join(
+          nearest.map((x) => [untrusted(String(x))]),
+          t`, `,
+        )}`,
+      );
     // `history` on a table dropped since: what still reads it, as the MCP text says it.
     const dropped = Object.hasOwn(e.body, "dropped") ? e.body["dropped"] : undefined;
     const by = (dropped as { seq?: unknown } | null | undefined)?.seq;
@@ -387,7 +408,6 @@ export function describeError(
       );
     }
     // Aliases not a list of strings in a schema document: the shape, as MCP says it (05 §7).
-    const param = Object.hasOwn(e.body, "param") ? e.body["param"] : undefined;
     if (
       e.code === "invalid_argument" &&
       typeof param === "string" &&

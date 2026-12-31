@@ -3753,7 +3753,7 @@ export async function run(
     const v = values[k];
     if (v === undefined) continue;
     if (!found.options.includes(k)) {
-      io.err(`${TEXTS.usageError(TEXTS.optionNotHere)}\n`);
+      io.err(`${TEXTS.usageError(TEXTS.optionNotHere(k))}\n`);
       return 2;
     }
     own[k] = v as OwnValue;
