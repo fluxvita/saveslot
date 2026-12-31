@@ -2330,6 +2330,45 @@ describe("state table, people's confirmations and rejections", () => {
  * field, then a write having seen only the first: in effect when written, it meets a change once
  * the first value's source is deleted.
  */
+interface ProtectedShape {
+  readonly v: string;
+  readonly corroborate: boolean;
+  readonly other: boolean;
+  readonly later: string;
+  readonly seen: number;
+  readonly deleted: readonly string[];
+}
+const protectedLog = ({ v, corroborate, other, later, seen, deleted }: ProtectedShape) => ({
+  deleted: [...deleted],
+  ops: [
+    { kind: "write", op: 10, event: 11, seen: 0, fields: { f2: { value: v, sources: ["S10"] } } },
+    {
+      kind: "write",
+      op: 20,
+      event: 21,
+      seen: 10,
+      fields: { f2: { value: v, sources: ["S20"], ...(corroborate ? { explicit: true } : {}) } },
+    },
+    ...(other
+      ? [
+          {
+            kind: "write",
+            op: 25,
+            event: 26,
+            seen: 20,
+            fields: { f3: { value: "y", sources: ["S25"] } },
+          },
+        ]
+      : []),
+    {
+      kind: "write",
+      op: 30,
+      event: 31,
+      seen,
+      fields: { f2: { value: later, sources: ["S30"] } },
+    },
+  ] as Op[],
+});
 const protectedOnEvent = fc
   .record({
     v: fc.constantFrom("1", "2"),
@@ -2341,42 +2380,30 @@ const protectedOnEvent = fc
     seen: fc.constantFrom(10, 10, 20),
     deleted: fc.constantFrom(["S10"], ["S10"], ["S10", "S25"], ["S20"], ["S30"]),
   })
-  .map(({ v, corroborate, other, later, seen, deleted }) => ({
-    deleted,
-    ops: [
-      { kind: "write", op: 10, event: 11, seen: 0, fields: { f2: { value: v, sources: ["S10"] } } },
-      {
-        kind: "write",
-        op: 20,
-        event: 21,
-        seen: 10,
-        fields: { f2: { value: v, sources: ["S20"], ...(corroborate ? { explicit: true } : {}) } },
-      },
-      ...(other
-        ? [
-            {
-              kind: "write",
-              op: 25,
-              event: 26,
-              seen: 20,
-              fields: { f3: { value: "y", sources: ["S25"] } },
-            },
-          ]
-        : []),
-      {
-        kind: "write",
-        op: 30,
-        event: 31,
-        seen,
-        fields: { f2: { value: later, sources: ["S30"] } },
-      },
-    ] as Op[],
-  }));
+  .map(protectedLog);
 
 describe("event table, deviation two", () => {
+  it("every shape of such a log, as the reference evaluator gives", () => {
+    let cases = 0;
+    let matters = 0;
+    for (const v of ["1", "2"])
+      for (const corroborate of [true, false])
+        for (const other of [true, false])
+          for (const later of ["5", "1"])
+            for (const seen of [10, 20])
+              for (const deleted of [["S10"], ["S10", "S25"], ["S20"], ["S30"]]) {
+                const log = protectedLog({ v, corroborate, other, later, seen, deleted });
+                cases++;
+                if (compare(EVENT, false, log.ops, [], deleted).protectionMatters(30)) matters++;
+              }
+    // Protection decides the replay in so many of them.
+    expect({ cases, matters }).toEqual({ cases: 128, matters: 6 });
+  });
+
   it("a write in effect when written stays in effect, as the reference evaluator gives", () => {
-    // Hits: protection decides the replay (with the write recorded as a candidate it differs).
-    const hits = new Hits(0.08);
+    // Hits: protection decides the replay (with the write recorded as a candidate it differs). Every
+    // shape is above: the minimum only guards against the generator degrading.
+    const hits = new Hits(0.05);
     const seen = { samples: 0, protectionMatters: 0 };
     fc.assert(
       fc.property(
