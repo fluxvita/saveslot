@@ -1,5 +1,15 @@
 # @fluxvita/saveslot-artifact
 
+## 0.7.2
+
+### Patch Changes
+
+- 59b7f52: When an Artifact is refused because one of its queries is, the refusal now says of the query what `sql` says of the same SQL, such as which function is not accepted and why (`sql_message` of a `query_failed` detail), and gives the fix when there is one (`suggestion`). It used to give the kind of refusal and the line only.
+  
+  The fix given for a function whose result the data does not determine is now that function's own: `||` for `concat`, saying that it takes text only, and none for `random`. Every one of them used to be told to use `saveslot_now()`.
+- Updated dependencies [4893375]
+  - @fluxvita/saveslot-contract-core@0.7.2
+
 ## 0.7.1
 
 ### Patch Changes

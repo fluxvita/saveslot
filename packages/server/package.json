@@ -1,6 +1,6 @@
 {
   "name": "@fluxvita/saveslot-server",
-  "version": "0.7.1",
+  "version": "0.7.2",
   "description": "HTTP and MCP adapters for SaveSlot.",
   "license": "Apache-2.0",
   "repository": {

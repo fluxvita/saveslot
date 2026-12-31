@@ -1,5 +1,16 @@
 # @fluxvita/saveslot-ui
 
+## 0.7.2
+
+### Patch Changes
+
+- f255782: In the layout editor, moving a card to the top or the bottom with the keyboard keeps the focus on that card, on its other move button. It used to be lost, and the next Tab started from the top.
+- d315cbb: An Artifact's table in a narrow block (768 px or less, as on a phone) keeps its first three columns in sight. Long text takes two lines and opens when pressed; numbers and dates are never cut. Before, a table of four or more columns cut off its third on a phone.
+- Updated dependencies [4893375]
+- Updated dependencies [59b7f52]
+  - @fluxvita/saveslot-contract@0.7.2
+  - @fluxvita/saveslot-artifact@0.7.2
+
 ## 0.7.1
 
 ### Patch Changes
