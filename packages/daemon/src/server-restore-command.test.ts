@@ -82,7 +82,7 @@ const env = {
 
 async function restore(
   argv: string[],
-  o: { db?: ControlDatabase; env?: Record<string, string> } = {},
+  o: { db?: ControlDatabase; env?: Record<string, string>; backend?: Backend } = {},
 ): Promise<{ code: number; out: string; err: string; opened: number }> {
   let out = "";
   let err = "";
@@ -100,7 +100,7 @@ async function restore(
       if (o.db === undefined) throw new Error("unreachable in this test");
       return o.db;
     },
-    backend,
+    backend: o.backend ?? backend,
     now: () => NOW,
   });
   expect(out + err).not.toContain(SECRET);
@@ -644,6 +644,62 @@ describe("saveslot server restore", () => {
       expect(again.err).toContain("This restore has begun and is not finished");
       expect(again.err).toContain("run this command again");
       expect(again.err).not.toMatch(/nothing was/i);
+    },
+    T,
+  );
+
+  // On PostgreSQL the backend refuses both when it opens them, before the flow looks for a log.
+  it.each([
+    ["missing", undefined],
+    ["empty", new PostgresStoreError("store_not_found", "the tenant's database is empty")],
+  ] as const)(
+    "a tenant whose database is %s, refused at its open: 5, told as one with no log",
+    async (what, refused) => {
+      const cp = c.cp as ServerControlPlane;
+      const digit = what === "missing" ? "4" : "3";
+      const id = `tn_${digit.repeat(26)}` as TenantId;
+      const ref = { kind: "postgres", cell: CELL, database: id } as const;
+      await cp.registerTenant({ id, owner: `u_${digit.repeat(26)}`, ref });
+      await cp.activateTenant(id);
+      const o = {
+        db: c.db,
+        ...(refused === undefined ? {} : { backend: { open: () => Promise.reject(refused) } }),
+      };
+      const first = await restore(["--tenant", id], o);
+      expect(first.code).toBe(5);
+      expect(first.out).toBe("");
+      expect(first.err).toBe(
+        "error: the tenant's database is missing or has no log: put back the backup first. Nothing was done\n",
+      );
+      expect(await cp.anchors.read(id)).toMatchObject({ restoreCount: 0 });
+      await cp.anchors.beginRestore(id, `rs_${digit.repeat(16)}`);
+      const again = await restore(["--tenant", id], o);
+      expect(again.code).toBe(5);
+      expect(again.err).toContain("This restore has begun and is not finished");
+      expect(again.err).toContain("put back the same backup the restore began on");
+      expect(again.err).not.toMatch(/nothing was/i);
+    },
+    T,
+  );
+
+  it(
+    "an import in progress on a tenant whose database is missing: 5, the import told first",
+    async () => {
+      const cp = c.cp as ServerControlPlane;
+      const id = `tn_${"2".repeat(26)}` as TenantId;
+      const ref = { kind: "postgres", cell: CELL, database: id } as const;
+      await cp.registerTenant({ id, owner: `u_${"2".repeat(26)}`, ref });
+      await cp.activateTenant(id);
+      const read = vi
+        .spyOn(Object.getPrototypeOf(cp.anchors) as typeof cp.anchors, "read")
+        .mockResolvedValue({ importInProgress: "im_1" } as never);
+      try {
+        const r = await restore(["--tenant", id], { db: c.db });
+        expect(r.code).toBe(5);
+        expect(r.err).toContain("an import into this tenant is in progress");
+      } finally {
+        read.mockRestore();
+      }
     },
     T,
   );

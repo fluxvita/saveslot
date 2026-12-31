@@ -26,8 +26,9 @@ export class OpsError<C extends OpsErrorCode = OpsErrorCode> extends Error {
 }
 
 /**
- * A refusal of the restore flow (./restore.ts). `beforeWriting` is set in one place, by
- * `restoreTenant` as the refusal leaves it, whatever threw it: a refusal added later has it too.
+ * A refusal of the restore flow (./restore.ts). `beforeWriting` is set by `restoreTenant`
+ * as the refusal leaves it, whatever threw it: a refusal added later has it too. A host that refuses
+ * before it has a store to give the flow sets it itself.
  */
 export abstract class RestoreRefusal extends Error {
   /**

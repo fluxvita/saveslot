@@ -16,6 +16,7 @@
 import {
   type AnchorStore,
   META_KEYS,
+  RestoreError,
   type RestoreResult,
   restoreTenant,
   type StorageBackend,
@@ -98,7 +99,7 @@ export function clearingFreezeAtEnd(inner: AnchorStore, clear: () => Promise<voi
 /**
  * Runs the restore flow on `tenant`'s storage, opened through `backend`, closed after. Throws
  * `ServerRestoreError` for a tenant the directory does not have or has not finished, and the
- * kernel's `RestoreError` as it gives it.
+ * kernel's `RestoreError` as it gives it, also for a database that is missing or empty.
  */
 /** The Artifacts after a restore: those that came back (ID and revision), and how many were deleted again. */
 export interface RestoredArtifacts {
@@ -160,6 +161,17 @@ export async function restoreTenantFromBackup(o: {
         // could not go on without the anchor either.
         (await o.control.anchors.read(o.tenant)).restoreInProgress !== undefined,
       );
+    }
+    // No database there, or an empty one, where the backend tells so itself: the flow's own refusal
+    // of a database with no log, and before it, as in the flow, that of an import in progress.
+    if (code === "store_not_found") {
+      const at = await o.control.anchors.read(o.tenant);
+      const refusal =
+        at.importInProgress !== undefined
+          ? new RestoreError("import_in_progress", "an import is in progress; it re-enters first")
+          : new RestoreError("log_empty", "the tenant's database is missing or empty");
+      refusal.beforeWriting = at.restoreInProgress === undefined;
+      throw refusal;
     }
     throw e;
   });
