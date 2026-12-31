@@ -280,7 +280,11 @@ the image itself is out. Then:
    `gh attestation verify oci://ghcr.io/fluxvita/saveslot@<digest> --repo fluxvita/saveslot` asks the
    repository, and with `--bundle-from-oci` the registry. When the first passes, whoever verifies the
    image with `gh` as it is by default is served, and only the registry's copy is missing: the
-   release needs nothing more, and the job can be run again later.
+   release needs nothing more.
+
+Run the job again only within a day of the build, and only while this is still the newest release.
+The digests it makes the tags from are kept for one day: after that it fails before it makes a tag.
+Once a newer release is out, it would put `latest` back on this older image.
 
 The image holds no credential; the workflow pushes with its own token, scoped to the job
 (`packages: write`).
