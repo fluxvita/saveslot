@@ -25,8 +25,6 @@
 //   candidate after (its new conflict item's candidate entry is not made yet)
 //   (./deletion-items.ts);
 // - `external_key`: the table has an external key (keys with deletion);
-// - `premise`: a premise declaration names an affected row, as its target or its dependent row
-//   (premises with deletion: the forecast and `premise.changed`);
 // - `schema_const`: a schema switch filled a constant `backfill` into an affected row (the whole of it
 //   is written, and is reached by the tests alone: `filledRowsForTests`);
 // - `item_numbered_anew`: a restatement gives an (event, target) an item index it did not have
@@ -63,7 +61,6 @@ import {
   type Seq,
   type TableId,
 } from "@fluxvita/saveslot-contract-core";
-import { PREMISE_TIME } from "../apply/deletion-version.ts";
 import { lastTable, type NamedTable, slotVersions as shapesOf } from "../apply/shapes.ts";
 import { itemsResting, oldPlanNow, positionsOf, readPositionIndex } from "../delete/positions.ts";
 import type { DerivedWrite } from "../derive/index.ts";
@@ -103,7 +100,14 @@ import { othersOf, type PriorLog, priorDeletions, rowInputs } from "../write/del
 import { WriteError } from "../write/errors.ts";
 import { heldToSource } from "../write/pipeline.ts";
 import { droppedIn, replayShape } from "../write/plan.ts";
-import { everConfirmsOthers, proposalPolicies, readSlots, rowEvents } from "../write/reads.ts";
+import type { PremiseAffected } from "../write/premise-affected.ts";
+import {
+  declaringHeads,
+  everConfirmsOthers,
+  proposalPolicies,
+  readSlots,
+  rowEvents,
+} from "../write/reads.ts";
 import { actorsOf, type Interval, intervalOut } from "../write/receipt.ts";
 import {
   creationInLog,
@@ -127,7 +131,6 @@ export type RefusedKind =
   | "executed_deletion_on_row"
   | "referenced_revoke_awaiting"
   | "external_key"
-  | "premise"
   | "schema_const"
   | "item_numbered_anew"
   | "pending_items_touched"
@@ -225,6 +228,13 @@ export interface AffectedSet {
     readonly emptied: boolean;
     readonly checksum: string | null;
   }[];
+  /**
+   * The declarations of a premise whose state the deletion changes (`<op>/<op index>/<index>`), as
+   * its trial worked them out. Absent when there are none: the hash is then as before.
+   */
+  readonly premises?: readonly string[];
+  /** The rows those declarations are of, which the preview tells of, with their versions. */
+  readonly dependents?: readonly { readonly id: string; readonly last: number }[];
 }
 
 export interface DeletionPlan {
@@ -258,6 +268,8 @@ export interface DeletionPlan {
    * derived table ID; none without a trial.
    */
   readonly keysCleared?: readonly { readonly table: string; readonly partition: PartitionId }[];
+  /** The rows whose premises it changes, as its trial worked them out; none without one. */
+  readonly premiseAffected?: PremiseAffected;
   readonly affected: AffectedSet;
   /** SHA-256 of the JCS of `affected`, hex. */
   readonly hash: string;
@@ -512,88 +524,6 @@ async function removesOthersNowOf(
     });
   }
   return out;
-}
-
-/** Whether a premise declaration names the row or entity, as its target or its dependent row. */
-async function inPremise(tx: ReadTx, id: string): Promise<boolean> {
-  const r = await tx.query<{ n: unknown }>(
-    "SELECT 1 AS n FROM premise_decls WHERE target_row = $1 OR dep_row = $1 LIMIT 1",
-    [id],
-  );
-  return r.rows.length > 0;
-}
-
-/** The operations declaring a premise on the row, or for it. */
-async function declaring(tx: ReadTx, id: string): Promise<number[]> {
-  const r = await tx.query<{ op: unknown }>(
-    "SELECT DISTINCT op FROM premise_decls WHERE target_row = $1 OR dep_row = $1",
-    [id],
-  );
-  return r.rows.map((x) => Number(x.op));
-}
-
-/** The writes whose premise's business time `positions` lists. */
-const premiseOps = (positions: readonly BlockAddress[]): number[] => [
-  ...new Set(positions.filter((p) => PREMISE_TIME.test(p.path)).map((p) => p.seq)),
-];
-
-/**
- * What a deletion refused for a premise says besides the row (04-contract-types `premise`): the
- * writes declaring the premises it meets, and which of its sources meet one, so that the others can
- * be deleted without them. A source meets one when it takes something of a row a declaration names,
- * or when a premise's business time came from it. Worked out source by source, on a refusal only.
- */
-async function premisesStop(
-  tx: ReadTx,
-  /** The row the refusal is of; undefined: a premise's business time alone. */
-  row: string | undefined,
-  of: {
-    readonly slot: string;
-    readonly seqs: readonly Seq[];
-    readonly bases: readonly BaseCitations[];
-  },
-): Promise<Record<string, unknown>> {
-  const ops = new Set<number>(row === undefined ? [] : await declaring(tx, row));
-  const met: Seq[] = [];
-  for (const s of of.seqs) {
-    const taken = takenAway(of.bases, new Set([s]));
-    const rows = new Set(
-      of.bases.filter((b) => b.targets.some((t) => taken.has(`${b.event}/${t}`))).map((b) => b.row),
-    );
-    const named = [];
-    for (const id of rows) named.push(...(await declaring(tx, id)));
-    const index = await readPositionIndex(tx, {
-      slot: of.slot,
-      sources: [s],
-      bases: of.bases,
-      deleted: taken,
-      restated: [],
-    });
-    const listed = premiseOps(
-      positionsOf({ sources: [s], deleted: taken, restated: [], index, self: Infinity as Seq }),
-    );
-    for (const op of [...named, ...listed]) ops.add(op);
-    if (named.length > 0 || listed.length > 0) met.push(s);
-  }
-  const ids = await tx.query<{ id: string }>(
-    "SELECT source_id AS id FROM sources WHERE seq = ANY($1) ORDER BY seq",
-    [met] as never,
-  );
-  return {
-    ops: [...ops].sort((a, b) => a - b),
-    sources: ids.rows.map((x) => ({ id: x.id })),
-  };
-}
-
-/** The row or entity op `i` of the write at `seq` writes. */
-export async function rowOfOp(tx: ReadTx, seq: Seq, i: string): Promise<string | undefined> {
-  const r = await tx.query<{ body: string }>(
-    `SELECT body FROM ${rawContentOf("$1", "x.path = $2")} c`,
-    [[seq], `ops/${i}/target`] as never,
-  );
-  const t =
-    r.rows[0] === undefined ? undefined : (JSON.parse(r.rows[0].body) as Record<string, unknown>);
-  return (t?.["row"] ?? t?.["entity"]) as string | undefined;
 }
 
 /**
@@ -1152,45 +1082,19 @@ async function writeBacksResting(
 
 /**
  * The shapes of an affected row this version refuses before replaying it (see the file's head):
- * `external_key`, `premise`, `schema_const`. A cancellation refuses the same.
+ * `external_key`, `schema_const`. A cancellation refuses the same.
  */
 export async function refuseRowShapes(
   tx: ReadTx,
   table: CompiledBaseTable,
   id: string,
-  /** What a deletion's `premise` refusal names besides the row; a cancellation gives none. */
-  premises?: () => Promise<Record<string, unknown>>,
 ): Promise<void> {
   if (table.external_key !== undefined) {
     throw refuse("external_key", "on a table with an external key", { table: table.id });
   }
-  if (await inPremise(tx, id)) {
-    throw refuse("premise", "on a row a premise declaration names", {
-      row: id,
-      ...(await premises?.()),
-    });
-  }
   if (await refusedForConstant(tx, id)) {
     throw refuse("schema_const", "on a row holding a schema constant", { row: id });
   }
-}
-
-/**
- * Refuses a deletion listing a premise declaration's business time (09 §5.7), or its cancellation:
- * apply reads it, and this version does not work out the marks it changes (`premise.changed`), so
- * none is written. `detail`: what the refusal names, of the first position listed.
- */
-export async function refusePremiseTime(
-  positions: readonly { readonly seq: number; readonly path: string }[],
-  detail: (p: { readonly seq: Seq; readonly path: string }) => Promise<Record<string, unknown>>,
-): Promise<void> {
-  const p = positions.find((x) => PREMISE_TIME.test(x.path));
-  if (p !== undefined)
-    throw refuse(
-      "premise",
-      "clearing the business time of a premise declaration",
-      await detail({ seq: p.seq as Seq, path: p.path }),
-    );
 }
 
 const lastOf = (events: readonly StoredEvent[]): Seq =>
@@ -1288,7 +1192,7 @@ export async function planDeletionOf(
         reason: "inconsistent",
       });
     }
-    await refuseRowShapes(tx, table, id, () => premisesStop(tx, id, { slot, seqs, bases }));
+    await refuseRowShapes(tx, table, id);
     // From when on the table may be referred to, by every version the slot has had: the replay
     // refuses a revoke a candidate or a no-op when written since then that takes effect
     // (`revoke_conflict_cleared`, `revoke_noop_now_effective`).
@@ -1601,7 +1505,10 @@ export async function planDeletionOf(
     if (records.some((r) => r.kind === "schema_switch" && r.items.length > 0)) {
       const days: DaysInput = {
         row: id,
-        events,
+        events: [
+          ...events,
+          ...(await declaringHeads(tx, id, events, { includePendingDeletionBlocks: true })),
+        ],
         prior: prior.events,
         state: stateFromRecord(shape, records),
         gone: constantsGone.map((x) => x.item),
@@ -1709,14 +1616,6 @@ export async function planDeletionOf(
   besides([...new Map(removalEnds.map((p) => [`${p.seq} ${p.path}`, p])).values()]);
   // By the whole list: what is cleared besides the contributions deleted counts too.
   besides(await checksumsInvalidated(tx, slot, positions));
-  // For the preview and for the confirmation, which both plan here; with what stops it.
-  await refusePremiseTime(positions, async (p) => {
-    const row = await rowOfOp(tx, p.seq, p.path.split("/")[1] as string);
-    return {
-      ...(row !== undefined ? { row } : {}),
-      ...(await premisesStop(tx, undefined, { slot, seqs, bases })),
-    };
-  });
   const listed = new Set(positions.map((p) => `${p.seq} ${p.path}`));
   const otherPending = withDays.length === 0 ? [] : await otherDeletions(tx, prior);
   for (const days of withDays)

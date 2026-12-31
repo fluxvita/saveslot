@@ -113,7 +113,7 @@ describe.each(KINDS)("on a table of time %s", (kind) => {
   );
 
   it(
-    "a write that names the affected row as a premise, on another row or a new one, is warned of: the deletion then cannot be cancelled",
+    "a write that names the affected row as a premise, on another row or a new one, is not warned of: the deletion can still be cancelled",
     async () => {
       const table = `meals_${kind}`;
       for (const create of [false, true]) {
@@ -137,19 +137,15 @@ describe.each(KINDS)("on a table of time %s", (kind) => {
               premises,
             }
           : { ...place(other, "west"), premises };
-        // Without the premise the write takes nothing away.
-        expect(await told(place(other, "east"))).toEqual([]);
-        expect(await told({ ...place(other, "up"), ver: undefined }, op)).toEqual([
-          { code: "pending_deletion_on_target", op: 1, item: id, expires_at: await dueOf(id) },
-        ]);
-        await expect(cancel(id)).rejects.toMatchObject({ detail: { kind: "premise" } });
+        expect(await told({ ...place(other, "up"), ver: undefined }, op)).toEqual([]);
+        await cancel(id);
       }
     },
     T,
   );
 
   it(
-    "a write that changes nothing on the affected row but declares a premise is warned of: the deletion then cannot be cancelled",
+    "a write that changes nothing on the affected row but declares a premise is not warned of: the deletion can still be cancelled",
     async () => {
       const table = `meals_${kind}`;
       const [r, other] = [await t.row(kind), await t.row(kind)];
@@ -159,9 +155,9 @@ describe.each(KINDS)("on a table of time %s", (kind) => {
       const on = Object.values(other.on)[0];
       const ver = seen.rows.find((x: Any) => (x.row ?? x.entity) === on).ver;
       expect(await told({ ...place(r, "north"), premises: [{ table, ...other.on, ver }] })).toEqual(
-        [{ code: "pending_deletion_on_target", op: 0, item: id, expires_at: await dueOf(id) }],
+        [],
       );
-      await expect(cancel(id)).rejects.toMatchObject({ detail: { kind: "premise" } });
+      await cancel(id);
     },
     T,
   );

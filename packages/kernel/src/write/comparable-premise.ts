@@ -1,0 +1,143 @@
+// Whether the values a premise saw can still be read to compare (02-integrity «The premises of a
+// write», «Detection»): a mark is taken back only when they can, whether by a write, a deletion's
+// confirmation or a cancellation.
+
+import type { CompiledBaseTable } from "@fluxvita/saveslot-contract-core";
+import type { PremiseScope } from "../delta/index.ts";
+import { cellsOfRows, valuesEnded } from "../delta/sources.ts";
+import { inErasedStretch } from "../store/erased.ts";
+import type { ReadTx } from "../store/ports.ts";
+import { stretchesOf } from "./erased-versions.ts";
+
+/** Whether `[from, to)` (texts of one writing; `null`: open) meets the scope's business time. */
+export function meets(
+  range: PremiseScope["range"],
+  from: string | null,
+  to: string | null,
+): boolean {
+  if (range === undefined) return true;
+  const start = "at" in range ? range.at : range.from;
+  if (to !== null && to <= start) return false;
+  if ("at" in range) return from === null || from <= range.at;
+  return range.to === null || from === null || from < range.to;
+}
+
+/** Whether the scope holds a field, or the row's existence, which every premise rests on. */
+export const holds = (scope: PremiseScope, field: string): boolean =>
+  field === "existence" ||
+  scope.fields === undefined ||
+  (scope.fields as readonly string[]).includes(field);
+
+/**
+ * Whether the values the row had at `ver` (where the version seen reads, ./seen-state.ts), on the
+ * scope, can be read to compare: no block that gave one of its cells there (its value, its interval
+ * or its existence) is cleared or listed by a pending deletion. An empty stretch has its ends from
+ * the values beside it, and goes by the blocks that gave those, and by the write that took away the
+ * value there was, if one did (`emptiedBy`); not by the write that first recorded it, which may
+ * have been taken before `ver` already. Any other cell no contribution gave (no value, existence) goes by every contribution of the write that
+ * recorded it: rather one too many not compared, which leaves a mark where it is.
+ */
+export async function comparable(
+  tx: ReadTx,
+  t: CompiledBaseTable,
+  id: string,
+  ver: number,
+  scope: PremiseScope,
+  /** Only the deletions confirmed up to this operation count. */
+  upTo: number = Number.MAX_SAFE_INTEGER,
+): Promise<boolean> {
+  if (inErasedStretch(await stretchesOf(tx, t.id, id), ver)) return false;
+  const all = (await cellsOfRows(tx, t, [id], ver, { givers: true })).get(id) ?? [];
+  const cells = all.filter((c) => holds(scope, c.field_id) && meets(scope.range, c.vf, c.vt));
+  const paths: { seq: number; path: string }[] = [];
+  const empty = cells.filter((c) => c["giver"] == null && c.field_id !== "existence");
+  const ops: number[] = empty.length === 0 ? [] : await emptiedBy(tx, t, id, ver, empty, all);
+  // The block that gave a cell, as `<seq>/<path>`: a restatement has the interval as well.
+  const giverOf = (c: (typeof all)[number]) => /^(\d+)\/([^#]+)/.exec(String(c["giver"] ?? ""));
+  for (const c of cells) {
+    let givers = [giverOf(c)];
+    if (givers[0] === null && c.field_id !== "existence") {
+      const beside = all.filter(
+        (x) =>
+          x.field_id === c.field_id &&
+          ((c.vf !== null && x.vt === c.vf) || (c.vt !== null && x.vf === c.vt)),
+      );
+      if (beside.length > 0) givers = beside.map(giverOf);
+    }
+    for (const giver of givers) {
+      if (giver === null) {
+        ops.push(Number(c["rec_from"]));
+        continue;
+      }
+      const [seq, path] = [Number(giver[1]), giver[2] as string];
+      paths.push({ seq, path });
+      if (path.startsWith("fields/")) paths.push({ seq, path: path.replace("fields", "span") });
+    }
+  }
+  const gone = await tx.query(
+    `SELECT 1 FROM (
+       SELECT seq, path FROM pending_blocks WHERE deletion_seq <= $5
+       UNION ALL SELECT seq, path FROM log_content WHERE removed_by IS NOT NULL) g
+     WHERE (g.seq, g.path) IN (SELECT * FROM unnest($1::bigint[], $2::text[]))
+       OR (g.path ~ '^(fields|span)/' AND g.seq IN (
+         SELECT seq FROM log_events WHERE type = 'write.base' AND target_row = $3 AND op = ANY($4)))
+     LIMIT 1`,
+    [paths.map((p) => p.seq), paths.map((p) => p.path), id, ops, upTo] as never,
+  );
+  return gone.rows.length === 0;
+}
+
+type Cell = { readonly field_id: string; readonly vf: string | null; readonly vt: string | null };
+const covers = (c: Cell, from: string | null, to: string | null): boolean =>
+  (c.vf === null || (from !== null && c.vf <= from)) &&
+  (c.vt === null || (to !== null && to <= c.vt));
+
+/**
+ * The writes in effect at `ver` that left the cells `empty` without a value: what is seen there
+ * rests on a revoke or an undo as a value does on the write giving it. By piece of a stretch, the
+ * write that ended the last value it had; past one a deletion had taken by then, and past a
+ * deletion, the one before. A piece `all`, the row's cells at `ver`, has a value on (a constant's
+ * beside the cell it was filled into) is not empty.
+ */
+async function emptiedBy(
+  tx: ReadTx,
+  t: CompiledBaseTable,
+  id: string,
+  ver: number,
+  empty: readonly Cell[],
+  all: readonly (Cell & { readonly giver?: unknown })[],
+): Promise<number[]> {
+  const was = await valuesEnded(tx, t, id, ver, [...new Set(empty.map((c) => c.field_id))]);
+  if (was.length === 0) return [];
+  const standing = new Set(
+    (
+      await tx.query<{ op: unknown }>(
+        `SELECT DISTINCT e.op FROM log_events e
+         WHERE e.type = 'write.base' AND e.target_row = $1 AND e.op = ANY($2)
+           AND NOT EXISTS (SELECT 1 FROM pending_blocks p WHERE p.seq = e.seq AND p.deletion_seq <= $3
+             AND p.path ~ '^(fields|span)/')
+           AND NOT EXISTS (SELECT 1 FROM log_content c WHERE c.seq = e.seq AND c.removed_by IS NOT NULL
+             AND c.path ~ '^(fields|span)/')`,
+        [id, [...new Set(was.map((c) => c.ended))], ver] as never,
+      )
+    ).rows.map((x) => Number(x.op)),
+  );
+  const out = new Set<number>();
+  for (const c of empty) {
+    const inside = (p: string | null) =>
+      p !== null && (c.vf === null || c.vf < p) && (c.vt === null || p < c.vt);
+    const own = [...was, ...all].filter((x) => x.field_id === c.field_id);
+    const cuts = [...new Set(own.flatMap((x) => [x.vf, x.vt]).filter(inside))].sort();
+    const ends = [c.vf, ...cuts, c.vt];
+    for (let i = 0; i + 1 < ends.length; i++) {
+      const [from, to] = [ends[i] ?? null, ends[i + 1] ?? null];
+      if (all.some((x) => x.giver != null && x.field_id === c.field_id && covers(x, from, to)))
+        continue;
+      const by = was.find(
+        (x) => x.field_id === c.field_id && covers(x, from, to) && standing.has(x.ended),
+      );
+      if (by !== undefined) out.add(by.ended);
+    }
+  }
+  return [...out];
+}

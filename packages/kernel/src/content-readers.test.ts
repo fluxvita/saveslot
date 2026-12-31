@@ -80,12 +80,18 @@ const PENDING_REPLAYS: readonly string[] = [
   // The delete operation's plan: it replays each row it touches as the confirmation will, from
   // every contribution, those earlier pending deletions list included.
   "kernel/src/ops/deletion-plan.ts planDeletionOf",
+  // The same plan, of the writes whose heads hold the row's premises: a head keeps a day (its
+  // interval, a declaration's range) whose source goes, and which, not what a value is.
+  "kernel/src/ops/deletion-plan.ts planDeletionOf",
   // The cancellation's plan: it replays each row the deletion touched with that deletion still
   // pending (the state before) and without it, other pending deletions' blocks included.
   "kernel/src/ops/deletion-cancel.ts planCancellation",
   // Whether a later deletion's cancellation left a write awaiting in no item: that cancellation
   // worked out again on the log before it, the deletion it cancelled then still pending.
   "kernel/src/ops/deletion-cancel.ts leftInNoItem",
+  // What a cancellation leaves of a premise's mark: the target as it was with only the deletions not
+  // cancelled, from every contribution; the values are compared, never returned.
+  "kernel/src/write/replayed-state.ts replayedReader",
   // A write to a row gone whole: whether it exists with every pending deletion taken out, which
   // decides whether `not_found` names them; only existence is read, nothing is returned.
   "kernel/src/write/pipeline.ts existsWithoutPending",
@@ -189,6 +195,14 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
       why: "which rows a deletion or a cancellation touched, for a cancellation's `v` and a premise's mark: its `target`, `positions` and `results/<k>/target` (metadata)",
       readers: { deletionMetadata: 1 },
     },
+    "write/comparable-premise.ts": {
+      why: "whether a block that gave a value a premise saw, or the revoke that left none there, is cleared: addresses and `removed_by` only, never a body",
+      readers: { comparable: 1, emptiedBy: 1 },
+    },
+    "write/cancel-premises.ts": {
+      why: "what a cancelled deletion's premises are marked by: the deletion a cancellation's `target` names, a declaration's own state, reason and since (`ops/<i>/premises/<j>`), the `targets/*` of `premise.changed`, and the rows a `values.resettled` lists (`rows/<k>`), the deletion a `deletion.executed` names (`target`): metadata, never a value",
+      readers: { deletionsOf: 1, markBefore: 2, targetWalk: 3 },
+    },
     "apply/premise-changes.ts": {
       why: "whether a `values.resettled` a premise's mark is since lists the premise's target: its `rows/<k>` (metadata)",
       readers: { resettledBy: 1 },
@@ -291,7 +305,6 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
     "ops/deletion-plan.ts": {
       why: "the delete operation's plan: the awaiting items whose impact names a row it touches (only open items' current entries: a deletion listing an entry gives the impact again in the same transaction, and reading one only makes the deletion refused, never shows it); the entries and scopes written before 0.5.1 that a deletion lists by their ends (removalEntriesResting, #1119): `impact/<k>` and `scope_valid` on the row, pending blocks included on purpose (a block another pending deletion lists must still be listed by this one, or cancelling that deletion leaves it behind), only their intervals, kind, field, `op` and `gap` read, to list them; the row's revert write-backs' `span/*` blocks written before 0.5.1 (writeBacksResting, #1171), pending blocks included on purpose for the same reason, only whether they are there; the row's item entries (`impact`, `current`, `previous`) that keep an end a deleted write stated, written before 0.6.1 (endsResting, #1521), pending blocks included on purpose for the same reason, only their interval and `deps` read, to list them; the blocks deletions and cancellations on the row gave, themselves or in the item events of their operation (givenResting), pending blocks included on purpose for the same reason, only their `deps` read and, on a state table, an item entry's field, value and interval, compared to tell which item gives the value, to list them; whether a switch's `tables/<t>` block is there (checksumsInvalidated), one another pending deletion lists included, to list it too, never what it holds; and of a `restated/<k>` block the deletion lists, only its `event`, to tell the table of the write it gives again (checksumsInvalidated too); with, metadata, the item's `target` (its ID) and its creation's `target` (the origin event), never a value; else metadata (compiled)",
       readers: {
-        rowOfOp: 1,
         awaitingReferredBy: 1,
         removalEntriesResting: 3,
         writeBacksResting: 1,

@@ -20,7 +20,6 @@ import {
   MOCK_SOURCE_BULK_ID,
   MOCK_SOURCE_FLAGGED_ID,
   MOCK_SOURCE_PENDING_DEL_ID,
-  MOCK_SOURCE_PREMISE_ID,
   MOCK_SOURCE_RECEIPT_ID,
   MOCK_SOURCE_REMOVED_ID,
   MOCK_TABLE_EXPENSES_ID,
@@ -952,17 +951,7 @@ describe("the 0.6.0 browsing operations through the client and the mock", () => 
       .catch((x: unknown) => x);
     expect(pagedCursorErr).toMatchObject({ status: 501, code: "not_in_this_version" });
 
-    // 501 unsupported deletion shapes: premise and pending_items_touched.
-    const premiseDelErr = await serverClient
-      .previewPrivacyDeletion({ sources: [MOCK_SOURCE_PREMISE_ID] })
-      .catch((x: unknown) => x);
-    expect(premiseDelErr).toMatchObject({
-      status: 501,
-      code: "not_in_this_version",
-      reason: "not_implemented",
-      body: { error: { kind: "premise" } },
-    });
-
+    // 501 unsupported deletion shape: pending_items_touched.
     const flaggedDelErr = await serverClient
       .previewPrivacyDeletion({ sources: [MOCK_SOURCE_FLAGGED_ID] })
       .catch((x: unknown) => x);

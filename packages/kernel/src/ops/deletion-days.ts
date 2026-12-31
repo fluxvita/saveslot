@@ -6,6 +6,7 @@
 // list still leaves out, for the deletion to be refused. Pure, on the row's events as read.
 
 import type { BizPoint, Seq } from "@fluxvita/saveslot-contract-core";
+import { PREMISE_TIME } from "../apply/deletion-version.ts";
 import type { BlockAddress, ItemRef } from "../judge/index.ts";
 import { type Item, type RowState, refKey, refOf } from "../judge/state.ts";
 import { bounds, type IntervalSet } from "../time/index.ts";
@@ -53,6 +54,19 @@ function* endsIn(
   }
 }
 
+/** Every text in a body: the days of an interval as the caller gave it (09 §5.7 `ops/<i>/valid`). */
+function* endPoints(body: unknown): Generator<string> {
+  if (typeof body === "string") yield body;
+  else if (typeof body === "object" && body !== null)
+    for (const x of Object.values(body)) yield* endPoints(x);
+}
+
+/** The block an op's interval as given is in, of the range of a premise it declares (`path`). */
+const givenWith = (path: string): string | undefined => {
+  const i = PREMISE_TIME.exec(path)?.[1];
+  return i === undefined ? undefined : `ops/${i}/valid`;
+};
+
 /** The row's blocks in `events`; of a deletion's or a cancellation's event, those about the row. */
 function* blocksOf(
   row: string,
@@ -63,9 +77,19 @@ function* blocksOf(
     if (e.header.type === "source.recorded") continue;
     const mine = own.has(e.header.seq);
     for (const [path, body] of Object.entries(e.blocks)) {
-      // An operation's head holds its other rows' too, and of this row the caller's own words and
-      // the range of a premise, with which the row is in no deletion of this version (`premise`).
-      if (path.startsWith("ops/")) continue;
+      // An operation's head holds its other rows' too, and of this row the caller's own words. The
+      // range of a premise taken from the row's own time (`row_time`) can end where another
+      // contribution does; one `given` is the caller's words again.
+      if (path.startsWith("ops/")) {
+        const m = PREMISE_TIME.exec(path);
+        if (m === null) continue;
+        const target = e.blocks[`ops/${m[1]}/target`];
+        const premise = e.blocks[`ops/${m[1]}/premises/${m[2]}`];
+        if (!isObj(target) || (target["entity"] ?? target["row"]) !== row) continue;
+        if (!isObj(premise) || premise["range"] !== "row_time") continue;
+        yield [e, path, body];
+        continue;
+      }
       if (!mine) {
         const result = /^(results\/\d+)\//.exec(path);
         const target = result === null ? undefined : e.blocks[`${result[1]}/target`];
@@ -135,7 +159,26 @@ export function unsaidAt(input: DaysInput, again: ReadonlySet<string>): BlockAdd
   const { state } = input;
   const items = new Map(state.items.map((x) => [refKey(refOf(x)), x]));
   for (const x of input.gone) items.delete(refKey(x));
-  const said = (e: StoredEvent, day: string, deps: readonly unknown[]): boolean => {
+  // What a head's operation stated itself: in the interval as given, and by its items that stay. A
+  // restatement of premises has neither (09 §5.7): a day its `deps` do not say counts as unsaid.
+  const base = new Map(
+    input.events.filter((e) => e.header.type === "write.base").map((e) => [e.header.seq, e]),
+  );
+  const saidByOp = (e: StoredEvent, path: string, day: string): boolean => {
+    const given = givenWith(path);
+    if (given === undefined) return false;
+    return (
+      [...endPoints(e.blocks[given])].includes(day) ||
+      state.items.some(
+        (x) =>
+          base.get(x.event as Seq)?.header.op === e.header.op &&
+          !input.deleted.has(keyOf(x)) &&
+          states(x, day),
+      )
+    );
+  };
+  const said = (e: StoredEvent, path: string, day: string, deps: readonly unknown[]): boolean => {
+    if (saidByOp(e, path, day)) return true;
     if (state.items.some((x) => x.event === e.header.seq && states(x, day))) return true;
     const seen = new Set<string>();
     const next = deps.map((d) => refKey(refIn(d)));
@@ -152,7 +195,8 @@ export function unsaidAt(input: DaysInput, again: ReadonlySet<string>): BlockAdd
   const own = new Set(input.events.map((e) => e.header.seq as number));
   for (const [e, path, body] of blocksOf(input.row, own, [...input.events, ...input.prior])) {
     if (!DAY_BLOCK.test(path)) continue;
-    if (![...endsIn(body)].some(([day, deps]) => days.has(day) && !said(e, day, deps))) continue;
+    if (![...endsIn(body)].some(([day, deps]) => days.has(day) && !said(e, path, day, deps)))
+      continue;
     const span = /^span\/([^/]+)\/(\d+)$/.exec(path);
     const item =
       span !== null
@@ -176,6 +220,8 @@ export interface OtherDeletion {
  * `gone` stops or begins at, or a contribution of `deleted` stated, and none that stays did.
  * What another pending deletion takes away does not stay, yet a day it stated is not left in a block
  * that deletion lists: carried out, the block goes; cancelled, who stated the day is there again.
+ * Nor is one left in the range of a premise whose op gave the day itself, though every field it wrote
+ * was as it is: what it gave stays (`ops/<i>/valid`).
  */
 export function leftAt(
   input: DaysInput,
@@ -193,12 +239,21 @@ export function leftAt(
     others.some(
       (o) => o.listed.has(block) && items.some((x) => o.deleted.has(keyOf(x)) && states(x, day)),
     );
-  const own = new Set(input.events.map((e) => e.header.seq as number));
+  const events = new Set(input.events.map((e) => e.header.seq as number));
   const out: BlockAddress[] = [];
-  for (const [e, path, body] of blocksOf(input.row, own, [...input.events, ...input.prior])) {
+  for (const [e, path, body] of blocksOf(input.row, events, [...input.events, ...input.prior])) {
     const block = `${e.header.seq} ${path}`;
     if (listed.has(block)) continue;
-    if ([...endsIn(body)].some(([day]) => days.has(day) && !goesWith(block, day)))
+    const given = givenWith(path);
+    const own =
+      given === undefined || listed.has(`${e.header.seq} ${given}`)
+        ? []
+        : [...endPoints(e.blocks[given])];
+    if (
+      [...endsIn(body)].some(
+        ([day]) => days.has(day) && !own.includes(day) && !goesWith(block, day),
+      )
+    )
       out.push({ seq: e.header.seq as Seq, path });
   }
   return out;

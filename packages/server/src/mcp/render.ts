@@ -642,7 +642,7 @@ const warningsFor = (unit: Unit) =>
     renamed: () => t`a former name was used`,
     overwrote_corroborated: () => t`a value corroborated by other evidence was overwritten`,
     pending_deletion_on_target: () =>
-      t`a row written to or named as a premise is affected by a deletion in its grace period: after this write, that deletion can no longer be cancelled`,
+      t`a row written to is affected by a deletion in its grace period: after this write, that deletion can no longer be cancelled`,
     clock_behind_log: () =>
       t`this machine's clock is behind the log's end; the time recorded is the log's end`,
     evidence_unreferenced: () =>
@@ -720,7 +720,7 @@ function warningDetail(w: R, unit: Unit = OP): Part[] | undefined {
   if (c === "pending_deletion_on_target") {
     if (w["item"] === undefined) return undefined;
     const due = w["expires_at"] !== undefined ? t`, due ${timeOf(w["expires_at"])}` : [];
-    return t`a row written to or named as a premise is affected by a deletion in its grace period (${idOf(w["item"])}${due}): after this write, that deletion can no longer be cancelled. Tell the user.`;
+    return t`a row written to is affected by a deletion in its grace period (${idOf(w["item"])}${due}): after this write, that deletion can no longer be cancelled. Tell the user.`;
   }
   if (c === "renamed") {
     // A fact only, beside names that may be untrusted (05 §4.3); without both names, the code's

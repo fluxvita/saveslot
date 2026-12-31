@@ -12,6 +12,7 @@ import {
   type AnchorStore,
   appendOperation,
   CONFIRM_NOT_GIVEN,
+  cancelDeletion as cancel$,
   confirmDeletion,
   createOpsContext,
   createTenant,
@@ -2602,31 +2603,123 @@ describe("the shapes this version refuses, before anything is appended", () => {
     );
   }
 
-  it(
-    "a row a premise declaration names: premise",
-    async () => {
-      const { row, second } = await lunch();
+  describe("a row a premise declaration names", () => {
+    const decls = () =>
+      s.store.read(
+        async (tx) => (await tx.query("SELECT state, reason, since::int FROM premise_decls")).rows,
+      );
+    /** The lunch at 35, and another resting on it by the write of `words`. */
+    const resting = async () => {
+      const l = await lunch();
       const other = await w(
         [{ intent: "insert", table: "lunches", set: { amount: "12" } }],
         "a second lunch",
       );
-      await w(
-        [
-          {
-            intent: "update",
-            table: "lunches",
-            row: other.ops[0].target.row,
-            ver: other.ops[0].ver,
-            set: { amount: "13" },
-            premises: [{ table: "lunches", row, ver: second.ops[0].ver }],
-          },
-        ],
-        "13, as the first lunch still stands",
-      );
-      await refusedAs([await sourceId("no, lunch was 35")], "premise");
-    },
-    T,
-  );
+      const on = other.ops[0].target.row as string;
+      const declare = (row: string, ver: string, words: string) =>
+        w(
+          [
+            {
+              intent: "update",
+              table: "lunches",
+              row,
+              ver,
+              set: { amount: "13" },
+              premises: [{ table: "lunches", row: l.row, ver: l.second.ops[0].ver }],
+            },
+          ],
+          words,
+        );
+      const made = await declare(on, other.ops[0].ver, "13, as the first lunch still stands");
+      return { ...l, on, made, declare };
+    };
+    const cancel = (id: string) =>
+      cancel$(s.store, anchor, ctx(), {
+        id,
+        request: { content: JSON.stringify({ id, decision: "cancel" }) },
+      } as never) as Promise<Any>;
+    const previewOf = async (...words: string[]) => {
+      const sources: string[] = [];
+      for (const x of words) sources.push(await sourceId(x));
+      return previewDeletion(s.store, { sources });
+    };
+
+    it(
+      "its deletion says which rows it marks, in the preview as in the receipt; cancelled, which it takes the mark off",
+      async () => {
+        const { on, made } = await resting();
+        const { preview, binding } = await previewOf("no, lunch was 35");
+        // Worked out by a trial, of which nothing stays.
+        expect(await decls()).toEqual([{ state: "current", reason: null, since: null }]);
+        const affected = {
+          count: 1,
+          matched: 0,
+          by_reason: { deleted: 1 },
+          rows: [
+            {
+              target: { table: "home.lunches", row: on },
+              fields: ["amount"],
+              declared: { seq: made.seq, actor: expect.anything() },
+            },
+          ],
+        };
+        expect(preview.premise_affected).toEqual(affected);
+        const receipt = await confirm(binding);
+        expect(receipt.premise_affected).toEqual(preview.premise_affected);
+        expect(await decls()).toEqual([
+          { state: "changed", reason: "deleted", since: receipt.seq },
+        ]);
+        expect((await confirm(binding)).premise_affected).toEqual(affected);
+
+        const back = await cancel(receipt.deletion.id);
+        const matched = { count: 0, matched: 1, by_reason: {}, rows: [] };
+        expect(back.cancelled.premise_affected).toEqual(matched);
+        expect(await decls()).toEqual([{ state: "current", reason: null, since: null }]);
+        const again = await cancel(receipt.deletion.id);
+        expect(again.replayed).toBe(true);
+        expect(again.cancelled.premise_affected).toEqual(matched);
+      },
+      T,
+    );
+
+    it(
+      "the resting row deleted whole with it: marked, and told of neither then nor when both are back",
+      async () => {
+        await resting();
+        const { preview, binding } = await previewOf(
+          "no, lunch was 35",
+          "a second lunch",
+          "13, as the first lunch still stands",
+        );
+        expect(preview.rows.map((r) => r.result)).toContain("deleted");
+        expect(preview.premise_affected).toBeUndefined();
+        const receipt = await confirm(binding);
+        expect(receipt.premise_affected).toBeUndefined();
+        expect(await decls()).toMatchObject([{ state: "changed", reason: "deleted" }]);
+        const back = await cancel(receipt.deletion.id);
+        expect(back.cancelled.premise_affected).toBeUndefined();
+        expect(await decls()).toEqual([{ state: "current", reason: null, since: null }]);
+      },
+      T,
+    );
+
+    it(
+      "another row rested on it since the preview: preview_outdated, the new one naming both",
+      async () => {
+        const { declare } = await resting();
+        const { binding } = await previewOf("no, lunch was 35");
+        const third = await w(
+          [{ intent: "insert", table: "lunches", set: { amount: "20" } }],
+          "a third lunch",
+        );
+        await declare(third.ops[0].target.row, third.ops[0].ver, "13 too, for the same reason");
+        const e = await thrown(() => confirm(binding));
+        expect(e?.code).toBe("preview_outdated");
+        expect(e?.detail.preview.premise_affected.count).toBe(2);
+      },
+      T,
+    );
+  });
 
   it(
     "a table a derived table depends on, a whole aggregate: not refused; the aggregate emptied, replayed the same",

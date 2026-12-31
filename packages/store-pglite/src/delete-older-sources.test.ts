@@ -420,7 +420,7 @@ it("an export with such a write is of event format 5, and imports to the same", 
   await replaysTheSame();
 });
 
-describe("a deletion that would clear the business time of a premise is refused, saying what stops it", () => {
+describe("the business time of a premise a deletion clears", () => {
   const WRITES: Record<string, (m: Made, evidence: Any[]) => Promise<Any>> = {
     "a day of its own": (m, evidence) =>
       send(evidence, [
@@ -452,15 +452,23 @@ describe("a deletion that would clear the business time of a premise is refused,
         { ...m.at, intent: "update", valid_from: DAY, set: { word: "apple" }, ...m.premise() },
       ]),
   };
-  const last = async () => Number((await rows("SELECT max(seq) AS seq FROM log_events"))[0].seq);
-  const refusal = async (...of: number[]): Promise<Any> => {
-    const before = await last();
-    const detail = await remove(...of).then(
-      () => undefined,
-      (e: Any) => e.detail,
-    );
-    expect(await last()).toBe(before);
-    return detail;
+  const marks = () =>
+    rows("SELECT op, state, reason, since FROM premise_decls ORDER BY op, op_index, decl_index");
+  /** Request `of` deleted: what `seq` says of the premise's day goes, comes back cancelled, and goes. */
+  const clears = async (seq: number, of: number) => {
+    const day = "ops/0/premise_valid/0";
+    const was = await marks();
+    expect(await head(seq)).toContain(day);
+    const first = await remove(of);
+    expect(await head(seq)).not.toContain(day);
+    await replaysTheSame();
+    await cancel(first);
+    expect(await head(seq)).toContain(day);
+    expect(await marks()).toEqual(was);
+    await replaysTheSame();
+    await carryOut(await remove(of));
+    expect(await head(seq)).not.toContain(day);
+    await replaysTheSame();
   };
   it.each(
     Object.keys(WRITES).flatMap((w) => ["the older source", "its own evidence"].map((e) => [w, e])),
@@ -468,17 +476,7 @@ describe("a deletion that would clear the business time of a premise is refused,
     const m = await setUp();
     const older = by === "the older source";
     const { seq } = await (WRITES[w] as (typeof WRITES)[string])(m, [older ? m.ref : own(MINE)]);
-    const id = older
-      ? m.ref.id
-      : (await rows("SELECT source_id AS id FROM sources ORDER BY seq DESC LIMIT 1"))[0].id;
-    expect(await refusal(older ? m.older : 801)).toEqual({
-      reason: "not_implemented",
-      kind: "premise",
-      row: m.at.entity,
-      ops: [seq],
-      sources: [{ id }],
-    });
-    await replaysTheSame();
+    await clears(seq, older ? m.older : 801);
   });
 
   it.each(
@@ -525,8 +523,7 @@ describe("a deletion that would clear the business time of a premise is refused,
     expect(JSON.parse(day.body).deps).toEqual([
       { event: Number(gave.seq), field: expect.any(String), k: 0 },
     ]);
-    expect(await refusal(cites ? older : 801)).toMatchObject({ kind: "premise", ops: [seq] });
-    await replaysTheSame();
+    await clears(seq, cites ? older : 801);
   });
 
   it.each(["an earlier op of the request", "an earlier request"])(
@@ -567,7 +564,6 @@ describe("a deletion that would clear the business time of a premise is refused,
         sv: 1,
         ops: together ? [gives, repeats] : [{ ...repeats, ver: before.ops[0].ver }],
       } as never);
-      // Such a deletion is refused for the row before its positions are worked out: read here.
       const [of] = await rows("SELECT slot_id AS slot, seq FROM sources WHERE source_id = $1", [
         x.id,
       ]);
@@ -618,39 +614,10 @@ describe("a deletion that would clear the business time of a premise is refused,
       ],
     );
     expect(await cited(seq)).toEqual(IN_HEAD);
-    expect(await refusal(801)).toMatchObject({ kind: "premise", ops: [seq] });
-    await carryOut(await remove(m.older));
+    const first = await remove(m.older);
     expect(await head(seq)).toEqual(["ops/0/premise_valid/0"]);
-    await replaysTheSame();
-  });
-
-  it("of several sources, names those that meet a premise: the others can go without them", async () => {
-    const m = await setUp();
-    const { seq } = await (WRITES["a day of its own"] as (typeof WRITES)[string])(m, [m.ref]);
-    await send(
-      [own(MINE)],
-      [{ table: "t", intent: "insert", valid_from: DAY, set: { title: "free" } }],
-    );
-    expect(await refusal(m.older, 801)).toMatchObject({ ops: [seq], sources: [{ id: m.ref.id }] });
-    await carryOut(await remove(801));
-    await replaysTheSame();
-  });
-
-  it("a row a premise names: the declaring write, and the sources that gave the row something", async () => {
-    const m = await setUp();
-    // Its declaration's own row takes a value of the write.
-    const { seq } = await send(
-      [own(MINE)],
-      [{ ...m.at, intent: "update", valid_from: DAY, set: { word: "plum" }, ...m.premise() }],
-    );
-    const [mine] = await rows("SELECT source_id AS id FROM sources ORDER BY seq DESC LIMIT 1");
-    expect(await refusal(m.older, 801)).toEqual({
-      reason: "not_implemented",
-      kind: "premise",
-      row: m.at.entity,
-      ops: [seq],
-      sources: [{ id: mine.id }],
-    });
+    await cancel(first);
+    await clears(seq, 801);
   });
 });
 

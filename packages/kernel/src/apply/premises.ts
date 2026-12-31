@@ -173,17 +173,20 @@ export function planHeadPremises(
 /**
  * `write.base` (§5.12 the premise row): every item of the event, whatever became of it, is covered
  * by each declaration of its op. `decls` are the op's (`target.op_index`), read from `premise_decls`.
+ * An item whose block a tombstone cleared (`removed`) is one too: it was covered before that, and
+ * `premise_edges` is never deleted from.
  */
 export function planBasePremises(
   seq: Seq,
   op: Seq,
   present: Obj,
   decls: readonly OpPremise[],
+  removed: ReadonlySet<string> = new Set(),
 ): Change[] {
   if (decls.length === 0) return [];
   const i = (present["target"] as Obj)["op_index"] as number;
   const edges: PremiseEdgeRow[] = [];
-  for (const path of Object.keys(present)) {
+  for (const path of [...Object.keys(present), ...removed]) {
     const f = /^fields\/(f\d+)\/(\d+)$/.exec(path);
     const e = /^existence\/(\d+)$/.exec(path);
     const item =
