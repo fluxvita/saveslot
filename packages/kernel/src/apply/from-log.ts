@@ -24,9 +24,10 @@ import { rawContentOf } from "../store/readable-content.ts";
 import { readDeletion, write } from "./apply.ts";
 import { cellsFromLog, type DeletionRow, planRowFromLog } from "./deletion.ts";
 import { keyedTable } from "./key-fields.ts";
-import type { Change } from "./model.ts";
+import { ApplyError, type Change } from "./model.ts";
+import { withValues } from "./resettle.ts";
 import { type SlotVersion, slotVersions, versionAt } from "./shapes.ts";
-import { cellKey } from "./write-base.ts";
+import { cellKey, type OpenCell } from "./write-base.ts";
 
 /** A row or entity of a base table. */
 export interface RowOf {
@@ -212,16 +213,12 @@ export async function settleFromLog(
   const damaged = (await rowsFromLog(tx, slot, rows)).filter((d) => all || d.damaged);
   for (const d of damaged) {
     const last = lastOf(d);
-    const { versions } = physical(d.row.table);
-    // A cell opened after the operation that settled the row last is none the log gives.
-    await tx.query(
-      `DELETE FROM ${versions} WHERE row_id = $1 AND rec_to IS NULL AND rec_from > $2`,
-      [d.id, last.op],
-    );
-    const openCells = d.row.openCells.filter((c) => c.rec_from <= last.op);
-    const { changes } = planRowFromLog(d.seq, { ...d.row, openCells }, d.listed, last);
+    const history = await historyOf(tx, slot, d);
+    const open = { openCells: await keepOpen(tx, d, history) };
+    const held = await withValues(tx, d.row.table, d.id, open);
+    const { changes } = planRowFromLog(d.seq, { ...d.row, ...held }, d.listed, last);
     for (const c of changes)
-      await write(tx, d.seq, c.kind === "cells" ? await asOpened(tx, slot, d, c) : c);
+      await write(tx, d.seq, c.kind === "cells" ? await asOpened(tx, d, history, c) : c);
     if (d.row.origin === null) await putOriginBack(tx, slot, d);
     if (keyedTable(d.row.table))
       await write(tx, d.seq, { kind: "entity_key", table: d.row.table, entity: d.id });
@@ -265,79 +262,156 @@ function saysNothing(key: string): boolean {
   return src === null && noValue === false && revoked === false;
 }
 
-type Cells = Extract<Change, { readonly kind: "cells" }>;
+/** Which event opened and closed the cells of a row, by what the row was after each that settled it. */
+interface History {
+  /**
+   * What opened the cell `key` the row has now: going back, the first of the events on end after
+   * which it was there with this value, but no further than one that opens it anew all the same: a
+   * `values.resettled` that lists its field, or a deletion carried out, which leaves no cell before
+   * its confirmation (03-deletion «The version table when a deletion is executed»). Not `sure`: the
+   * row as of the event before could not be read.
+   */
+  opener(key: string): Promise<{ readonly by: Settler; readonly sure: boolean }>;
+  /**
+   * The operation that closed the cell `key` opened at `from`; "open" where none did, "gone" where
+   * no such cell was opened then, its end cannot be told, or a deletion carried out erased it.
+   */
+  closing(key: string, from: Seq): Promise<Seq | "open" | "gone">;
+}
 
-/**
- * `c`, each cell it opens at the operation that opened it: going back over the events that settled
- * the row, the first of those on end after which it was there with this value, but no further than one
- * that opens it anew all the same: a `values.resettled` that lists its field, or a deletion carried
- * out, which leaves no cell before its confirmation (03-deletion «The version table when a deletion is
- * executed»). A cell the version table has at that place, closed or changed by the damage, makes room for it. Where the row as of an
- * earlier event cannot be read, the last one it could be read at.
- */
-async function asOpened(tx: Tx, slot: string, d: RowFromLog, c: Cells): Promise<Cells> {
-  if (c.rows.length === 0) return c;
-  const at = (name: string) => c.columns.indexOf(name);
-  const cell = (r: Cells["rows"][number]) => {
-    const get = (name: string) => (at(name) < 0 ? null : (r[at(name)] ?? null));
-    return {
-      field: get("field_id") as string,
-      valid_from: get("valid_from") as string | null,
-      key: cellKey({
-        field: get("field_id") as never,
-        valid_from: get("valid_from") as never,
-        valid_to: get("valid_to") as never,
-        src:
-          get("src_event") === null
-            ? null
-            : ({
-                event: get("src_event"),
-                target: get("src_field"),
-                k: get("src_k"),
-              } as never),
-        no_value: get("no_value") === true,
-        revoked: get("revoked") === true,
-      }),
-    };
-  };
-  const now = cellsFromLog(d.seq, d.row, d.listed, lastOf(d).by);
-  const opened = new Map(c.rows.map((r) => [cell(r).key, lastOf(d)]));
-  const looking = new Set(opened.keys());
-  // One operation may settle the row more than once: a cell has the intent of the event that opened it.
-  const back = d.settlers.toReversed();
+async function historyOf(tx: Tx, slot: string, d: RowFromLog): Promise<History> {
+  const { settlers } = d;
+  const end = settlers.length - 1;
+  const at = (i: number) => settlers[i] as Settler;
   const erased = (await erasedStretches(tx, d.table, [d.id])).get(d.id) ?? [];
+  const states = new Map<number, ReadonlyMap<string, string> | undefined>([
+    [end, cellsFromLog(d.seq, d.row, d.listed, lastOf(d).by)],
+  ]);
+  /** The cells after settler `i`; undefined where they cannot be read: what they were by is deleted. */
+  const after = async (i: number) => {
+    if (!states.has(i)) states.set(i, await read(at(i)));
+    return states.get(i);
+  };
+  const read = async (s: Settler) => {
+    const seq = (s.seq + 1) as Seq;
+    try {
+      const { rows, listed } = await readRowAsOf(tx, slot, d, seq);
+      const until = settlers.filter((x) => x.seq <= s.seq);
+      return rows[0] === undefined
+        ? new Map<string, string>()
+        : cellsFromLog(seq, asLeft(rows[0], until), listed, s.by);
+    } catch (e) {
+      if (e instanceof ApplyError) return undefined;
+      throw e;
+    }
+  };
   const anew = (s: Settler, key: string) =>
     erased.some((x) => x.to === s.op) ||
     s.fields?.includes((JSON.parse(key) as string[])[0] as string) === true;
-  for (const [i, s] of back.slice(1).entries()) {
-    for (const k of looking) if (anew(back[i] as Settler, k)) looking.delete(k);
-    if (looking.size === 0) break;
-    let then: ReadonlyMap<string, string>;
-    try {
-      const read = await readRowAsOf(tx, slot, d, (s.seq + 1) as Seq);
-      const row = read.rows[0];
-      if (row === undefined) break;
-      const until = d.settlers.filter((x) => x.seq <= s.seq);
-      then = cellsFromLog((s.seq + 1) as Seq, asLeft(row, until), read.listed, s.by);
-    } catch {
-      break;
-    }
-    for (const k of looking) {
-      // A rebuild opens no cell that says nothing: it carries those there are (./rebuild.ts).
-      if (s.intent === SWITCH && saysNothing(k)) continue;
-      if (then.get(k) !== undefined && then.get(k) === now.get(k)) opened.set(k, s);
-      else looking.delete(k);
-    }
+  // A rebuild opens and closes no cell that says nothing: it carries those there are (./rebuild.ts).
+  const passes = (s: Settler, key: string) => s.intent === SWITCH && saysNothing(key);
+  return {
+    async opener(key) {
+      const now = (await after(end))?.get(key);
+      let by = at(end);
+      for (let i = end; i > 0 && !anew(at(i), key); i--) {
+        const before = at(i - 1);
+        const then = await after(i - 1);
+        if (then === undefined) return { by, sure: false };
+        if (passes(before, key)) continue;
+        if (now === undefined || then.get(key) !== now) break;
+        by = before;
+      }
+      return { by, sure: true };
+    },
+    async closing(key, from) {
+      // One operation may settle the row more than once: what it left is what its last event did.
+      let i = settlers.findLastIndex((s) => s.op === from);
+      const opened = i < 0 ? undefined : (await after(i))?.get(key);
+      if (opened === undefined) return "gone";
+      while (++i <= end) {
+        const s = at(i);
+        if (passes(s, key)) continue;
+        const then = await after(i);
+        if (then === undefined) return "gone";
+        if (anew(s, key) || then.get(key) !== opened)
+          return erased.some((x) => from < x.to && x.from < s.op) ? "gone" : s.op;
+      }
+      return "open";
+    },
+  };
+}
+
+/**
+ * The open cells of row `d` that are those the log gives, each at the operation that opened it. The
+ * others, looked at one by one, as two of them may be alike but for when they were opened, are
+ * closed where the log closed them, or taken away where it has no such cell: closed anywhere else,
+ * one may give the row a version it never had (../store/version-ops.ts).
+ */
+async function keepOpen(tx: Tx, d: RowFromLog, history: History): Promise<OpenCell[]> {
+  const now = cellsFromLog(d.seq, d.row, d.listed, lastOf(d).by);
+  const latest = d.row.openCells.toSorted((a, b) => b.rec_from - a.rec_from);
+  const kept = new Map<string, OpenCell>();
+  for (const key of new Set(latest.map(cellKey))) {
+    if (!now.has(key)) continue;
+    const alike = latest.filter((c) => cellKey(c) === key);
+    const { by, sure } = await history.opener(key);
+    const own = alike.find((c) => c.rec_from === by.op);
+    const keep = own ?? (sure && !saysNothing(key) ? undefined : alike[0]);
+    if (keep !== undefined) kept.set(key, keep);
   }
+  const { versions } = physical(d.row.table);
+  const state = d.row.table.time.type === "state";
+  const open: OpenCell[] = [];
+  for (const c of latest) {
+    const key = cellKey(c);
+    const closed = kept.get(key) === c ? "open" : await history.closing(key, c.rec_from as Seq);
+    if (closed === "open" && (kept.get(key) === c || !now.has(key))) {
+      open.push(c);
+      continue;
+    }
+    const where = `row_id = $1 AND field_id = $2 AND rec_from = $3 AND rec_to IS NULL${
+      state ? " AND valid_from IS NOT DISTINCT FROM $4" : ""
+    }`;
+    const which = [d.id, c.field, c.rec_from, ...(state ? [c.valid_from] : [])];
+    await (typeof closed === "number"
+      ? tx.query(`UPDATE ${versions} SET rec_to = $${which.length + 1} WHERE ${where}`, [
+          ...which,
+          closed,
+        ])
+      : tx.query(`DELETE FROM ${versions} WHERE ${where}`, which));
+  }
+  return open;
+}
+
+type Cells = Extract<Change, { readonly kind: "cells" }>;
+
+/**
+ * `c`, each cell it opens at the operation that opened it. A cell the version table has at that
+ * place, closed or changed by the damage, makes room for it.
+ */
+async function asOpened(tx: Tx, d: RowFromLog, history: History, c: Cells): Promise<Cells> {
+  const at = (name: string) => c.columns.indexOf(name);
   const rows = [];
   for (const r of c.rows) {
-    const x = cell(r);
-    const by = opened.get(x.key) as Settler;
+    const get = (name: string) => (at(name) < 0 ? null : (r[at(name)] ?? null));
+    const key = cellKey({
+      field: get("field_id") as never,
+      valid_from: get("valid_from") as never,
+      valid_to: get("valid_to") as never,
+      src:
+        get("src_event") === null
+          ? null
+          : ({ event: get("src_event"), target: get("src_field"), k: get("src_k") } as never),
+      no_value: get("no_value") === true,
+      revoked: get("revoked") === true,
+    });
+    const { by } = await history.opener(key);
     await tx.query(
       `DELETE FROM "${c.table}" WHERE row_id = $1 AND field_id = $2 AND rec_from = $3${
         c.state ? " AND valid_from IS NOT DISTINCT FROM $4" : ""
       }`,
-      [d.id, x.field, by.op, ...(c.state ? [x.valid_from] : [])],
+      [d.id, get("field_id"), by.op, ...(c.state ? [get("valid_from")] : [])],
     );
     rows.push(r.map((v, i) => (i === at("rec_from") ? by.op : i === at("intent") ? by.intent : v)));
   }

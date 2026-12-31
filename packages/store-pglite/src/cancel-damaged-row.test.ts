@@ -259,6 +259,67 @@ describe.each(["state", "event", "none"] as const)("on a table of kind %s", (kin
     },
     T,
   );
+  const verOf = async () => {
+    const seen: Any = await query(s.store, ctx(), { table: "budget" } as never);
+    return seen.rows.map((x: Any) => x.ver);
+  };
+  /** One row, each of `sets` said of it in turn: one, two, three. */
+  const sayAll = async (sets: readonly Op[], third: readonly Op[] = []) => {
+    await draft([budget([AMOUNT, NOTE, ...third], kind)]);
+    let seen: Any = null;
+    for (const [i, set] of sets.entries())
+      seen = (
+        await w(`said ${["one", "two", "three"][i]}`, [
+          {
+            ...op(kind, seen === null ? {} : { ...seen.target, ver: seen.ver }, set),
+            intent: seen === null ? "insert" : "update",
+          },
+        ])
+      ).ops[0];
+    return seen;
+  };
+  it(
+    "older cells whose closing was lost: closed where they were, and the row keeps its version",
+    async () => {
+      const { ver } = await sayAll(["one", "two", "three"].map((n) => ({ amount: n, note: n })));
+      const { id } = await drop("said two");
+      await lose([
+        `UPDATE ${V} SET rec_to = NULL WHERE src_event = (SELECT min(src_event) FROM ${V})`,
+      ]);
+      await end("cancelled", id);
+      expect(await verOf()).toEqual([ver]);
+      expect(await held()).toEqual(await replayed());
+      expect(await differing()).toEqual([]);
+    },
+    T,
+  );
+  it(
+    "two open cells of one giver: one is left, and a later deletion of the row is carried out",
+    async () => {
+      const more = [text("more")];
+      await sayAll(
+        [{ amount: "a", note: "n", more: "x" }, { amount: "b" }, { note: "third" }],
+        more,
+      );
+      const { id } = await drop("said two");
+      const { id: other } = await drop("said three");
+      const field = (n: number) =>
+        `(SELECT DISTINCT field_id FROM ${V} WHERE field_id LIKE 'f%' ORDER BY 1 LIMIT 1 OFFSET ${n})`;
+      // The note as it was before the third, opened again by its deletion; and nothing of `more`.
+      await lose([
+        `UPDATE ${V} SET rec_to = NULL WHERE field_id = ${field(1)}
+           AND src_event = (SELECT min(src_event) FROM ${V}) AND rec_to IS NOT NULL`,
+        `DELETE FROM ${V} WHERE rec_to IS NULL AND field_id = ${field(2)}`,
+      ]);
+      await end("cancelled", id);
+      // Not with an export, which leaves out what the later deletion lists.
+      expect(await differing()).toEqual([]);
+      await end("executed", other);
+      expect(await holding(["third"])).toEqual([]);
+      expect(await held()).toEqual(await replayed());
+    },
+    T,
+  );
   it(
     "is cancelled again by a restore as well",
     async () => {
