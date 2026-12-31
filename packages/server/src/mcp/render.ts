@@ -3573,6 +3573,11 @@ function cancelledLines(r: R): Line[] {
         ? t`${targetOf(row["target"])} back (ver=${idOf(row["ver"])})`
         : t`${targetOf(row["target"])} does not exist after the cancellation`,
     );
+    const again = arr(obj(row["came_back"])["fields"]);
+    if (row["came_back"] !== undefined)
+      out.push(
+        t`  comes back: another deletion had taken it, and a field it lacks was made optional since${again.length > 0 ? t`; shows again: ${join(again.map(fieldOf), t`, `)}` : []}`,
+      );
   }
   out.push(...more("rows", (n) => t`${num(n)} more rows are not listed in this receipt.`));
   const reverted = arr(c["reverted"]);
@@ -4170,7 +4175,7 @@ function deletionRowLines(row: R, withVer: boolean, detailsOmitted = false): Lin
     // left out, whether it was there before is not said either.
     const what =
       row["absent_before"] === true
-        ? t`comes back: it did not exist before the deletion, and does after it (what revoked it no longer applies, for example)`
+        ? t`comes back: it did not exist before the deletion, and does after it (what revoked it no longer applies, or a field it lacks was made optional since, for example)`
         : result === "fields_reverted" && detailsOmitted
           ? t`some fields go back to an earlier value`
           : (said(ROW_RESULTS, result) ?? t`kept (${untrusted(String(result ?? ""))})`);

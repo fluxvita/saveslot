@@ -122,7 +122,7 @@ import { type DaysInput, leftAt, type OtherDeletion, unsaidAt } from "./deletion
 import { type ItemEventsOut, itemEventsOf, itemsFromLog, type LogItem } from "./deletion-items.ts";
 import { derivedBehindFill, refusedForConstant } from "./filled-rows.ts";
 import { gapsClosed, type RevertedTo, revertedTo } from "./reverted-to.ts";
-import { misreadFields } from "./wrong-rows.ts";
+import { misreadFields, storedThere } from "./wrong-rows.ts";
 
 /** The kinds of deletion this version refuses (see the file's head). */
 export type RefusedKind =
@@ -1475,6 +1475,7 @@ export async function planDeletionOf(
           (ctx.crossings?.length ?? 0) > 0,
         );
       const again = lastGivenIn(ctx, prior, given);
+      const there = await storedThere(tx, slotShapes, table, id);
       result = await takingTurns(
         deletionSteps(
           shape,
@@ -1495,7 +1496,10 @@ export async function planDeletionOf(
           replayOthers,
           state,
           await misreadFields(tx, slot, slotShapes, table, id),
-          { origin: creationInLog(events, prior.events) },
+          {
+            origin: creationInLog(events, prior.events),
+            ...(there === undefined ? {} : { there }),
+          },
         ),
       );
       if (ctx.dropped === true) result = { ...result, items: noItems(result.items) };

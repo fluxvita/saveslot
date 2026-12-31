@@ -201,11 +201,14 @@ export function* rowResultSteps(
   restated: readonly Restatement[],
   existenceTouched: IntervalSet | undefined,
   misread: ReadonlySet<FieldId> = new Set(),
-  marked?: { readonly origin: Seq | undefined },
+  marked?: { readonly origin: Seq | undefined; readonly there?: boolean },
 ): Steps<RowResult> {
   const vb = view(before, [], true);
   // Every field the row had before, also one no item gives any more (empty after).
   const va = view(after, Object.keys(vb.fields) as FieldId[], true);
+  // Whether it is there as stored, where the caller says so: a row an earlier deletion took stays
+  // gone when a required field is made optional, until something settles it anew.
+  const existedBefore = vb.exists && marked?.there !== false;
   const restatedRefs = new Set(
     restated.filter((r) => r.status !== "dropped").map((r) => refKey(r.item)),
   );
@@ -332,7 +335,7 @@ export function* rowResultSteps(
     givenBeforeChanged ||
     gapCellsChanged ||
     gapFromRestated ||
-    vb.exists !== va.exists ||
+    existedBefore !== va.exists ||
     existenceTouched !== undefined ||
     recreated.length > 0 ||
     gapsChanged;
@@ -342,7 +345,7 @@ export function* rowResultSteps(
       : undefined;
   return {
     listed,
-    existedBefore: vb.exists,
+    existedBefore,
     existsAfter: va.exists,
     stretches: listed ? stretches : [],
     ...(gaps !== undefined ? { gaps } : {}),
@@ -412,6 +415,8 @@ export function outcomeOf(
   if (r.existedBefore && !r.existsAfter) return "deleted";
   if (!r.existedBefore && r.existsAfter) return "fields_reverted";
   const vb = view(before);
+  // Gone before as stored, though not by the definition of now, and gone after: nothing to see changed.
+  if (!r.existedBefore && vb.exists) return "sources_changed";
   const va = view(after);
   const fields = [...new Set([...Object.keys(vb.fields), ...Object.keys(va.fields)])] as FieldId[];
   const hasValue = (v: typeof vb, f: FieldId) => (v.fields[f] ?? []).some((x) => x.value !== null);

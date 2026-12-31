@@ -1045,7 +1045,7 @@ interface DeletionRowResult {
   /** sources_changed: the values did not change; the row is listed because its givers, judgement results or the blocks that gave them are given again (for example: the value given by a deleted write is also given by a corroboration or a later write;
    *  the undo of a write that gave a gap is resolved again because of the deletion and the gap is still in its original place; an item is merely restated unchanged). */
   result: "deleted" | "kept_fields_cleared" | "fields_reverted" | "resegmented" | "sources_changed";
-  /** The row or entity does not exist before the deletion and exists after it: for example, the deletion takes the revoke with an interval that removed it out of effect. result is then fields_reverted, and what it looks like is in after. Not given otherwise. Worked out in the preview and the receipt, not in the event: a replayed receipt has it for an entity, whose fields_reverted means only this, and not for a row (omitted: rows). */
+  /** The row or entity does not exist before the deletion and exists after it: for example, the deletion takes the revoke with an interval that removed it out of effect, or an earlier deletion took it and a required field it lacks was made optional since. result is then fields_reverted, and what it looks like is in after. Not given otherwise. Worked out in the preview and the receipt, not in the event: a replayed receipt has it for an entity, whose fields_reverted means only this, and not for a row (omitted: rows). */
   absent_before?: true;
   /** What it looks like after the deletion. Event tables and timeless tables give values; state tables give spans. Not given when deleted; nor for a row of an event or timeless table that does not exist after the deletion and was not deleted by it: it did not exist before either (revoked throughout), its result is sources_changed, and what the deleted sources gave it is removed from its history. A row that exists after with every field empty gives values empty, so whether after is given tells the two apart. */
   after?: { values?: Values; spans?: Span[] };
@@ -2093,7 +2093,8 @@ interface ResolveResultBase extends CommonResult {
   schema?: { switched: boolean; sv?: Sv; slot?: SlotName; source_deletion_lost?: TableName[]; migration?: MigrationStatus };   // source_deletion_lost: when switched, the member of the same name in SchemaImpact, as of the switch, so it can differ from what was seen before confirming; the same when sent again
   /** The cancel of a deletion. */
   cancelled?: {
-    rows: Array<{ target: TargetRef; ver?: Ver }>;                      // the new ver of the affected rows / entities; absent for one that does not exist after the cancellation
+    /** came_back: the row or entity is not there before the cancellation and is after it, and another deletion took it (a required field it lacks was made optional since); fields: those with a value again. Not given otherwise, nor on a replay (omitted: lists). */
+    rows: Array<{ target: TargetRef; ver?: Ver; came_back?: { fields: FieldName[] } }>;   // the new ver of the affected rows / entities; absent for one that does not exist after the cancellation
     reverted: Array<{ seq: Seq; target: TargetRef }>;                   // the writes returned to their original state
     restored: ItemId[];                                                 // the items that were restored
     kept_superseded: Array<{ item: ItemId; by: Seq }>;                  // the items that stay "superseded", and the writes that changed them
