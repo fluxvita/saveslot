@@ -910,6 +910,12 @@ button.ss-mark-item-tag:hover {
   overflow: visible;
   white-space: nowrap;
 }
+/* And its labels, broken as they will be, with their lines as even as they can be. */
+.ss-tbl-outer .ss-tbl.is-measured.is-breaking th .ss-trunc {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
 .ss-tbl.is-measured :is(.ss-pill, .ss-cell-btn) {
   width: max-content;
   max-width: none;

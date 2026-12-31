@@ -33,6 +33,15 @@ export function labelWidth(width: number): number {
   return Math.min(width, Math.max(LEAST - 20, Math.min(width * 0.65, 100)));
 }
 
+/**
+ * The same once it is laid out in that room: `lines` are the widths of its lines there. On two lines it
+ * needs no more than the wider one.
+ */
+export function brokenLabelWidth(width: number, lines: readonly number[]): number {
+  const asked = labelWidth(width);
+  return lines.length > 2 ? asked : Math.min(asked, Math.max(LEAST - 20, ...lines));
+}
+
 /** `columns` in `room`: the room that is left over the least goes to the text that wants it. */
 function fit(columns: readonly ColumnSize[], room: number): number[] {
   const wanted = sum(columns.map((c) => c.width - least(c)));

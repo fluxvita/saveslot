@@ -2,7 +2,13 @@
 
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
-import { type ColumnSize, LEAST, labelWidth, phoneWidths } from "./blocks/table-widths.ts";
+import {
+  brokenLabelWidth,
+  type ColumnSize,
+  LEAST,
+  labelWidth,
+  phoneWidths,
+} from "./blocks/table-widths.ts";
 
 const fixed = (width: number, whole = width): ColumnSize => ({ width, whole, wraps: false });
 const text = (width: number): ColumnSize => ({ width, whole: width, wraps: true });
@@ -10,6 +16,22 @@ const total = (xs: readonly number[]) => xs.reduce((a, b) => a + b, 0);
 
 it("a label asks for one line when short, for two when longer, and never for more than 100", () => {
   expect([40, 60, 80, 120, 400].map(labelWidth)).toEqual([40, 60, 60, 78, 100]);
+});
+
+it("a label that is broken asks for its wider line, never for more than before it was", () => {
+  // The labels of the browser test in DejaVu Sans, which is wide.
+  expect(brokenLabelWidth(121, [71.8, 47])).toBe(71.8);
+  expect(brokenLabelWidth(105.4, [47, 56.1])).toBe(60);
+  expect(brokenLabelWidth(28.5, [28.5])).toBe(28.5);
+  // On three lines the wider one would not do.
+  expect(brokenLabelWidth(120, [36, 72, 36])).toBe(78);
+  fc.assert(
+    fc.property(
+      fc.double({ min: 1, max: 600, noNaN: true }),
+      fc.array(fc.double({ min: 1, max: 600, noNaN: true }), { minLength: 1, maxLength: 4 }),
+      (width, lines) => brokenLabelWidth(width, lines) <= labelWidth(width),
+    ),
+  );
 });
 
 describe("phoneWidths", () => {
