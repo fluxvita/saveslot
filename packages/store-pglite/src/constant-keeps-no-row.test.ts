@@ -301,6 +301,52 @@ describe.each(["none", "event", "state"] as const)("a constant written back, kin
     );
   });
 
+  // Which of them the log says gave the value, not what is read of it (09-event-format §5.7).
+  it(
+    "each write-back is recorded as the constant's, also one of what was written back",
+    async () => {
+      await begun();
+      await BACK["by an undo, cleared again and written back again"]?.();
+      const given = await rows(
+        `SELECT c.body FROM log_content c JOIN log_events e ON e.seq = c.seq
+         WHERE e.type = 'write.base' AND c.path LIKE 'sources/%'
+         AND (c.body LIKE '%schema_const%' OR c.body LIKE '%carried%') ORDER BY c.seq`,
+      );
+      const one = { kind: "schema_const", sv: 2, field: expect.stringMatching(/^f\d+$/) };
+      expect(given.map((x) => JSON.parse(x.body))).toEqual([[one], [one]]);
+      await same();
+    },
+    T,
+  );
+
+  it.each(HOW)(
+    "a deletion that does not concern the constant leaves its write-back as recorded: %s",
+    async (end) => {
+      await begun();
+      await BACK["by an undo"]?.();
+      await say("said a note", { note: "secret2" });
+      const before = await values();
+      const d = await confirm(await preview("said a note"), "dc_1");
+      const [e] = await rows(
+        "SELECT max(seq) AS seq FROM log_events WHERE type = 'deletion.confirmed'",
+      );
+      const blocks = await rows(
+        `SELECT path, body FROM log_content WHERE seq = ${Number(e.seq)}
+         AND (path LIKE 'results/%' OR path LIKE 'restated/%') ORDER BY path`,
+      );
+      expect(blocks.filter((x) => x.path.startsWith("restated/"))).toEqual([]);
+      // The note, the second field but for an event table's day.
+      const listed = blocks.flatMap((x) => /\/fields\/(f\d+)\//.exec(x.path)?.[1] ?? []);
+      expect(listed).toEqual([kind === "event" ? "f3" : "f2"]);
+      await finish(end, d.deletion.id, ["secret2"]);
+      expect(await values()).toEqual(
+        end === "cancelled" ? before : before.map((x) => ({ ...x, note: null })),
+      );
+      await same();
+    },
+    T,
+  );
+
   // The same value, said by somebody. (On an event table the row goes with its day.)
   it.runIf(kind === "none").each(["written over another", "taken from a conflict"] as const)(
     "the constant's value %s: the row stays with it",
