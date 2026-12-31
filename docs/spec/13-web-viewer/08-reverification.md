@@ -86,7 +86,7 @@ When a web or console session asks for an operation of the table in §2 that nee
   - `saveslot server web revoke-all`, run after the control database is restored from a backup, also voids every operation waiting ([`../06-cli.md`](../06-cli.md) 4.1): otherwise one carried out before the restore could be waiting again.
   - A web session that expires does not void what it asked for in server mode, nor does signing in again after that. In local mode an operation is voided whenever the short-lived token that asked for it is no longer good, its expiry included.
   - One executing when it is voided is carried out all the same; one that has not begun and would go back to waiting (§3.3) becomes voided instead.
-  - Disabling the account does not void them, but authentication refuses to carry them out all the same, and they expire in time.
+  - Disabling the account voids them, with the sessions that asked for them.
 
 ### 3.3 States
 

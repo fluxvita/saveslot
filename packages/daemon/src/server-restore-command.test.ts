@@ -13,6 +13,7 @@ import {
   disableLocalUser,
   initControlPlane,
   initLocalAccounts,
+  initOAuthTables,
   type LocalAccounts,
   RestoreError,
   type RestoreErrorCode,
@@ -763,6 +764,7 @@ describe("saveslot server restore --user", () => {
   let accounts: LocalAccounts;
   beforeAll(async () => {
     c = await controlDb();
+    await initOAuthTables(c.store);
     accounts = await initLocalAccounts(c.store);
   }, T);
 

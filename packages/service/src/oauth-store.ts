@@ -25,7 +25,7 @@ import {
 } from "./pending-operations.ts";
 import { RECENT_LOGIN_TABLES, recentLoginIssues } from "./recent-login.ts";
 import { type ControlDb, ControlPlaneError } from "./server-control-plane.ts";
-import { deleteWebCodes, deleteWebSessions } from "./web-sessions.ts";
+import { deleteWebCodes, deleteWebSessions, hasWebTables } from "./web-sessions.ts";
 
 /**
  * A write that inserts a row: a key already there is `already_exists`, a tenant not in the
@@ -658,6 +658,50 @@ export async function voidLoginGrants(
   );
   const webSessions = await after();
   return { grants: voided.rows.length, credentials: Number(gone.rows[0]?.n ?? 0), webSessions };
+}
+
+/** How many of a user's sessions were ended while still good: of the web viewer, and user sessions. */
+export interface EndedSessions {
+  readonly webSessions: number;
+  readonly userSessions: number;
+}
+
+/**
+ * Every sign-in of `user`'s ended, for an account disabled (06-cli §4.1 `server user disable`), in
+ * the transaction that holds the account's row and has deleted its web logins: what a sign-out of
+ * all of them voids, and the user sessions no grant records. The connections stay as they are.
+ */
+export async function endEverySession(tx: Tx, user: UserId, at: string): Promise<EndedSessions> {
+  const web = (await hasWebTables(tx))
+    ? await tx.query<{ n: number }>(
+        "SELECT count(*)::int AS n FROM web_sessions WHERE user_id = $1 AND expires_at > $2",
+        [user, at],
+      )
+    : undefined;
+  // A user session is a grant, whatever tokens it has at the moment, or a credential of its own.
+  const sessions = await tx.query<{ n: number }>(
+    `SELECT count(*)::int AS n FROM (
+       SELECT COALESCE(grant_id, hash) FROM credentials
+         WHERE kind = 'session' AND principal = $1 AND (expires_at IS NULL OR expires_at > $2)
+           AND tenant IN (SELECT id FROM tenants WHERE owner = $1)
+       UNION
+       SELECT r.grant_id FROM oauth_refresh_tokens r JOIN oauth_grants g ON g.id = r.grant_id
+         WHERE g.kind = 'session' AND g.principal = $1 AND g.voided_at IS NULL
+           AND r.replaced_by IS NULL AND r.expires_at > $2
+     ) x`,
+    [user, at],
+  );
+  await voidLoginGrants(tx, user, { all: true }, at);
+  await tx.query(
+    `DELETE FROM credentials
+       WHERE kind = 'session' AND principal = $1
+         AND tenant IN (SELECT id FROM tenants WHERE owner = $1)`,
+    [user],
+  );
+  return {
+    webSessions: Number(web?.rows[0]?.n ?? 0),
+    userSessions: Number(sessions.rows[0]?.n ?? 0),
+  };
 }
 
 /**

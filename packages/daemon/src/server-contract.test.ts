@@ -566,19 +566,19 @@ for (const shape of SHAPES) {
     });
 
     it(
-      "a disabled account: its session and its connections refused from the next request on",
+      "a disabled account: its session ended and its connections refused from the next request on",
       async () => {
         const u = await s.user();
         const issued = result(await http(u.session, "connections.issue", { name: "agent" }));
         const token = issued["token"] as string;
         result(await http(token, "catalog", {}));
         await s.disable(u);
-        for (const credential of [u.session, token]) {
+        for (const [credential, reason] of [
+          [u.session, "invalid"],
+          [token, "account_disabled"],
+        ] as const) {
           expect(await http(credential, "catalog", {})).toEqual({
-            error: expect.objectContaining({
-              code: "unauthenticated",
-              reason: "account_disabled",
-            }),
+            error: expect.objectContaining({ code: "unauthenticated", reason }),
           });
         }
       },

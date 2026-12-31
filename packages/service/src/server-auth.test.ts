@@ -28,6 +28,7 @@ import {
   type LocalAccounts,
   listLocalUsers,
 } from "./local-accounts.ts";
+import { initOAuthTables } from "./oauth-store.ts";
 import { authenticateServer, authenticateWebSession } from "./server-auth.ts";
 import { initControlPlane, type ServerControlPlane } from "./server-control-plane.ts";
 import { createServerTenant } from "./server-tenant.ts";
@@ -83,6 +84,7 @@ beforeAll(async () => {
     cells: new Set([CELL]),
     now: NOW,
   });
+  await initOAuthTables(control);
   accounts = await initLocalAccounts(control);
   await control.write((tx) =>
     tx.query(
@@ -369,7 +371,7 @@ describe("authenticateServer", () => {
   );
 
   it(
-    "refuses every credential of a disabled account's tenant, without opening it; enabled, they authenticate",
+    "refuses every credential of a disabled account's tenant, without opening it; enabled, its connections authenticate, its sessions ended",
     async () => {
       const c = await connection();
       const session = newToken("session");
@@ -391,7 +393,10 @@ describe("authenticateServer", () => {
           discardStaging: async () => {},
           discardScratch: async () => {},
         });
-        for (const token of [c.token, session]) {
+        for (const [token, reason] of [
+          [c.token, "account_disabled"],
+          [session, "invalid"],
+        ] as const) {
           expect(
             await authenticateServer({
               control: cp,
@@ -400,10 +405,10 @@ describe("authenticateServer", () => {
               now: NOW,
               identity,
             }),
-          ).toEqual({ code: "unauthenticated", reason: "account_disabled" });
+          ).toEqual({ code: "unauthenticated", reason });
         }
         expect(opens).toBe(before);
-        // Nothing was forgotten in the control plane.
+        // The connection was not forgotten in the control plane.
         expect(await cp.credential(tokenHash(c.token))).toBeDefined();
       } finally {
         await enableLocalUser(accounts, { name: OWNER_NAME });
@@ -412,9 +417,9 @@ describe("authenticateServer", () => {
         tenant: tenant.id,
         principal: { kind: "connection", actor: c.id },
       });
-      expect(await auth(`Bearer ${session}`)).toMatchObject({
-        tenant: tenant.id,
-        principal: { kind: "user" },
+      expect(await auth(`Bearer ${session}`)).toEqual({
+        code: "unauthenticated",
+        reason: "invalid",
       });
     },
     T,
@@ -576,10 +581,12 @@ describe("authenticateWebSession", () => {
   );
 
   it(
-    "the account disabled: account_disabled, as the user session; enabled again, usable",
+    "the account disabled by a version that kept its sessions: account_disabled, as the user session; enabled again, both ended",
     async () => {
       const s = await sessions();
-      await disableLocalUser(accounts, { name: OWNER_NAME });
+      await control.write((tx) =>
+        tx.query("UPDATE accounts SET state = 'disabled' WHERE name = $1", [OWNER_NAME]),
+      );
       try {
         expect(await both(s)).toEqual([
           { code: "unauthenticated", reason: "account_disabled" },
@@ -588,7 +595,8 @@ describe("authenticateWebSession", () => {
       } finally {
         await enableLocalUser(accounts, { name: OWNER_NAME });
       }
-      await usable(s);
+      const ended = { code: "unauthenticated", reason: "invalid" };
+      expect(await both(s)).toEqual([ended, ended]);
     },
     T,
   );

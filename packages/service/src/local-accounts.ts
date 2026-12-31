@@ -30,6 +30,7 @@ import {
   PASSWORD_MAX,
   PASSWORD_MIN,
 } from "./local-passwords.ts";
+import { type EndedSessions, endEverySession } from "./oauth-store.ts";
 import {
   type ControlDb,
   isInstant,
@@ -343,41 +344,54 @@ export async function setLocalPassword(
 }
 
 /**
- * Disables an account: only its state changes. While it stays disabled, its web logins are not
- * taken and every credential of its tenant is refused at authentication; nothing is revoked in the
- * tenant's log and nothing is forgotten, so enabling it again restores them as they were.
+ * Disables an account and ends every sign-in of it, in one transaction: its web logins, the web
+ * viewer's sessions and its user sessions. While it stays disabled, every credential of its tenant
+ * is refused at authentication. Its connections are not revoked and nothing is written to the
+ * tenant's log: enabled again, they are as they were, and the person signs in again.
  */
 export async function disableLocalUser(
   accounts: LocalAccounts,
-  o: { readonly name: string },
-): Promise<void> {
-  await setState(accounts, o.name, "disabled");
+  o: { readonly name: string; readonly now?: string },
+): Promise<EndedSessions> {
+  return setState(accounts, o, "disabled");
 }
 
-/** Enables a disabled account again; on an active one, nothing. */
+/**
+ * Enables a disabled account again; on an active one, nothing. What is left of its sign-ins ends
+ * here too: a version before 0.7.3 disabled it without ending them.
+ */
 export async function enableLocalUser(
   accounts: LocalAccounts,
-  o: { readonly name: string },
-): Promise<void> {
-  await setState(accounts, o.name, "active");
+  o: { readonly name: string; readonly now?: string },
+): Promise<EndedSessions> {
+  return setState(accounts, o, "active");
 }
 
 async function setState(
   accounts: LocalAccounts,
-  name: string,
+  o: { readonly name: string; readonly now?: string },
   state: "active" | "disabled",
-): Promise<void> {
-  await accounts.db.write(async (tx) => {
-    const r = await tx.query("UPDATE accounts SET state = $2 WHERE name = $1 RETURNING id", [
-      name,
-      state,
-    ]);
-    if (r.rows.length === 0) throw new LocalAccountsError("unknown_user", "no such account");
+): Promise<EndedSessions> {
+  const now = o.now ?? new Date().toISOString();
+  checkNow(now);
+  return accounts.db.write(async (tx) => {
+    // The account's row first, as a sign-in and a sign-out take it: one issued before this is ended
+    // below, one after it finds the account disabled.
+    const r = await tx.query<{ id: string; state: string }>(
+      "SELECT id, state FROM accounts WHERE name = $1 FOR UPDATE",
+      [o.name],
+    );
+    const row = r.rows[0];
+    if (row === undefined) throw new LocalAccountsError("unknown_user", "no such account");
+    const id = row.id as UserId;
     // Its tenant frozen by a whole tenant's deletion: not enabled, only a withdrawal ends it (§5
     // «Account passwords and account names»); the row's lock is held, so a deletion starting waits for this.
-    const id = (r.rows[0] as { id: string }).id;
     if (state === "active" && (await ownerFrozen(tx, id))) {
       throw new LocalAccountsError("tenant_deleting", "the account's tenant is being deleted");
     }
+    if (state === "active" && row.state === "active") return { webSessions: 0, userSessions: 0 };
+    await tx.query("UPDATE accounts SET state = $2 WHERE id = $1", [id, state]);
+    await tx.query("DELETE FROM web_logins WHERE user_id = $1", [id]);
+    return endEverySession(tx, id, now);
   });
 }

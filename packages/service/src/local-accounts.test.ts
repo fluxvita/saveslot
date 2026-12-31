@@ -734,7 +734,7 @@ describe("a password changed", () => {
 
 describe("an account disabled", () => {
   it(
-    "is listed so, signs in to nothing, keeps its credentials and web logins, and is active again when enabled",
+    "is listed so, signs in to nothing, its web logins and user sessions ended, and is active again when enabled",
     async () => {
       const n = name();
       const r = await registered(n);
@@ -745,18 +745,24 @@ describe("an account disabled", () => {
           [`l_${n}`, `${"d".repeat(60)}${String(names).padStart(4, "0")}`, r.user, NOW],
         ),
       );
-      await disableLocalUser(accounts, { name: n });
+      expect(await disableLocalUser(accounts, { name: n, now: NOW })).toEqual({
+        webSessions: 0,
+        userSessions: 1,
+      });
       expect((await listLocalUsers(accounts)).find((u) => u.user === r.user)?.state).toBe(
         "disabled",
       );
       expect(await verifyLocalPassword(accounts.db, n, PASSWORD)).toBeUndefined();
-      expect(await cp.credential(tokenHash(issued))).toBeDefined();
+      expect(await cp.credential(tokenHash(issued))).toBeUndefined();
       const logins = await db.read((tx) =>
         tx.query("SELECT 1 FROM web_logins WHERE user_id = $1", [r.user]),
       );
-      expect(logins.rows).toHaveLength(1);
+      expect(logins.rows).toHaveLength(0);
       await enableLocalUser(accounts, { name: n });
+      // Enabling one that is active signs nobody out.
+      const since = await session(r.user);
       await enableLocalUser(accounts, { name: n });
+      expect(await cp.credential(tokenHash(since))).toBeDefined();
       expect((await listLocalUsers(accounts)).find((u) => u.user === r.user)?.state).toBe("active");
       expect((await verifyLocalPassword(accounts.db, n, PASSWORD))?.user).toBe(r.user);
       expect(await code(disableLocalUser(accounts, { name: "nobody" }))).toBe("unknown_user");
