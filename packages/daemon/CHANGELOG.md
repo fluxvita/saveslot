@@ -1,5 +1,24 @@
 # @fluxvita/saveslot-daemon
 
+## 0.7.2
+
+### Patch Changes
+
+- 0c2d22b: A server that refuses to start because `SAVESLOT_APP_ROLE`, `SAVESLOT_SQL_ROLE` or `SAVESLOT_TENANT_DELETION_GRACE` differs from the other processes' now names that setting. The error had nothing where the name belongs.
+- fccc9cb: Where the sign-in service does not say when a person signed in, the web viewer says before anything is filled in that issuing a connection, widening one, changing a policy and exporting cannot be confirmed in the browser, and gives the command that confirms them (`saveslot approve`). `GET /web/session` has `confirms_in_browser: false` there.
+- Updated dependencies [87aed2e]
+- Updated dependencies [e33823a]
+- Updated dependencies [149c179]
+- Updated dependencies [4893375]
+- Updated dependencies [e5de468]
+- Updated dependencies [bd3ec38]
+- Updated dependencies [59b7f52]
+- Updated dependencies [fccc9cb]
+  - @fluxvita/saveslot-server@0.7.2
+  - @fluxvita/saveslot-service@0.7.2
+  - @fluxvita/saveslot-store-pglite@0.7.2
+  - @fluxvita/saveslot-store-postgres@0.7.2
+
 ## 0.7.1
 
 ### Patch Changes

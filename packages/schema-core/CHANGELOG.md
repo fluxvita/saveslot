@@ -1,5 +1,12 @@
 # @fluxvita/saveslot-schema-core
 
+## 0.7.2
+
+### Patch Changes
+
+- Updated dependencies [4893375]
+  - @fluxvita/saveslot-contract-core@0.7.2
+
 ## 0.7.1
 
 ### Patch Changes

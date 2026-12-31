@@ -1,5 +1,31 @@
 # @fluxvita/saveslot-service
 
+## 0.7.2
+
+### Patch Changes
+
+- e33823a: A deletion waiting to be carried out could not be cancelled when part of the version history of a row it touches was lost or damaged in the storage: each try ended in an internal error, and what it deletes was erased when its grace period ended. The cancellation now puts such rows right from the log and goes through; the service log says so (`rows_settled_again`). Where that is not possible, the refusal says when the deletion is carried out.
+- 59b7f52: When an Artifact is refused because one of its queries is, the refusal now says of the query what `sql` says of the same SQL, such as which function is not accepted and why (`sql_message` of a `query_failed` detail), and gives the fix when there is one (`suggestion`). It used to give the kind of refusal and the line only.
+  
+  The fix given for a function whose result the data does not determine is now that function's own: `||` for `concat`, saying that it takes text only, and none for `random`. Every one of them used to be told to use `saveslot_now()`.
+- fccc9cb: Where the sign-in service does not say when a person signed in, the web viewer says before anything is filled in that issuing a connection, widening one, changing a policy and exporting cannot be confirmed in the browser, and gives the command that confirms them (`saveslot approve`). `GET /web/session` has `confirms_in_browser: false` there.
+- Updated dependencies [87aed2e]
+- Updated dependencies [e33823a]
+- Updated dependencies [149c179]
+- Updated dependencies [2cce8b7]
+- Updated dependencies [a9f958d]
+- Updated dependencies [4893375]
+- Updated dependencies [e5de468]
+- Updated dependencies [00d47bd]
+- Updated dependencies [bd3ec38]
+- Updated dependencies [59b7f52]
+- Updated dependencies [503f4a6]
+- Updated dependencies [a292fe9]
+  - @fluxvita/saveslot-kernel@0.7.2
+  - @fluxvita/saveslot-contract@0.7.2
+  - @fluxvita/saveslot-contract-core@0.7.2
+  - @fluxvita/saveslot-artifact@0.7.2
+
 ## 0.7.1
 
 ### Patch Changes
