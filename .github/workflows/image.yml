@@ -182,7 +182,7 @@ jobs:
     needs: [plan, build]
     if: needs.plan.outputs.push == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 30
     permissions:
       contents: read
       packages: write # the multi-platform tags and the attestation
@@ -214,12 +214,63 @@ jobs:
             echo "::error::Expected two platform images, found ${#sources[@]}."
             exit 1
           fi
-          docker buildx imagetools create "${args[@]}" "${sources[@]}"
-          docker buildx imagetools inspect "${IMAGE}:${VERSION}"
-          digest="$(docker buildx imagetools inspect "${IMAGE}:${VERSION}" --format '{{json .Manifest}}' | jq -r .digest)"
+          # The registry answers "not found" for a while for what was just pushed, and may do so again
+          # after it has answered once: each command is tried again, not the first alone.
+          retry() {
+            local wait
+            for wait in 5 10 20 30 30 30; do
+              if "$@"; then return 0; fi
+              echo "::warning::Failed, tried again in ${wait} s: $*" >&2
+              sleep "$wait"
+            done
+            "$@"
+          }
+          retry docker buildx imagetools create "${args[@]}" "${sources[@]}"
+          retry docker buildx imagetools inspect "${IMAGE}:${VERSION}"
+          # Not in a pipe: a failure there would leave the digest empty and the step passed.
+          manifest="$(retry docker buildx imagetools inspect "${IMAGE}:${VERSION}" --format '{{json .Manifest}}')"
+          digest="$(jq -r .digest <<< "$manifest")"
+          if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::${IMAGE}:${VERSION} is pushed, but its digest could not be read: ${digest}"
+            exit 1
+          fi
           echo "digest=${digest}" >> "$GITHUB_OUTPUT"
-      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+          # What the attestation is attached to is read by its digest: wait until it is there.
+          retry docker buildx imagetools inspect "${IMAGE}@${digest}" > /dev/null
+      # Signs the attestation, keeps it in the repository and copies it to the registry. An action has
+      # no retry of its own, so the step is here three times. Each try signs one more attestation of
+      # the same digest; any of them verifies.
+      - id: attest-1
+        continue-on-error: true
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-name: ${{ env.IMAGE }}
           subject-digest: ${{ steps.tag.outputs.digest }}
           push-to-registry: true
+      - if: steps.attest-1.outcome == 'failure'
+        run: sleep 30
+      - id: attest-2
+        if: steps.attest-1.outcome == 'failure'
+        continue-on-error: true
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.tag.outputs.digest }}
+          push-to-registry: true
+      - if: steps.attest-2.outcome == 'failure'
+        run: sleep 120
+      - id: attest-3
+        if: steps.attest-2.outcome == 'failure'
+        continue-on-error: true
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.tag.outputs.digest }}
+          push-to-registry: true
+      - if: steps.attest-3.outcome == 'failure'
+        env:
+          DIGEST: ${{ steps.tag.outputs.digest }}
+          TAGS: ${{ needs.plan.outputs.tags }}
+        run: |
+          echo "::error::The image itself is out: ${TAGS} (${DIGEST}). Its provenance attestation, or only the attestation's copy in the registry, is missing. To tell which: gh attestation verify oci://${IMAGE}@${DIGEST} --repo ${GITHUB_REPOSITORY}. To try again, run this job again: it makes the same tags."
+          exit 1
