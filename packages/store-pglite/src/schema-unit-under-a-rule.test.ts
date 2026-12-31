@@ -120,12 +120,21 @@ describe.each(["none", "event", "state"] as const)("a table of kind %s", (kind) 
   );
 
   it(
-    "written, the rule changed in the same draft: taken where it no longer reads the field, refused where it does",
+    "written, the rule changed in the same draft: taken where it no longer reads the field or is computed when read, else refused",
     async () => {
       await draft([table(mass("kg")), totals(kind)]);
       await put(kind, "aaa", "2");
       const least = totals(kind);
       least.rule.sql = "SELECT min(load) AS top FROM budget";
+      if (kind === "state") {
+        // Computed when read, so there is nothing to fill and try: compiled for the new unit.
+        await draft([table(mass("g")), least]);
+        expect(await top()).toEqual([{ value: "2000", unit: "g" }]);
+        await put(kind, "bbb", "1");
+        expect(await top()).toEqual([{ value: "1000", unit: "g" }]);
+        await same();
+        return;
+      }
       await expect(draft([table(mass("g")), least])).rejects.toMatchObject({
         code: "not_in_this_version",
         detail: { reason: "not_implemented", param: "tables/1/rule/sql" },
