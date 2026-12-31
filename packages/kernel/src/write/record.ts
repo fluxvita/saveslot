@@ -1313,8 +1313,15 @@ export function decodeRecords(
             { reason: "not_implemented" },
           );
         }
-        const sources = (b[`sources/${f}/${k}`] ?? []) as { carried?: unknown }[];
+        const sources = (b[`sources/${f}/${k}`] ?? []) as {
+          carried?: unknown;
+          kind?: string;
+          sv?: number;
+          field?: FieldId;
+        }[];
         const carried = sources.filter((s) => s.carried !== undefined).map((s) => refIn(s.carried));
+        // A write-back of a constant a schema switch filled names the constant, no contribution.
+        const constant = sources.find((s) => s.kind === "schema_const");
         const content: ItemContent =
           "value" in block
             ? { kind: "value", value: block.value as never }
@@ -1332,6 +1339,9 @@ export function decodeRecords(
               : spanIn(span.valid ?? span.seen_valid),
           content,
           ...(carried.length > 0 ? { carried } : {}),
+          ...(constant !== undefined
+            ? { constSource: { sv: constant.sv as number, field: constant.field as FieldId } }
+            : {}),
           deps: (span?.deps ?? []).map(refIn),
           ...(onExistence.has(`${event}/${f}`) && block.status === "candidate"
             ? { onExistence: true as const }

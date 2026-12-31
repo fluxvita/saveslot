@@ -51,6 +51,7 @@ import {
   type SettleContent,
   type Settled,
   type SettleItem,
+  valueFrom,
 } from "./settle.ts";
 import {
   BASE_SOURCE_COLUMNS,
@@ -396,7 +397,16 @@ function itemsAfter(
         const before = row.contentGiven.get(k);
         given = before === undefined ? null : { seq: before.seq, path: before.path };
       }
-      const x: SettleItem = { event: ev.seq, target, k: idx, status, valid, content, reverted: [] };
+      const x: SettleItem = {
+        event: ev.seq,
+        target,
+        k: idx,
+        status,
+        valid,
+        content,
+        reverted: [],
+        ...valueFrom(sources ?? (ev.blocks[`sources/${target}/${idx}`] as Obj[] | undefined)),
+      };
       items.push(x);
       rowsOf.set(k, (reverted) =>
         sourceRows(

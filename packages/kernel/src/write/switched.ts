@@ -43,7 +43,7 @@ import type { ReadTx } from "../store/ports.ts";
 import { READABLE_CONTENT, rawContentOf } from "../store/readable-content.ts";
 import { takingTurns } from "../store/turns.ts";
 import type { IntervalSet } from "../time/index.ts";
-import { type PriorLog, priorDeletions, rowInputs } from "./deletion-row.ts";
+import { executedOn, type PriorLog, priorDeletions, rowInputs } from "./deletion-row.ts";
 import { WriteError } from "./errors.ts";
 import { tableShape } from "./plan.ts";
 import { type RowContext, refIn, type StoredEvent } from "./record.ts";
@@ -341,7 +341,8 @@ export function crossingsOf(
  * `crossings` with each switch's constants on the row, as a deletion's replay goes through them
  * (03-deletion «Other», the row for the constant `backfill`): as the switch's blocks record them,
  * those a pending deletion lists included, not as the source table has them now. `events`: the
- * row's, pending deletions' blocks included.
+ * row's, pending deletions' blocks included. On a row a deletion was carried out on they are not
+ * read: the switch may be on writes whose blocks it cleared, and `rowInputs` refuses such a row.
  */
 export async function withFills(
   tx: ReadTx,
@@ -353,6 +354,7 @@ export async function withFills(
   events: readonly StoredEvent[],
   prior: PriorLog,
 ): Promise<RowCrossing[]> {
+  if (executedOn(events, prior) !== undefined) return [...crossings];
   const { table } = ctx;
   const rowSeqs = events.map((e) => e.header.seq);
   const constOf = constsOf(tx, slot);

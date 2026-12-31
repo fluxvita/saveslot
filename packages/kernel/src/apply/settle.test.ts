@@ -340,3 +340,18 @@ describe("registrations", () => {
     ]);
   });
 });
+
+it("a constant written back keeps no row, also one that carries the write-back before it", () => {
+  const table = { ...EVENT, required: [] };
+  const from = (event: number) => ({ event, target: "f3" as FieldId, k: 0 });
+  const own: SettleItem = { ...item(15, "f3", v("c")), constant: true };
+  const cleared = item(20, "f3", { kind: "value", value: null });
+  const back: SettleItem = { ...item(25, "f3", v("c")), from: "schema_const" };
+  const again: SettleItem = { ...item(35, "f3", v("c")), from: from(25) };
+  expect(settle(table, [own, cleared, back, again]).rows).toEqual([]);
+  // One that carries what somebody wrote does.
+  const said = item(30, "f3", v("c"));
+  const carried: SettleItem = { ...item(35, "f3", v("c")), from: from(30) };
+  expect(settle(table, [own, said, carried]).rows).toHaveLength(1);
+  expect(settle(table, [own, { ...carried, from: from(30) }]).rows).toHaveLength(1);
+});

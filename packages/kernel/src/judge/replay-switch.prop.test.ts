@@ -18,7 +18,7 @@ import fc from "fast-check";
 import { describe, expect, it, vi } from "vitest";
 import { acrossSwitches } from "./across.ts";
 import { JudgeError } from "./errors.ts";
-import { emptyState, judgeOp } from "./judge.ts";
+import { emptyState, judgeOp, view } from "./judge.ts";
 import {
   contributionKey,
   type ItemContent,
@@ -305,6 +305,69 @@ describe("a deletion replayed through a switch gives what the reference gives", 
         );
         h.check();
       });
+});
+
+// 03-deletion «Existence of a row or entity»: written back, a schema switch's constant is still what
+// nobody said, also the second time; the same value somebody wrote is not.
+it.each([
+  ["cleared and undone", ["clear", "undo"], false],
+  ["cleared and undone twice", ["clear", "undo", "clear", "undo"], false],
+  ["cleared and written by somebody", ["clear", "write"], true],
+] as const)("a row left with a constant, %s", (_, steps, stays) => {
+  const was: TableSchema = { ...EVENT, required: [] };
+  const write = (n: number, field: string, value: string | null) => ({
+    kind: "write",
+    op: n * 10,
+    event: n * 10 + 1,
+    seen: n * 10 - 1,
+    fields: { [field]: { value, sources: [`S${n}`] } },
+    acknowledge: ["overwrite"],
+  });
+  const all = [
+    write(1, "f2", "1"),
+    ...steps.map((x, i) =>
+      x === "undo"
+        ? {
+            kind: "undo",
+            op: i * 10 + 20,
+            event: i * 10 + 21,
+            target: i * 10 + 10,
+            seen: i * 10 + 19,
+          }
+        : write(i + 2, "f3", x === "clear" ? null : "constant"),
+    ),
+  ] as unknown as Op[];
+  const { state, records, log, kept } = filledHistory(was, all, [
+    { after: 1, field: "f3" as FieldId },
+  ]);
+  expect(kept).toHaveLength(all.length);
+  const mine = replayDeletion(
+    state.table,
+    records,
+    deletedContributions(kept, new Set(["S1"]), false),
+  );
+  const deletion = { kind: "deletion", op: 100, id: "d", sources: ["S1"] } as const;
+  expect(view(mine.state).exists).toBe(stays);
+  // As releases before 0.7.2 recorded a second write-back: carried from the first.
+  const back = records.filter((r) => r.kind === "undo");
+  const carrying = records.map((r) =>
+    r !== back[1] || !("items" in r)
+      ? r
+      : {
+          ...r,
+          items: r.items.map(({ constSource: _, ...x }) => ({
+            ...x,
+            carried: [{ event: back[0]?.event as Seq, target: x.target, k: 0 }],
+          })),
+        },
+  ) as readonly OpRecord[];
+  expect(view(new RowState(state.table, carrying)).exists).toBe(true);
+  const asRecorded = new RowState(
+    state.table,
+    carrying.filter((r) => r.event !== 11),
+  );
+  expect(view(asRecorded).exists).toBe(stays);
+  expect(evaluateLog(was, [...log, deletion]).final.exists).toBe(stays);
 });
 
 /**

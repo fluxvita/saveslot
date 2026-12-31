@@ -654,7 +654,12 @@ function storedOtherwise(
     throw e;
   }
   if (given.unknown !== undefined) return undefined;
-  const stored = stateFromRecord(ctx.shape, given.records);
+  // The constants of switches are in none of the row's own events: those the replay has.
+  const filled = replayed.records.filter((r) => r.kind === "schema_switch" && r.items.length > 0);
+  const stored = stateFromRecord(
+    ctx.shape,
+    [...given.records, ...filled].sort((a, b) => a.op - b.op),
+  );
   const inEffect = (st: RowState) =>
     JSON.stringify(
       st.items

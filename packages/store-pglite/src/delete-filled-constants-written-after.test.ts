@@ -5,7 +5,27 @@
 
 import { pending, query, resolve, writeExport } from "@fluxvita/saveslot-kernel";
 import { constantsNamedForTests, unsaidDaysOffForTests } from "@fluxvita/saveslot-kernel/testing";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+/**
+ * While `on`, the log is read as releases before 0.7.2 read it: a write-back of a constant names
+ * nothing. A cancellation then gave the write-back again, though its own block said the same, and
+ * logs those releases wrote hold that block.
+ */
+const earlier = vi.hoisted(() => ({ on: false }));
+vi.mock("../../kernel/src/write/record.ts", async (original) => {
+  const real = await original<typeof import("../../kernel/src/write/record.ts")>();
+  const decodeRecords: typeof real.decodeRecords = (...args) =>
+    real
+      .decodeRecords(...args)
+      .map((r) =>
+        earlier.on && "items" in r
+          ? ({ ...r, items: r.items.map(({ constSource: _, ...x }: Any) => x) } as typeof r)
+          : r,
+      );
+  return { ...real, decodeRecords };
+});
+
 import { endsMayBeUnnamed } from "../../test-backend/src/interval-ends-off.fixture.ts";
 import {
   AMOUNT,
@@ -41,6 +61,9 @@ import {
 import { settleAgain } from "./testing/settle-again.fixture.ts";
 
 useFilledConstants();
+afterEach(() => {
+  earlier.on = false;
+});
 
 // A write whose interval nobody gave an end to ends where the constant does: the day is that of the
 // constant's own source, which the write names in the constant's place (09-event-format §3.5).
@@ -155,8 +178,9 @@ it.each([true, false])(
   T,
 );
 
-// The constant is an item's value again by an undo, a deletion cancelled since restated it, and a
-// `values.resettled` copied that block (09-event-format.md §5.14): a later deletion goes on from it.
+// The constant is an item's value again by an undo, a deletion an earlier release cancelled since
+// restated it, and a `values.resettled` copied that block (09-event-format.md §5.14): a later
+// deletion goes on from it.
 describe.each(["none", "event", "state"] as const)(
   "a constant an undo gave back, settled again since, time %s",
   (kind) => {
@@ -208,7 +232,9 @@ describe.each(["none", "event", "state"] as const)(
             acknowledge: ["overwrite"],
           });
           await w("we said back", [{ table: "budget", ...on, revert: { undo: three.seq } }]);
+          earlier.on = true;
           await end("cancelled", (await drop(THREE)).id);
+          earlier.on = false;
           expect(await shown()).toEqual(before);
 
           const op = await settleAgain(s.store, on, { actor: USER, at: now() });

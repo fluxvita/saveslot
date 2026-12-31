@@ -394,6 +394,7 @@ function carriedRequired(
     const flush = () => {
       if (run === undefined || run.by.content.kind !== "value") return;
       const ref: ItemRef = refOf(run.by);
+      const constant = state.constantOf(run.by);
       const valid = canonical(run.valid);
       out.push({
         target: f,
@@ -402,9 +403,7 @@ function carriedRequired(
         content: { kind: "value", value: run.by.content.value },
         // A value a schema switch's constant gives is written as that constant, never carried, and
         // a constant is never a dep: its block's `deps` stand for it (09-event-format §3.5, §5.7).
-        ...(run.by.schemaConst !== undefined
-          ? { constSource: run.by.schemaConst }
-          : { carried: [ref] }),
+        ...(constant !== undefined ? { constSource: constant } : { carried: [ref] }),
         deps: withoutConstants(state, carriedDeps(state, f, valid, ref, taken, cur, at)),
       });
       run = undefined;
