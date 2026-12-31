@@ -1089,11 +1089,7 @@ async function writeBacksResting(
  * The shape of an affected row this version refuses before replaying it (see the file's head):
  * `external_key`. A cancellation refuses the same.
  */
-export async function refuseRowShapes(
-  tx: ReadTx,
-  table: CompiledBaseTable,
-  id: string,
-): Promise<void> {
+export function refuseRowShapes(table: CompiledBaseTable): void {
   if (table.external_key !== undefined) {
     throw refuse("external_key", "on a table with an external key", { table: table.id });
   }
@@ -1194,7 +1190,7 @@ export async function planDeletionOf(
         reason: "inconsistent",
       });
     }
-    await refuseRowShapes(tx, table, id);
+    refuseRowShapes(table);
     // From when on the table may be referred to, by every version the slot has had: the replay
     // refuses a revoke a candidate or a no-op when written since then that takes effect
     // (`revoke_conflict_cleared`, `revoke_noop_now_effective`).
