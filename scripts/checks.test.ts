@@ -19,6 +19,7 @@ import {
   changedSince,
   changesetFileProblems,
   changesetProblem,
+  changesetsAdded,
   changesetsIn,
   noChangesetReason,
   packagesIn,
@@ -1104,6 +1105,111 @@ describe("changesets", () => {
       { path: "c.txt", status: "A" },
       { path: "d.txt", status: "A" },
     ]);
+  });
+
+  describe("before there is a pull request (--local)", () => {
+    const SCRIPT = join(REPO, "scripts/check-changesets.ts");
+    const made: string[] = [];
+    afterEach(() => {
+      for (const d of made.splice(0)) rmSync(d, { recursive: true, force: true });
+    });
+    /** A repository with a published package, `origin/main` at its first commit. */
+    function repository(main = true) {
+      const root = mkdtempSync(join(tmpdir(), "saveslot-changesets-"));
+      made.push(root);
+      const git = (...args: string[]) => execFileSync("git", args, { cwd: root, stdio: "pipe" });
+      const commit = (message: string, files: Readonly<Record<string, string | null>>) => {
+        for (const [path, text] of Object.entries(files)) {
+          mkdirSync(dirname(join(root, path)), { recursive: true });
+          if (text === null) rmSync(join(root, path));
+          else writeFileSync(join(root, path), text);
+        }
+        git("add", "-A");
+        git("-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", message);
+      };
+      git("init", "-q");
+      git("config", "user.name", "Robin");
+      git("config", "user.email", "robin@example.com");
+      commit("chore: start", {
+        "packages/kernel/package.json": '{ "name": "@fluxvita/saveslot-kernel" }',
+      });
+      if (main) git("update-ref", "refs/remotes/origin/main", "HEAD");
+      const run = (env: Readonly<Record<string, string>> = {}) => {
+        const {
+          CI: _ci,
+          SAVESLOT_CI_BASE: _b,
+          SAVESLOT_CI_TITLE: _t,
+          SAVESLOT_CI_BODY: _y,
+          ...rest
+        } = process.env;
+        const r = spawnSync(process.execPath, [SCRIPT, "--local"], {
+          cwd: root,
+          encoding: "utf8",
+          env: { ...rest, ...env },
+        });
+        return { status: r.status, said: `${r.stdout}${r.stderr}` };
+      };
+      return { root, commit, run };
+    }
+    const SRC = { "packages/kernel/src/a.ts": "export const a = 1;\n" };
+    const SET = '---\n"@fluxvita/saveslot-kernel": patch\n---\n\nText.\n';
+
+    it("refuses a fix without one, whichever commit it is, and passes once a commit adds it", () => {
+      const { commit, run } = repository();
+      expect(run().status).toBe(0);
+      commit("fix(kernel): a", SRC);
+      commit("test: more", { "packages/kernel/src/a.test.ts": "" });
+      expect(run()).toMatchObject({
+        status: 1,
+        said: expect.stringContaining("adds no changeset"),
+      });
+      commit("chore: say it", { ".changeset/a.md": SET });
+      expect(run()).toEqual({ status: 0, said: "Changesets OK.\n" });
+    });
+
+    it("asks nothing of a refactor alone, and asks when a fix comes with it", () => {
+      const { commit, run } = repository();
+      commit("refactor(kernel): a", SRC);
+      commit("fix: a test", { "packages/kernel/src/b.test.ts": "" });
+      // The fix is of a test only, but the change is judged whole, as a pull request is.
+      expect(run().status).toBe(1);
+      const other = repository();
+      other.commit("refactor(kernel): a", SRC);
+      expect(other.run().status).toBe(0);
+    });
+
+    it("takes the line that says why there is none from a commit's message, or from a description", () => {
+      const { commit, run } = repository();
+      commit("fix(kernel): a", SRC);
+      expect(run({ SAVESLOT_CI_BODY: "Text.\n\nNo changeset: nobody sees it" }).status).toBe(0);
+      commit("chore: b\n\nNo changeset: nobody sees it", {});
+      expect(run().status).toBe(0);
+    });
+
+    it("passes a release, which takes out the changesets its commits brought", () => {
+      const { root, commit, run } = repository();
+      commit("fix(kernel): a", { ...SRC, ".changeset/0.7.1/a.md": SET });
+      commit("chore(release): 0.7.1", { ".changeset/0.7.1/a.md": null });
+      expect(run().status).toBe(0);
+      expect(changesetsAdded(root, "origin/main")).toEqual([
+        { path: ".changeset/0.7.1/a.md", status: "A" },
+      ]);
+    });
+
+    it("checks nothing in CI, nor without origin/main, and says so", () => {
+      const { commit, run } = repository();
+      commit("fix(kernel): a", SRC);
+      expect(run({ CI: "true" })).toMatchObject({
+        status: 0,
+        said: expect.stringContaining("not checked here"),
+      });
+      const alone = repository(false);
+      alone.commit("fix(kernel): a", SRC);
+      expect(alone.run()).toMatchObject({
+        status: 0,
+        said: expect.stringContaining("no origin/main"),
+      });
+    });
   });
 
   describe("each changeset added or changed", () => {

@@ -35,8 +35,8 @@
     "dco": "node scripts/check-dco.ts",
     "mr-title": "node scripts/check-mr-title.ts",
     "terms": "node scripts/check-forbidden-terms.ts",
-    "check": "pnpm typecheck && pnpm lint && pnpm test:unit && pnpm test:prop && pnpm deps && pnpm docs:links && pnpm docs:json && pnpm docs:translations && pnpm docs:claims && pnpm docs:spec-refs && pnpm conflict-markers && pnpm company-name && pnpm product-name",
-    "check:static": "pnpm typecheck && pnpm shared && pnpm lint && pnpm deps && pnpm docs:links && pnpm docs:json && pnpm docs:translations && pnpm docs:claims && pnpm docs:spec-refs && pnpm conflict-markers && pnpm company-name && pnpm product-name",
+    "check": "pnpm typecheck && pnpm lint && pnpm test:unit && pnpm test:prop && pnpm deps && pnpm docs:links && pnpm docs:json && pnpm docs:translations && pnpm docs:claims && pnpm docs:spec-refs && pnpm changesets:check --local && pnpm conflict-markers && pnpm company-name && pnpm product-name",
+    "check:static": "pnpm typecheck && pnpm shared && pnpm lint && pnpm deps && pnpm docs:links && pnpm docs:json && pnpm docs:translations && pnpm docs:claims && pnpm docs:spec-refs && pnpm changesets:check --local && pnpm conflict-markers && pnpm company-name && pnpm product-name",
     "ci:resources": "node scripts/ci-resources.ts",
     "clean": "tsc -b --clean",
     "changeset": "changeset"

@@ -100,13 +100,15 @@ The counts grow as the code does; what matters is that every step passes and the
 
 None of them needs a database or the network.
 
-CI runs `pnpm check`, split into three jobs (`check:static`, `test:unit`, `test:prop`), and, on a pull request, three more checks that you can run locally:
+CI runs `pnpm check`, split into three jobs (`check:static`, `test:unit`, `test:prop`), and, on a pull request, more checks that you can run locally:
 
 | Command | What it verifies |
 |---|---|
 | `pnpm dco` | Every commit in `origin/main..HEAD` is signed off by its author |
 | `pnpm mr-title "<title>"` | The pull request title is a Conventional Commit |
 | `pnpm terms` | Code and the spec cite spec sections, not internal ruling numbers. The project's term list is not in the repository, so a local run prints a warning and skips that part |
+
+A pull request titled `fix`, `feat` or `perf` that changes the source of a published package also needs a changeset, or a line `No changeset: <reason>` in its description. `pnpm check:static` looks for it before there is a pull request, by the titles of the commits in `origin/main..HEAD`; there the line may be in a commit's message.
 
 CI also scans the commits for secrets with gitleaks. On a pull request that changes connector-core or connector-ts it runs connector-core's tests on PostgreSQL (`pnpm test:postgres:connector-core`). After a merge it also runs `pnpm test:postgres`; every night, and on a release branch, also `pnpm check` on Node 26. When a pull request changes nothing but documents (the Markdown, image, JSON and YAML files under `docs/`, changesets, the Markdown files at the root, the examples under `examples/`) and the web packages (`packages/web` and `packages/ui`, except their `package.json`), only the unit and property tests that can read what changed run: the tests that read documents, the web packages' own, those of the packages that depend on them, and the tests elsewhere that read their files. `scripts/doc-tests.ts` lists the first and the last, and a test that reads a document or a web package and is not on its list fails in CI. With any other file changed, everything runs.
 
