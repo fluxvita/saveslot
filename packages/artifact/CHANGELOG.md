@@ -1,5 +1,14 @@
 # @fluxvita/saveslot-artifact
 
+## 0.7.1
+
+### Patch Changes
+
+- 99c49f9: The server keeps one link for each Artifact, and its owner can make the Artifact public and stop. New operations: `artifact.link`, `artifact.reset_link`, `artifact.publish` (all three from the web viewer only; another user session is answered `insufficient_scope` with `required_scope: "web_session"` and the address of the sharing dialog) and `artifact.unpublish`. `artifact.shares` also gives the link, who can open it and how the public one stands.
+- Updated dependencies [99c49f9]
+- Updated dependencies [99c49f9]
+  - @fluxvita/saveslot-contract-core@0.7.1
+
 ## 0.7.0
 
 ### Minor Changes
