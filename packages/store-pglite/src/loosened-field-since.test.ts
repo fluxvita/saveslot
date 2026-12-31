@@ -24,6 +24,7 @@ import {
   end,
   entity,
   finish,
+  HOW,
   type Kind,
   now,
   type Op,
@@ -31,6 +32,7 @@ import {
   s,
   same,
   say,
+  shown,
   start,
   T,
   text,
@@ -319,6 +321,56 @@ describe.each(["none", "event", "state"] as const)(
       },
       T,
     );
+    // The row went by the definition of then, which leaves no first creation registered. What gives
+    // it back by the definition of now registers one: a cancellation, or another deletion.
+    it.each(["a cancellation", "another deletion"] as const)(
+      "registers the first creation of a row %s gives back once its field is optional",
+      async (by) => {
+        const registered = async () =>
+          (
+            await rows(
+              `SELECT c.body FROM row_origins o JOIN log_events b ON b.seq = o.origin_seq
+               JOIN log_events e ON e.op = b.op JOIN log_content c ON c.seq = e.seq AND c.path = 'text'`,
+            )
+          ).map((x) => /said \w+/.exec(x.body)?.[0]);
+        const read = async () =>
+          ((await query(s.store, ctx(), { table: "budget" } as never)) as Any).rows as Any[];
+        const MORE = text("more");
+        await draft([budget([AMOUNT, NOTE, MORE], kind as Kind)]);
+        const one = await w("said one", [
+          { ...op({}, "amount", "a1"), intent: "insert", evidence_by_field: undefined },
+        ]);
+        const { target } = one.ops[0];
+        const at = (ver: string) => ({ ...target, ver, intent: "update" });
+        const two = await w("said two", [op(at(one.ops[0].ver), "note", "n2")]);
+        await w("said three", [op(at(two.ops[0].ver), "more", "m3")]);
+        expect(await registered()).toEqual(["said one"]);
+
+        const cancelled = by === "a cancellation" ? await drop("said three") : undefined;
+        const first = await drop("said one");
+        expect(await read()).toEqual([]);
+        expect(await registered()).toEqual([]);
+        await draft([budget([LOOSE, NOTE, MORE], kind as Kind)]);
+        expect(await read()).toEqual([]);
+        expect(await registered()).toEqual([]);
+
+        const other = cancelled ?? (await drop("said three"));
+        if (cancelled !== undefined) await end("cancelled", cancelled.id);
+        const back = await read();
+        expect(back).toHaveLength(1);
+        expect(back[0].values).toMatchObject({ note: "n2" });
+        expect(await registered()).toEqual(["said two"]);
+        await same();
+
+        await end("cancelled", first.id);
+        expect(await registered()).toEqual(["said one"]);
+        if (cancelled === undefined) await end("cancelled", other.id);
+        expect(await registered()).toEqual(["said one"]);
+        expect((await read())[0].values).toMatchObject({ amount: "a1", note: "n2", more: "m3" });
+        await same();
+      },
+      T,
+    );
     // The mark moves off a write that still stands where the definition of now makes an earlier one
     // the first creation: `undo`, asked once no deletion on the row is pending, goes by the same.
     it.each([
@@ -422,6 +474,111 @@ describe.each(["none", "event", "state"] as const)(
     );
   },
 );
+
+// The key's fields stay required, so what the definition of now makes of a write that lost another
+// field to a deletion is what changes: here one that gave the key on days of its own.
+describe("an entity of a table with an entity key, its other required field made optional", () => {
+  const FOOD = { category: "food" };
+  const keyed = (amount: Op) => ({
+    ...budget([text("category", { required: true }), amount, text("note")]),
+    entity_key: ["category"],
+  });
+  const read = async () =>
+    ((await query(s.store, ctx(), { table: "budget" } as never)) as Any).rows as Any[];
+  const say = async (words: string, op: Op, more: readonly string[] = []) => {
+    const [e] = await read();
+    return w(
+      words,
+      [
+        {
+          table: "budget",
+          intent: "update",
+          entity_key: FOOD,
+          ...(e === undefined ? {} : { ver: e.ver }),
+          ...op,
+        },
+      ],
+      USER,
+      [words, ...more].map((x) => ({ kind: "user_message", text: x })),
+    );
+  };
+  /** What the write registered as the first creation cites first. */
+  const registered = async () =>
+    (
+      await rows(
+        `SELECT c.body FROM row_origins o JOIN log_events b ON b.seq = o.origin_seq
+         JOIN log_events e ON e.op = b.op JOIN log_content c ON c.seq = e.seq AND c.path = 'text'
+         ORDER BY e.seq`,
+      )
+    ).map((x) => /said \w+/.exec(x.body)?.[0]);
+  /** The first gives key and amount from March; the second both in January, each by its own source. */
+  const begun = async () => {
+    await draft([keyed(AMOUNT)]);
+    await say("said one", { valid_from: "2026-03-25", set: { amount: "a1" } });
+    await say(
+      "said key",
+      {
+        valid_from: "2026-01-01",
+        valid_to: "2026-02-01",
+        set: { ...FOOD, amount: "a2" },
+        evidence_by_field: { category: [0], valid: [0], amount: [1] },
+      },
+      ["said amount"],
+    );
+  };
+
+  it.each(HOW)(
+    "registers the write that still gives the key once the one marked is taken (%s)",
+    async (how) => {
+      await begun();
+      await say("said three", {
+        valid_from: "2026-05-01",
+        valid_to: "2026-06-01",
+        set: { note: "n3" },
+      });
+      expect(await registered()).toEqual(["said one"]);
+      const amount = await drop("said amount");
+      expect(await registered()).toEqual(["said one"]);
+      await draft([keyed(LOOSE)]);
+      const one = await drop("said one");
+      expect((await registered())[0]).toBe("said key");
+      await same();
+      await end(how, one.id);
+      expect((await registered())[0]).toBe(how === "cancelled" ? "said one" : "said key");
+      await end(how, amount.id);
+      expect((await registered())[0]).toBe(how === "cancelled" ? "said one" : "said key");
+      await same();
+    },
+    T,
+  );
+
+  it.each(["a cancellation", "another deletion"] as const)(
+    "registers the write that gives the key where %s gives the entity back",
+    async (by) => {
+      await begun();
+      await say("said note", { valid_from: "2026-03-25", set: { note: "n3" } });
+      const cancelled = by === "a cancellation" ? await drop("said note") : undefined;
+      const amount = await drop("said amount");
+      const one = await drop("said one");
+      // No write left gives key and amount both, as the definition of then asks.
+      expect(await read()).toEqual([]);
+      expect(await registered()).toEqual([]);
+      await draft([keyed(LOOSE)]);
+      expect(await registered()).toEqual([]);
+      if (cancelled === undefined) await drop("said note");
+      else await end("cancelled", cancelled.id);
+      expect((await registered())[0]).toBe("said key");
+      expect(await shown()).toHaveLength(1);
+      await same();
+      await end("cancelled", one.id);
+      expect((await registered())[0]).toBe("said one");
+      await end("cancelled", amount.id);
+      expect((await registered())[0]).toBe("said one");
+      await same();
+    },
+    T,
+  );
+});
 
 describe("the cells of an entity settled since its field was made optional", () => {
   const NO_VALUE = "rec_to IS NULL AND field_id = 'f2' AND no_value";
