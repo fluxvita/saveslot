@@ -364,6 +364,12 @@ export class RowState {
   /** Each field's conflict unit. */
   readonly unitOf: ReadonlyMap<FieldId, readonly FieldId[]>;
 
+  /**
+   * The write marked as the first creation when the row was read (`row_origins`); a state made from
+   * this one has the same. Set by who reads the row; not there in a replay.
+   */
+  marked: Seq | undefined;
+
   /** Items not in the records: a tentative judgement being tried. */
   private readonly extra: readonly Item[];
 
@@ -402,6 +408,7 @@ export class RowState {
   ) {
     this.table = table;
     this.records = records;
+    this.marked = from?.marked;
     this.extra = extra;
     this.extraRegs = extraRegs;
     const base = from?.follows === true && from.extra.length === 0 ? from : undefined;
@@ -465,6 +472,19 @@ export class RowState {
         added.flatMap((x) => x.valid),
       );
     }
+  }
+
+  /**
+   * The first creation, for whether an `undo` may take it back: the write marked, which a schema
+   * change leaves as it was (03-deletion «First-creation mark (recomputed)»). Without a mark, or
+   * where nothing of the write marked is in effect (a deletion by a release before 0.7.2 could
+   * leave the mark on a write it took), the earliest write that is one by the definition of now.
+   */
+  creation(): Seq | undefined {
+    const { marked } = this;
+    if (marked !== undefined && this.items.some((x) => x.event === marked && effective(x.status)))
+      return marked;
+    return this.records.find((r) => r.kind === "write" && givesFirstCreation(this, r.event))?.event;
   }
 
   /** The state with one more record, going on from what this one worked out. */

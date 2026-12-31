@@ -39,7 +39,6 @@ import type {
 import { uniqueRefs } from "./resolve.ts";
 import {
   effective,
-  givesFirstCreation,
   type Item,
   type Limit,
   later,
@@ -645,10 +644,8 @@ export function judgeUndo(state: RowState, u: UndoInput): RevertOutcome & { befo
     );
   }
   // The first creation cannot be undone: revoke instead (04-write-and-read «What write n is»).
-  const created = state.records.find(
-    (x) => x.kind === "write" && givesFirstCreation(state, x.event),
-  );
-  if (created !== undefined && created.op === m) {
+  const creation = state.creation();
+  if (creation !== undefined && targets.some((x) => x.event === creation)) {
     throw new JudgeError("invalid_argument", "the first creation cannot be undone; revoke it", {
       reason: "undo_target",
       param: "revert/undo",

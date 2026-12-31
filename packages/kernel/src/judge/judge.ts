@@ -237,7 +237,9 @@ export function judgeOp(
   // Event and timeless tables have no business time: no item there comes from other contributions'
   // dates, so none has `deps` (09 §3.5: only an item with an interval carries them).
   if (!state.isState) judgement = { ...judgement, record: withoutDeps(judgement.record) };
-  return { judgement, state: new RowState(state.table, [...state.records, judgement.record]) };
+  const after = new RowState(state.table, [...state.records, judgement.record]);
+  after.marked = state.marked;
+  return { judgement, state: after };
 }
 
 /** An overwritten stretch as the log keeps it (09 §5.7 `ack/<j>`). */

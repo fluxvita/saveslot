@@ -363,13 +363,17 @@ export async function rowTable(tx: ReadTx, row: string): Promise<string | undefi
   return r.rows[0]?.table_id;
 }
 
-/** The write that first created a row or entity, as registered (`row_origins`). */
-export async function registeredCreation(tx: ReadTx, row: string): Promise<Seq | undefined> {
-  const r = await tx.query<{ origin_seq: unknown }>(
-    "SELECT origin_seq FROM row_origins WHERE row_id = $1",
+/** The table a row or entity was created in, and the write that did, as registered (`row_origins`). */
+export async function registeredRow(
+  tx: ReadTx,
+  row: string,
+): Promise<{ readonly table: string; readonly creation: Seq } | undefined> {
+  const r = await tx.query<{ table_id: string; origin_seq: unknown }>(
+    "SELECT table_id, origin_seq FROM row_origins WHERE row_id = $1",
     [row],
   );
-  return r.rows[0] === undefined ? undefined : (Number(r.rows[0].origin_seq) as Seq);
+  const x = r.rows[0];
+  return x === undefined ? undefined : { table: x.table_id, creation: Number(x.origin_seq) as Seq };
 }
 
 /**
