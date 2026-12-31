@@ -3,8 +3,9 @@
 // switch»; 09-event-format §4.5, §5.7): rows inserted, corrected, revoked and undone; two fields
 // each filled by a switch, by this version or as a release before 0.7.3 did it, which left the
 // derived tables as they were; the field made optional again; deletions carried out, cancelled or
-// left waiting beside others. After every deletion and what ends it: each derived table is what its
-// rule gives, the log replays and imports to the same, and nothing deleted is in any table.
+// left waiting beside others. After every deletion and what ends it: the log replays and imports to
+// the same, and nothing deleted is in any table; and once one took something of a row, each derived
+// table is what its rule gives, until another such switch.
 //
 // The tables are of the kinds whose derived tables are stored; those of a state table are computed
 // when read (delete-filled-histories.prop.test.ts has its histories). Fictional data.
@@ -26,6 +27,7 @@ import {
   holding,
   type Op,
   preview,
+  rows,
   s,
   same,
   startOver,
@@ -124,6 +126,8 @@ const FIXED: readonly (readonly Step[])[] = [
     { ...plain, how: "delete", ends: "later" },
     { ...plain, how: "delete", ends: "later" },
   ],
+  // What asked for a revoke deleted: it takes nothing of a row, and the table stays behind.
+  [plain, plain, fill, { ...plain, how: "revoke" }, { ...plain, how: "delete", at: 2 }],
   // Filled by this version.
   [plain, plain, { ...fill, old: false }, { ...plain, how: "delete" }],
 ];
@@ -186,9 +190,10 @@ const history = async (kind: "none" | "event", steps: readonly Step[]) => {
   const live = async (): Promise<Any[]> =>
     ((await query(s.store, ctx(), { table: "budget" } as never)) as Any).rows;
   const waiting: { id: string; of: (typeof written)[number] }[] = [];
+  /** A table is behind from a switch before 0.7.3 until the next deletion that takes from a row. */
+  let leftBehind = false;
   const right = async () => {
-    // A table is behind from a switch before 0.7.3 until the next deletion on its base table.
-    expect(await checkDerived(s.store, { limitMs: 60_000 })).toBe("right");
+    if (!leftBehind) expect(await checkDerived(s.store, { limitMs: 60_000 })).toBe("right");
     await same();
     expect(await holding(written.filter((x) => x.gone).flatMap((x) => x.marks))).toEqual([]);
   };
@@ -198,7 +203,6 @@ const history = async (kind: "none" | "event", steps: readonly Step[]) => {
     count(how);
     await right();
   };
-  let leftBehind = false;
   const take = async (x: Step) => {
     j++;
     if (x.how === "insert") {
@@ -255,8 +259,16 @@ const history = async (kind: "none" | "event", steps: readonly Step[]) => {
     const of = alive[x.at % Math.max(1, alive.length)];
     if (of === undefined) return;
     const d = await confirm(await preview(of.words), `dc_${j}`);
-    if (leftBehind) count("deleted where a table was left behind");
-    leftBehind = false;
+    // Deleting what asked for a revoke or an undo takes the words alone, and nothing of a row.
+    const [listed] = await rows(
+      "SELECT body FROM log_content WHERE path = 'positions' ORDER BY seq DESC LIMIT 1",
+    );
+    const takes = (JSON.parse(listed.body) as { path: string }[]).some(
+      (y) => !["idempotency", "task", "text", "summary"].includes(y.path),
+    );
+    if (leftBehind)
+      count(takes ? "deleted where a table was left behind" : "nothing of a row deleted there");
+    leftBehind &&= !takes;
     waiting.push({ id: d.deletion.id, of });
     await right();
     if (x.ends !== "later") await finish(x.ends, waiting.pop() as (typeof waiting)[number]);
@@ -281,7 +293,13 @@ it.each(["none", "event"] as const)(
     // One counterexample run again reaches what it reaches.
     if (process.env["PROP_PATH"]) return;
     expect(byFixed["refused"] ?? 0).toBe(0);
-    for (const k of ["deleted where a table was left behind", "filled", "executed", "cancelled"])
+    for (const k of [
+      "deleted where a table was left behind",
+      "nothing of a row deleted there",
+      "filled",
+      "executed",
+      "cancelled",
+    ])
       expect(byFixed[k] ?? 0, `${k}, by the fixed histories`).toBeGreaterThan(0);
   },
 );
