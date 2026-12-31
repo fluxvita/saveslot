@@ -1327,6 +1327,8 @@ export async function appendDeletion(
   readonly items: readonly ItemEventsOut[];
   /** The derived writes appended after it (./deletion-derived.ts). */
   readonly derived: readonly DerivedWrite[];
+  /** The derived tables not computed in full (./deletion-derived.ts `DerivedAround`). */
+  readonly behind: readonly string[];
 }> {
   const listed = plan.rows.filter((r) => r.result.result.listed);
   const items = plan.itemEvents(d.newId);
@@ -1361,13 +1363,14 @@ export async function appendDeletion(
   let seq: Seq | undefined;
   // The derived writes after the deletion and its items (09 §4.4), for every partition an
   // affected row falls in before or after (./deletion-derived.ts).
-  const { derived } = await refreshDerivedAround(
+  const { derived, behind } = await refreshDerivedAround(
     tx,
     {
       schema: plan.schema,
       rows: plan.rows.map((r) => ({ table: r.table.id as TableId, row: r.id })),
       actor: d.actor,
       newPartitionId: d.newPartitionId ?? (() => `p_${randomCrockford(16)}` as PartitionId),
+      failWhole: plan.asked,
     },
     async () => {
       const op = await appendOperation(tx, {
@@ -1399,7 +1402,7 @@ export async function appendDeletion(
       return op;
     },
   );
-  return { seq: seq as Seq, items, derived };
+  return { seq: seq as Seq, items, derived, behind };
 }
 
 /** The deletion ID of a trial, rolled back: never in the log. */

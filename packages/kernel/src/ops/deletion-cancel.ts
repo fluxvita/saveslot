@@ -80,7 +80,7 @@ import { recordsAsGiven } from "../write/row-as-given.ts";
 import { crossingsOf, withFills } from "../write/switched.ts";
 import type { OpsContext } from "./context.ts";
 import { itemVerOf, verOf, versionsAt } from "./deletion.ts";
-import { refreshDerivedAround } from "./deletion-derived.ts";
+import { type DerivedBehindListener, refreshDerivedAround } from "./deletion-derived.ts";
 import {
   type CancellationItemsOut,
   cancellationItemEventsOf,
@@ -827,6 +827,8 @@ interface CancellationHead {
 interface AppendedCancellation {
   readonly seq: Seq;
   readonly derived: readonly DerivedWrite[];
+  /** The derived tables not computed in full (./deletion-derived.ts `DerivedAround`). */
+  readonly behind: readonly string[];
 }
 
 /**
@@ -912,13 +914,14 @@ async function appendOnce(
     blocks,
   ]);
   let seq: Seq | undefined;
-  const { derived } = await refreshDerivedAround(
+  const { derived, behind } = await refreshDerivedAround(
     tx,
     {
       schema: plan.schema,
       rows: plan.rows.map((r) => ({ table: r.table.id as TableId, row: r.id })),
       actor: d.actor,
       newPartitionId: d.newPartitionId ?? (() => `p_${randomCrockford(16)}` as PartitionId),
+      failWhole: false,
     },
     async () => {
       const op = await appendOperation(tx, {
@@ -953,7 +956,7 @@ async function appendOnce(
       return op;
     },
   );
-  return { seq: seq as Seq, derived };
+  return { seq: seq as Seq, derived, behind };
 }
 
 /**
@@ -1188,10 +1191,11 @@ export async function cancelDeletion(
     /** Told when the high water mark could not be advanced after the commit (`AfterCommit`). */
     readonly onHighWaterError?: ((error: unknown) => void) | undefined;
     readonly onRowsSettledAgain?: SettledAgainListener | undefined;
+    readonly onDerivedBehind?: DerivedBehindListener | undefined;
   } & RegistryRefusal,
 ): Promise<CancelReceipt> {
   const key: RequestKey = requestKeyOf(ctx.actor, ctx.task, input.request);
-  const { receipt, cancelled, effect, settledAgain } = await store.write(
+  const { receipt, cancelled, effect, settledAgain, derivedBehind } = await store.write(
     async (
       tx,
     ): Promise<{
@@ -1199,6 +1203,7 @@ export async function cancelDeletion(
       effect: CallEffect;
       cancelled?: DeletionRow;
       settledAgain?: { slot: string; rows: number };
+      derivedBehind?: { slot: string; tables: readonly string[] };
     }> => {
       const d = await deletionRow(tx, input.id);
       // 1. Not there, or in a slot the caller does not see whole (a deletion is the slot's), or a
@@ -1239,7 +1244,7 @@ export async function cancelDeletion(
       const plan = await planCancellation(tx, d).catch((e: unknown) => {
         throw stillCarriedOut(e, d.dueAt);
       });
-      const { seq, derived, settledAgain } = await appendCancellation(tx, plan, {
+      const { seq, derived, behind, settledAgain } = await appendCancellation(tx, plan, {
         actor: ctx.actor,
         now: ctx.now,
         head: { ...key.block, ...(ctx.task !== null ? { task: ctx.task } : {}) },
@@ -1281,11 +1286,13 @@ export async function cancelDeletion(
         },
         cancelled: d,
         ...(settledAgain > 0 ? { settledAgain: { slot: plan.slot, rows: settledAgain } } : {}),
+        ...(behind.length > 0 ? { derivedBehind: { slot: plan.slot, tables: behind } } : {}),
         effect: { effect: "appended", seq, restores: rc },
       };
     },
   );
   if (settledAgain !== undefined) input.onRowsSettledAgain?.(settledAgain);
+  if (derivedBehind !== undefined) input.onDerivedBehind?.(derivedBehind);
   if (cancelled !== undefined) {
     await registerCancelled(anchor, ctx.tenant as TenantId, cancelled.id, ctx.now, input);
     await advanceToEnd(store, anchor, ctx.tenant as TenantId, input);

@@ -856,7 +856,11 @@ async function readDerived(
       else {
         // Only the evaluation (its query and decoding) failing on the data is the recomputation's
         // error; reading the derived table or its partitions above fails as it does.
+        // A deletion that could not be refused, or a cancellation, empties a group the rule fails on
+        // (09 §5.7): here too it has no row. A failed statement is undone for that, and only then.
+        const mayFail = target["emptied"] === true && (await undoes(tx, ev.header["op"] as Seq));
         try {
+          if (mayFail) await tx.query("SAVEPOINT emptied_group");
           const q = e.partition(key);
           const rows = await evaluating(async () => {
             const out: DerivedRow[] = [];
@@ -868,9 +872,11 @@ async function readDerived(
           });
           recomputed = { rows };
         } catch (x) {
-          if (x instanceof RuleEvaluationError) recomputed = { error: x.message };
-          else throw x;
+          if (!(x instanceof RuleEvaluationError)) throw x;
+          if (mayFail) await tx.query("ROLLBACK TO SAVEPOINT emptied_group");
+          recomputed = mayFail ? { rows: [] } : { error: x.message };
         }
+        if (mayFail) await tx.query("RELEASE SAVEPOINT emptied_group");
         if (taken !== undefined && !sameRows(taken.rows, recomputed)) {
           throw new ApplyError(
             "inconsistent",
@@ -917,6 +923,12 @@ async function readDerived(
         ])
       ).rows.length > 0,
   };
+}
+
+/** Whether operation `op` is a deletion's confirmation or cancellation. */
+async function undoes(tx: ReadTx, op: Seq): Promise<boolean> {
+  const r = await tx.query<{ type: string }>("SELECT type FROM log_events WHERE seq = $1", [op]);
+  return ["deletion.confirmed", "deletion.cancelled"].includes(r.rows[0]?.type ?? "");
 }
 
 type FieldValueOf = DerivedRow["key"][number];

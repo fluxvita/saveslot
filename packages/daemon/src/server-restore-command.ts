@@ -195,6 +195,8 @@ async function restoreHeld(
         }),
       onRowsSettledAgain: (x) =>
         warn("rows_settled_again", { tenant, slot: x.slot, rows: String(x.rows) }),
+      onDerivedBehind: (x) =>
+        warn("derived_tables_behind", { tenant, slot: x.slot, tables: x.tables.join(",") }),
       onAppStorage: (app) => warn("app_storage_layer", layerFields(tenant, app)),
     });
     if ("user" in target) io.out(TEXTS.server.restoringAccount(target.user, tenant));

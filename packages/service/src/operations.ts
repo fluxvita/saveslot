@@ -1567,6 +1567,12 @@ async function operate(o: RunOperation): Promise<unknown> {
                   slot: x.slot,
                   rows: String(x.rows),
                 }),
+              onDerivedBehind: (x) =>
+                o.warn("derived_tables_behind", {
+                  tenant: o.tenant.tenant,
+                  slot: x.slot,
+                  tables: x.tables.join(","),
+                }),
               // A decision in the item's user_session_only is refused to the web viewer's session
               // as an operation outside its set (13-web-viewer/02-sessions §3).
               ...(o.web === true ? { usersOnlyRefused: outsideWebSet } : {}),

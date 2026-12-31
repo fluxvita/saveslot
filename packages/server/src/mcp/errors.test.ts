@@ -163,22 +163,6 @@ describe("refusals as text: what the samples do not show", () => {
     expect(say()).not.toContain("pending_resolve");
   });
 
-  // 07-scope-v1 §7 `schema_const`, over a derived table: what to run first. Of a row, the general step.
-  it("a deletion refused over a derived table that is behind: put it right first", () => {
-    const say = (more: Record<string, unknown>) =>
-      text({
-        code: "not_in_this_version",
-        reason: "not_implemented",
-        kind: "schema_const",
-        message: "m",
-        ...more,
-      });
-    expect(say({ table: "t2" }).split("\n").at(-1)).toBe(
-      "Nothing was deleted. Tell the user: a derived table that reads this data was not brought up to date when a schema change filled in a value, so it has to be put right first. They can run saveslot verify --repair, which shows what it would change and asks; then preview the deletion again.",
-    );
-    expect(say({ row: "r_1" })).not.toContain("verify --repair");
-  });
-
   // 07-scope-v1 §7 `item_numbered_anew`: which operation's sources to delete as well.
   it("a deletion refused over an undo: what to delete with it, on the user's word", () => {
     const say = (more: Record<string, unknown>) =>

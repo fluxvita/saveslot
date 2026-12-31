@@ -14,10 +14,11 @@ import type {
   Seq,
 } from "@fluxvita/saveslot-contract-core";
 import { baseTableDdl } from "../apply/index.ts";
-import { filledBySwitch, fillWrites } from "../derive/index.ts";
+import { type DerivedWrite, derivedWrites, filledBySwitch, fillWrites } from "../derive/index.ts";
 import type { NewEvent } from "../log/index.ts";
-import { type RecomputedPartition, RuleEvaluationError } from "../rules/index.ts";
+import { computedAtRead, type RecomputedPartition, RuleEvaluationError } from "../rules/index.ts";
 import type { ReadTx, Tx } from "../store/ports.ts";
+import { fillsFollowed } from "./filled-rows.ts";
 import { randomCrockford } from "./ids.ts";
 
 /** An error of `schema_draft`, by contract error code (04-contract-types §9). */
@@ -245,16 +246,58 @@ async function fillOf(
       if (e instanceof RuleEvaluationError) throw new FillFailed(t);
       throw e;
     }
-    for (const w of writes)
-      out.push({
-        type: "write.derived",
-        slot: to.slot,
-        blocks: {
-          target: w.target as never,
-          ...(w.key !== undefined ? { key: w.key as never } : {}),
-          ...(w.checksum !== undefined ? { checksum: w.checksum as never } : {}),
-        },
-      });
+    out.push(...writes.map((w) => derivedEvent(to, w)));
   }
   return { events: out, recomputed };
+}
+
+const derivedEvent = (to: CompiledSchema, w: DerivedWrite): NewEvent => ({
+  type: "write.derived",
+  slot: to.slot,
+  blocks: {
+    target: w.target as never,
+    ...(w.key !== undefined ? { key: w.key as never } : {}),
+    ...(w.checksum !== undefined ? { checksum: w.checksum as never } : {}),
+  },
+});
+
+/**
+ * The derived writes of a switch from `from` to `to` for the stored derived tables whose rule it
+ * leaves as it is and reads a field the switch gave a constant (`filled`, by table; 09 §4.5): each
+ * computed whole on the base tables as the switch leaves them, a write for each partition whose row
+ * changes. Call it with the switch applied. Throws `FillFailed` where a rule fails on them.
+ */
+export async function switchFollow(
+  tx: ReadTx,
+  from: CompiledSchema,
+  to: CompiledSchema,
+  filled: ReadonlyMap<string, ReadonlySet<string>>,
+  switchedSeq: number,
+  recomputed: Map<PartitionId, RecomputedPartition>,
+): Promise<NewEvent[]> {
+  const out: NewEvent[] = [];
+  if (!fillsFollowed()) return out;
+  const anew = new Set(filledBySwitch(from, to).map((t) => t.id));
+  for (const t of to.tables) {
+    if (t.kind !== "derived" || computedAtRead(t) || anew.has(t.id)) continue;
+    if (!t.rule.depends_on.some((d) => filled.get(d.table)?.has(d.field) === true)) continue;
+    let writes: DerivedWrite[];
+    try {
+      writes = await derivedWrites({
+        query: (sql, params) => tx.query<Record<string, unknown>>(sql, params as never),
+        schema: to,
+        tables: new Set([t.id]),
+        // The base tables it reads as changed, no group named: recomputed whole.
+        changes: t.rule.depends_on.map((d) => ({ table: d.table, row: "", fields: [] })),
+        newPartitionId: () => `p_${randomCrockford(16)}` as PartitionId,
+        readPos: switchedSeq as Seq,
+        recomputed,
+      });
+    } catch (e) {
+      if (e instanceof RuleEvaluationError) throw new FillFailed(t);
+      throw e;
+    }
+    out.push(...writes.map((w) => derivedEvent(to, w)));
+  }
+  return out;
 }
