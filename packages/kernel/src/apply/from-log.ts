@@ -44,6 +44,8 @@ interface Settler {
   readonly by: CompiledBaseTable;
   /** A `values.resettled`: the fields it lists, whose cells it all opens anew (09 §5.14). */
   readonly fields?: readonly string[];
+  /** A deletion or cancellation at `v` = 1: it put values back as the blocks have them (09 §5.9). */
+  readonly asInBlocks?: true;
 }
 
 /** A row as the log gives it, and what makes its tables that. */
@@ -58,6 +60,19 @@ export interface RowFromLog extends RowOf {
 }
 
 const lastOf = (d: Pick<RowFromLog, "settlers">) => d.settlers.at(-1) as Settler;
+
+/**
+ * `row` with its values as the last of `settlers` left them. One of an earlier version that put them
+ * back as the blocks have them, whichever version each was given in, is replayed as it was written:
+ * from there on they are values of the version in effect then, which a later rebuild converts.
+ */
+function asLeft(row: DeletionRow, settlers: readonly Settler[]): DeletionRow {
+  const last = settlers.filter((s) => s.intent !== SWITCH).at(-1);
+  const { inShape } = row;
+  return last?.asInBlocks === true && inShape !== undefined
+    ? { ...row, inShape: (target, content) => inShape(target, content, last.seq) }
+    : row;
+}
 
 /** `rows` as the log before event `seq` gives them. */
 async function readRows(tx: ReadTx, slot: string, rows: readonly RowOf[], seq: Seq) {
@@ -86,8 +101,9 @@ export async function rowsFromLog(
   const read = await readRows(tx, slot, rows, seq);
   const versions = await slotVersions(tx, slot);
   const out: RowFromLog[] = [];
-  for (const row of read.rows) {
-    const settlers = await settlersOf(tx, slot, versions, row, seq);
+  for (const given of read.rows) {
+    const settlers = await settlersOf(tx, slot, versions, given, seq);
+    const row = asLeft(given, settlers);
     const { damaged } = planRowFromLog(seq, row, read.listed, lastOf({ settlers }));
     out.push({
       table: row.table.id,
@@ -126,8 +142,14 @@ async function settlersOf(
       ? [v.switchedSeq]
       : [];
   });
-  const r = await tx.query<{ seq: unknown; type: string; op: unknown; fields: string | null }>(
-    `SELECT e.seq, e.type, e.op, (
+  const r = await tx.query<{
+    seq: unknown;
+    type: string;
+    op: unknown;
+    fields: string | null;
+    v: unknown;
+  }>(
+    `SELECT e.seq, e.type, e.op, e.header::jsonb ->> 'v' AS v, (
        SELECT c.body::jsonb ->> 'fields' FROM log_content c
        WHERE e.type = 'values.resettled' AND c.seq = e.seq AND c.path LIKE 'rows/%'
          AND COALESCE(c.body::jsonb ->> 'row', c.body::jsonb ->> 'entity') = $4) AS fields
@@ -159,13 +181,19 @@ async function settlersOf(
       {
         seq,
         op: Number(e.op ?? e.seq) as Seq,
-        intent: target?.intent ?? INTENT[e.type] ?? "schema_switch",
+        intent: target?.intent ?? INTENT[e.type] ?? SWITCH,
         by: of(versions.find((v) => v.sv === versionAt(versions, seq))) ?? row.table,
         ...(e.fields === null ? {} : { fields: JSON.parse(e.fields) as string[] }),
+        ...(e.type.startsWith("deletion.") && Number(e.v) === 1
+          ? { asInBlocks: true as const }
+          : {}),
       },
     ];
   });
 }
+
+/** The intent of the cells a switch opens. */
+const SWITCH = "schema_switch";
 
 /** The intent of the cells an event other than a write opens. */
 const INTENT: Readonly<Record<string, string>> = {
@@ -283,7 +311,8 @@ async function asOpened(tx: Tx, slot: string, d: RowFromLog, c: Cells): Promise<
       const read = await readRowAsOf(tx, slot, d, (s.seq + 1) as Seq);
       const row = read.rows[0];
       if (row === undefined) break;
-      then = cellsFromLog((s.seq + 1) as Seq, row, read.listed, s.by);
+      const until = d.settlers.filter((x) => x.seq <= s.seq);
+      then = cellsFromLog((s.seq + 1) as Seq, asLeft(row, until), read.listed, s.by);
     } catch {
       break;
     }
