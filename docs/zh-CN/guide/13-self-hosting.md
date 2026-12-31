@@ -222,8 +222,8 @@ $ saveslot server init --user alice
 |---|---|
 | 加一个账户（同时为它建一份独立的数据） | `saveslot server user add <名字>` |
 | 列出账户：名字、状态、租户 ID（第 5 节恢复一个租户时用到） | `saveslot server user list` |
-| 停用一个账户：停用期间，它的登录和它给 Agent 签发的全部连接都用不了；数据不动，什么也不吊销 | `saveslot server user disable <名字>` |
-| 重新启用：登录和连接原样恢复（账户的数据在删除宽限期里或正在删时不行；宽限期里要先撤回删除） | `saveslot server user enable <名字>` |
+| 停用一个账户：它在网页和命令行上的登录立即结束，停用期间登录不了，它给 Agent 签发的连接也都用不了；数据不动，不吊销连接 | `saveslot server user disable <名字>` |
+| 重新启用：连接原样恢复，人要在网页和命令行（`saveslot login`）上重新登录（账户的数据在删除宽限期里或正在删时不行；宽限期里要先撤回删除） | `saveslot server user enable <名字>` |
 | 改口令：它现有的登录与用户会话立即作废；它给 Agent 签发的连接不受影响 | `saveslot server user passwd <名字>` |
 | 删除一个账户和它的全部数据：先看预览 | `saveslot server tenant delete --user <名字> --preview` |
 | 发起删除：给出删除编号；宽限期里它的登录和连接都用不了，到期由服务器自己删掉 | `saveslot server tenant delete --user <名字>` |

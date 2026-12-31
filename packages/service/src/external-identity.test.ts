@@ -1184,7 +1184,7 @@ describe("new users counted by the browser's source an assertion carries", () =>
 
 describe("an account disabled", () => {
   it(
-    "has its login not taken and its assertions refused; enabled, both are back",
+    "has its login ended and its assertions refused; enabled, it signs in again",
     async () => {
       const p = provider();
       const sub = account();
@@ -1197,7 +1197,8 @@ describe("an account disabled", () => {
       expect(await p.acceptAssertion(sessionFor(sub), "198.51.100.7")).toBeUndefined();
       expect(status((await signIn(p, sub)).r)).toBe(400);
       await enableExternalUser(logins, { issuer: TEST_ISSUER, subject: sub });
-      expect((await current(p, cookie))?.user).toBe(user);
+      expect(await current(p, cookie)).toBeUndefined();
+      expect((await current(p, (await signIn(p, sub)).cookie))?.user).toBe(user);
       expect((await p.acceptAssertion(sessionFor(sub), "198.51.100.7"))?.user).toBe(user);
       await expect(
         disableExternalUser(logins, { issuer: TEST_ISSUER, subject: "acct_nobody" }),
@@ -1362,6 +1363,16 @@ describe("an account whose tenant a whole tenant's deletion froze", () => {
         expect(await sessionCode(issue(p, user, fromAssertion()))).toBe("account_inactive");
         expect(await sessionCode(issue(p, user, granted))).toBe("account_inactive");
         expect(await sessionsOf(user)).toBe(0);
+      } finally {
+        await freezeOwner(user, false);
+      }
+      expect((await current(p, cookie))?.user).toBe(user);
+      expect((await signIn(p, sub)).cookie).toBeDefined();
+      expect(await issue(p, user, { login: who.session })).toMatch(/^sls_/);
+      expect(await issue(p, user, granted)).toMatch(/^sls_/);
+      // Disabled while frozen: not enabled until the deletion is withdrawn.
+      await freezeOwner(user, true);
+      try {
         await disableExternalUser(logins, { issuer: TEST_ISSUER, subject: sub });
         await expect(
           enableExternalUser(logins, { issuer: TEST_ISSUER, subject: sub }),
@@ -1370,10 +1381,7 @@ describe("an account whose tenant a whole tenant's deletion froze", () => {
         await freezeOwner(user, false);
       }
       await enableExternalUser(logins, { issuer: TEST_ISSUER, subject: sub });
-      expect((await current(p, cookie))?.user).toBe(user);
       expect((await signIn(p, sub)).cookie).toBeDefined();
-      expect(await issue(p, user, { login: who.session })).toMatch(/^sls_/);
-      expect(await issue(p, user, granted)).toMatch(/^sls_/);
     },
     T,
   );
@@ -2084,6 +2092,34 @@ describe("the platform's sign-out", () => {
       expect(await endedRows(s1)).toEqual([
         { kind: "sid", ended_at: iso(clock), keep_until: iso(clock + 150_000) },
       ]);
+    },
+    T,
+  );
+
+  it(
+    "an account disabled: every login and user session of it ends as with a sign-out of the account, another's go on; one a version before disabled is ended when enabled",
+    async () => {
+      const p = signingOut();
+      const [sub, other] = [account(), account()];
+      const at = { issuer: TEST_ISSUER, subject: sub, now: iso(clock) };
+      const one = await loginWithGrant(p, sub, sid());
+      const two = await loginWithGrant(p, sub, sid());
+      const apart = await loginWithGrant(p, other, sid());
+      expect(await disableExternalUser(logins, at)).toEqual({ webSessions: 0, userSessions: 2 });
+      expect(await disableExternalUser(logins, at)).toEqual({ webSessions: 0, userSessions: 0 });
+      await enableExternalUser(logins, at);
+      expect(await current(p, one.cookie)).toBeUndefined();
+      for (const x of [one, two]) expect(await voided(x.grant)).toEqual({ voided: true, creds: 0 });
+      expect((await current(p, apart.cookie))?.user).toBe(apart.user);
+      expect(await voided(apart.grant)).toEqual({ voided: false, creds: 1 });
+
+      const old = await loginWithGrant(p, sub, sid());
+      await db.write((tx) =>
+        tx.query("UPDATE external_users SET state = 'disabled' WHERE subject = $1", [sub]),
+      );
+      await enableExternalUser(logins, at);
+      expect(await current(p, old.cookie)).toBeUndefined();
+      expect(await voided(old.grant)).toEqual({ voided: true, creds: 0 });
     },
     T,
   );

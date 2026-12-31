@@ -223,8 +223,8 @@ Accounts are managed by you with commands, and SaveSlot does not open registrati
 |---|---|
 | Add an account (this also creates a separate set of data for it) | `saveslot server user add <name>` |
 | List accounts: name, status, tenant ID (used when restoring a tenant in section 5) | `saveslot server user list` |
-| Disable an account: while it is disabled, its login and all the connections it issued to agents cannot be used; the data is untouched, and nothing is revoked | `saveslot server user disable <name>` |
-| Enable it again: login and connections are restored as they were (not while the account's data is in a deletion's grace period or being deleted; in the grace period, withdraw the deletion first) | `saveslot server user enable <name>` |
+| Disable an account: its sign-ins on the web and on the command line end at once, and while it is disabled nobody can sign in to it and the connections it issued to agents cannot be used; the data is untouched, and no connection is revoked | `saveslot server user disable <name>` |
+| Enable it again: its connections are restored as they were, and the person signs in again, on the web and with `saveslot login` (not while the account's data is in a deletion's grace period or being deleted; in the grace period, withdraw the deletion first) | `saveslot server user enable <name>` |
 | Change the password: its existing logins and user sessions are invalidated immediately; the connections it issued to agents are not affected | `saveslot server user passwd <name>` |
 | Delete an account and all of its data: see the preview first | `saveslot server tenant delete --user <name> --preview` |
 | Start the deletion: gives a deletion number; during the grace period its login and connections cannot be used, and once it ends the server deletes everything by itself | `saveslot server tenant delete --user <name>` |

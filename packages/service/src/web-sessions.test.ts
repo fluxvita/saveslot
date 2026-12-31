@@ -16,7 +16,13 @@ import { secondConnection } from "../../test-backend/src/second-connection.fixtu
 import type { UserId } from "./control-plane.ts";
 import { CursorKeys } from "./cursor.ts";
 import type { IdentityProvider } from "./identity.ts";
-import { initLocalAccounts, type LocalAccounts, setLocalPassword } from "./local-accounts.ts";
+import {
+  disableLocalUser,
+  enableLocalUser,
+  initLocalAccounts,
+  type LocalAccounts,
+  setLocalPassword,
+} from "./local-accounts.ts";
 import { LOGIN_FORM_PURPOSE, LocalIdentity } from "./local-identity.ts";
 import { hashPassword, useScryptForTests } from "./local-passwords.ts";
 import { initOAuthTables, voidLoginGrants } from "./oauth-store.ts";
@@ -616,6 +622,104 @@ describe("renewed while it is used", () => {
   );
 });
 
+describe("an account disabled", () => {
+  it.each([
+    ["disabled", false],
+    ["disabled by a version before, and enabled by this one", true],
+  ] as const)(
+    "%s: its web sessions, codes, what they asked for and its user sessions are gone once it is enabled, its connections and other accounts as they were",
+    async (_, before) => {
+      const s = await sessionAt();
+      const old = await sessionAt();
+      const other = await sessionAt();
+      const tenant = `tn_${randomCrockford(26)}` as const;
+      const grant = (id: string, kind: string) =>
+        [
+          `INSERT INTO oauth_grants (id, kind, principal, tenant, client_id, resource, created_at, login)
+             VALUES ($1, $2, $3, $4, 'saveslot-cli', 'r', $5, $6)`,
+          [id, kind, s.user, tenant, NOW, s.login],
+        ] as const;
+      const credential = (hash: string, kind: string, of: string | null) =>
+        [
+          `INSERT INTO credentials (hash, kind, principal, tenant, expires_at, grant_id)
+             VALUES ($1, $2, $3, $4, $5, $6)`,
+          [hash, kind, s.user, tenant, at(DAY), of],
+        ] as const;
+      const id = randomCrockford(10);
+      await db.write(async (tx) => {
+        await tx.query(
+          "INSERT INTO tenants (id, owner, cell, database, state) VALUES ($1, $2, 'c', $1, 'active')",
+          [tenant, s.user],
+        );
+        // One of the account's own that had expired: ended too, and not counted.
+        await tx.query("UPDATE web_sessions SET user_id = $1, expires_at = $2 WHERE user_id = $3", [
+          s.user,
+          at(1),
+          old.user,
+        ]);
+        // Two access tokens and a refresh token of one session, one with a refresh token only, a
+        // session no grant records, and a connection.
+        for (const q of [
+          grant(`one${id}`, "session"),
+          grant(`two${id}`, "session"),
+          grant(`con${id}`, "connection"),
+          credential(`a${id}`, "session", `one${id}`),
+          credential(`b${id}`, "session", `one${id}`),
+          credential(`c${id}`, "session", null),
+          credential(`d${id}`, "connection", `con${id}`),
+        ])
+          await tx.query(q[0], q[1] as never);
+        for (const g of ["one", "two", "con"])
+          await tx.query(
+            "INSERT INTO oauth_refresh_tokens (hash, grant_id, issued_at, expires_at) VALUES ($1, $2, $3, $4)",
+            [`r${g}${id}`, `${g}${id}`, NOW, at(DAY)],
+          );
+      });
+      const { challenge } = pkce();
+      await web.issueCode(identity, { user: s.user, login: s.login, challenge, now: at(5) });
+      const ops = new ControlPendingOperations(db);
+      const asked = await ops.begin({
+        user: s.user,
+        tenant,
+        asker: { from: "viewer", session: tokenHash(s.token) },
+        kind: "connections.issue",
+        params: { v: 1, name: "phone", scopes: ["saveslot.read"] },
+      });
+      const account = { name: s.name, now: at(10) };
+      const ended = before
+        ? await db
+            .write((tx) =>
+              tx.query("UPDATE accounts SET state = 'disabled' WHERE id = $1", [s.user]),
+            )
+            .then(() => enableLocalUser(accounts, account))
+        : await disableLocalUser(accounts, account);
+      expect(ended).toEqual({ webSessions: 1, userSessions: 3 });
+      await enableLocalUser(accounts, account);
+      expect(await web.sessionState(s.token, at(20))).toBeUndefined();
+      expect(await counted("web_sessions", s.user)).toBe(0);
+      expect(await counted("web_codes", s.user)).toBe(0);
+      expect((await ops.get(s.user, asked.id))?.status).toBe("voided");
+      const left = async (table: string, column: string) =>
+        (
+          await db.read((tx) =>
+            tx.query<{ x: string }>(
+              `SELECT ${column} AS x FROM ${table} WHERE ${column} LIKE '%' || $1 ORDER BY 1`,
+              [id],
+            ),
+          )
+        ).rows.map((r) => r.x);
+      expect(await left("credentials", "hash")).toEqual([`d${id}`]);
+      expect(await left("oauth_refresh_tokens", "hash")).toEqual([`rcon${id}`]);
+      // The browser signed in at the service gets no new session without signing in.
+      await expect(
+        web.issueCode(identity, { user: s.user, login: s.login, challenge, now: at(20) }),
+      ).rejects.toMatchObject({ code: "login_ended" });
+      expect(await web.sessionState(other.token, at(20))).toMatchObject({ user: other.user });
+    },
+    T,
+  );
+});
+
 describe("voided with the login it came from", () => {
   /** A session and an unredeemed code of the login. */
   async function both(s: { user: UserId; login: string }) {
@@ -900,6 +1004,43 @@ describe.skipIf(TEST_BACKEND !== "postgres")(
           await changing;
           expect(await web.sessionOf(r.token, NOW)).toBeUndefined();
           expect(await counted("web_sessions", s.user)).toBe(0);
+        } finally {
+          await second.close();
+        }
+      },
+      T,
+    );
+
+    it(
+      "an account disabled waits for the redemption holding its row, then deletes its session",
+      async () => {
+        const s = await signedIn();
+        const p = pkce();
+        const code = await web.issueCode(identity, {
+          user: s.user,
+          login: s.login,
+          challenge: p.challenge,
+          now: NOW,
+        });
+        const second = await secondConnection(join(root, "control"));
+        try {
+          const gated = stopped();
+          const redeeming = web.redeem(gated.provider, { code, verifier: p.verifier, now: NOW });
+          await gated.there;
+          let done = false;
+          const disabling = disableLocalUser(await initLocalAccounts(second), {
+            name: s.name,
+            now: NOW,
+          }).then((r) => {
+            done = true;
+            return r;
+          });
+          await sleep(300);
+          expect(done).toBe(false);
+          gated.release();
+          const r = await redeeming;
+          expect(await disabling).toEqual({ webSessions: 1, userSessions: 0 });
+          expect(await web.sessionState(r.token, NOW)).toBeUndefined();
         } finally {
           await second.close();
         }

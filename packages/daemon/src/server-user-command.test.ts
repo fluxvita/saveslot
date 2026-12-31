@@ -837,7 +837,7 @@ describe("saveslot server user passwd", () => {
 
 describe("saveslot server user disable and enable", () => {
   it(
-    "disabled: its credentials refused as account_disabled, list says so; enabled: as they were",
+    "disabled: its user session ended, list says so; enabled: it signs in again",
     async () => {
       const d = await deployment();
       expect(
@@ -852,14 +852,17 @@ describe("saveslot server user disable and enable", () => {
         expect((await slots(s, session)).status).toBe(200);
         const off = await d.run(["user", "disable", "alex"]);
         expect(off.code).toBe(0);
-        expect(off.out).toContain("nothing was revoked");
+        expect(off.out).toContain("ended 0 web sessions and 1 user session, and its web logins");
         expect((await d.run(["user", "disable", "alex"])).code).toBe(0);
         const refused = await slots(s, session);
         expect(refused.status).toBe(401);
-        expect(refused.body).toContain("account_disabled");
+        // Gone, not refused for the account: only what comes back is told of it.
+        expect(refused.body).toContain("invalid");
         expect((await d.run(["user", "list"])).out).toMatch(/^alex {2}disabled {2}tn_/);
-        expect((await d.run(["user", "enable", "alex"])).code).toBe(0);
-        expect((await slots(s, session)).status).toBe(200);
+        const on = await d.run(["user", "enable", "alex"]);
+        expect([on.code, on.out]).toEqual([0, expect.stringContaining("signs in again")]);
+        const ended = await slots(s, session);
+        expect([ended.status, ended.body]).toEqual([401, expect.stringContaining("invalid")]);
         expect((await d.run(["user", "list"])).out).toMatch(/^alex {2}active {4}tn_/);
       } finally {
         await s.close();
@@ -954,7 +957,7 @@ describe("with the external login configured: disable and enable an account by i
   }
 
   it(
-    "disabled: its credentials refused as account_disabled; again: no change; enabled: as they were",
+    "disabled: its user sessions ended, its connection refused as account_disabled; again: no change; enabled: its connection as it was",
     async () => {
       const { s, session, run, platform, user } = await signedIn("acct_alex");
       try {
@@ -981,11 +984,12 @@ describe("with the external login configured: disable and enable an account by i
         const off = await run(["user", "disable", "--subject", "acct_alex"]);
         expect(off.code).toBe(0);
         expect(off.out).toContain(`Disabled the account acct_alex of ${TEST_ISSUER}`);
-        expect(off.out).toContain("nothing was revoked");
+        expect(off.out).toContain("ended 0 web sessions and 2 user sessions, and its web logins");
         expect((await run(["user", "disable", "--subject", "acct_alex"])).code).toBe(0);
         const refused = await slots(s, session);
         expect(refused.status).toBe(401);
-        expect(refused.body).toContain("account_disabled");
+        // Gone, not refused for the account: only what comes back is told of it.
+        expect(refused.body).toContain("invalid");
         const connectionRefused = await slots(s, connection);
         expect(connectionRefused.status).toBe(401);
         expect(connectionRefused.body).toContain("account_disabled");
@@ -998,7 +1002,7 @@ describe("with the external login configured: disable and enable an account by i
         expect(on.code).toBe(0);
         expect(on.out).toContain("authenticate again");
         expect((await run(["user", "enable", "--subject", "acct_alex"])).code).toBe(0);
-        expect((await slots(s, session)).status).toBe(200);
+        expect((await slots(s, session)).status).toBe(401);
         expect((await slots(s, connection)).status).toBe(200);
         expect(typeof (await refresh())).toBe("string");
       } finally {

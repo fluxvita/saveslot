@@ -1466,7 +1466,7 @@ describe("the local accounts' login", () => {
   );
 
   it(
-    "does not take a login of an account while it is disabled, and takes it again once enabled",
+    "does not take a login of an account while it is disabled, nor once enabled: it ended",
     async () => {
       const a = await account();
       const p = id();
@@ -1481,7 +1481,7 @@ describe("the local accounts' login", () => {
       await disableLocalUser(accounts, { name: a.name });
       expect(await p.currentUser(req)).toBeUndefined();
       await enableLocalUser(accounts, { name: a.name });
-      expect((await p.currentUser(req))?.user).toBe(a.user);
+      expect(await p.currentUser(req)).toBeUndefined();
     },
     T,
   );
@@ -1801,17 +1801,21 @@ describe("a user session issued by the local accounts", () => {
         await sessionCode(db.write((tx) => writeUserSession(tx, a.user, { expiresAt: LATER }))),
       ).toBe("account_inactive");
       expect(await sessionsOf(a.user)).toBe(0);
+      await freeze(false);
+      expect((await p.currentUser(req))?.user).toBe(a.user);
+      expect(await signIn()).toBeDefined();
+      expect(await issue(a.user, login)).toMatch(/^sls_/);
+      expect(await inLogin()).toBe("sls_ran");
+      expect(await refresh(a.user, granted)).toMatch(/^sls_/);
+      // Disabled while frozen: not enabled until the deletion is withdrawn.
+      await freeze(true);
       await disableLocalUser(accounts, { name: a.name });
       await expect(enableLocalUser(accounts, { name: a.name })).rejects.toMatchObject({
         code: "tenant_deleting",
       });
       await freeze(false);
       await enableLocalUser(accounts, { name: a.name });
-      expect((await p.currentUser(req))?.user).toBe(a.user);
       expect(await signIn()).toBeDefined();
-      expect(await issue(a.user, login)).toMatch(/^sls_/);
-      expect(await inLogin()).toBe("sls_ran");
-      expect(await refresh(a.user, granted)).toMatch(/^sls_/);
     },
     T,
   );
@@ -1946,10 +1950,11 @@ describe.runIf(TEST_BACKEND === "postgres")("a session issued while the account 
     "makes a disable wait: the account's row is held",
     async () => {
       const a = await owner();
-      const got = await whileIssuing(a.user, { login: await webLogin(a.user) }, (on) =>
-        disableLocalUser(on, { name: a.name }),
-      );
-      expect(got).toEqual({ first: "waiting", sessions: 1 });
+      const got = await whileIssuing(a.user, { login: await webLogin(a.user) }, async (on) => {
+        await disableLocalUser(on, { name: a.name });
+      });
+      // And then ends the session issued meanwhile.
+      expect(got).toEqual({ first: "waiting", sessions: 0 });
     },
     T,
   );

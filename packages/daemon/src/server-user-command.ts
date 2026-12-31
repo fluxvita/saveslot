@@ -366,11 +366,15 @@ export async function serverUser(
           return 0;
         }
         case "disable":
-          await disableLocalUser(opened.accounts, { name: target.name });
-          io.out(TEXTS.server.userDisabled(target.name));
+          io.out(
+            TEXTS.server.userDisabled(
+              target.name,
+              await disableLocalUser(opened.accounts, { name: target.name, now: nowOf(io) }),
+            ),
+          );
           return 0;
         case "enable":
-          await enableLocalUser(opened.accounts, { name: target.name });
+          await enableLocalUser(opened.accounts, { name: target.name, now: nowOf(io) });
           io.out(TEXTS.server.userEnabled(target.name));
           return 0;
         case "passwd":
@@ -378,7 +382,7 @@ export async function serverUser(
           await setLocalPassword(opened.accounts, {
             name: target.name,
             password: password as string,
-            now: (io.now ?? (() => new Date().toISOString()))(),
+            now: nowOf(io),
           });
           io.out(TEXTS.server.passwordChanged(target.name));
           return 0;
@@ -393,10 +397,13 @@ export async function serverUser(
   }
 }
 
+const nowOf = (io: Pick<ServerRestoreIO, "now">): string =>
+  (io.now ?? (() => new Date().toISOString()))();
+
 /**
  * `user disable|enable --subject <sub> [--issuer <iss>]` with the external login configured: the
- * account's state only (02-architecture §12 «Extension points» `userState`); nothing revoked, nothing written
- * to its log. Exit codes as for the local accounts: 4 for an account not there, 5 for the external
+ * account's state (02-architecture §12 «Extension points» `userState`), and its sign-ins ended; no
+ * connection revoked, nothing written to its log. Exit codes as for the local accounts: 4 for an account not there, 5 for the external
  * login's tables missing or of another format, 7 for the control database out of reach.
  */
 async function externalUser(
@@ -423,13 +430,14 @@ async function externalUser(
     const refused = await refuseFormats(db, formats, io);
     if (refused !== undefined) return refused;
     const logins = await openExternalLogin(db, { format: formats.external });
-    if (target.sub === "disable") await disableExternalUser(logins, account);
-    else await enableExternalUser(logins, account);
-    io.out(
-      target.sub === "disable"
-        ? TEXTS.server.externalDisabled(account.issuer, account.subject)
-        : TEXTS.server.externalEnabled(account.issuer, account.subject),
-    );
+    const at = { ...account, now: nowOf(io) };
+    if (target.sub === "disable") {
+      const ended = await disableExternalUser(logins, at);
+      io.out(TEXTS.server.externalDisabled(account.issuer, account.subject, ended));
+    } else {
+      await enableExternalUser(logins, at);
+      io.out(TEXTS.server.externalEnabled(account.issuer, account.subject));
+    }
     return 0;
   } catch (e) {
     if (e instanceof TableFormatError) return sayFormatRefused(e, io);
