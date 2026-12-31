@@ -153,7 +153,7 @@ describe("--yes (06 §4, global options)", () => {
     ]) {
       const r = await cli(argv);
       expect([argv.join(" "), r.code]).toEqual([argv.join(" "), 2]);
-      expect(r.err).toBe(`${TEXTS.usageError(TEXTS.optionNotHere)}\n`);
+      expect(r.err).toBe(`${TEXTS.usageError(TEXTS.optionNotHere("yes"))}\n`);
     }
     expect(seen).toEqual([]);
   });
