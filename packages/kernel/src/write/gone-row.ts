@@ -28,7 +28,12 @@ export function existsWithRevokesAside(state: RowState): boolean {
     const given = values.filter((x) => effective(x.status));
     return (
       valued.every((f) => given.some((x) => x.target === f)) &&
-      given.some((x) => x.content.kind === "value" && x.content.value !== null && !isConst(x))
+      given.some(
+        (x) =>
+          x.content.kind === "value" &&
+          x.content.value !== null &&
+          state.constantOf(x) === undefined,
+      )
     );
   }
   return state.pieces().some((p) => {

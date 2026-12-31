@@ -15,7 +15,7 @@
 import type { CompiledSchema, FieldValue, JsonValue, Seq } from "@fluxvita/saveslot-contract-core";
 import type { ReadTx } from "../store/ports.ts";
 import { lastExistenceRestated } from "../store/restated.ts";
-import type { SettleItem } from "./settle.ts";
+import { type SettleItem, valueFrom } from "./settle.ts";
 import { storedValid } from "./write-base.ts";
 
 type Obj = Readonly<Record<string, JsonValue>>;
@@ -67,6 +67,9 @@ export async function rowItems(
     given_seq: unknown;
     source_kind: string;
     schema_const_sv: number | null;
+    carried_event: unknown;
+    carried_field: string | null;
+    carried_k: number | null;
     type: string;
     slot: string | null;
   }>(
@@ -77,7 +80,8 @@ export async function rowItems(
        CASE WHEN b.given_seq IS NULL THEN NULL ELSE
          (SELECT g.body FROM log_content g WHERE g.seq = b.given_seq AND g.path = b.given_path) END
          AS given,
-       b.given_seq, b.source_kind, b.schema_const_sv, e.type, e.slot
+       b.given_seq, b.source_kind, b.schema_const_sv, b.carried_event, b.carried_field, b.carried_k,
+       e.type, e.slot
      FROM base_sources b JOIN log_events e ON e.seq = b.event_seq
      LEFT JOIN log_content c ON c.seq = b.event_seq AND c.path =
        CASE WHEN b.field_id = 'existence' THEN 'existence/' || b.k ELSE 'fields/' || b.field_id || '/' || b.k END
@@ -144,6 +148,21 @@ export async function rowItems(
           : "no_value" in b
             ? { kind: "no_value" }
             : { kind: "uncovered" },
+      ...valueFrom(
+        restated && mine !== undefined
+          ? (b["sources"] as Obj[] | undefined)
+          : [
+              r.carried_event === null
+                ? { kind: r.source_kind }
+                : {
+                    carried: {
+                      event: Number(r.carried_event),
+                      field: r.carried_field,
+                      k: r.carried_k,
+                    },
+                  },
+            ],
+      ),
       shapeSeq: (restated ? (mine?.seq ?? Number(r.given_seq)) : event) as Seq,
     });
   }

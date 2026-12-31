@@ -61,12 +61,38 @@ export interface SettleItem {
    * a row exist (03-deletion «Existence of a row or entity»: some field with a value that is not a constant's).
    */
   readonly constant?: true;
+  /** A write-back: its value is a schema switch's constant, or that of the item it carries. */
+  readonly from?: "schema_const" | ItemKey;
 }
 
 export interface ItemKey {
   readonly event: Seq;
   readonly target: FieldId | "existence";
   readonly k: number;
+}
+
+/** `SettleItem.from` by an item's `sources/<field>/<k>` (09 §5.7). */
+export function valueFrom(
+  sources: readonly Readonly<Record<string, unknown>>[] | undefined,
+): Pick<SettleItem, "from"> {
+  const s = sources?.[0];
+  if (s?.["kind"] === "schema_const") return { from: "schema_const" };
+  const c = s?.["carried"] as { event: Seq; field: FieldId; k: number } | undefined;
+  return c === undefined ? {} : { from: { event: c.event, target: c.field, k: c.k } };
+}
+
+/** Whether the value of `x`, one of `items`, is a schema switch's constant, written back or not. */
+function isConstant(items: readonly SettleItem[], x: SettleItem): boolean {
+  let y: SettleItem | undefined = x;
+  while (y !== undefined) {
+    if (y.constant === true || y.from === "schema_const") return true;
+    const c: ItemKey | undefined = y.from;
+    const before: Seq = y.event;
+    // What it carries was written before it.
+    if (c === undefined || c.event >= before) return false;
+    y = items.find((z) => z.event === c.event && z.target === c.target && z.k === c.k);
+  }
+  return false;
 }
 
 /** What `settle` needs of the table's definition. */
@@ -330,7 +356,7 @@ function settleRow(table: SettleTable, items: readonly SettleItem[]): Settled {
       (x) =>
         x.target === f &&
         x.content.kind === "value" &&
-        (!nonEmpty || (x.content.value !== null && x.constant !== true)),
+        (!nonEmpty || (x.content.value !== null && !isConstant(items, x))),
     );
   const exists =
     table.required.every((f) => contributes(f, false)) &&
