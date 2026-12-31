@@ -163,7 +163,8 @@ export class WebClient {
       body?: unknown;
       headers?: Record<string, string>;
       signal?: AbortSignal;
-      retried?: boolean;
+      /** Sent before, and refused for the session it was sent with. */
+      again?: true;
       /** Never sent twice: a code's redemption (02-sessions §2.1 step 3). */
       once?: true;
     } = {},
@@ -203,10 +204,11 @@ export class WebClient {
     );
     // Another tab replaced the session, before the request (`csrf_mismatch`) or while it was
     // answered (401: the session it was sent with is voided, a long poll's say): the session is
-    // read again, then once more (02-sessions §5), for the same user only. Never a redemption: a
-    // code is redeemed once, never retried.
+    // read again, then once more (02-sessions §5), for the same user only. One that was sent again
+    // may wait long enough for the session to be replaced again: once for each session, which its
+    // CSRF token tells apart. Never a redemption: a code is redeemed once, never retried.
     const replaced = error.code === "csrf_mismatch" || (error.status === 401 && mode === "server");
-    if (replaced && !own && o.retried !== true && o.once !== true) {
+    if (replaced && !own && o.once !== true) {
       let now: WebSession;
       try {
         now = await this.readSession();
@@ -220,7 +222,8 @@ export class WebClient {
         throw new WebError(403, {
           error: { code: "csrf_mismatch", message: "the session is another user's" },
         });
-      return this.#call<T>(method, path, { ...o, retried: true });
+      if (o.again !== true || now.csrf !== csrf)
+        return this.#call<T>(method, path, { ...o, again: true });
     }
     throw error;
   }
