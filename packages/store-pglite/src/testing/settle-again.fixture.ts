@@ -11,15 +11,16 @@ import { expect } from "vitest";
 
 /**
  * Settles the row again from its contributions, copying the block that last gave each item: with
- * `value` in place of its own, when given, which `apply` does not judge.
+ * `value` in place of its own, when given, which `apply` does not judge. `also`: the id of a field
+ * to list which none of them gives.
  */
 export async function settleAgain(
   store: TenantStore,
   on: { row?: string; entity?: string },
-  by: { actor: string; at: string; value?: string | undefined },
+  by: { actor: string; at: string; value?: string | undefined; also?: string },
 ): Promise<number> {
   const id = (on.row ?? on.entity) as string;
-  const { actor, at, value } = by;
+  const { actor, at, value, also } = by;
   return store.write(async (tx) => {
     const given = await tx.query<{ body: string }>(
       `SELECT DISTINCT c.body, b.event_seq FROM base_sources b
@@ -31,7 +32,7 @@ export async function settleAgain(
       .map((x) => JSON.parse(x.body))
       .filter((b) => "value" in b)
       .map((b) => (value === undefined ? b : { ...b, value }));
-    expect(blocks).not.toEqual([]);
+    if (also === undefined) expect(blocks).not.toEqual([]);
     const o = await appendOperation(tx, {
       actor: actor as never,
       now: at as never,
@@ -51,7 +52,9 @@ export async function settleAgain(
                 )
               ).rows[0]?.table_id,
               [on.row === undefined ? "entity" : "row"]: id,
-              fields: [...new Set(blocks.map((b) => b.field))].sort(),
+              fields: [
+                ...new Set([...blocks.map((b) => b.field), ...(also === undefined ? [] : [also])]),
+              ].sort(),
             },
             ...Object.fromEntries(blocks.map((b, k) => [`restated/${k}`, b])),
           },
