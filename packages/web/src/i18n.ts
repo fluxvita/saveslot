@@ -51,6 +51,9 @@ export interface ViewerStrings extends UiStrings {
   // Auth & Errors
   signedOutTitle: string;
   sessionExpiredNote: string;
+  /** The person signed out in this browser. */
+  youSignedOut: string;
+  youSignedOutNote: string;
   signInBtn: string;
   signingInRedirect: string;
   localSignedOutDesc: string;
@@ -596,6 +599,9 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
 
     signedOutTitle: "尚未登录或会话已过期",
     sessionExpiredNote: "当前会话已失效，请重新登录以继续查看你的页面。",
+    youSignedOut: "已退出登录",
+    youSignedOutNote:
+      "如果你是用别的服务的账户登录的，那边可能还登录着。在公用电脑上，请到那边也退出。",
     signInBtn: "前往登录",
     signingInRedirect: "正在跳转登录…",
     localSignedOutDesc: "本地查看需要一次性访问码，请在终端重新运行以下命令打开：",
@@ -1250,6 +1256,9 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     close: "Close",
 
     signedOutTitle: "Sign in required",
+    youSignedOut: "You have signed out",
+    youSignedOutNote:
+      "If you signed in with an account of another service, you may still be signed in there. On a shared computer, sign out there too.",
     sessionExpiredNote:
       "Your web session is missing or has expired. Sign in to view your Artifacts.",
     signInBtn: "Sign in",

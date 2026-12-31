@@ -21,6 +21,7 @@ const HOME = `/artifacts/${id}`;
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
 const heading = (page: Page) => page.getByRole("heading", { name: title, exact: true }).first();
 const signedOut = (page: Page) => page.getByRole("heading", { name: s.signedOutTitle });
+const leftByPerson = (page: Page) => page.getByRole("heading", { name: s.youSignedOut });
 const expired = (page: Page) => page.getByRole("dialog", { name: a.title });
 
 /** Ends the session as the service would, for every page. */
@@ -223,9 +224,48 @@ it(
     const went = wentToSignIn(page);
     end("expired");
     await button(page, s.signOut).click();
-    await signedOut(page).waitFor();
+    await leftByPerson(page).waitFor();
     expect(went).toEqual([]);
     store().signedOut = false;
+    await page.context().close();
+  },
+  T,
+);
+
+it(
+  "after signing out, a reload and a new tab stay signed out, until the person signs in",
+  async (ctx) => {
+    if (skipped()) return ctx.skip();
+    const page = await open("/slots");
+    await page.getByRole("heading", { name: s.slotsHeading }).waitFor();
+    const went = wentToSignIn(page);
+    // Kept before the service is told, whatever it answers.
+    await page.route("**/web/logout", async (r) => {
+      expect(await page.evaluate("localStorage.getItem('saveslot.signed_out')")).toBe("1");
+      await r.continue();
+    });
+    await button(page, s.signOut).click();
+    await leftByPerson(page).waitFor();
+    await page.getByText(s.youSignedOutNote).waitFor();
+    await page.reload();
+    await leftByPerson(page).waitFor();
+    const other = await page.context().newPage();
+    const otherWent = wentToSignIn(other);
+    await other.goto(new URL(HOME, page.url()).href);
+    await leftByPerson(other).waitFor();
+    expect([...went, ...otherWent]).toEqual([]);
+    await button(other, s.signInBtn).click();
+    await heading(other).waitFor();
+    // From then on as before: one that expires signs in by itself, and so does a new page.
+    await other.evaluate(() => sessionStorage.clear());
+    end("expired");
+    await button(other, s.refreshNow).click();
+    await expect.poll(() => otherWent.length, { timeout: 20_000 }).toBe(2);
+    await heading(other).waitFor();
+    end();
+    await page.goto(new URL(HOME, page.url()).href);
+    await heading(page).waitFor();
+    expect(went).toHaveLength(1);
     await page.context().close();
   },
   T,
@@ -307,7 +347,7 @@ it(
     const other = await page.context().newPage();
     await other.goto(new URL("/slots", page.url()).href);
     await button(other, s.signOut).click();
-    await signedOut(other).waitFor();
+    await leftByPerson(other).waitFor();
     await show(page, "visible");
     // What a link shows to somebody who is not signed in.
     await page.getByRole("heading", { name: "Sign in to view" }).waitFor();

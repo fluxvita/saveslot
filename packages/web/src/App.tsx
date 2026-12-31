@@ -55,6 +55,7 @@ import {
 } from "./routes.ts";
 import { readFragment, relayAddress } from "./sandbox/address.ts";
 import type { WebSession } from "./session.ts";
+import { hasSignedOut } from "./signed-out.ts";
 import { useViewerTitle } from "./viewer-title.ts";
 import { routeTitle } from "./viewer-title-format.ts";
 
@@ -359,7 +360,9 @@ export function App({
     state?.kind === "ready"
       ? routeTitle(locale, route.kind)
       : state?.kind === "signed_out"
-        ? s.signedOutTitle
+        ? hasSignedOut()
+          ? s.youSignedOut
+          : s.signedOutTitle
         : state?.kind === "failed"
           ? s.genericErrorTitle
           : s.loading,
