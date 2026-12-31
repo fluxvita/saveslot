@@ -47,6 +47,8 @@ export interface RowResult {
   /** Whether the row or entity is listed at all. */
   readonly listed: boolean;
   readonly existedBefore: boolean;
+  /** It did not, as stored, though by the definition of now it was there before too. */
+  readonly goneAsStored?: true;
   readonly existsAfter: boolean;
   readonly stretches: readonly Stretch[];
   /** State tables, when listed: every gap after the replay and what it rests on. */
@@ -346,6 +348,7 @@ export function* rowResultSteps(
   return {
     listed,
     existedBefore,
+    ...(vb.exists && !existedBefore ? { goneAsStored: true as const } : {}),
     existsAfter: va.exists,
     stretches: listed ? stretches : [],
     ...(gaps !== undefined ? { gaps } : {}),
@@ -416,7 +419,7 @@ export function outcomeOf(
   if (!r.existedBefore && r.existsAfter) return "fields_reverted";
   const vb = view(before);
   // Gone before as stored, though not by the definition of now, and gone after: nothing to see changed.
-  if (!r.existedBefore && vb.exists) return "sources_changed";
+  if (r.goneAsStored) return "sources_changed";
   const va = view(after);
   const fields = [...new Set([...Object.keys(vb.fields), ...Object.keys(va.fields)])] as FieldId[];
   const hasValue = (v: typeof vb, f: FieldId) => (v.fields[f] ?? []).some((x) => x.value !== null);

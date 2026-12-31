@@ -112,6 +112,51 @@ it.each(["none", "event", "state"] as const)(
   T,
 );
 
+it.each(["none", "event", "state"] as const)(
+  "kind %s: a row back because the cancellation gives the value it lacked back: no field was made optional, and none is said to be",
+  async (kind) => {
+    await draft([budget([AMOUNT, NOTE, MORE], kind)]);
+    const days = { valid_from: "2026-05-05" };
+    if (kind === "state") {
+      await start("said one", "2026-05-05", { amount: "a1" });
+      await say("said two", { ...days, set: { amount: "a2" }, acknowledge: ["overwrite"] });
+      await say("said more", { ...days, set: { more: "m3" } });
+    } else {
+      const day = kind === "event" ? { on: "2026-05-05" } : {};
+      const one = await w("said one", [
+        { table: "budget", intent: "insert", set: { amount: "a1", ...day } },
+      ]);
+      const { target } = one.ops[0];
+      let { ver } = one.ops[0];
+      for (const [words, set] of [
+        ["said two", { amount: "a2" }],
+        ["said more", { more: "m3" }],
+      ] as const) {
+        const all = { ...set, ...day };
+        const r = await w(words, [
+          {
+            table: "budget",
+            ...target,
+            ver,
+            intent: "update",
+            set: all,
+            evidence_by_field: Object.fromEntries(Object.keys(all).map((f) => [f, [0]])),
+          },
+        ]);
+        ver = r.ops[0].ver;
+      }
+    }
+    const two = await drop("said two");
+    expect(said(await preview("said one"))).toEqual([["deleted", undefined]]);
+    await drop("said one");
+    const [row] = (await end("cancelled", two.id)).cancelled.rows;
+    expect(row.ver).toBeDefined();
+    expect(row).not.toHaveProperty("came_back");
+    await same();
+  },
+  T,
+);
+
 // Allowed (03-deletion «Existence of a row or entity (recomputed)»): in between, the evaluator has it.
 it("the reference evaluator has it from the change of the definition on, and then the same", () => {
   const write = (n: number, field: string): Any => ({

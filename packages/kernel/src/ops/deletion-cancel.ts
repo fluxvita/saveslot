@@ -1179,15 +1179,17 @@ async function replayedReceipt(
 /**
  * The rows that were not there and are after the cancellation, though another deletion took them, by
  * ID with the names of the fields that show again: a required field was made optional since, and the
- * cancellation settles the row anew (03-deletion «Cancelling a deletion and the grace period»). A
- * row the deletion cancelled took itself is what is cancelled, and not among them.
+ * cancellation settles the row anew (03-deletion «Cancelling a deletion and the grace period»). Told
+ * by the definition of now having it there before already: not so where the cancellation itself gives
+ * back a value it lacked. A row the deletion cancelled took itself is what is cancelled, and not
+ * among them.
  */
 async function cameBack(
   tx: ReadTx,
   plan: CancellationPlan,
 ): Promise<ReadonlyMap<string, readonly string[]>> {
   const back = plan.rows.filter(
-    (r) => r.result.result.listed && !r.result.result.existedBefore && r.result.result.existsAfter,
+    ({ result: { result: x } }) => x.listed && x.goneAsStored && x.existsAfter,
   );
   if (back.length === 0) return new Map();
   const own = new Set(
