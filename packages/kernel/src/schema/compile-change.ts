@@ -737,6 +737,12 @@ const labelKey = (l: Label | undefined): string =>
 const same = <T>(a: readonly T[], b: readonly T[]): boolean =>
   a.length === b.length && a.every((x, i) => x === b[i]);
 
+/** Off only in tests, for a draft as an earlier release took it. */
+let keptRulesChecked = true;
+export function keptRulesUncheckedForTests(off: boolean): void {
+  keptRulesChecked = !off;
+}
+
 export function compileChange(input: CompileChangeInput): CompileChangeResult {
   const { document, current, existingSlotNames, nextTableNumber } = input;
   if (!Number.isSafeInteger(nextTableNumber) || nextTableNumber < 1)
@@ -1188,6 +1194,24 @@ export function compileChange(input: CompileChangeInput): CompileChangeResult {
       return undefined;
     }
     return fail({ code: "not_in_this_version", reason: "not_implemented", what, param });
+  };
+  /**
+   * The same for a unit or a precision changed, on a table written where a rule the draft keeps as
+   * it is reads the field. Of one it drops nothing is left to compute; one it changes is judged as
+   * changed (the caller tries it on the fields the build carries over: ops/schema-change.ts).
+   */
+  const ruleKeptReads = (table: string, field: string, what: string, param: string) => {
+    const kept = current.tables.some(
+      (r) =>
+        keptRulesChecked &&
+        r.kind === "derived" &&
+        !dropped.has(r.id) &&
+        !extras.tables.some((e) => e.id === r.id && e.derived === "rule") &&
+        r.rule.depends_on.some((d) => d.table === table && d.field === field),
+    );
+    return kept || input.neverWritten(table as TableId)
+      ? ruleReads(table, field, what, param)
+      : undefined;
   };
   /** Whether a derived rule of the current version reads any field of the table. */
   const readsTable = (table: string): boolean =>
@@ -1670,12 +1694,12 @@ export function compileChange(input: CompileChangeInput): CompileChangeResult {
             param: tightenedAt,
           });
       }
-      if (neverWritten && unitChanged) {
-        const byRule = ruleReads(c.id, cf.id, "change_unit", `${f.path}/unit`);
+      if (unitChanged) {
+        const byRule = ruleKeptReads(c.id, cf.id, "change_unit", `${f.path}/unit`);
         if (byRule !== undefined) return byRule;
       }
-      if (neverWritten && precision !== undefined) {
-        const byRule = ruleReads(c.id, cf.id, "change_precision", precisionAt);
+      if (precision !== undefined) {
+        const byRule = ruleKeptReads(c.id, cf.id, "change_precision", precisionAt);
         if (byRule !== undefined) return byRule;
       }
       if (unitChanged) {

@@ -18,7 +18,8 @@
 //   draft was written on the current version, since any switch since would have come from a newer
 //   draft, which supersedes it first. That the two agree is asserted (`internal` if not). A draft
 //   renaming the slot is refused (`draft_outdated`, `name_taken`) when another slot took the name
-//   meanwhile. A draft whose version rebuilds a table written: its tightened constraints are counted
+//   meanwhile. One an earlier release took, changing the unit or the precision of a field a derived
+//   rule it keeps reads, is refused as at submission (`ruleLeftBehind`). A draft whose version rebuilds a table written: its tightened constraints are counted
 //   again on the writes since (`draft_outdated`, `backfill_required`, positions in the draft as
 //   submitted). Then the confirmation starts the migration: `schema.migration_started` in place of
 //   the switch, whose build and switch follow in a write transaction of their own
@@ -39,7 +40,7 @@
 // A schema decision triggers no write, so without a note and evidence it has no source.
 
 import type { CompiledSchema, ItemId, JsonValue, OpNumber } from "@fluxvita/saveslot-contract-core";
-import { isRestricted } from "@fluxvita/saveslot-contract-core";
+import { canonicalize, isRestricted } from "@fluxvita/saveslot-contract-core";
 import {
   ApplyError,
   applyEvents,
@@ -202,6 +203,35 @@ async function outdatedOnConfirm(
     reason: "name_taken",
     current_sv: slot.sv,
   });
+}
+
+/**
+ * A derived table whose rule the draft keeps as it is while a field it reads changes its unit or
+ * precision: submitting refuses such a draft (07-scope-v1 §5), and earlier releases took it. Where
+ * the change compiles the rule again, its version is another one.
+ */
+function ruleLeftBehind(current: CompiledSchema, next: CompiledSchema): string | undefined {
+  const shape = (s: CompiledSchema, table: string, field: string) => {
+    const t = s.tables.find((x) => x.id === table);
+    const f = t?.kind === "base" ? t.fields.find((x) => x.id === field) : undefined;
+    return f === undefined
+      ? undefined
+      : canonicalize({
+          unit: "unit" in f ? f.unit : null,
+          precision: "precision" in f ? f.precision : null,
+        } as unknown as JsonValue);
+  };
+  return next.tables.find((t) => {
+    const was = current.tables.find((x) => x.id === t.id);
+    return (
+      t.kind === "derived" &&
+      was?.kind === "derived" &&
+      was.rule.version === t.rule.version &&
+      t.rule.depends_on.some(
+        (d) => shape(current, d.table, d.field) !== shape(next, d.table, d.field),
+      )
+    );
+  })?.name;
 }
 
 /**
@@ -512,6 +542,13 @@ export async function resolveSchemaChangeInTx(tx: Tx, input: WriteInput): Promis
       });
     const outdated = await outdatedOnConfirm(tx, draft, slot, actor);
     if (outdated !== undefined) throw outdated;
+    const behind = ruleLeftBehind(slot.compiled, draft.compiled);
+    if (behind !== undefined)
+      throw new WriteError(
+        "not_in_this_version",
+        `derived table ${behind} reads a field whose unit or precision this draft changes`,
+        { reason: "not_implemented", param: "decision" },
+      );
     // A pending deletion that could no longer be cancelled after the switch: refused, whether the
     // draft was opened before the deletion was confirmed or after (../pending/switch-block.ts).
     const blocked = await switchBlock(tx, slot.compiled, draft.compiled);
