@@ -61,7 +61,14 @@ When the viewer finds it has no web session:
 - Only while the page is visible. One that learned it in the background reads `GET /web/session` again when it comes to the foreground, and leaves only when it is still refused as `expired`; another tab may have signed in, or the session may have been voided.
 - Not while something typed is not saved, or an operation is being asked for or waits for confirmation: it says that the session expired, keeps what was typed on the page, and leaves the button to the person; once the same account is signed in in another tab, the page goes on.
 - Once: refused again when it comes back, it shows the button.
-- Not after the person signed out: the page stays signed out, whatever the answer to `POST /web/logout` was.
+- Not after the person signed out: the page stays signed out, whatever the answer to `POST /web/logout` was. Where signing out failed and the page is used on, what is not saved when the session expires is still kept, and asked about as above.
+
+**It comes back as it was left**, also when the person pressed the button on that page: the state of its history entry (the filters, the order and the page of a table's records, [`05-browsing.md`](05-browsing.md) §8), the place scrolled to, and which blocks of an Artifact were opened, by their IDs. What is opened by its content (one cell, one group) is not kept.
+
+- They are in this tab's `sessionStorage` while the page is away, with whose they are, the address and the time. The next load of the page takes them out, whatever comes of it.
+- They are used only when the sign-in was completed within 10 minutes, by the same user, for the same address. Otherwise they are dropped, and nothing is said.
+- Signing out drops them, and so does a sign-out in another tab meanwhile.
+- The place is put back as the page grows to be that long; the person scrolling or pressing something ends that.
 
 It does the same, by the same rules, where the session is good and only its address counts no more (`verified_email_expired`).
 

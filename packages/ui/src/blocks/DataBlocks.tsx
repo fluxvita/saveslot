@@ -27,6 +27,7 @@ import {
 } from "../i18n.ts";
 import { paletteColor, type ThemeMode } from "./chart-theme.ts";
 import { type GoalProgress, goalKind, goalProgress } from "./goal-progress.ts";
+import { useOpened } from "./opened.ts";
 import { type QueryRow, rowKey, sortTimelineRows } from "./StateParts.tsx";
 import {
   brokenLabelWidth,
@@ -136,7 +137,7 @@ export function TableBlockView({
   readonly locale: ViewerLocale;
 }) {
   const s = getStrings(locale);
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useOpened(block.id);
   const wrapRef = useRef<HTMLDivElement>(null);
   const tableRef = useRef<HTMLTableElement>(null);
   /** The columns' widths in a narrow block, where they do not all fit on one line. */
@@ -385,7 +386,7 @@ export function CardsBlockView({
   readonly locale: ViewerLocale;
 }) {
   const s = getStrings(locale);
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useOpened(block.id);
   const defaultLimit = 12;
   const visible = expanded ? rows : rows.slice(0, defaultLimit);
   const hiddenCount = Math.max(0, rows.length - visible.length);
@@ -457,7 +458,7 @@ export function ListBlockView({
   readonly locale: ViewerLocale;
 }) {
   const s = getStrings(locale);
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useOpened(block.id);
   const defaultLimit = 20;
   const visible = expanded ? rows : rows.slice(0, defaultLimit);
   const hiddenCount = Math.max(0, rows.length - visible.length);
@@ -518,7 +519,7 @@ export function TimelineBlockView({
   readonly locale: ViewerLocale;
 }) {
   const s = getStrings(locale);
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useOpened(block.id);
   const defaultLimit = 30;
   const timeMeta = colMap.get(block.time_column);
 

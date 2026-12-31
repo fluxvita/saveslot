@@ -5,6 +5,7 @@ import { isSettled } from "../asked.ts";
 import { viewerPath } from "../boot.ts";
 import type { WebClient } from "../client.ts";
 import type { RenewAddress } from "../components/SignInAgain.tsx";
+import { forgetLeftAs, keepLeftAs, type PageAsLeft } from "../left-as.ts";
 import { keepLeft, leftLately, nextFor } from "../sign-in-again.ts";
 import { forgetSignedOut, hasSignedOut, keepSignedOut } from "../signed-out.ts";
 import { beginSignIn } from "../signin.ts";
@@ -42,6 +43,8 @@ export interface SignInAgain {
   readonly dismiss: () => void;
   /** The person signs out: whatever is refused from now on, the page does not sign in by itself. */
   readonly signingOut: () => void;
+  /** It failed: the session is still there, and the page goes on. */
+  readonly notSignedOut: () => void;
   readonly renew: RenewAddress | undefined;
   /** Changes when the page is to be read anew: its session came back, and nothing is lost by it. */
   readonly epoch: number;
@@ -52,6 +55,8 @@ export function useSignInAgain(
   o: {
     readonly onSignedOut: (login: string | undefined) => void;
     readonly onLeaving: () => void;
+    /** The IDs of the blocks opened on the page. */
+    readonly opened: () => PageAsLeft["opened"];
   },
 ): SignInAgain {
   const told = useRef(o);
@@ -106,12 +111,23 @@ export function useSignInAgain(
       search,
       hash: open === undefined || kept.includes(open) ? hash : `#${[open, ...kept].join("&")}`,
     });
+    const user = current.current.session?.user.id;
+    if (user !== undefined)
+      keepLeftAs(window.sessionStorage, {
+        at: Date.now(),
+        user,
+        path,
+        state: window.history.state,
+        scroll: window.scrollY,
+        opened: told.current.opened(),
+      });
     beginSignIn(window.sessionStorage, login, path).then(
       (url) => {
         told.current.onLeaving();
         window.location.assign(url);
       },
       () => {
+        forgetLeftAs(window.sessionStorage);
         leaving.current = false;
         expired.current = false;
         setAsking(undefined);
@@ -131,10 +147,10 @@ export function useSignInAgain(
   const refused = useCallback(
     (login: string | undefined, reason: string | undefined) => {
       if (leaving.current) return;
-      const what =
-        login === undefined || reason !== "expired" || signedOut.current || hasSignedOut()
-          ? "stop"
-          : next();
+      const mends = login !== undefined && reason === "expired" && !signedOut.current;
+      const would = mends ? next() : "stop";
+      // Signing out failed earlier, and the page was used on: what is not saved is still asked about.
+      const what = would !== "ask" && hasSignedOut() ? "stop" : would;
       if (what === "wait") {
         expired.current = true;
         return;
@@ -197,6 +213,10 @@ export function useSignInAgain(
     signedOut.current = true;
     // Before the service is told: a reload meanwhile, or another tab, does not sign in again.
     keepSignedOut();
+    forgetLeftAs(window.sessionStorage);
+  }, []);
+  const notSignedOut = useCallback(() => {
+    signedOut.current = false;
   }, []);
 
   const login = client.session?.login;
@@ -215,5 +235,16 @@ export function useSignInAgain(
     [login, renewAddress, forPerson, waits],
   );
 
-  return { refused, back, pending, asking, goNow: forPerson, dismiss, signingOut, renew, epoch };
+  return {
+    refused,
+    back,
+    pending,
+    asking,
+    goNow: forPerson,
+    dismiss,
+    signingOut,
+    notSignedOut,
+    renew,
+    epoch,
+  };
 }

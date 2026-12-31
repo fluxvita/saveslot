@@ -7,6 +7,7 @@
 // redirects back and forth.
 
 import { type WebClient, WebError } from "./client.ts";
+import { type PageAsLeft, takeLeftAs } from "./left-as.ts";
 import type { WebSession } from "./session.ts";
 import { forgetSignedOut, hasSignedOut, type SignedOutStore } from "./signed-out.ts";
 import { beginSignIn, takeSignIn } from "./signin.ts";
@@ -33,14 +34,19 @@ export type BootState =
   | { readonly kind: "failed"; readonly error: string }
   /** Gone to sign in (§2.1 step 1): the page is being replaced. */
   | { readonly kind: "signing_in" }
-  | { readonly kind: "ready"; readonly session: WebSession };
+  | {
+      readonly kind: "ready";
+      readonly session: WebSession;
+      /** Back from signing in: how the page was left. */
+      readonly left?: PageAsLeft;
+    };
 
 /** The page's surroundings, given so the steps can be tested without a browser. */
 export interface BootPlace {
   /** The address's fragment, without `#`. */
   readonly hash: string;
   /** Takes the fragment out of the address (or goes to `path`), not adding to the history. */
-  readonly replace: (path: string | undefined) => void;
+  readonly replace: (path: string | undefined, state?: unknown) => void;
   readonly store: Pick<Storage, "getItem" | "setItem" | "removeItem">;
   /** Where it is kept that the person signed out: the browser's, when not given. */
   readonly shared?: SignedOutStore;
@@ -88,6 +94,8 @@ async function steps(client: WebClient, place: BootPlace): Promise<BootState> {
   const code = codeIn(place.hash);
   // The verifier is kept once only: signing in again makes a new one (§2.1 step 3).
   const pending = takeSignIn(place.store);
+  // Taken out by any load, whatever comes of it.
+  const leftAs = takeLeftAs(place.store);
   let session: WebSession;
   if (code !== undefined) {
     place.replace(undefined);
@@ -99,8 +107,14 @@ async function steps(client: WebClient, place: BootPlace): Promise<BootState> {
       if (pending !== undefined) place.replace(pending.path);
       return signedOut(client, failure(e));
     }
+    // Signed out in another tab meanwhile: nothing of before is put back.
+    const left =
+      pending === undefined || hasSignedOut(place.shared)
+        ? undefined
+        : leftAs({ at: Date.now(), user: session.user.id, path: pending.path });
     forgetSignedOut(place.shared);
-    if (pending !== undefined) place.replace(pending.path);
+    if (pending !== undefined) place.replace(pending.path, left?.state);
+    if (left !== undefined) return { kind: "ready", session, left };
   } else {
     try {
       session = await client.readSession();

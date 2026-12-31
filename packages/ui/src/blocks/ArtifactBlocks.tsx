@@ -41,6 +41,7 @@ import {
 } from "./DataBlocks.tsx";
 import { KpiValue } from "./KpiValue.tsx";
 import { FunnelBlockView, HbarBlockView } from "./NativeChartBlocks.tsx";
+import { Opened, type OpenedBlocks, useOpened } from "./opened.ts";
 import type { ShownEvaluation } from "./outcome.ts";
 import {
   extractReferencedQueries,
@@ -169,6 +170,7 @@ function parseRenderableBlocks(rawBlocks: readonly unknown[]): RenderableBlock[]
 }
 
 function InsightBlockCard({
+  id,
   title,
   body,
   basedOn,
@@ -181,6 +183,7 @@ function InsightBlockCard({
   locale,
   onOpenPendingItem,
 }: {
+  readonly id: string;
   readonly title: string;
   readonly body: string;
   readonly basedOn: readonly string[];
@@ -195,7 +198,7 @@ function InsightBlockCard({
 }) {
   const s = getStrings(locale);
   const bodyRef = useRef<HTMLDivElement>(null);
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useOpened(id);
   const [canExpand, setCanExpand] = useState(false);
 
   useLayoutEffect(() => {
@@ -268,14 +271,7 @@ function InsightBlockCard({
   );
 }
 
-export function ArtifactBlocks({
-  rawBlocks,
-  evaluation,
-  mode,
-  locale: given,
-  specVersion,
-  onOpenPendingItem,
-}: {
+interface BlocksProps {
   readonly rawBlocks: readonly unknown[];
   readonly evaluation: ShownEvaluation;
   readonly mode: ThemeMode;
@@ -284,7 +280,52 @@ export function ArtifactBlocks({
   readonly specVersion?: unknown;
   /** A pending item to open, from a block's data marks; without it, the marks' item IDs are text. */
   readonly onOpenPendingItem?: ((itemId: string) => void) | undefined;
+}
+
+export function ArtifactBlocks({
+  openedAtFirst,
+  onOpenedChange,
+  ...blocks
+}: BlocksProps & {
+  /** The IDs of the blocks shown opened when first drawn (all rows, the whole text), as told before. */
+  readonly openedAtFirst?: readonly string[] | undefined;
+  /** The IDs of the blocks the person has opened, when they change. */
+  readonly onOpenedChange?: ((ids: readonly string[]) => void) | undefined;
 }) {
+  const told = useRef(onOpenedChange);
+  useLayoutEffect(() => {
+    told.current = onOpenedChange;
+  });
+  const [opened] = useState((): OpenedBlocks => {
+    const before = new Set(openedAtFirst);
+    const now = new Set<string>();
+    return {
+      at: (id) => before.has(id),
+      tell: (id, isOpen) => {
+        if (isOpen) now.add(id);
+        else {
+          now.delete(id);
+          before.delete(id);
+        }
+        told.current?.([...now]);
+      },
+    };
+  });
+  return (
+    <Opened value={opened}>
+      <Blocks {...blocks} />
+    </Opened>
+  );
+}
+
+function Blocks({
+  rawBlocks,
+  evaluation,
+  mode,
+  locale: given,
+  specVersion,
+  onOpenPendingItem,
+}: BlocksProps) {
   // A locale the components do not have (a host's mistake) is English.
   const locale = normalizeLocale(given);
   const s = getStrings(locale);
@@ -448,6 +489,7 @@ export function ArtifactBlocks({
           return (
             <InsightBlockCard
               key={b.id}
+              id={b.id}
               title={b.title !== undefined && b.title !== "" ? b.title : s.insightDefault}
               body={interpolateText(b.body, evaluation, locale)}
               basedOn={b.based_on}

@@ -14,8 +14,12 @@ if (root === null) throw new Error("the entry page has no #root");
 const client = new WebClient();
 const started = boot(client, {
   hash: window.location.hash.slice(1),
-  replace: (path) =>
-    history.replaceState(null, "", path ?? window.location.pathname + window.location.search),
+  replace: (path, state) =>
+    history.replaceState(
+      state ?? null,
+      "",
+      path ?? window.location.pathname + window.location.search,
+    ),
   store: window.sessionStorage,
   // The first load starts the sign-in itself when there is no session (02-sessions §2.1); the relay
   // page says first why it asks for one.

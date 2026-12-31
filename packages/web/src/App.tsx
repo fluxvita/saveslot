@@ -13,7 +13,7 @@
 
 import type { ArtifactSummary } from "@fluxvita/saveslot-contract";
 import type { ThemeMode } from "@fluxvita/saveslot-ui";
-import { type ReactNode, useCallback, useEffect, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { browserSharing } from "./activity-hub.ts";
 import { isSettled } from "./asked.ts";
 import { type BootState, boot, viewerPath } from "./boot.ts";
@@ -41,6 +41,8 @@ import { useSignInAgain } from "./hooks/useSignInAgain.ts";
 import { Me } from "./hooks/useWho.ts";
 import { getStrings, normalizeLocale, type ViewerLocale } from "./i18n.ts";
 import { announceUser } from "./identity.ts";
+import type { PageAsLeft } from "./left-as.ts";
+import { putBackScroll } from "./put-back-scroll.ts";
 import type { HistoryState } from "./records-history.ts";
 import {
   artifactPath,
@@ -189,20 +191,35 @@ export function App({
     saveLocale(locale);
   }, [locale]);
 
+  /** Back from signing in: how the page was left, for as long as it is the one shown. */
+  const left = useRef<PageAsLeft>(undefined);
+  const stopScroll = useRef(() => {});
+  const openedBlocks = useRef<readonly string[]>([]);
+  const otherPage = useCallback(() => {
+    stopScroll.current();
+    left.current = undefined;
+    openedBlocks.current = [];
+  }, []);
+
   useEffect(() => {
     const onPopState = () => {
+      otherPage();
       setRemovedSlot(undefined);
       setPathname(window.location.pathname);
     };
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
-  }, []);
+  }, [otherPage]);
 
   useEffect(() => {
     let ignore = false;
     started.then(
       (outcome) => {
         if (ignore) return;
+        if (outcome.kind === "ready" && outcome.left !== undefined) {
+          left.current = outcome.left;
+          stopScroll.current = putBackScroll(outcome.left.scroll);
+        }
         setState(outcome);
         if (outcome.kind === "ready") {
           setPathname(window.location.pathname);
@@ -288,12 +305,14 @@ export function App({
   const again = useSignInAgain(client, {
     onSignedOut: (login) => setState({ kind: "signed_out", login }),
     onLeaving: () => setState({ kind: "signing_in" }),
+    opened: () => openedBlocks.current,
   });
   const {
     refused: handleUnauthorized,
     back,
     pending: toReadAgain,
     signingOut: personSignsOut,
+    notSignedOut,
   } = again;
 
   // Another tab signed in as another user: this page's requests are refused from then on, and it
@@ -351,16 +370,20 @@ export function App({
     };
   }, [client, userId, cookieSession, handleUnauthorized, back, toReadAgain]);
 
-  const navigate = useCallback((nextPath: string, to?: NavigateOptions) => {
-    if (to?.replace === true) {
-      window.history.replaceState(to.state ?? null, "", nextPath);
-    } else if (window.location.pathname !== nextPath) {
-      window.history.pushState(to?.state ?? null, "", nextPath);
-    }
-    setPathname(nextPath);
-    setRemovedSlot(undefined);
-    window.scrollTo({ top: 0 });
-  }, []);
+  const navigate = useCallback(
+    (nextPath: string, to?: NavigateOptions) => {
+      otherPage();
+      if (to?.replace === true) {
+        window.history.replaceState(to.state ?? null, "", nextPath);
+      } else if (window.location.pathname !== nextPath) {
+        window.history.pushState(to?.state ?? null, "", nextPath);
+      }
+      setPathname(nextPath);
+      setRemovedSlot(undefined);
+      window.scrollTo({ top: 0 });
+    },
+    [otherPage],
+  );
 
   const handleSignOut = useCallback(async () => {
     if (signingOut) return;
@@ -377,12 +400,13 @@ export function App({
         setState({ kind: "signed_out", login: err.login });
       } else {
         // Keep the current active session intact and surface the error instead of faking signed_out.
+        notSignedOut();
         setSignOutError(err instanceof WebError ? `${err.message} (${err.code})` : String(err));
       }
     } finally {
       setSigningOut(false);
     }
-  }, [client, signingOut, personSignsOut]);
+  }, [client, signingOut, personSignsOut, notSignedOut]);
 
   const s = getStrings(locale);
   const route = parseRoute(pathname);
@@ -648,6 +672,10 @@ export function App({
             onDeleted={() => navigate(artifactsPath())}
             onOpenPendingItem={(itemId) => navigate(pendingItemPath(itemId))}
             onUnauthorized={handleUnauthorized}
+            openedAtFirst={left.current?.opened}
+            onOpenedChange={(ids) => {
+              openedBlocks.current = ids;
+            }}
           />
         )}
 

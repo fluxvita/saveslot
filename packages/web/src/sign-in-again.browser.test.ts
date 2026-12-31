@@ -5,11 +5,14 @@ import type { Page } from "playwright";
 import { expect, it } from "vitest";
 import { getStrings } from "./i18n.ts";
 import { againStrings } from "./i18n-again.ts";
+import { MOCK_LEDGER_SLOT_ID, MOCK_TABLE_EXPENSES_ID } from "./mock/browsing-fixtures.ts";
 import { ARTIFACTS } from "./mock/fixtures.ts";
 import { T, viewerOnMock } from "./viewer-on-mock.fixture.ts";
 
 // biome-ignore lint/suspicious/noExplicitAny: the page's own; no DOM types here.
 declare const document: any;
+// biome-ignore lint/suspicious/noExplicitAny: the same.
+declare const window: any;
 
 const { open, skipped, store } = viewerOnMock();
 const s = getStrings("en");
@@ -84,6 +87,73 @@ it(
     expect(went).toHaveLength(1);
     await button(page, s.signInBtn).click();
     await heading(page).waitFor();
+    await page.context().close();
+  },
+  T,
+);
+
+it(
+  "an Artifact comes back scrolled to the same place, with the blocks opened that were",
+  async (ctx) => {
+    if (skipped()) return ctx.skip();
+    // biome-ignore lint/suspicious/noExplicitAny: the mock's own answer, made longer for this case.
+    const recent = (store().artifacts[0] as any).evaluation.queries.recent;
+    const few = recent.rows;
+    recent.rows = Array.from({ length: 40 }, (_, i) => [
+      "2026-12-13",
+      `Merchant ${i + 1}`,
+      "10.00",
+      "Confirmed",
+      "good",
+    ]);
+    const page = await open(HOME);
+    const went = wentToSignIn(page);
+    const all = page.getByRole("button", { name: "Show 30 more" });
+    const last = page.getByText("Merchant 40", { exact: true });
+    const y = () => page.evaluate(() => Math.round(window.scrollY));
+    await all.click();
+    await last.scrollIntoViewIfNeeded();
+    const place = await y();
+    expect(place).toBeGreaterThan(400);
+    end("expired");
+    await restored(page);
+    await expect.poll(() => went.length, { timeout: 20_000 }).toBe(1);
+    await last.waitFor();
+    await expect.poll(y, { timeout: 20_000 }).toBe(place);
+    expect(await page.evaluate(() => sessionStorage.getItem("saveslot.left_as"))).toBeNull();
+    // Another Artifact, then this one again: as any page opened.
+    await page.evaluate(
+      "history.pushState(null, '', '/artifacts'); dispatchEvent(new PopStateEvent('popstate'))",
+    );
+    await page.getByRole("link", { name: title }).first().click();
+    await all.waitFor();
+    expect(await last.count()).toBe(0);
+    recent.rows = few;
+    await page.context().close();
+  },
+  T,
+);
+
+it(
+  "a table comes back with its filters",
+  async (ctx) => {
+    if (skipped()) return ctx.skip();
+    const page = await open(`/slots/${MOCK_LEDGER_SLOT_ID}/tables/${MOCK_TABLE_EXPENSES_ID}`);
+    const went = wentToSignIn(page);
+    await button(page, s.recordsAddFilter).click();
+    await page.getByLabel(s.recordsFilterField, { exact: true }).selectOption("category");
+    await page.getByLabel(s.recordsFilterValue, { exact: true }).selectOption("Dining");
+    await button(page, s.browse.filterAdd).click();
+    const chips = page.locator(".wv-filter-chip-text");
+    await chips.waitFor();
+    const before = await chips.innerText();
+    end("expired");
+    await restored(page);
+    await expect.poll(() => went.length, { timeout: 20_000 }).toBe(1);
+    await chips.waitFor();
+    expect(await chips.innerText()).toBe(before);
+    // Its value is nowhere in the address.
+    expect(page.url()).not.toContain("Dining");
     await page.context().close();
   },
   T,
@@ -226,6 +296,36 @@ it(
     await button(page, s.signOut).click();
     await leftByPerson(page).waitFor();
     expect(went).toEqual([]);
+    store().signedOut = false;
+    await page.context().close();
+  },
+  T,
+);
+
+it(
+  "signing out failed and the page is used on: what is typed when the session expires stays",
+  async (ctx) => {
+    if (skipped()) return ctx.skip();
+    const page = await open("/connections");
+    const went = wentToSignIn(page);
+    await page.route("**/web/logout", (r) => r.fulfill({ status: 503, body: "" }));
+    await button(page, s.signOut).click();
+    await page.getByRole("alert").waitFor();
+    await button(page, s.asked.issue).click();
+    const name = page.getByRole("dialog", { name: s.asked.issue }).getByLabel(s.asked.issueName);
+    await name.fill("Script");
+    end("expired");
+    await restored(page);
+    await expired(page).waitFor();
+    await button(page, a.later).click();
+    expect(await name.inputValue()).toBe("Script");
+    // With nothing to lose it is signed out, as the person wanted, and does not sign in by itself.
+    await name.fill("");
+    await page.keyboard.press("Escape");
+    await restored(page);
+    await leftByPerson(page).waitFor();
+    expect(went).toEqual([]);
+    end();
     store().signedOut = false;
     await page.context().close();
   },
