@@ -1,8 +1,8 @@
 // The open end of a stretch, on a row a schema switch filled a constant `backfill` into, while a
-// deletion is in its grace period (03-data-model/03-deletion «Version table»): the end is given
-// where any field in effect there runs on with nothing of its own removed, and the constant is
-// such a field. The switch leaves the field's empty cell open beside the constant's; a write after
-// the switch leaves only the constant's. Fictional values.
+// deletion is in its grace period (03-data-model/03-deletion «Version table»). The end is given
+// because a request that is kept states it: the first write gave `amount` no end. The constant
+// states nothing, and has no part in it; it is only what the stretch still shows once the deleted
+// `amount` is not given. Fictional values.
 
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -139,7 +139,8 @@ it.each(["before the switch", "after the switch"] as const)(
       as_of: Number(op),
     } as never);
     expect(r.rows).toHaveLength(2);
-    // The day only the removed request states is not given; that the stretch runs on is.
+    // The day only the removed request states is not given; the open end, which the first request
+    // states too, is.
     expect(r.rows[1]).toMatchObject({ values: { owner: "unset" }, valid_to: null });
     expect(r.rows[1]).not.toHaveProperty("valid_from");
     expect(r.rows[1].values).not.toHaveProperty("amount");
