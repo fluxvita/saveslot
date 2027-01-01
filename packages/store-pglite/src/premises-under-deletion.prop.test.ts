@@ -12,6 +12,8 @@
 //
 // The values the reference works out are compared with the version table's as well. A deletion that
 // would leave a write awaiting confirmation, and what this version refuses, are not made.
+// Undos, revokes and clears are not made either: what is seen empty because of one is in the fixed
+// histories of confirm-premises.test.ts and premises-pending-deletion.test.ts.
 
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -36,6 +38,8 @@ import { replaysAsLive } from "./testing/replays-as-live.fixture.ts";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
 
 const T = 600_000;
+// Stopped before the test's own limit, while shrinking as well: the failure then prints its seed.
+fc.configureGlobal({ interruptAfterTimeLimit: T - 60_000, markInterruptAsFailure: true });
 const TENANT = `tn_${"3".repeat(26)}`;
 const USER = `u_${"4".repeat(26)}`;
 // biome-ignore lint/suspicious/noExplicitAny: results read as JSON
@@ -281,11 +285,6 @@ class Reference {
     if (at === undefined || at <= d.seen || at > v) return d.seen;
     return this.#rowChanged(d.seen, at, this.#reaching ?? this.#live) ? d.seen : at;
   }
-  /** Whether a part of what `d` saw on its range at `v` had no word. */
-  sawEmpty(d: Declaration, v: number): boolean {
-    const seen = this.view(this.#seenBy(d, v), this.#live);
-    return this.#on(d, v, seen).some((x) => x.word === null);
-  }
   /** Whether `d` sees at `v` what it saw, and that can still be told. */
   #asSeen(d: Declaration, v: number, world: World): boolean {
     return this.#sameAsSeen(d, v, world) && this.#comparable(d, v);
@@ -450,11 +449,16 @@ class Reference {
       const moved = this.#moved(d, v, world);
       if (this.#sameAsSeen(d, v, world)) mark = null;
       // The first version that differs, though it changed no word on the range itself: a constant a
-      // switch filled in since is there, and a switch gives the row no version.
+      // switch filled in since is there, and a switch gives the row no version. Where the words
+      // differed before it already, and not by the constant, it is not what they differ since.
       else if (
         moved.length > 0 ||
-        this.writes.some((w) => w.op === v) ||
-        this.#rowChanged(v - 1, v + 1, world)
+        ((this.#sameAsSeen(d, v - 1, world) ||
+          (this.switched !== undefined &&
+            this.switched > d.seen &&
+            this.switched < v &&
+            this.#moved(d, this.switched, world).length > 0)) &&
+          (this.writes.some((w) => w.op === v) || this.#rowChanged(v - 1, v + 1, world)))
       )
         mark ??= this.#changedAt(d, v, moved);
     }
@@ -842,12 +846,7 @@ const did = {
   switched: 0,
   deletedAfterFill: 0,
   cancelledAfterFill: 0,
-  /** Left where the kernel keeps a mark on a premise that saw an empty field (#2136). */
-  leftTo2136: 0,
 };
-
-/** A history left at the one difference that is #2136: counted, and printed. */
-class Known extends Error {}
 
 /** None for what this version refuses; anything else is thrown, and a refusal over a premise. */
 async function unlessRefused<X>(f: () => Promise<X>): Promise<X | undefined> {
@@ -1008,24 +1007,6 @@ async function history(
       reason: d.mark?.reason ?? null,
       since: d.mark?.since ?? null,
     }));
-    // https://github.com/fluxvita/saveslot/issues/2136: a premise that saw an empty field, as it was
-    // seen again, is left marked `deleted`. Only this, every other mark being as it has to be; the
-    // history ends here, for what would follow from the mark.
-    const known = ref.declarations.map((d, i) => {
-      const [is, be] = [marks[i], expected[i]];
-      return (
-        is?.op === d.op &&
-        is.state === "changed" &&
-        is.reason === "deleted" &&
-        be?.state === "current" &&
-        ref.sawEmpty(d, v)
-      );
-    });
-    if (known.includes(true)) {
-      const others = <X>(xs: readonly X[]) => xs.filter((_, i) => known[i] !== true);
-      expect(others(marks), what).toEqual(others(expected));
-      throw new Known(`${what}: ${JSON.stringify(marks)}, not ${JSON.stringify(expected)}`);
-    }
     expect(marks, what).toEqual(expected);
     expect(ref.currentHold(v), `${what}: a current one holds what was seen`).toBe(true);
     did.marked += marks.filter((x) => x.state === "changed").length;
@@ -1221,16 +1202,7 @@ it.each([
       await fc.assert(
         fc.asyncProperty(histories, async (steps) => {
           made++;
-          try {
-            await run(state, steps);
-          } catch (e) {
-            if (!(e instanceof Known)) throw e;
-            did.leftTo2136++;
-            // Not `console.log`, which shows nothing of a test that passes.
-            process.stderr.write(
-              `left to #2136 (${did.leftTo2136} of this test), ${e.message}: ${JSON.stringify(steps)}\n`,
-            );
-          }
+          await run(state, steps);
         }),
         {
           numRuns: runs,
@@ -1552,5 +1524,73 @@ it.each([false, true])(
         undo ? { reason: "plan_changed" } : { state: "changed", reason: "deleted" },
       ),
     ),
+  T,
+);
+
+// The declaration saw both words deleted. One deletion is cancelled and made again before it is
+// declared, and then the other is cancelled: without that one the second word was there all along,
+// over the first, and taking the first away again changed nothing.
+it(
+  "written after a deletion that changes the row only while another counts, that one cancelled: since the cancellation",
+  () =>
+    run(false, [
+      ...[wrote("c"), wrote("b"), deletes(1), deletes(0), cancels(1), deletes(0)],
+      ...[declares(2), cancels(0)],
+    ]).then((marks) => expect(marks.at(-1)).toMatchObject({ state: "changed", reason: "deleted" })),
+  T,
+);
+
+// Found by the histories (seed 404513844). What the last declaration saw empty rests on no write that
+// left a word there.
+it(
+  "seen empty after deletions made again and cancelled",
+  () =>
+    run(false, [
+      { do: "write", word: "c", span: [0, 1], points: false },
+      { do: "write", word: "a", span: [0, 1], points: false },
+      { do: "delete", pick: [0], undo: false },
+      { do: "delete", pick: [0], undo: false },
+      { do: "cancel", pick: 0 },
+      { do: "delete", pick: [0], undo: false },
+      { do: "declare", span: [0, 1], given: true, back: 0 },
+      { do: "delete", pick: [0], undo: false },
+      { do: "cancel", pick: 0 },
+      { do: "delete", pick: [0], undo: false },
+      { do: "delete", pick: [0], undo: false },
+      { do: "cancel", pick: 0 },
+      { do: "wait", hours: 1 },
+      { do: "declare", span: [0, 1], given: false, back: 0 },
+    ]).then((marks) => expect(marks.at(-1)).toMatchObject({ state: "current" })),
+  T,
+);
+
+// What is seen empty does not rest on a write that left a value there itself, here one that put
+// another word, its deletion pending then and cancelled since: with that write deleted, it is as it
+// was seen and can be compared, so the premise is current again.
+it(
+  "seen empty, and not by a write that replaced the word",
+  async () => {
+    const steps = [wrote("a"), wrote("c"), deletes(0), deletes(0), cancels(1), declares(1)];
+    expect((await run(false, steps)).at(-1)).toMatchObject({ state: "changed" });
+    expect((await run(false, [...steps, deletes(0)])).at(-1)).toMatchObject({ state: "current" });
+  },
+  T,
+);
+
+// The same on a state table: both words were taken by one deletion, cancelled since.
+it(
+  "seen empty by a deletion cancelled since, and not by the write on the days of the other",
+  () =>
+    run(true, [
+      { do: "declare", span: [0, 1], given: false, back: 0 },
+      { do: "declare", span: [0, 4], given: false, back: 0, also: "b" },
+      { do: "declare", span: [0, 4], given: true, back: 0 },
+      ...[deletes(13), deletes(-1)],
+      { do: "write", word: "a", span: [1, 2], points: true },
+      cancels(-1),
+      { do: "delete", pick: [80, 97], undo: true },
+      { do: "declare", span: [1, 2], given: true, back: 1 },
+      ...[deletes(55), deletes(60)],
+    ]).then((marks) => expect(marks.at(-1)).toMatchObject({ state: "current" })),
   T,
 );

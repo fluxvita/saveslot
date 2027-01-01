@@ -314,5 +314,55 @@ describe.each(["state", "none"] as const)(
       },
       T,
     );
+
+    // The amount differs from what was seen by a deletion, the kind by the constant. With that
+    // deletion cancelled, what the premise is changed since goes by whether the constant was there
+    // to see: not there, the deletion of another field is the first change of the row after it.
+    it.each(["before the constant", "under the deletion"])(
+      "seen %s, a deletion of the amount cancelled and one of another field standing",
+      async (when) => {
+        const now = async () =>
+          ((await query(s.store, ctx(), { table: "budget", ...target } as never)) as Any).rows[0]
+            .ver;
+        const seq = async () =>
+          (
+            await rows("SELECT max(seq)::int AS seq FROM log_events WHERE type LIKE 'deletion.%'")
+          )[0].seq;
+        await draft([budget(free, kind), PLAN]);
+        const one: Any = await w("we said one", [
+          { table: "budget", intent: "insert", ...at("2026-01-01"), set: { amount: "1" } },
+        ]);
+        const { target } = one.ops[0];
+        const on = { table: "budget", ...target, intent: "update" };
+        await w("we said amountword", [
+          { ...on, ver: one.ops[0].ver, ...at("2026-01-01"), set: { amount: "2" } },
+        ]);
+        let seen = await now();
+        await w("we said memoword", [
+          { ...on, ver: seen, ...at("2026-02-01"), set: { memo: "m" } },
+        ]);
+        await draft([budget([...free, required], kind), PLAN]);
+        const gone = await drop("amountword");
+        if (when === "under the deletion") seen = await now();
+        await drop("memoword");
+        const standing = await seq();
+        await w("we said plan", [
+          {
+            table: "plan",
+            intent: "insert",
+            valid_from: "2026-01-01",
+            set: { goal: "g" },
+            premises: [{ table: "budget", ...target, ver: seen, fields: ["kind", "amount"] }],
+          },
+        ]);
+        await end("cancelled", gone.id);
+        const since = when === "under the deletion" ? await seq() : standing;
+        expect(await rows("SELECT state, reason, since::int AS since FROM premise_decls")).toEqual([
+          { state: "changed", reason: "deleted", since },
+        ]);
+        await same();
+      },
+      T,
+    );
   },
 );
