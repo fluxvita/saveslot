@@ -68,7 +68,7 @@ import { seesWhole } from "../read/sources.ts";
 import type { AnchorStore, DeletionEntry } from "../store/anchor.ts";
 import { touchedByDeletion } from "../store/erased.ts";
 import type { ReadTx, TenantStore, Tx } from "../store/ports.ts";
-import { READABLE_CONTENT } from "../store/readable-content.ts";
+import { READABLE_CONTENT, rawContentOf } from "../store/readable-content.ts";
 import { restoreCount } from "../store/restore-point.ts";
 import { eachRowsCells, rowVer } from "../store/version-ops.ts";
 import { valueOut } from "../time/index.ts";
@@ -1016,7 +1016,15 @@ async function putInEffect(
     [seq],
   );
   if (restated.rows.some((x) => x.body === null)) return unknown;
-  type Restated = { event: number; field?: string; k: number; status?: string };
+  /** An item of a field by `field` and `k`, one of existence by `existence`, its index. */
+  type Restated = {
+    event: number;
+    field?: string;
+    k?: number;
+    existence?: number;
+    status?: string;
+  };
+  const indexOf = (b: Restated) => (b.field !== undefined ? b.k : b.existence) as number;
   const now = restated.rows.map((x) => JSON.parse(x.body as string) as Restated);
   const events = [...new Set(now.map((b) => b.event))];
   if (events.length === 0) return { total: 0, closedAlready: false };
@@ -1052,8 +1060,8 @@ async function putInEffect(
     to.set(key, (to.get(key) ?? new Map<number, string>()).set(k, status));
   };
   const written = await tx.query<{ seq: unknown; path: string; status: string | null }>(
-    `SELECT seq, path, body::jsonb ->> 'status' AS status FROM log_content
-     WHERE seq = ANY($1) AND path ~ '^(fields/[^/]+|existence)/[0-9]+$' ORDER BY seq`,
+    `SELECT c.seq, c.path, c.body::jsonb ->> 'status' AS status
+     FROM ${rawContentOf("$1", "x.path ~ '^(fields/[^/]+|existence)/[0-9]+$'")} c ORDER BY c.seq`,
     [origins] as never,
   );
   // A write's own content cleared: a deletion since took it, or what it carried.
@@ -1091,10 +1099,10 @@ async function putInEffect(
   } else
     for (const x of earlier.rows) {
       const b = JSON.parse(x.body) as Restated;
-      set(before, b.event, b.field ?? "existence", b.k, b.status ?? "");
+      set(before, b.event, b.field ?? "existence", indexOf(b), b.status ?? "");
     }
   const after: Statuses = new Map([...before].map(([key, x]) => [key, new Map(x)]));
-  for (const b of now) set(after, b.event, b.field ?? "existence", b.k, b.status ?? "");
+  for (const b of now) set(after, b.event, b.field ?? "existence", indexOf(b), b.status ?? "");
 
   const some = (of: Statuses, event: number, target: string, statuses: readonly string[]) =>
     [...(of.get(`${event}/${target}`)?.values() ?? [])].some((x) => statuses.includes(x));

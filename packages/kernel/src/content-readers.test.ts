@@ -387,8 +387,8 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
       readers: { holdingContent: 1, originOf: 1, slotHeld: 1 },
     },
     "ops/deletion.ts": {
-      why: "a deletion's own event read back: metadata only (target, results/*/target); a replayed receipt's count of items put in effect: the candidate and target blocks of the items the deletion lists, and of items closed before it for another reason (their item.superseded target, metadata), read for their event numbers only, and the earlier restatements of those events for their status only, pending blocks included so the count is the first receipt's",
-      readers: { confirmedAs: 1, replayedItems: 6 },
+      why: "a deletion's own event read back: metadata only (target, results/*/target); a replayed receipt's count of the writes put in effect (putInEffect): its own restatements and the earlier ones of those writes, and the writes' own items, for which item and its status only, never a value; the `target` of the item events that name the writes (metadata); and whether an earlier restatement on a row it lists is cleared (addresses, and `results/*/target`, `rows/*`, metadata): pending blocks included, so that the count is the first receipt's; whether another deletion stood on those rows then (otherStoodOn): `results/*/target` and a cancellation's `target`, metadata",
+      readers: { confirmedAs: 1, otherStoodOn: 3, putInEffect: 9 },
     },
     "ops/repair-empty-cells.ts": {
       why: "the versions' compiled definitions, for the fields a switch added (addedFields), and a `write.base`'s own `target`, for its intent (emptyCells): metadata",
