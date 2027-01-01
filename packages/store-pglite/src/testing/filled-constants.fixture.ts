@@ -166,6 +166,19 @@ export const end = (how: "executed" | "cancelled", id: string): Promise<Any> =>
           request: { content: "cancel" },
         } as never,
       );
+/** An empty tenant in the store: before every test, and before every history of a property. */
+export const startOver = async (): Promise<void> => {
+  await s.reset();
+  clockFrom(START);
+  sv = 0;
+  entity = "";
+  ver = "";
+  if (dir !== undefined) rmSync(dir, { recursive: true, force: true });
+  dir = mkdtempSync(join(tmpdir(), "saveslot-delete-filled-anchor-"));
+  anchor = openFileAnchorStore(join(dir, "anchor.json"));
+  await createTenant(s.store, ctx());
+  await registerActors(s.store, [A, B]);
+};
 /**
  * The stores and the tenant, for a file of these tests: call it once, at the top. Deleting from the
  * rows a switch filled is let through, unless the file is about its refusal.
@@ -182,17 +195,7 @@ export function useFilledConstants(taken = true): void {
     await ra?.close();
     await rb?.close();
   }, T);
-  beforeEach(async () => {
-    await s.reset();
-    clockFrom(START);
-    sv = 0;
-    entity = "";
-    ver = "";
-    dir = mkdtempSync(join(tmpdir(), "saveslot-delete-filled-anchor-"));
-    anchor = openFileAnchorStore(join(dir, "anchor.json"));
-    await createTenant(s.store, ctx());
-    await registerActors(s.store, [A, B]);
-  }, T);
+  beforeEach(startOver, T);
   afterEach(() => {
     constantsNamedForTests(false);
     rmSync(dir, { recursive: true, force: true });
