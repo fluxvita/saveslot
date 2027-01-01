@@ -10,13 +10,11 @@
 //   given up by a switch changing its rule, whose derived writes register again those with rows;
 //   cleared when the
 //   holding block is removed, kept while it is only pending (the grace period);
-// - `derivedBlocksListed`: the derived blocks a deletion lists: the holding `key` block of each
-//   partition with no rows after it (emptied by it or empty before it), when it takes away a
-//   contribution on a table the holder reads and the holder's read set holds one taken away, unless
-//   a deletion not withdrawn lists it already; and, for each derived write whose read set holds a
-//   contribution it takes away (on a table it reads, at or before its `read_pos`), its `checksum`,
-//   and its `key` unless that holds the partition's mapping;
-// - `keysListedNow`: the `key` blocks deletions not withdrawn list, at the end of the entries.
+// - `derivedBlocksListed`: the derived blocks a deletion lists: the `checksum` of each derived write
+//   whose read set holds a contribution it takes away (on a table it reads, at or before its
+//   `read_pos`); and the `key` of each that reads a table it takes away from and whose read set
+//   holds a contribution taken away, by it or by an earlier deletion not withdrawn: of the block
+//   holding a partition's mapping only when the partition has no rows after the deletion.
 
 import { canonicalize, type FieldValue, type JcsValue } from "@fluxvita/saveslot-contract-core";
 
@@ -169,24 +167,20 @@ export interface DerivedWritten {
  *
  * - `checksum`: "读集里有贡献被删除时列入" (§5.7 `checksum`): the write read, on a table in `reads`
  *   at or before `read_pos`, a contribution taken away;
- * - a `key` not holding its partition's mapping: "与同一条 `write.derived` 的 `checksum` 同时列入";
- * - the `key` holding it: "由同时满足下面三条的第一次删除列入；已被一次未撤回的删除列入的，不再
- *   列入" (`keysListed`) — the 03-deletion row's "持有它的那一次的来源被删除、且分组已没有行时清除：
- *   分组是这次删除拿空的，或者之前已因撤销、改写或更早的删除空了，都算":
+ * - a `key`, whether or not another deletion lists it ("不看别的待执行删除列没列过它"): the one
+ *   holding its partition's mapping, of a derived table still stored, when all three hold; any other
+ *   (superseded, or of a dropped derived table) when 2 and 3 do ("不问第 1 条"):
  *   1. "这次删除之后分组没有行" (`empty`: emptied by it, or empty before it);
  *   2. "这次删除拿走了 `reads` 里某张表上的一份贡献，不论在 `read_pos` 之前还是之后";
  *   3. "它自己的读集（`reads` 里的表上、`read_pos` 及之前）里有贡献被删除：可以是这次删除的，也
  *      可以是更早一次未撤回的删除的" (`takenEarlier`);
- *   conditions 2 and 3 judged by table and `read_pos`, not by group ("按表一级判断，可能多列"): a
- *   contribution in another group still lists it;
- * - a dropped derived table's `key`, holding or not: "与 `checksum` 同时列入" (nothing registers its
- *   partitions again).
+ *   2 and 3 judged by table and `read_pos`, not by group ("按表一级判断，可能多列"): a
+ *   contribution in another group still lists it.
  *
  * `takenAway`: the base write events whose contributions the deletion takes away, with their table;
  * `takenEarlier`: those earlier deletions not withdrawn took away;
  * `holders`: each partition's holding `key` block (`mappingsOf` before the deletion); `empty`: the
- * partitions with no rows after it; `keysListed`: the `key` blocks deletions not withdrawn list
- * before it (`keysListedNow`); `current`: the derived tables the current version stores.
+ * partitions with no rows after it; `current`: the derived tables the current version stores.
  */
 export function derivedBlocksListed(input: {
   readonly writes: readonly DerivedWritten[];
@@ -194,7 +188,6 @@ export function derivedBlocksListed(input: {
   readonly takenEarlier?: readonly { readonly table: string; readonly seq: number }[];
   readonly holders: ReadonlyMap<string, number>;
   readonly empty: readonly string[];
-  readonly keysListed?: ReadonlySet<number>;
   readonly current: ReadonlySet<string>;
 }): Set<string> {
   const reads =
@@ -210,34 +203,10 @@ export function derivedBlocksListed(input: {
   for (const w of input.writes) {
     const reached = readsTakenAway(w);
     if (w.hasChecksum && reached) out.add(`${w.seq} checksum`);
-    if (!w.hasKey) continue;
-    const dropped = !input.current.has(w.table);
-    if (holds(w) && !dropped) {
-      if (
-        empty.has(w.partition) &&
-        takesFromReads(w) &&
-        (reached || readsTakenEarlier(w)) &&
-        !(input.keysListed?.has(w.seq) ?? false)
-      )
-        out.add(`${w.seq} key`);
-    } else if (reached) out.add(`${w.seq} key`);
+    if (!w.hasKey || !takesFromReads(w) || !(reached || readsTakenEarlier(w))) continue;
+    if (!holds(w) || !input.current.has(w.table) || empty.has(w.partition)) out.add(`${w.seq} key`);
   }
   return out;
-}
-
-/**
- * The `key` blocks deletions not withdrawn list after `entries` (by their write's seq): each
- * deletion's `keysListed`, less what a cancellation released.
- */
-export function keysListedNow(entries: readonly DerivedLogEntry[]): Set<number> {
-  const listedBy = new Map<number, number>();
-  for (const e of [...entries].sort((a, b) => a.seq - b.seq)) {
-    if ("keysListed" in e)
-      for (const k of e.keysListed) listedBy.set(k, (listedBy.get(k) ?? 0) + 1);
-    if ("keysReleased" in e)
-      for (const k of e.keysReleased) listedBy.set(k, (listedBy.get(k) ?? 0) - 1);
-  }
-  return new Set([...listedBy].filter(([, n]) => n > 0).map(([k]) => k));
 }
 
 /**

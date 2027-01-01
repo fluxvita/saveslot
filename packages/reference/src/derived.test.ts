@@ -2,14 +2,7 @@
 // leaves, and the derived blocks a deletion lists (03-deletion «Content derived from source data»; 09 §5.7).
 
 import { describe, expect, it } from "vitest";
-import {
-  derivedBlocksListed,
-  groupsOf,
-  keysDue,
-  keysListedNow,
-  keyText,
-  mappingsOf,
-} from "./derived.ts";
+import { derivedBlocksListed, groupsOf, keysDue, keyText, mappingsOf } from "./derived.ts";
 
 const D1 = keyText(["2026-11-01"]);
 const D2 = keyText(["2026-11-02"]);
@@ -165,7 +158,7 @@ describe("derivedBlocksListed", () => {
     expect([...listed].sort()).toEqual(["3 key", "7 checksum"]);
   });
 
-  it("a deletion only on another table does not list it; nor one a deletion not withdrawn lists already", () => {
+  it("a deletion only on another table does not list it; one on a table it reads does, though another may list it already", () => {
     const other = derivedBlocksListed({
       writes: [write(3, "p_a", 2, true)],
       takenAway: [{ table: "t9", seq: 4 }],
@@ -175,15 +168,30 @@ describe("derivedBlocksListed", () => {
       current: new Set(["t2"]),
     });
     expect([...other]).toEqual([]);
+    // The same once the source is taken by an earlier deletion, whether that one lists the key or not.
     const again = derivedBlocksListed({
       writes: [write(3, "p_a", 2, true)],
-      takenAway: [{ table: "t1", seq: 2 }],
+      takenAway: [{ table: "t1", seq: 4 }],
+      takenEarlier: [{ table: "t1", seq: 2 }],
       holders: new Map([["p_a", 3]]),
       empty: ["p_a"],
-      keysListed: new Set([3]),
       current: new Set(["t2"]),
     });
-    expect([...again]).toEqual(["3 checksum"]);
+    expect([...again]).toEqual(["3 key"]);
+  });
+
+  it("a key no longer holding its mapping, its sources taken earlier, the last row's after its read_pos", () => {
+    // Alpha (seq 2) registered p_a (write 3) and was deleted while beta (seq 4) kept the group; a
+    // switch registered it again (write 7). Deleting beta lists both, the group with rows or not.
+    const listed = derivedBlocksListed({
+      writes: [write(3, "p_a", 2, true), write(7, "p_a", 6, true)],
+      takenAway: [{ table: "t1", seq: 4 }],
+      takenEarlier: [{ table: "t1", seq: 2 }],
+      holders: new Map([["p_a", 7]]),
+      empty: [],
+      current: new Set(["t2"]),
+    });
+    expect([...listed].sort()).toEqual(["3 key", "7 checksum"]);
   });
 
   it("a dropped derived table's holding key is listed with its checksum", () => {
@@ -195,18 +203,6 @@ describe("derivedBlocksListed", () => {
       current: new Set(),
     });
     expect([...listed].sort()).toEqual(["3 checksum", "3 key"]);
-  });
-});
-
-describe("keysListedNow", () => {
-  it("each deletion's keys, less those a cancellation released", () => {
-    expect([
-      ...keysListedNow([
-        { seq: 4, keysListed: new Set([3]) },
-        { seq: 6, keysListed: new Set([5]) },
-        { seq: 8, keysReleased: new Set([3]) },
-      ]),
-    ]).toEqual([5]);
   });
 });
 

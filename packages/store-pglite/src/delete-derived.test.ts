@@ -3,8 +3,8 @@
 // every partition an affected row falls in before or after, its result changed or not; it lists the
 // `key` block holding the mapping of a group with no rows after it (emptied by it, or empty before
 // it) when it takes from a table the holder reads and the holder's read set holds a contribution
-// deleted, and every `checksum` (and `key` no longer holding its mapping) whose read set holds a
-// contribution it deletes. The derived table is then what replaying the log gives. Fictional data.
+// deleted, a `key` no longer holding its mapping on the last two alone, and every `checksum` whose
+// read set holds a contribution it deletes. The derived table is then what replaying the log gives. Fictional data.
 
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -1005,7 +1005,7 @@ describe("a group already empty when the holder's source is deleted (09 §5.7: t
   );
 
   it(
-    "listed once: a later deletion on the same table, the group still empty, does not list it again",
+    "listed by each: a later deletion on the same table, the group still empty, lists it too",
     async () => {
       await meal("2026-11-01", 500, "breakfast 500 on the first");
       const snack = (await meal("2026-11-02", 300, "snack 300 on the second")) as Any;
@@ -1014,7 +1014,7 @@ describe("a group already empty when the holder's source is deleted (09 §5.7: t
       await deleteSaid("snack 300");
       expect(await keysPending()).toEqual([holder?.seq]);
       const { receipt } = await deleteSaid("breakfast 500");
-      expect(await derivedListed((receipt as Any).seq as number)).not.toContainEqual([
+      expect(await derivedListed((receipt as Any).seq as number)).toContainEqual([
         holder?.seq,
         "key",
       ]);
