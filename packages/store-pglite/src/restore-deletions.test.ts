@@ -3622,6 +3622,153 @@ describe("the groups by which an order is searched, where the register's lists a
     },
     LONG,
   );
+
+  describe("a write cites a sentence again, after the only confirmation of its deletion was made without that write", () => {
+    /** A row written by citing `source` again, with no sentence of its own. */
+    const citingAgain = async (source: string, amount: string) => {
+      await write(live.store, ctx(), {
+        sv: 1,
+        evidence: [{ kind: "source_ref", id: source }],
+        ops: [{ table: "lunches", intent: "insert", set: { amount } }],
+      } as never);
+    };
+    /** The deletion of `before` confirmed, and `then`, on the backup that ended at `older`. */
+    const onOlder = async (older: number, before: string, then: "executed" | "pending") => {
+      const on = await putBack(older);
+      await restore(on, anchor, NOW as never);
+      const x = await confirmed([before], on);
+      if (then === "executed")
+        await executeDeletion(on, anchor, { tenant: TENANT, id: x.deletion, now: LATER });
+      await upTo(on);
+      return x;
+    };
+    /** Two sentences: a row citing the first again, corrected by the second, whose deletion waits. */
+    const met = async (then: "executed" | "pending") => {
+      const before = await said("breakfast was 1");
+      const older = await backup();
+      await citingAgain(before, "lunch was 1");
+      const second = await corrected("lunch was 1", "rather 50");
+      const at = await backup();
+      const d = await confirmed([second]);
+      const x = await onOlder(older, before, then);
+      return { at, d, x };
+    };
+    /** The register's entries as they end: without the numbers the restore's own events got. */
+    const states = async () =>
+      (await anchor.read(TENANT)).deletions.map((e) => ({ id: e.deletion, state: e.state }));
+
+    it.each(["executed", "pending"] as const)(
+      "the one of that sentence %s there: ordered with the one that meets it on the row",
+      async (then) => {
+        const { at } = await met(then);
+        const store = await putBack(at);
+        await restore(store);
+        expect(await lunches(store)).toEqual([]);
+        await quietOpen(store);
+        await replaysTheSame(store);
+      },
+      LONG,
+    );
+
+    it(
+      "stopped at each write of the register and of the log: run again, it ends as one not stopped",
+      async () => {
+        const { at } = await met("executed");
+        const file = join(dir, "anchor.json");
+        const whole = await putBack(at);
+        const before = readFileSync(file);
+        await restore(whole);
+        const ended = await states();
+        const stopAt = (what: "register" | "log", store: TenantStore, nth: number) => {
+          let n = 0;
+          const method = what === "register" ? "putDeletion" : "write";
+          const stops = <O extends object>(on: O): O =>
+            new Proxy(on, {
+              get(target, p) {
+                const fn = Reflect.get(target, p);
+                if (typeof fn !== "function") return fn;
+                return async (...args: unknown[]) => {
+                  const r = await fn.apply(target, args);
+                  if (p === method && ++n === nth) throw new Error("stopped here");
+                  return r;
+                };
+              },
+            });
+          return {
+            reached: () => n >= nth,
+            run: () =>
+              what === "register" ? restore(store, stops(anchor)) : restore(stops(store), anchor),
+          };
+        };
+        for (const what of ["register", "log"] as const) {
+          let stops = 0;
+          for (let nth = 1; ; nth++) {
+            writeFileSync(file, before);
+            anchor = openFileAnchorStore(file);
+            const store = await putBack(at);
+            const s = stopAt(what, store, nth);
+            const stopped = await s.run().then(
+              () => false,
+              (e: unknown) => {
+                if (!s.reached()) throw e;
+                return true;
+              },
+            );
+            if (!stopped) break;
+            stops++;
+            await restore(store);
+            expect(await states(), `${what} ${nth}`).toEqual(ended);
+            expect(await lunches(store), `${what} ${nth}`).toEqual([]);
+            await quietOpen(store);
+            await replaysTheSame(store);
+          }
+          expect(stops, what).toBeGreaterThan(1);
+        }
+      },
+      LONG,
+    );
+
+    it(
+      "no order there is: tried in the group it makes, refused, and nothing is changed",
+      async () => {
+        const before = await said("breakfast was 1");
+        const older = await backup();
+        const met = (evidence: readonly object[]) =>
+          write(live.store, ctx(), {
+            sv: 1,
+            evidence,
+            ops: [{ table: "people", intent: "insert", set: { name: "Ana" } }],
+          } as never) as unknown as Promise<{ pending?: { type: string }[] }>;
+        await citingAgain(before, "lunch was 1");
+        const second = await corrected("lunch was 1", "rather 50");
+        await met([{ kind: "user_message", text: "met Ana at the gym" }]);
+        // An item open on a row of the sentence cited again: its deletion is refused in any order.
+        const flagged = await met([{ kind: "source_ref", id: before }]);
+        expect(flagged.pending?.[0]?.type).toBe("flagged");
+        const d = await confirmed([second]);
+        const at = await backup();
+        // Withdrawn after the backup: a step that can come before the one refused or after it.
+        await withdrawn(d);
+        const x = await onOlder(older, before, "executed");
+        const store = await putBack(at);
+        const end = (await store.read((tx) => readTail(tx)))?.seq;
+        const registered = await anchor.read(TENANT);
+        const e = await restore(store).catch((x: unknown) => x);
+        expect(e).toBeInstanceOf(RestoreError);
+        expect(e).toMatchObject({
+          code: "deletion_again_not_implemented",
+          kind: "pending_items_touched",
+          search: { bound: false },
+        });
+        // In groups of their own, neither has an order but the register's.
+        expect((e as RestoreError).search?.tried).toBeGreaterThan(0);
+        expect((e as RestoreError).deletions).toContain(x.deletion);
+        expect((await store.read((tx) => readTail(tx)))?.seq).toBe(end);
+        expect(await anchor.read(TENANT)).toEqual(registered);
+      },
+      LONG,
+    );
+  });
 });
 
 it(

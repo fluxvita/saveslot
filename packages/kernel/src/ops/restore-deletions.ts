@@ -1603,8 +1603,8 @@ function inOrder(rows: readonly RestoreRow[], order?: readonly DeletionId[]): Re
  * restore does not know the order the steps a backup lacks were made in (03-deletion «Cancelling a
  * deletion and the grace period»), each group of steps that touch no row in common alone
  * (`groupsOf`), and the orders found merged and tried whole; then the same by other groups, where
- * every row an operation wrote joins too, and where the events listed on every timeline do
- * (`searchGroups`). When none is accepted, the refusal given is that of the first group not ordered
+ * every row an operation wrote joins too, where the events listed on every timeline do, and where
+ * the events that cite a deletion's sources in this log do (`searchGroups`). When none is accepted, the refusal given is that of the first group not ordered
  * (its first refusal), or of the merged order.
  *
  * Every step is made under a savepoint of its own: a try goes back to the end of the longest
@@ -1647,11 +1647,15 @@ export async function trialDeletions(o: {
       const made = await madeByThisRestore(tx, o.anchor, o.tenant);
       // Read on the log as restored, not on what a try left.
       const byEvents = await listedSeqs(tx, all);
+      const cited = await citingSeqs(tx, all);
+      const withCiting = byEvents.map((x, i) => [...x, ...(cited[i] ?? [])]);
       const rounds = [
         await groupsOf(tx, steps, all, made),
         await groupsOf(tx, steps, all, made, true),
         await groupsOf(tx, steps, all, made, false, byEvents),
         await groupsOf(tx, steps, all, made, true, byEvents),
+        await groupsOf(tx, steps, all, made, false, withCiting),
+        await groupsOf(tx, steps, all, made, true, withCiting),
       ];
       if (!o.begun) await appendTrialRestored(tx, stored, o.now);
       const trial = new TrialRun(tx, o.now, entries, steps);
@@ -1673,6 +1677,27 @@ export async function trialDeletions(o: {
     bound: found.bound,
     limit: found.limit ?? ORDERS_TRIED,
   };
+}
+
+/**
+ * For each of `entries`, the `seq` of the writes of this log that cite a source it deletes. A write
+ * may cite a sentence given long before: made after the entry's last confirmation, or on a timeline
+ * none of its lists was made on, no list names it, and the confirmation made again touches its row.
+ */
+async function citingSeqs(
+  tx: ReadTx,
+  entries: readonly DeletionEntry[],
+): Promise<readonly (readonly number[])[]> {
+  const inLog = await sourcesInLogOf(tx, entries);
+  const of = entries.map((e) => (inLog.get(e.deletion) ?? []).map((x) => x.seq as number));
+  const seqs = [...new Set(of.flat())];
+  if (seqs.length === 0) return of;
+  const r = await tx.query<{ source: unknown; event: unknown }>(
+    "SELECT DISTINCT source_seq AS source, event_seq AS event FROM base_sources WHERE source_seq = ANY($1)",
+    [seqs] as never,
+  );
+  const by = Map.groupBy(r.rows, (x) => Number(x.source));
+  return of.map((xs) => xs.flatMap((x) => (by.get(x) ?? []).map((y) => Number(y.event))));
 }
 
 /** The `tenant.restored` the restore will append, for the trial alone (rolled back with it). */
@@ -1718,7 +1743,8 @@ async function appendTrialRestored(tx: Tx, a: Anchor, now: Instant): Promise<voi
  *
  * `listed`: for each entry, the `seq` of the events its positions are in. By default those of its
  * list, which is the one it got last: made on another timeline, it may lack events of this log, and
- * its numbers may be other events' here. `listedSeqs` has them by the events themselves.
+ * its numbers may be other events' here. `listedSeqs` has them by the events themselves, and
+ * `citingSeqs` those no list of the entry names.
  */
 export async function groupsOf(
   tx: ReadTx,
