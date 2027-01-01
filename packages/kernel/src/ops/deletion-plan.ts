@@ -206,6 +206,11 @@ export interface RemovesOthersNow {
 
 /** The affected set, canonical: what the impact summary's hash is of. */
 export interface AffectedSet {
+  /**
+   * The slot's schema version: a switch may fill a constant into a row, or change what the plan does
+   * to a field, without an event of the row's own, so each voids a preview of before it.
+   */
+  readonly sv: number;
   readonly rows: readonly { readonly table: string; readonly id: string; readonly last: Seq }[];
   readonly sources: readonly { readonly seq: Seq; readonly state: string }[];
   /** The pending items on the affected rows, with their versions and how they stand. */
@@ -1666,6 +1671,7 @@ export async function planDeletionOf(
   const items = itemEvents(() => `pi_${String(++n).padStart(16, "0")}`);
 
   const affected: AffectedSet = {
+    sv: compiled.sv,
     rows: rows.map((r) => ({ table: r.table.id, id: r.id, last: r.last })),
     sources: seqs.map((seq) => ({ seq, state: states.get(seq) ?? "present" })),
     items: rows

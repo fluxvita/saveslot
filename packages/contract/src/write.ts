@@ -465,7 +465,7 @@ export interface ResolveResultBase extends CommonResult {
     sv?: Sv;
     slot?: SlotName;
     /**
-     * Not given since 0.7.2, as `SchemaImpact.source_deletion_lost`; a server before it may.
+     * As `SchemaImpact.source_deletion_lost`: an earlier server may still give some.
      * @deprecated Not given any more; to be removed in a later minor version.
      */
     source_deletion_lost?: TableName[];

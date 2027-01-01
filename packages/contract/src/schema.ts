@@ -155,7 +155,7 @@ export interface SchemaImpact {
   estimated_seconds?: number;
   /**
    * The tables a source that wrote there can no longer be deleted from once the draft is
-   * confirmed. There are none since 0.7.2, which does not give it; a server before it may.
+   * confirmed. There are none any more; an earlier server may still give some.
    * @deprecated Not given any more; to be removed in a later minor version.
    */
   source_deletion_lost?: TableName[];

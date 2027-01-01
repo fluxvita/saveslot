@@ -92,9 +92,9 @@ export const budget = (fields: readonly Op[], kind: Kind = "state") => ({
   ],
 });
 
-/** Submits a draft and confirms it where it waits. */
-export async function draft(tables: readonly Op[], drop: readonly string[] = []) {
-  const d: Any = await schemaDraft(s.store, ctx(), {
+/** Submits a draft, which may wait. */
+export const submit = (tables: readonly Op[], drop: readonly string[] = []): Promise<Any> =>
+  schemaDraft(s.store, ctx(), {
     document: {
       slot: "home",
       timezone: "UTC",
@@ -103,6 +103,9 @@ export async function draft(tables: readonly Op[], drop: readonly string[] = [])
       ...(drop.length > 0 ? { drop_tables: drop } : {}),
     },
   } as never);
+/** Submits a draft and confirms it where it waits. */
+export async function draft(tables: readonly Op[], drop: readonly string[] = []) {
+  const d = await submit(tables, drop);
   if (d.outcome === "pending")
     await resolve(s.store, ctx(), {
       id: d.item.id,
