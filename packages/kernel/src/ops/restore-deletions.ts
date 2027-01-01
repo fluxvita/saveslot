@@ -70,12 +70,7 @@ import {
   sourcesInLogOf,
 } from "./deleted-sources.ts";
 import { appendDeletion, GRACE_MS, planWithDerived } from "./deletion.ts";
-import {
-  appendCancellation,
-  deletionRow,
-  planCancellation,
-  type SettledAgainListener,
-} from "./deletion-cancel.ts";
+import { appendCancellation, deletionRow, type SettledAgainListener } from "./deletion-cancel.ts";
 import { type DerivedBehindListener, keysDue } from "./deletion-derived.ts";
 import { appendTombstone, type ExecutionReason } from "./deletion-execute.ts";
 import { type DeletionPlan, planDeletionOf } from "./deletion-plan.ts";
@@ -2469,7 +2464,7 @@ class TrialRun {
       const d = await deletionRow(tx, row.deletion);
       if (d === undefined || d.state !== "pending") return undefined;
       await notFrozenByAnother(tx, d.slot, row.deletion);
-      await appendCancellation(tx, await planCancellation(tx, d), {
+      await appendCancellation(tx, d, {
         actor: "system",
         now: this.now,
         origin: "restore_cancel",
@@ -2531,7 +2526,7 @@ async function withdraw(
     // Withdrawn since the rows were read: nothing to append.
     if (d === undefined || d.state !== "pending") return undefined;
     await notFrozenByAnother(tx, d.slot, id);
-    const { settledAgain, behind } = await appendCancellation(tx, await planCancellation(tx, d), {
+    const { settledAgain, behind } = await appendCancellation(tx, d, {
       actor: "system",
       now: o.now,
       origin: "restore_cancel",

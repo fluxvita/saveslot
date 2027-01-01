@@ -4,13 +4,14 @@
 // after the cancellation as the log replayed from empty gives it.
 
 import {
+  ApplyError,
   appendCancellation,
-  type CancellationPlan,
   deletionRow,
   importIntoStaging,
   planCancellation,
   query,
   reconcileLog,
+  type Tx,
   writeExport,
 } from "@fluxvita/saveslot-kernel";
 import { describe, expect, it } from "vitest";
@@ -96,6 +97,13 @@ const DAMAGES: Record<string, readonly string[]> = {
      WHERE rec_to IS NULL`,
   ],
   "its row lost": ["DELETE FROM t_t1_v1"],
+  "its first creation lost": ["DELETE FROM row_origins"],
+  "its row and first creation lost": ["DELETE FROM t_t1_v1", "DELETE FROM row_origins"],
+  "its row lost, and the open cells of the note": [
+    "DELETE FROM t_t1_v1",
+    `DELETE FROM ${V} v WHERE rec_to IS NULL AND field_id = (SELECT max(field_id) FROM ${V})`,
+  ],
+  "one of its rows lost": ["DELETE FROM t_t1_v1 WHERE ctid = (SELECT max(ctid) FROM t_t1_v1)"],
   "its sources lost": ["DELETE FROM base_sources"],
   "everything the tables hold of it lost": [
     `DELETE FROM ${V}`,
@@ -104,6 +112,9 @@ const DAMAGES: Record<string, readonly string[]> = {
     "DELETE FROM row_origins",
   ],
 };
+
+/** Those that take closed cells too, which are not put back. */
+const ERASES_HISTORY = new Set(["a cell of its closed", "everything the tables hold of it lost"]);
 
 const lose = async (sqls: readonly string[]) => {
   for (const sql of sqls) {
@@ -139,18 +150,71 @@ const pendingOn = async (kind: Kind, more: readonly Op[] = [], third: readonly O
   const three = await sets("said three", two, (i) => ({ note: `m${i}` }));
   return { id: (await drop("said two")).id, target: three[0].target };
 };
+/** Two rows written whole three times, the second time waiting to be deleted: it changes nothing. */
+const coveredOn = async (kind: Kind) => {
+  await draft([budget([AMOUNT, NOTE], kind)]);
+  let seen: readonly Any[] = [null, null];
+  for (const n of ["one", "two", "three"])
+    seen = (
+      await w(
+        `said ${n}`,
+        seen.map((x, i) => ({
+          ...op(kind, x === null ? {} : { ...x.target, ver: x.ver }, {
+            amount: `${n}${i}`,
+            note: `${n}${i}`,
+          }),
+          intent: x === null ? "insert" : "update",
+        })),
+      )
+    ).ops;
+  return { id: (await drop("said two")).id };
+};
 const states = async () =>
   (await rows("SELECT state FROM deletions ORDER BY confirmed_seq")).map((x) => x.state);
-const plan = (id: string) =>
-  s.store.read(async (tx) => planCancellation(tx, (await deletionRow(tx, id)) as never));
-const append = (of: CancellationPlan) =>
-  s.store.write((tx) =>
-    appendCancellation(tx, of, {
-      actor: "system" as never,
-      now: now() as never,
-      origin: "restore_cancel",
-    }),
+const appendIn = async (tx: Tx, id: string, at: string, planned?: typeof planCancellation) =>
+  appendCancellation(
+    tx,
+    (await deletionRow(tx, id)) as never,
+    { actor: "system" as never, now: at as never, origin: "restore_cancel" },
+    planned,
   );
+const append = (id: string, planned?: typeof planCancellation) =>
+  s.store.write((tx) => appendIn(tx, id, now(), planned));
+
+/** Every table of the store, row by row. */
+const everything = async (tx: Tx) => {
+  const out: Record<string, string[]> = {};
+  const tables = await tx.query<{ t: string }>(
+    `SELECT table_name AS t FROM information_schema.tables
+     WHERE table_schema = current_schema() AND table_type = 'BASE TABLE' ORDER BY 1`,
+  );
+  for (const { t } of tables.rows)
+    out[t] = (await tx.query<Any>(`SELECT to_jsonb(x) AS r FROM "${t}" x`)).rows
+      .map(({ r }) => {
+        // Counted on by the transactions taken back too.
+        if (t === "affected_marks") delete r.id;
+        return JSON.stringify(r);
+      })
+      .sort();
+  return out;
+};
+/** What the store holds after deletion `id` is cancelled with `damage` done to it; all taken back. */
+const cancelledWith = async (id: string, at: string, damage: readonly string[]) => {
+  let out: { settledAgain: number; holds: Record<string, string[]> } | undefined;
+  const back = new Error("taken back");
+  await s.store
+    .write(async (tx) => {
+      for (const sql of damage)
+        expect((await tx.query(`${sql} RETURNING 1`)).rows, sql).not.toEqual([]);
+      const { settledAgain } = await appendIn(tx, id, at);
+      out = { settledAgain, holds: await everything(tx) };
+      throw back;
+    })
+    .catch((e: unknown) => {
+      if (e !== back) throw e;
+    });
+  return out as NonNullable<typeof out>;
+};
 
 describe.each(["state", "event", "none"] as const)("on a table of kind %s", (kind) => {
   it(
@@ -171,17 +235,9 @@ describe.each(["state", "event", "none"] as const)("on a table of kind %s", (kin
       expect(await states()).toEqual(["cancelled"]);
       expect(await held()).toEqual(await replayed());
       // The cells closed before are not put back: a comparison with a replay still tells that.
-      // Where only the business row was lost nothing stops: the row is written anew, and counted
-      // once more than it was taken off.
-      const own =
-        damage === "its row lost"
-          ? ["counts"]
-          : damage === "its sources lost"
-            ? []
-            : damage === "everything the tables hold of it lost"
-              ? ["t_t1_v1__ver"]
-              : [];
-      expect(await differing()).toEqual(own);
+      expect(await differing()).toEqual(
+        damage === "everything the tables hold of it lost" ? ["t_t1_v1__ver"] : [],
+      );
     },
     T,
   );
@@ -332,7 +388,7 @@ describe.each(["state", "event", "none"] as const)("on a table of kind %s", (kin
       const off = (s.store as Any).listen((heads: Any) =>
         told.push(...heads.map((x: Any) => x.seq)),
       );
-      const { settledAgain, seq } = await append(await plan(id));
+      const { settledAgain, seq } = await append(id);
       off();
       expect(settledAgain).toBe(2);
       // Who waits on the log is told of it once, not of the try taken back as well.
@@ -341,17 +397,79 @@ describe.each(["state", "event", "none"] as const)("on a table of kind %s", (kin
     },
     T,
   );
+  it(
+    "a first creation that cannot be put back: is cancelled without it, the other row put right",
+    async () => {
+      const { id } = await pendingOn(kind);
+      await lose(DAMAGES["its first creation lost"] as readonly string[]);
+      let tried = 0;
+      const { settledAgain } = await s.store.write(async (tx) => {
+        const query = tx.query.bind(tx);
+        (tx as Any).query = async (sql: string, params: Any) => {
+          if (sql.includes("INSERT INTO row_origins") && tried++ === 0) {
+            throw new ApplyError("inconsistent", 0 as never, "not to be put back");
+          }
+          return query(sql, params);
+        };
+        try {
+          return await appendIn(tx, id, now());
+        } finally {
+          (tx as Any).query = query;
+        }
+      });
+      expect([tried, settledAgain]).toEqual([2, 1]);
+      expect(await states()).toEqual(["cancelled"]);
+      expect(await differing()).toEqual(["row_origins"]);
+      expect(await rows("SELECT row_id FROM row_origins")).toHaveLength(1);
+    },
+    T,
+  );
+  // A replay of the log cannot tell it: what the cancellation recorded is in the log itself.
+  it.each([
+    ["with a value of its own", pendingOn],
+    ["covered by a later write", coveredOn],
+  ] as const)(
+    "%s: leaves the store it leaves without the damage, its event and the rows' versions too",
+    async (_, pending) => {
+      const { id } = await pending(kind);
+      const at = now();
+      const whole = await cancelledWith(id, at, []);
+      expect(whole.settledAgain).toBe(0);
+      for (const [name, damage] of Object.entries(DAMAGES)) {
+        if (ERASES_HISTORY.has(name)) continue;
+        const { holds } = await cancelledWith(id, at, damage);
+        expect({ [name]: holds }).toEqual({ [name]: whole.holds });
+      }
+    },
+    T,
+  );
+  it(
+    "the table dropped while the deletion is pending: put right as well",
+    async () => {
+      const { id } = await pendingOn(kind);
+      await draft([{ ...budget([AMOUNT], kind), name: "other" }], ["budget"]);
+      const at = now();
+      const whole = await cancelledWith(id, at, []);
+      for (const name of ["its row lost", "its first creation lost"]) {
+        const got = await cancelledWith(id, at, DAMAGES[name] as readonly string[]);
+        expect({ [name]: got }).toEqual({ [name]: { ...whole, settledAgain: 2 } });
+      }
+    },
+    T,
+  );
   // As a defect of this kernel would have it: a replay of the log would stop at such an event.
   it.each(["whole", "damaged"])(
     "a cancellation that does not list what it changes stops, the rows %s, and changes nothing",
     async (is) => {
       const { id } = await pendingOn(kind);
-      const of = await plan(id);
-      const [first, ...rest] = of.rows as readonly Any[];
-      const silent = { ...first.result.result, stretches: [] };
-      const wrong = {
-        ...of,
-        rows: [{ ...first, result: { ...first.result, result: silent } }, ...rest],
+      const wrong: typeof planCancellation = async (...args) => {
+        const of = await planCancellation(...args);
+        const [first, ...rest] = of.rows as readonly Any[];
+        const silent = { ...first.result.result, stretches: [] };
+        return {
+          ...of,
+          rows: [{ ...first, result: { ...first.result, result: silent } }, ...rest],
+        };
       };
       if (is === "damaged") await lose(DAMAGES["all its open cells lost"] as readonly string[]);
       const all = async () => [
@@ -359,7 +477,7 @@ describe.each(["state", "event", "none"] as const)("on a table of kind %s", (kin
         await rows("SELECT count(*)::int AS n FROM log_events"),
       ];
       const before = await all();
-      await expect(append(wrong as never)).rejects.toThrow("but is not listed");
+      await expect(append(id, wrong)).rejects.toThrow("but is not listed");
       expect(await all()).toEqual(before);
       expect(await states()).toEqual(["pending"]);
     },
