@@ -627,9 +627,22 @@ async function targetWalk(
         step.kind === "values"
           ? (await ownVersions()).has(step.op)
           : premiseDelta(before, after, {}).length > 0;
-      // Changing nothing of what was declared, it is the one only where that did not differ before:
-      // a constant filled in counted as seen up to it. Else the difference is of what is left out.
-      if (!moved && (!own || (await differs(before, scope, step.op - 1)))) return null;
+      if (!moved) {
+        if (!own) return null;
+        // Changing nothing of what was declared, it is the one where that did not differ before (a
+        // constant filled in counts as seen up to the row's first change), or differed by a constant
+        // filled in since, which is no operation on the row. Else the difference is of a deletion
+        // left out, and this is not what it is since.
+        const byConstant = async () => {
+          for (const f of filled.filter((x) => x > seen && x < step.op))
+            if (
+              premiseDelta(await read(f - 1, world, n), await read(f, world, n), scope).length > 0
+            )
+              return true;
+          return false;
+        };
+        if ((await differs(before, scope, step.op - 1)) && !(await byConstant())) return null;
+      }
       const reason = await reasonOf(tx, t, id, step.op as OpNumber, before, after, scope);
       return { reason, since: step.op };
     };

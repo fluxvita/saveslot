@@ -7,6 +7,7 @@ import type { PremiseScope } from "../delta/index.ts";
 import { cellsOfRows, valuesEnded } from "../delta/sources.ts";
 import { inErasedStretch } from "../store/erased.ts";
 import type { ReadTx } from "../store/ports.ts";
+import { rawContentOf } from "../store/readable-content.ts";
 import { stretchesOf } from "./erased-versions.ts";
 
 /** Whether `[from, to)` (texts of one writing; `null`: open) meets the scope's business time. */
@@ -164,8 +165,8 @@ async function touchedBy(
   seqs: readonly number[],
 ): Promise<(seq: number, field: string, from: string | null, to: string | null) => boolean> {
   const blocks = await tx.query<{ seq: unknown; path: string; body: string | null }>(
-    `SELECT seq, path, CASE WHEN path LIKE 'span/%' THEN body END AS body FROM log_content
-     WHERE seq = ANY($1) AND path ~ '^((fields|span|existence)/|revert$|take$)'`,
+    `SELECT seq, path, CASE WHEN path LIKE 'span/%' THEN body END AS body
+     FROM ${rawContentOf("$1", "x.path ~ '^((fields|span|existence)/|revert$|take$)'")} c`,
     [[...seqs]] as never,
   );
   const of = new Map<number, Map<string, string | null>>();
