@@ -49,6 +49,8 @@ import {
   isSafeConfirmUrl,
   nextSelectedCandidate,
   runPendingDetailLoad,
+  type Uncancelled,
+  uncancelledOf,
   viewerSubmittableDecisions,
 } from "../pending-helpers.ts";
 import { formatRecordValue, formatTargetLabel, formatTargetTable } from "../record-format.ts";
@@ -58,9 +60,12 @@ import type { WebSession } from "../session.ts";
 import { useViewerTitle } from "../viewer-title.ts";
 import { ActivityBanner } from "./ActivityBanner.tsx";
 import { Breadcrumb } from "./Breadcrumb.tsx";
+import { CameBackNote, type CancelledRows } from "./CameBackNote.tsx";
 import { DeletionOrderNote } from "./DeletionOrderNote.tsx";
+import { GraceBox } from "./GraceBox.tsx";
 import { RefreshIcon } from "./Icons.tsx";
 import { NotFoundView } from "./NotFoundView.tsx";
+import { UncancelledNote } from "./UncancelledNote.tsx";
 import { deadlineText, InstantText, segmentText, valueHover, ZoneNote } from "./Zones.tsx";
 
 /** What the item's table says of its values: their types, and the slot's time zone. */
@@ -646,9 +651,6 @@ function DeletionSection({
 }) {
   const shape = useContext(Shape);
   const s = getStrings(locale);
-  const countdown = computeGraceCountdown(detail.expires_at, nowMs);
-  const localClockPast = detail.overdue !== true && countdown.expired;
-  const formattedDeadline = deadlineText(detail.expires_at, locale, shape.timeZone);
   const sources = detail.sources ?? [];
   const rows = detail.rows ?? [];
 
@@ -666,19 +668,17 @@ function DeletionSection({
               )}
             </span>
           </div>
-          <div
-            className={`wv-grace-box ${detail.overdue === true || localClockPast ? "is-expired" : ""}`}
-          >
-            <span className="wv-meta-k">{s.pendingDeletionCountdownLabel}</span>
-            <div className="wv-grace-countdown num">{formatGraceCountdown(countdown, locale)}</div>
-            <div className="wv-grace-deadline num">
-              {s.pendingDeletionAbsoluteDeadline(formattedDeadline)}
-            </div>
-            {localClockPast && <div className="wv-rev-meta">{s.pendingDeletionGraceEndedNote}</div>}
-            {detail.overdue !== true && !localClockPast && (
-              <div className="wv-rev-meta">{s.deletionCancelCondition}</div>
-            )}
-          </div>
+          <GraceBox
+            limit={detail}
+            expiresAt={detail.expires_at}
+            label={s.pendingDeletionCountdownLabel}
+            overdue={detail.overdue === true}
+            tryAnyway
+            nowMs={nowMs}
+            locale={locale}
+            timeZone={shape.timeZone}
+            onOpenPendingItem={onOpenPendingItem}
+          />
           <DeletionOrderNote
             text={s.deletionCancelFirst}
             deletions={detail.cancel_first}
@@ -1124,6 +1124,10 @@ export function PendingDetailContent({
   );
 }
 
+/** An item is read again this long after the deletion that limits it is due, then each time after twice as long. */
+const LIMIT_REREAD_MS = 30_000;
+const LIMIT_REREAD_MAX_MS = 300_000;
+
 export function PendingDetailPage({
   client,
   itemId,
@@ -1157,11 +1161,14 @@ export function PendingDetailPage({
   const [reviewAcknowledged, setReviewAcknowledged] = useState(false);
   const [rejectedDecisions, setRejectedDecisions] = useState<ReadonlySet<string>>(() => new Set());
   const [actionError, setActionError] = useState<string | null>(null);
+  /** With the error of a cancellation: the deletion is as it was. */
+  const [uncancelled, setUncancelled] = useState<Uncancelled>();
   const [actionNotice, setActionNotice] = useState<{
     readonly tone: "good" | "warn" | "bad";
     readonly text: string;
     /** The deletions a cancellation left on the same rows. */
     readonly left?: DeletionDetail["cancel_first"];
+    readonly rows?: CancelledRows | undefined;
   } | null>(null);
   const [copiedCommand, setCopiedCommand] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
@@ -1233,6 +1240,35 @@ export function PendingDetailPage({
     }, 1_000);
     return () => window.clearInterval(timer);
   }, [detail]);
+
+  // Once the other deletion is due, whether this one can still be cancelled is the service's to say.
+  const limitedUntil =
+    detail?.type === "deletion" && detail.status === "open" ? detail.cancellable_until : undefined;
+  const limitPast = limitedUntil !== undefined && nowMs > Date.parse(limitedUntil) + 2_000;
+  // It carries out what is due at intervals of its own: read again until it no longer names that time,
+  // less and less often, and not while the page is hidden.
+  useEffect(() => {
+    if (!limitPast) return;
+    let wait = LIMIT_REREAD_MS;
+    let timer: number | undefined;
+    const read = () => {
+      timer = undefined;
+      if (document.visibilityState === "hidden") return;
+      void loadDetail();
+      timer = window.setTimeout(read, wait);
+      wait = Math.min(wait * 2, LIMIT_REREAD_MAX_MS);
+    };
+    // Shown again, with a read left out meanwhile.
+    const shown = () => {
+      if (timer === undefined) read();
+    };
+    read();
+    document.addEventListener("visibilitychange", shown);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", shown);
+    };
+  }, [limitPast, loadDetail]);
 
   // The table the item is about: the types of its values and the slot's time zone.
   const slot = detail?.slot;
@@ -1355,7 +1391,12 @@ export function PendingDetailPage({
       if (result.cancelled !== undefined) {
         parts.push(s.pendingResolveSuccessCancelled(result.cancelled.rows.length));
       }
-      setActionNotice({ tone, text: parts.join(" "), left: result.cancelled?.still_pending });
+      setActionNotice({
+        tone,
+        text: parts.join(" "),
+        left: result.cancelled?.still_pending,
+        rows: result.cancelled?.rows,
+      });
       setNote("");
       onPendingMutated?.();
       await loadDetail();
@@ -1364,6 +1405,7 @@ export function PendingDetailPage({
         onUnauthorized(err.login, err.reason);
         return;
       }
+      setUncancelled(uncancelledOf(err));
       const updatedCurrent = extractConfirmationMismatchCurrent(err);
       if (updatedCurrent !== undefined) {
         // Refresh UI to server's `current`, clear candidate choice, and require explicit review ack.
@@ -1405,6 +1447,8 @@ export function PendingDetailPage({
         return;
       }
       setActionError(err instanceof WebError ? `${err.message} (${err.code})` : String(err));
+      // Another deletion of the same row may have been carried out by now: the item says so.
+      if (detail?.type === "deletion") await loadDetail();
     } finally {
       setSubmitting(false);
     }
@@ -1469,7 +1513,13 @@ export function PendingDetailPage({
 
       {actionError !== null && (
         <div className="wv-banner wv-banner-bad" role="alert">
-          <span>{actionError}</span>
+          <UncancelledNote
+            of={uncancelled}
+            message={actionError}
+            locale={locale}
+            timeZone={shape.timeZone}
+            onOpenPendingItem={onOpenPendingItem}
+          />
         </div>
       )}
 
@@ -1487,6 +1537,7 @@ export function PendingDetailPage({
           <span>{actionNotice.text}</span>
         </div>
       )}
+      <CameBackNote rows={actionNotice?.rows} locale={locale} />
       <DeletionOrderNote
         text={s.deletionStillPending}
         deletions={actionNotice?.left}

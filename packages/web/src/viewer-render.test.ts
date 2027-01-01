@@ -909,6 +909,71 @@ describe("Viewer React rendering contracts", () => {
     expect(orderHtml).not.toContain("style=");
     expect(delOpenHtml).not.toContain("may leave them impossible to cancel");
 
+    // One of them can be limited itself: its own time would be too late to say.
+    const due = "2026-12-28T09:00:00.000Z";
+    const orderOf = (limit: object, locale: "en" | "zh-CN") =>
+      renderToStaticMarkup(
+        createElement(PendingDetailContent, {
+          ...baseProps,
+          detail: {
+            ...mustDetail(MOCK_PENDING_4_ID),
+            cancel_first: [{ deletion: first[0], expires_at: due, ...limit }],
+          } as PendingDetailResult,
+          sessionMode: "local",
+          locale,
+        }),
+      );
+    const until = { cancellable_until: "2026-12-24T09:00:00.000Z", cancellable_until_by: first[1] };
+    expect(orderOf(until, "en")).toMatch(/· due [^<]*· can be cancelled only until Dec 24, 2026/);
+    expect(orderOf(until, "zh-CN")).toContain("只能撤回到 2026年12月24日");
+    const ended = { uncancellable: { reason: "row_erased", deletion: first[1] } };
+    expect(orderOf(ended, "en")).toMatch(/· due [^<]*· can no longer be cancelled/);
+    expect(orderOf(ended, "en")).not.toContain("only until");
+    expect(orderOf({}, "en")).not.toMatch(/only until|can no longer be cancelled/);
+
+    // Another deletion ends the way back sooner (04-contract-types §4.8 `CancelLimit`): its time counts
+    // down, and the item's own is when the content is erased.
+    const limited = (limit: object, locale: "en" | "zh-CN" = "en", at = baseProps.nowMs) =>
+      renderToStaticMarkup(
+        createElement(PendingDetailContent, {
+          ...baseProps,
+          nowMs: at,
+          detail: { ...mustDetail(MOCK_PENDING_4_ID), ...limit } as PendingDetailResult,
+          sessionMode: "local",
+          locale,
+        }),
+      );
+    const sooner = {
+      cancellable_until: "2026-12-23T08:00:00.000Z",
+      cancellable_until_by: first[0],
+    };
+    const soonerHtml = limited(sooner);
+    expect(soonerHtml).toContain("1d 0h 00m 00s");
+    expect(soonerHtml).not.toContain("6d 0h 00m 00s");
+    expect(soonerHtml).toContain("can no longer be cancelled after it");
+    expect(soonerHtml).toContain(`href="/pending/${first[0]}"`);
+    expect(soonerHtml).toContain("The content is erased at ");
+    expect(soonerHtml).toContain(">Cancel deletion<");
+    expect(limited(sooner, "zh-CN")).toContain("之后这一项就不能再撤回");
+    expect(delOpenHtml).not.toContain("The content is erased at ");
+
+    // It can no longer be cancelled: said with the reason, without a button or a countdown.
+    const closed = (uncancellable: object) => limited({ uncancellable, decisions: [] });
+    const erasedHtml = closed({ reason: "row_erased", deletion: first[1] });
+    expect(erasedHtml).toContain("Another deletion of the same row was carried out");
+    expect(erasedHtml).toContain(`href="/pending/${first[1]}"`);
+    const writtenHtml = closed({ reason: "row_written", op: 12 });
+    expect(writtenHtml).toContain("was written to after it was confirmed");
+    const laterHtml = closed({ reason: "of_a_later_version" });
+    expect(laterHtml).not.toContain("of_a_later_version");
+    for (const html of [erasedHtml, writtenHtml, laterHtml]) {
+      expect(html).toContain("It can no longer be cancelled");
+      expect(html).toContain("The content is erased at ");
+      expect(html).not.toContain(">Cancel deletion<");
+      expect(html).not.toContain("wv-grace-countdown");
+      expect(html).not.toContain("It can be cancelled until then");
+    }
+
     // Deletion stays cancellable even when the local computer clock is past expires_at (server decides).
     const delClockAheadHtml = renderToStaticMarkup(
       createElement(PendingDetailContent, {
@@ -975,6 +1040,23 @@ describe("Viewer React rendering contracts", () => {
       confirm: "dc_mock_bulk",
       mode: "local",
     });
+    // Another deletion of the same row is due before this one would be.
+    const by = `pi_${"C".repeat(16)}`;
+    const limitedHtml = renderToStaticMarkup(
+      createElement(PrivacyDeletionPreviewBody, {
+        sources: [MOCK_SOURCE_BULK_ID],
+        preview: {
+          ...preview,
+          cancellable_until: "2026-12-22T09:30:00.000Z",
+          cancellable_until_by: by,
+        } as typeof preview,
+        locale: "en",
+        nowMs: Date.parse("2026-12-22T08:00:00.000Z"),
+      }),
+    );
+    expect(limitedHtml).toContain("1h 30m 00s");
+    expect(limitedHtml).toContain(`href="/pending/${by}"`);
+    expect(limitedHtml).toContain("The content is erased at ");
     const enHtml = renderToStaticMarkup(
       createElement(PrivacyDeletionPreviewBody, {
         sources: [MOCK_SOURCE_BULK_ID],

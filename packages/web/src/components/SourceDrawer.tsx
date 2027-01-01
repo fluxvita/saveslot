@@ -157,9 +157,17 @@ export function SourceDrawer({
                 >
                   <span>
                     {source.deletion.state === "pending"
-                      ? s.sourceDeletionPending(
-                          deadlineText(source.deletion.expires_at, locale, timeZone),
-                        )
+                      ? source.deletion.uncancellable !== undefined
+                        ? s.sourceDeletionUncancellable(
+                            deadlineText(source.deletion.expires_at, locale, timeZone),
+                          )
+                        : s.sourceDeletionPending(
+                            deadlineText(
+                              source.deletion.cancellable_until ?? source.deletion.expires_at,
+                              locale,
+                              timeZone,
+                            ),
+                          )
                       : s.sourceDeletionRemoved(
                           formatInstantShort(source.deletion.at, locale, { includeYear: true }),
                           source.deletion.reason,

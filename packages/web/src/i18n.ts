@@ -315,7 +315,8 @@ export interface ViewerStrings extends UiStrings {
   sourceProducedTruncated: (shown: number, total: number) => string;
   sourceProducedRole: (role: "value" | "operation" | "interval") => string;
   sourceNoProduced: string;
-  sourceDeletionPending: (expiresAt: string) => string;
+  sourceDeletionPending: (until: string) => string;
+  sourceDeletionUncancellable: (erasedAt: string) => string;
   sourceDeletionRemoved: (at: string, reason: string) => string;
   sourceViewPendingItem: string;
   sourceNotFound: string;
@@ -434,9 +435,27 @@ export interface ViewerStrings extends UiStrings {
   pendingDeletionGraceEndedNote: string;
   /** What takes the way back away before the grace period ends. */
   deletionCancelCondition: string;
+  /** Another deletion ends the way back sooner; its link follows. */
+  deletionCancelSooner: string;
+  /** That other one is due, and the service has not said yet that it was carried out; its link follows the second. */
+  deletionLimitDue: string;
+  deletionLimitDueOther: string;
+  deletionErasedAt: (at: string) => string;
+  deletionUncancellable: string;
+  /** Its link follows. */
+  deletionUncancellableErased: string;
+  deletionUncancellableWritten: string;
   deletionCancelFirst: string;
   deletionStillPending: string;
+  /** A cancellation did not go through. */
+  deletionNotCancelled: (at: string) => string;
+  deletionCancelOthers: (until: string | undefined) => string;
+  /** Before the rows a cancellation brought back that another deletion had taken. */
+  deletionRowsCameBack: string;
   deletionDue: (at: string) => string;
+  /** After `deletionDue`, where its way back ends sooner, or has ended. */
+  deletionDueSooner: (until: string) => string;
+  deletionDueUncancellable: string;
   pendingDeletionSourcesHeading: string;
   pendingDeletionRowsHeading: string;
   pendingDeletionTruncated: (shown: number, total: number) => string;
@@ -904,7 +923,9 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     sourceProducedRole: (role) =>
       role === "value" ? "字段值" : role === "operation" ? "操作" : "时间区间",
     sourceNoProduced: "没有可见的关联写入。",
-    sourceDeletionPending: (expiresAt) => `等待删除，内容已隐藏。${expiresAt} 前还可以撤回。`,
+    sourceDeletionPending: (until) => `等待删除，内容已隐藏。${until} 前还可以撤回。`,
+    sourceDeletionUncancellable: (at) =>
+      `等待删除，内容已隐藏，已经不能撤回。内容将在 ${at} 抹除。`,
     sourceDeletionRemoved: (at, reason) => `已于 ${at} 删除（原因：${reason}）。`,
     sourceViewPendingItem: "查看待处理事项",
     sourceNotFound: "找不到该源数据，或当前会话无法查看。",
@@ -1057,11 +1078,26 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     pendingDeletionGraceEndedNote: "按你设备的时间已经到期；如果服务那边还没到，仍可以试着撤回。",
     deletionCancelCondition:
       "到期之前可以撤回；但删除涉及的记录只要又有写入，就不能再撤回。可能反悔的话，先撤回，再写入。",
+    deletionCancelSooner:
+      "到那时，同一条记录上的另一项删除会先执行，之后这一项就不能再撤回。想留下内容，请在那之前撤回这一项。先执行的是：",
+    deletionErasedAt: (at) => `内容将在 ${at} 抹除`,
+    deletionLimitDue: "时间已到",
+    deletionLimitDueOther: "正在执行同一条记录上的另一项删除，执行之后这一项就不能再撤回：",
+    deletionUncancellable: "已经不能撤回",
+    deletionUncancellableErased: "同一条记录上的另一项删除已经执行：",
+    deletionUncancellableWritten: "确认删除之后，它涉及的记录又有写入。",
     deletionCancelFirst:
       "同样的记录上，或与之牵连的记录上，还有比这一项更晚确认的删除。那些也想撤回的话，请按下面的次序先撤回它们：先撤回这一项，可能让它们再也不能撤回，到期就会执行。",
+    deletionRowsCameBack:
+      "下面的记录此前被另一次删除去掉，后来它们缺的字段改成了可不填，所以这次撤回让它们重新出现。冒号后是重新有值的字段；已经抹除的内容不会回来。",
+    deletionNotCancelled: (at) => `没有撤回。这项删除仍会在 ${at} 执行，到时内容会被抹除。`,
+    deletionCancelOthers: (until) =>
+      `先撤回下面的某一项，再来撤回这项，可能就行${until === undefined ? "" : `；最晚到 ${until}`}。`,
     deletionStillPending:
       "同样的记录上，或与之牵连的记录上，还有下面这些删除没有执行，它们现在可能互相挡住。也想撤回的话，请按这个次序撤回（最后确认的在前）；不能撤回的，到期就会执行。",
     deletionDue: (at) => `${at} 到期`,
+    deletionDueSooner: (until) => `只能撤回到 ${until}`,
+    deletionDueUncancellable: "已不能撤回",
     pendingDeletionSourcesHeading: "会删掉的原始内容",
     pendingDeletionRowsHeading: "受影响的记录",
     pendingDeletionTruncated: (shown, total) => `仅显示前 ${shown} 条（共 ${total} 条）`,
@@ -1577,8 +1613,10 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     sourceProducedRole: (role) =>
       role === "value" ? "Value" : role === "operation" ? "Operation" : "Interval",
     sourceNoProduced: "No visible produced writes.",
-    sourceDeletionPending: (expiresAt) =>
-      `Deletion pending (grace ends ${expiresAt}); content withheld.`,
+    sourceDeletionPending: (until) =>
+      `Deletion pending; content withheld. It can be cancelled until ${until}.`,
+    sourceDeletionUncancellable: (at) =>
+      `Deletion pending; content withheld. It can no longer be cancelled, and the content is erased at ${at}.`,
     sourceDeletionRemoved: (at, reason) => `Removed at ${at} (reason: ${reason}).`,
     sourceViewPendingItem: "Open pending item",
     sourceNotFound: "Source not found, or not available in this session.",
@@ -1744,11 +1782,28 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
       "Your device clock is past the deadline. If the service still has time left, you can still try cancelling below.",
     deletionCancelCondition:
       "It can be cancelled until then, unless a row it changes is written to. If you may change your mind, cancel first, then write.",
+    deletionCancelSooner:
+      "Another deletion of the same row is carried out then, and this one can no longer be cancelled after it. To keep the content, cancel this one before that. Carried out first:",
+    deletionErasedAt: (at) => `The content is erased at ${at}`,
+    deletionLimitDue: "Time is up",
+    deletionLimitDueOther:
+      "Another deletion of the same row is being carried out, and this one can no longer be cancelled after it:",
+    deletionUncancellable: "It can no longer be cancelled",
+    deletionUncancellableErased: "Another deletion of the same row was carried out:",
+    deletionUncancellableWritten: "A row it changes was written to after it was confirmed.",
     deletionCancelFirst:
       "Other deletions of the same or connected rows were confirmed after this one. To have those back too, cancel them first, in this order: cancelling this one first may leave them impossible to cancel, and each is then carried out when it is due.",
+    deletionRowsCameBack:
+      "Another deletion had taken these rows. A field they lack was made optional since, so this cancellation brings them back. The fields that have a value again follow the colon; what was erased does not come back.",
+    deletionNotCancelled: (at) =>
+      `Not cancelled. This deletion is still carried out at ${at}, and its content is erased then.`,
+    deletionCancelOthers: (until) =>
+      `Cancelling one of these first may let this one be cancelled${until === undefined ? "" : `, until ${until} at the latest`}.`,
     deletionStillPending:
       "These deletions of the same or connected rows are still pending and may now hold each other up. To have them back too, cancel them in this order, the last confirmed first; one that cannot be cancelled is carried out when it is due.",
     deletionDue: (at) => `due ${at}`,
+    deletionDueSooner: (until) => `can be cancelled only until ${until}`,
+    deletionDueUncancellable: "can no longer be cancelled",
     pendingDeletionSourcesHeading: "Sources to delete",
     pendingDeletionRowsHeading: "Affected rows",
     pendingDeletionTruncated: (shown, total) => `Showing first ${shown} of ${total}`,
