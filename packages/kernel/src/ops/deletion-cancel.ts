@@ -39,7 +39,7 @@ import type {
   TableId,
 } from "@fluxvita/saveslot-contract-core";
 import { deletionMetadata, deletionVersion, rowsTouched } from "../apply/deletion-version.ts";
-import { settleFromLog } from "../apply/from-log.ts";
+import { maybeLost, type RowOf, settleFromLog } from "../apply/from-log.ts";
 import { applyEvents, eventsOf, RowChangesUnlisted } from "../apply/index.ts";
 import { lastTable, slotVersions, tableNaming } from "../apply/shapes.ts";
 import { encodeCancellation } from "../delete/index.ts";
@@ -287,11 +287,19 @@ export interface CancellationPlan {
   readonly self: Seq;
 }
 
+/** Told of the rows a cancellation touches, each with its table's last definition. */
+type OnRows = (rows: readonly (RowOf & { readonly of: CompiledBaseTable })[]) => Promise<void>;
+
 /**
  * Works out the cancellation of pending deletion `d` on the state `tx` reads. Refuses
  * (`WriteError`) what this version does not do.
+ * `onRows`: told of the rows it touches before their tables are read.
  */
-export async function planCancellation(tx: ReadTx, d: DeletionRow): Promise<CancellationPlan> {
+export async function planCancellation(
+  tx: ReadTx,
+  d: DeletionRow,
+  onRows?: OnRows,
+): Promise<CancellationPlan> {
   const slotRow = (await readSlots(tx)).find((s) => s.slot === d.slot);
   if (slotRow === undefined) {
     throw new WriteError("internal", "the deletion's slot has no current schema", {
@@ -311,6 +319,12 @@ export async function planCancellation(tx: ReadTx, d: DeletionRow): Promise<Canc
   const byRow = await rowsTakenFrom(tx, d.slot, prior, mine);
   const slotShapes = await slotVersions(tx, d.slot);
   const versions = slotShapes.map((v) => v.compiled);
+  await onRows?.(
+    [...byRow].flatMap(([id, table]) => {
+      const of = lastTable(versions, table);
+      return of?.kind === "base" ? [{ table, id, of }] : [];
+    }),
+  );
   // As the deletion's plan: a slot that ever had `undo_revoke_others` at `user_confirms` judges
   // `other_writer` again in both replays (decision record undo-of-another-writer-by-policy.md §4).
   const everOthers = await everConfirmsOthers(tx, d.slot);
@@ -884,44 +898,56 @@ interface AppendedCancellation {
 }
 
 /**
- * Appends the cancellation `plan` works out, as `deletion.cancelled` (09 §5.9) with its item
- * events, and applies it, with the derived writes after it. The caller holds the write lock.
+ * Works out the cancellation of pending deletion `d` and appends it, as `deletion.cancelled` (09
+ * §5.9) with its item events, and applies it, with the derived writes after it. The caller holds the
+ * write lock.
  *
- * What it records is worked out from the log. Where applying it stops at a row that changes and is
- * not listed, the row's tables may not be what the log gives (03-deletion «Cancelling a deletion and
- * the grace period»): what was done is taken back, the damaged ones of all the rows it touches are
- * put right from the log, and it is appended once more. With none damaged, or stopped again, the
- * first error stands. `settledAgain`: how many were.
+ * The rows it touches may not be what the log gives (03-deletion «Cancelling a deletion and the
+ * grace period»). Those that lost rows of the business table or their first creation are put right
+ * before it is worked out: nothing would stop it at one, and what it records goes by whether the row
+ * was there. Where applying it stops at a row that changes and is not listed, what was done is taken
+ * back, the damaged ones of all the rows are put right, and it is worked out and appended once more.
+ * With none put right, or stopped again, the first error stands. `settledAgain`: how many were.
+ * `planned`: tests only, another way to work it out.
  */
 export async function appendCancellation(
   tx: Tx,
-  plan: CancellationPlan,
-  d: CancellationHead,
-): Promise<AppendedCancellation & { readonly settledAgain: number }> {
+  d: DeletionRow,
+  head: CancellationHead,
+  planned: typeof planCancellation = planCancellation,
+): Promise<
+  AppendedCancellation & { readonly plan: CancellationPlan; readonly settledAgain: number }
+> {
   const notedBefore = notedUntilNow(tx);
   const back = async () => {
     await tx.query("ROLLBACK TO SAVEPOINT cancellation");
     notedBefore();
   };
-  const done = async (x: AppendedCancellation, settledAgain: number) => {
+  const append = async (plan: CancellationPlan, settledAgain: number) => {
+    const appended = await appendOnce(tx, plan, head);
     await tx.query("RELEASE SAVEPOINT cancellation");
-    return { ...x, settledAgain };
+    return { ...appended, plan, settledAgain };
   };
+  let touched: readonly RowOf[] = [];
+  let lost = 0;
   await tx.query("SAVEPOINT cancellation");
   try {
-    return await done(await appendOnce(tx, plan, d), 0);
+    const plan = await planned(tx, d, async (rows) => {
+      touched = rows;
+      const suspect = await maybeLost(tx, rows);
+      // One that cannot be put right does not keep the deletion from being cancelled.
+      if (suspect.length > 0) lost = (await settleFromLog(tx, d.slot, suspect, "lost")).put;
+    });
+    return await append(plan, lost);
   } catch (e) {
     if (!(e instanceof RowChangesUnlisted)) throw e;
     await back();
     try {
-      const settledAgain = await settleFromLog(
-        tx,
-        plan.slot,
-        plan.rows.map((r) => ({ table: r.table.id, id: r.id })),
-      );
-      if (settledAgain > 0) return await done(await appendOnce(tx, plan, d), settledAgain);
-    } catch (again) {
+      const { put, failed } = await settleFromLog(tx, d.slot, touched, "either");
       // The first error says what stopped it; why putting right did not help is its cause.
+      if (failed !== undefined) e.cause ??= failed;
+      if (put > 0) return await append(await planned(tx, d), put);
+    } catch (again) {
       e.cause ??= again;
     }
     await back();
@@ -1349,8 +1375,7 @@ export async function cancelDeletion(
       }
       await refuseClosedInRegister(anchor, ctx.tenant as TenantId, d.id, ctx.now, input);
       tried = d;
-      const plan = await planCancellation(tx, d);
-      const { seq, derived, behind, settledAgain } = await appendCancellation(tx, plan, {
+      const { plan, seq, derived, behind, settledAgain } = await appendCancellation(tx, d, {
         actor: ctx.actor,
         now: ctx.now,
         head: { ...key.block, ...(ctx.task !== null ? { task: ctx.task } : {}) },
