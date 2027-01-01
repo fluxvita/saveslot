@@ -567,6 +567,74 @@ describe("the receipt's text (06 §5.3)", () => {
   });
 });
 
+describe("a deletion's or cancellation's receipt sent again says what it does not give (04-contract section 14)", () => {
+  const again = (more: Record<string, unknown>) =>
+    render(
+      deleteReceipt(receipt({ replayed: true, omitted: ["rows", "lists"], ...more }) as never),
+      terminal,
+    );
+  const awaiting = {
+    seq: 24,
+    target: { table: "health.runs", row: ROW },
+    item: { id: "pi_9BEZWJ3J7BMKMXTV", item_ver: "iv_9BEZWJ3J7BMKMXTV.42.0" },
+  };
+
+  it("the writes that took effect: how many, or that it is not given; (none) only when there were none", () => {
+    expect(again({ now_effective_total: 0 })).toContain("took effect:\n  (none)");
+    const one = again({ now_effective_total: 1 });
+    expect(one).toContain(
+      "1 write that was not in effect took effect; a repeated receipt does not list it",
+    );
+    const two = again({ now_effective_total: 2 });
+    expect(two).toContain(
+      "2 writes that were not in effect took effect; a repeated receipt does not list them",
+    );
+    const unknown = again({
+      now_effective_total: undefined,
+      omitted: ["rows", "lists", "deleted_content"],
+    });
+    expect(unknown).toContain(
+      "Which writes that were not in effect took effect is not given in this repeated receipt",
+    );
+    for (const text of [one, two, unknown]) expect(text).not.toContain("(none)");
+  });
+
+  it("a first receipt is not said to be a repeated one", () => {
+    const text = render(deleteReceipt(receipt({ now_effective_total: 3 }) as never), terminal);
+    expect(text).not.toContain("repeated receipt");
+  });
+
+  it("what confirming a write would change, when it is not given", () => {
+    const text = again({ now_awaiting: [awaiting], now_awaiting_total: 1 });
+    expect(text).toContain(
+      "what confirming it would change is not given in this repeated receipt: saveslot pending show pi_9BEZWJ3J7BMKMXTV",
+    );
+    expect(
+      again({ now_awaiting: [{ ...awaiting, impact: {} }], now_awaiting_total: 1 }),
+    ).not.toContain("what confirming it would change");
+  });
+
+  it("a row whose version is not known: so, and to read it again; never that it does not exist", () => {
+    const row = { target: { table: "health.runs", row: ROW }, result: "sources_changed" };
+    expect(again({ rows: [{ ...row, ver_unknown: true }] })).toContain(
+      `health.runs ${ROW} only its sources change · the repeated receipt cannot tell its version after the deletion, or whether it was there: read it again before using it`,
+    );
+    const x = cancelled({
+      replayed: true,
+      omitted: ["lists", "derived_values", "deleted_content"],
+    });
+    const rows = [{ target: { table: "health.runs", row: ROW }, ver_unknown: true }];
+    const text = render(
+      cancelReceipt({ ...x, cancelled: { ...x.cancelled, rows } } as never),
+      terminal,
+    );
+    expect(text).toContain(
+      `health.runs ${ROW} · the repeated receipt cannot tell its version after the cancellation, or whether it was there: read it again before using it`,
+    );
+    expect(text).not.toContain("does not exist");
+  });
+});
+
 const cancelled = (more: Record<string, unknown> = {}) => ({
   id: DELETION,
   type: "deletion",

@@ -3711,6 +3711,71 @@ describe("a deletion as text (05 §6 deletion_preview, deletion_apply)", () => {
     expect(text).toContain("the erasure is carried out at its next start");
   });
 
+  it("a receipt sent again says what it does not give: never none, 0 or gone", () => {
+    const again = (more: Record<string, unknown>) =>
+      renderStrict("deletion_apply", {
+        ...DEL.receipt,
+        now_effective: [],
+        replayed: true,
+        omitted: ["rows", "lists"],
+        ...more,
+      });
+    expect(again({ now_effective_total: 1 })).toContain(
+      "1 write that was not in effect took effect; a repeated receipt does not list it.",
+    );
+    expect(again({ now_effective_total: 2 })).toContain(
+      "2 writes that were not in effect took effect; a repeated receipt does not list them.",
+    );
+    const { now_effective_total: _none, ...without } = DEL.receipt;
+    const { impact: _gone, ...awaiting } = DEL.receipt.now_awaiting[0] as Record<string, unknown>;
+    const taken = renderStrict("deletion_apply", {
+      ...without,
+      now_effective: [],
+      now_awaiting: [awaiting],
+      rows: [
+        {
+          target: { table: "expenses", row: ROW("3") },
+          result: "sources_changed",
+          ver_unknown: true,
+        },
+      ],
+      rows_total: 1,
+      replayed: true,
+      omitted: ["rows", "lists", "deleted_content"],
+    });
+    expect(taken).toContain(
+      "Which writes that were not in effect took effect is not given in this repeated receipt.",
+    );
+    expect(taken).toContain(
+      `what confirming it would change is not given in this repeated receipt: pending_show with ${PI("B")}`,
+    );
+    expect(taken).toContain(
+      `expenses ${ROW("3")} only its sources change (the repeated receipt cannot tell its version after the deletion, or whether it was there: read it again before using it)`,
+    );
+    const none = again({ now_effective_total: 0 });
+    expect(none).not.toContain("not in effect");
+    // A first receipt with the list cut by the budget is not a repeated one.
+    const cut = renderStrict("deletion_apply", {
+      ...DEL.receipt,
+      now_effective: [],
+      omitted: ["lists"],
+    });
+    expect(cut).not.toContain("repeated receipt");
+    const cancel = renderStrict("pending_resolve", {
+      ...DEL.cancel,
+      replayed: true,
+      omitted: ["lists", "derived_values", "deleted_content"],
+      cancelled: {
+        ...DEL.cancel.cancelled,
+        rows: [{ target: { table: "expenses", row: ROW("1") }, ver_unknown: true }],
+      },
+    });
+    expect(cancel).toContain(
+      `expenses ${ROW("1")}: the repeated receipt cannot tell its version after the cancellation, or whether it was there: read it again before using it.`,
+    );
+    expect(cancel).not.toContain("does not exist");
+  });
+
   it("a cancellation: each row back with its ver or gone, the writes pending again, the items put back, what stays, the derived values", () => {
     const cancel = {
       id: PI("K"),

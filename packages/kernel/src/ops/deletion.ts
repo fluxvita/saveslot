@@ -968,6 +968,23 @@ async function replayedItems(
   };
 }
 
+/** Whether another deletion, confirmed before `seq` and not cancelled by then, lists a row it lists. */
+async function otherStoodOn(tx: ReadTx, seq: Seq): Promise<boolean> {
+  const r = await tx.query(
+    `SELECT 1 FROM deletions d
+     JOIN log_content x ON x.seq = d.confirmed_seq AND x.path LIKE 'results/%/target' AND x.body IS NOT NULL
+     JOIN log_content y ON y.seq = $1 AND y.path LIKE 'results/%/target' AND y.body IS NOT NULL
+      AND COALESCE(y.body::jsonb ->> 'row', y.body::jsonb ->> 'entity')
+        = COALESCE(x.body::jsonb ->> 'row', x.body::jsonb ->> 'entity')
+     WHERE d.confirmed_seq < $1 AND NOT EXISTS (
+       SELECT 1 FROM log_events e JOIN log_content t ON t.seq = e.seq AND t.path = 'target'
+       WHERE e.type = 'deletion.cancelled' AND e.seq < $1 AND t.body::jsonb ->> 'deletion' = d.id)
+     LIMIT 1`,
+    [seq],
+  );
+  return r.rows.length > 0;
+}
+
 /**
  * How many writes the deletion confirmed at `seq` put in effect (04-contract-types §4.7
  * `now_effective`, one per write and item), counted from its event for a replayed receipt:
@@ -1070,8 +1087,8 @@ async function putInEffect(
   if (closed.rows.length === 0) return { total, closedAlready: false };
   // The earlier restatements of the events that list one of the rows this deletion lists: with one
   // cleared, the latest of a target is not known.
-  const before = await tx.query<{ seq: unknown; body: string | null }>(
-    `SELECT c.seq, c.body FROM log_content c
+  const before = await tx.query<{ seq: unknown; type: string; body: string | null }>(
+    `SELECT c.seq, e.type, c.body FROM log_content c JOIN log_events e ON e.seq = c.seq
      WHERE c.path LIKE 'restated/%' AND c.seq < $1 AND (c.body IS NOT NULL OR EXISTS (
        SELECT 1 FROM log_content x JOIN log_content y
          ON y.seq = $1 AND y.path LIKE 'results/%/target' AND y.body IS NOT NULL
@@ -1081,9 +1098,17 @@ async function putInEffect(
          AND x.body IS NOT NULL))`,
     [seq],
   );
-  if (before.rows.some((x) => x.body === null)) return { total: undefined, closedAlready: true };
+  const cleared = before.rows.filter((x) => x.body === null);
+  // Unless no other deletion stood on the rows then: what earlier ones had put in effect, their
+  // cancellations took back, so none of these writes was in effect. It is so of a deletion made
+  // again after its cancellation, whose own carrying out clears what the first time restated.
+  if (
+    cleared.length > 0 &&
+    (cleared.some((x) => x.type === "values.resettled") || (await otherStoodOn(tx, seq)))
+  )
+    return { total: undefined, closedAlready: true };
   const latest = new Map<string, { seq: number; effective: boolean }>();
-  for (const x of before.rows) {
+  for (const x of cleared.length > 0 ? [] : before.rows) {
     const b = JSON.parse(x.body as string) as Restated;
     const key = `${b.event}/${targetOfKey(b)}`;
     const at = Number(x.seq);
