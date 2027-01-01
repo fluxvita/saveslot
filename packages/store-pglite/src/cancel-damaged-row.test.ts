@@ -4,6 +4,7 @@
 // after the cancellation as the log replayed from empty gives it.
 
 import {
+  ApplyError,
   appendCancellation,
   type CancellationPlan,
   deletionRow,
@@ -337,6 +338,38 @@ describe.each(["state", "event", "none"] as const)("on a table of kind %s", (kin
       // Who waits on the log is told of it once, not of the try taken back as well.
       expect(told.filter((x) => x === seq)).toEqual([seq]);
       expect(await held()).toEqual(await replayed());
+    },
+    T,
+  );
+  it(
+    "a first creation that cannot be put back: is cancelled without it",
+    async () => {
+      const { id } = await pendingOn(kind);
+      await lose(DAMAGES["its first creation lost"] as readonly string[]);
+      const of = await plan(id);
+      let tried = 0;
+      const { settledAgain } = await s.store.write(async (tx) => {
+        const query = tx.query.bind(tx);
+        (tx as Any).query = async (sql: string, params: Any) => {
+          if (sql.includes("INSERT INTO row_origins")) {
+            tried++;
+            throw new ApplyError("inconsistent", 0 as never, "not to be put back");
+          }
+          return query(sql, params);
+        };
+        try {
+          return await appendCancellation(tx, of, {
+            actor: "system" as never,
+            now: now() as never,
+            origin: "restore_cancel",
+          });
+        } finally {
+          (tx as Any).query = query;
+        }
+      });
+      expect([tried, settledAgain]).toEqual([1, 0]);
+      expect(await states()).toEqual(["cancelled"]);
+      expect(await differing()).toEqual(["row_origins"]);
     },
     T,
   );
