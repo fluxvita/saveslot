@@ -15,6 +15,8 @@ import {
   type KERNEL_OUTER_ERROR_REASONS,
   LinkedResolutionMalformed,
   ReadNotRecorded,
+  type Uncancelled,
+  uncancelledText,
 } from "@fluxvita/saveslot-kernel";
 import { AppStorageMoved } from "./app-storage.ts";
 import { loggedName } from "./logged-errors.ts";
@@ -279,6 +281,25 @@ export function contractError(
   o: { readonly tenant?: string } = {},
 ): ContractError {
   if (e instanceof ContractError) return e;
+  const c = mapped(e, warn, o);
+  const u = (e as { uncancelled?: Uncancelled } | undefined)?.uncancelled;
+  if (u === undefined) return c;
+  // The error says it itself; one answered as another code or as `internal` lost its message.
+  return new ContractError(
+    c.code,
+    c.message.includes(u.expires_at) ? c.message : `${c.message}. ${uncancelledText(u)}`,
+    {
+      ...c.detail,
+      uncancelled: u,
+    },
+  );
+}
+
+function mapped(
+  e: unknown,
+  warn: (event: string, fields: Readonly<Record<string, string>>) => void,
+  o: { readonly tenant?: string },
+): ContractError {
   // The tenant's storage refused this process (02-architecture §7 «Processes, the single writer, serial writes»): of a
   // newer format than this version knows, the process is being replaced (`outdated`), and a retry,
   // on a new connection, may reach another; sealed by an import in progress, a write waits for it. Before a read not recorded: a

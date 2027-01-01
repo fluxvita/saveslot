@@ -86,6 +86,9 @@ export function useStores(): void {
   }, T);
 }
 
+/** The anchor of the history. */
+export const anchorNow = (): AnchorStore => anchor;
+
 /** The store the history is in. */
 export const store = () => s.store;
 
@@ -240,6 +243,10 @@ export async function readsGiving(on: Any, text: string): Promise<string[]> {
   await ask("sources", sources(s.store, ctx(), { mode: "search", q: text }));
   return out;
 }
+/** Moves the clock on. */
+export const wait = (seconds: number): void => {
+  second += seconds;
+};
 /** Confirms the deletion of the sources of the requests `said`; its ID. */
 export const remove = async (...said: number[]): Promise<string> => {
   const found: string[] = [];
@@ -276,6 +283,10 @@ export const cancel = async (id: string): Promise<void> => {
  */
 export const carryOutUnchecked = async (id: string): Promise<void> => {
   second += 2 * 86_400;
+  await carryOutNow(id);
+};
+/** Carries the deletion out as the clock stands. */
+export const carryOutNow = async (id: string): Promise<void> => {
   await executeDeletion(s.store, anchor, { tenant: TENANT, id, now: now() } as never);
 };
 /**
