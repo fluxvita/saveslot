@@ -34,6 +34,8 @@ import {
 
 vi.setConfig({ testTimeout: 1_200_000 });
 const SEED = process.env["PROP_SEED"] === undefined ? undefined : Number(process.env["PROP_SEED"]);
+/** A soak (scripts/soak-props.ts, nightly on main), or a seed given by hand. */
+const SEARCH = soaking() || SEED !== undefined;
 fc.configureGlobal({
   interruptAfterTimeLimit: 1_100_000,
   markInterruptAsFailure: true,
@@ -238,7 +240,8 @@ async function run({ kind, rule, steps }: History): Promise<void> {
       count("a deletion confirmed");
       if (required.owner || required.note) count("a deletion after a constant was filled in");
       await right("a deletion confirmed");
-      await same();
+      // One ended at once is replayed once it has ended; in a soak, while it waits too.
+      if (x.waits || SEARCH) await same();
       if (!x.waits) await finish();
       return;
     } else {
@@ -265,7 +268,10 @@ async function run({ kind, rule, steps }: History): Promise<void> {
   await same();
 }
 
-/** What every run reaches: each rule, on each kind of table, the filled field read by it or not. */
+/**
+ * What every run reaches: each rule, the filled field read by it or not, on one kind of table or the
+ * other in turn; in a search, on both.
+ */
 const insert = (...given: Field[]): Step => ({ how: "insert", set: given });
 const FIXED: readonly History[] = [
   // The only row deleted, then another made: the table in one row has none in between.
@@ -280,27 +286,29 @@ const FIXED: readonly History[] = [
       { how: "loosen", field: "owner" },
     ],
   },
-  ...(["none", "event"] as const).flatMap((kind) =>
-    RULES.map((_, rule) => ({
-      kind,
-      rule,
-      steps: [
-        insert("owner", "note"),
-        insert("note"),
-        insert(),
-        { how: "fill", field: "owner" },
-        { how: "delete", at: [0], end: "cancelled", waits: false },
-        { how: "fill", field: "note" },
-        // The one that gave the values, and one the switches filled.
-        { how: "delete", at: [0, 1], end: "executed", waits: false },
-        { how: "loosen", field: "owner" },
-        { how: "correct", at: 2, set: ["note"] },
-        insert("note"),
-        { how: "fill", field: "owner" },
-        { how: "delete", at: [3], end: "executed", waits: true },
-        { how: "rebuild" as const },
-      ] satisfies readonly Step[],
-    })),
+  ...RULES.flatMap((_, rule) =>
+    (["none", "event"] as const)
+      .filter((_, i) => SEARCH || i === rule % 2)
+      .map((kind) => ({
+        kind,
+        rule,
+        steps: [
+          insert("owner", "note"),
+          insert("note"),
+          insert(),
+          { how: "fill", field: "owner" },
+          { how: "delete", at: [0], end: "cancelled", waits: false },
+          { how: "fill", field: "note" },
+          // The one that gave the values, and one the switches filled.
+          { how: "delete", at: [0, 1], end: "executed", waits: false },
+          { how: "loosen", field: "owner" },
+          { how: "correct", at: 2, set: ["note"] },
+          insert("note"),
+          { how: "fill", field: "owner" },
+          { how: "delete", at: [3], end: "executed", waits: true },
+          { how: "rebuild" as const },
+        ] satisfies readonly Step[],
+      })),
   ),
 ];
 
@@ -327,9 +335,8 @@ it("the fixed histories reach what they are for", () => {
   expect(tally["a step refused"] ?? 0).toBe(0);
 });
 
-// A search, and so the soak's (scripts/soak-props.ts, nightly on main), or a seed's given by hand: on a
-// pull request the fixed histories are the guard.
-it.runIf(soaking() || SEED !== undefined)(
+// On a pull request the fixed histories are the guard.
+it.runIf(SEARCH)(
   "a stored derived table is what its rule gives after every step of a random history",
   async () => {
     await fc.assert(
