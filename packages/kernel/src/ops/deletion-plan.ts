@@ -61,6 +61,7 @@ import {
   type Seq,
   type TableId,
 } from "@fluxvita/saveslot-contract-core";
+import { decisionsOver } from "../apply/confirmation.ts";
 import { lastTable, type NamedTable, slotVersions as shapesOf } from "../apply/shapes.ts";
 import { itemsResting, oldPlanNow, positionsOf, readPositionIndex } from "../delete/positions.ts";
 import type { DerivedWrite } from "../derive/index.ts";
@@ -579,6 +580,23 @@ async function checksumsInvalidated(
   return r.rows
     .map((x) => ({ seq: Number(x.seq) as Seq, path: x.path }))
     .filter((x) => x.seq >= (since.get(x.path.slice("tables/".length)) as number));
+}
+
+/**
+ * The `summary` still there of every deletion confirmed in the slot before, whatever became of it
+ * (09 §5.9 `positions`). Its hash covers the groups of derived tables the deletion wrote, key and
+ * checksum: one cancelled erases nothing, its own `summary` included, and content deleted later
+ * could be guessed from it. Nothing reads the block once it is written, so all of them are listed,
+ * without working out which groups this deletion is about.
+ */
+async function earlierSummaries(tx: ReadTx, slot: string): Promise<BlockAddress[]> {
+  const r = await tx.query<{ seq: unknown }>(
+    `SELECT c.seq FROM log_events e JOIN log_content c ON c.seq = e.seq AND c.path = 'summary'
+     WHERE e.type = 'deletion.confirmed' AND e.slot = $1 AND c.body IS NOT NULL
+     ORDER BY c.seq`,
+    [slot],
+  );
+  return r.rows.map((x) => ({ seq: Number(x.seq) as Seq, path: "summary" }));
 }
 
 /**
@@ -1620,6 +1638,8 @@ export async function planDeletionOf(
   besides([...new Map(removalEnds.map((p) => [`${p.seq} ${p.path}`, p])).values()]);
   // By the whole list: what is cleared besides the contributions deleted counts too.
   besides(await checksumsInvalidated(tx, slot, positions));
+  besides(await decisionsOver(tx, slot, positions));
+  besides(await earlierSummaries(tx, slot));
   const listed = new Set(positions.map((p) => `${p.seq} ${p.path}`));
   const otherPending = withDays.length === 0 ? [] : await otherDeletions(tx, prior);
   for (const days of withDays)
