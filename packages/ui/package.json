@@ -40,6 +40,11 @@
       "types": "./dist/types/layout-patch.d.ts",
       "default": "./dist/lib/layout-patch.js"
     },
+    "./picture": {
+      "source": "./src/picture/index.ts",
+      "types": "./dist/types/picture/index.d.ts",
+      "default": "./dist/lib/picture.js"
+    },
     "./version": {
       "source": "./src/version.ts",
       "types": "./dist/types/version.d.ts",
@@ -80,6 +85,10 @@
       "./layout-patch": {
         "types": "./dist/types/layout-patch.d.ts",
         "default": "./dist/lib/layout-patch.js"
+      },
+      "./picture": {
+        "types": "./dist/types/picture/index.d.ts",
+        "default": "./dist/lib/picture.js"
       },
       "./version": {
         "types": "./dist/types/version.d.ts",

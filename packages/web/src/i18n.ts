@@ -19,6 +19,7 @@ import {
 } from "@fluxvita/saveslot-ui/i18n";
 import { ASKED_EN, ASKED_ZH, type AskedStrings } from "./i18n-asked.ts";
 import { BROWSE_EN, BROWSE_ZH, type BrowseStrings } from "./i18n-browse.ts";
+import { PICTURE_EN, PICTURE_ZH, type PictureStrings } from "./i18n-picture.ts";
 import { SHARED_EN, SHARED_ZH, type SharedStrings } from "./i18n-shared.ts";
 
 export * from "@fluxvita/saveslot-ui/i18n";
@@ -164,6 +165,7 @@ export interface ViewerStrings extends UiStrings {
   browse: BrowseStrings;
   /** Sharing an Artifact (13-web-viewer/05-browsing §13). */
   shared: SharedStrings;
+  picture: PictureStrings;
   slotRemove: string;
   slotRemoveAsk: (slot: string) => string;
   slotRemoveArtifacts: string;
@@ -748,6 +750,7 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     asked: ASKED_ZH,
     browse: BROWSE_ZH,
     shared: SHARED_ZH,
+    picture: PICTURE_ZH,
     slotRemove: "移除空间",
     slotRemoveAsk: (slot) =>
       `移除空的数据空间「${slot}」，连同它的表结构和策略。移除不能撤销；这个名字之后可以再用。`,
@@ -1428,6 +1431,7 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     asked: ASKED_EN,
     browse: BROWSE_EN,
     shared: SHARED_EN,
+    picture: PICTURE_EN,
     slotRemove: "Remove slot",
     slotRemoveAsk: (slot) =>
       `Removes the empty slot “${slot}”, with its table structure and its policy. This cannot be undone; the name can be used again.`,

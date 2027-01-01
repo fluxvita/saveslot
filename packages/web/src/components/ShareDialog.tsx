@@ -7,7 +7,7 @@ import type {
   ArtifactSharePreviewResult,
   ArtifactSharesResult,
 } from "@fluxvita/saveslot-contract";
-import { ArtifactBlocks, type ThemeMode } from "@fluxvita/saveslot-ui";
+import { ArtifactBlocks, type ShownEvaluation, type ThemeMode } from "@fluxvita/saveslot-ui";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { answered } from "../asked.ts";
@@ -21,11 +21,12 @@ import { ActionDialog } from "./ActionDialog.tsx";
 import { Fresh } from "./AskDialogs.tsx";
 import { CopyText } from "./CopyText.tsx";
 import { Overlay } from "./Overlay.tsx";
+import { PictureDialog } from "./PictureDialog.tsx";
 import { Gives, WhatChanged } from "./ShareChanges.tsx";
 import { AddressExpired } from "./SignInAgain.tsx";
 
 type Step =
-  | { readonly kind: "publish" | "resume" | "reset" | "preview" | "take_off_public" }
+  | { readonly kind: "publish" | "resume" | "reset" | "preview" | "picture" | "take_off_public" }
   | { readonly kind: "remove"; readonly share: ArtifactShare };
 
 interface Props {
@@ -40,6 +41,10 @@ interface Props {
   readonly rev: number;
   /** What was shown before it was read again. */
   readonly seen: Seen | undefined;
+  /** What the page shows, for a picture of it. */
+  readonly evaluation: ShownEvaluation | null;
+  /** Something was chosen on the page, which its link does not say. */
+  readonly chosen: boolean;
   readonly onSeen: (seen: Seen) => void;
   readonly theme: ThemeMode;
   readonly locale: ViewerLocale;
@@ -56,7 +61,16 @@ function refusalOf(e: WebError, t: SharedStrings): string | undefined {
   return e.reason === undefined ? undefined : t.refused[e.reason];
 }
 
-export function ShareDialog({ shares, rev, seen: shown, onSeen, onClose, ...p }: Props) {
+export function ShareDialog({
+  shares,
+  rev,
+  seen: shown,
+  onSeen,
+  onClose,
+  evaluation,
+  chosen,
+  ...p
+}: Props) {
   const { client, artifactId, locale } = p;
   const s = getStrings(locale);
   const t = s.shared;
@@ -340,6 +354,15 @@ export function ShareDialog({ shares, rev, seen: shown, onSeen, onClose, ...p }:
                     {t.copyLink}
                   </CopyText>
                 )}
+                <button
+                  type="button"
+                  className="wv-btn"
+                  // Whether it is public, and its link, have to be known.
+                  disabled={evaluation === null || shares.loading || link.waiting}
+                  onClick={() => setStep({ kind: "picture" })}
+                >
+                  {s.picture.heading}
+                </button>
                 <details className="wv-share-more" open={link.lost || undefined}>
                   <summary>{t.more}</summary>
                   <button
@@ -376,6 +399,19 @@ export function ShareDialog({ shares, rev, seen: shown, onSeen, onClose, ...p }:
         </Ask>
       )}
       {step?.kind === "preview" && <PreviewDialog {...steps} />}
+      {step?.kind === "picture" && evaluation !== null && (
+        <PictureDialog
+          title={p.title}
+          blocks={p.blocks}
+          evaluation={evaluation}
+          // Only one that opens now: a paused one shows nothing to whoever scans its code.
+          link={now?.public?.state === "active" ? (link.link ?? "unread") : undefined}
+          chosen={chosen}
+          theme={p.theme}
+          locale={locale}
+          onClose={() => setStep(undefined)}
+        />
+      )}
     </>
   );
 }
@@ -412,6 +448,7 @@ function useLink(
     link: got.link,
     lost: got.link_lost === true,
     failed: got.failed === true,
+    waiting: got.link === undefined && got.link_lost !== true && got.failed !== true,
     take: (link: string) => setGot({ link }),
   };
 }
@@ -460,7 +497,8 @@ function Person({
 
 // --- What is asked about first --------------------------------------------------------------------
 
-interface StepProps extends Omit<Props, "shares" | "rev" | "seen" | "onSeen"> {
+interface StepProps
+  extends Omit<Props, "shares" | "rev" | "seen" | "onSeen" | "evaluation" | "chosen"> {
   readonly now: ArtifactSharesResult | undefined;
   /** What it gives is not what was seen last. */
   readonly changed: boolean;

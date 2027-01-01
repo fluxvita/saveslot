@@ -22,6 +22,7 @@ export const LIB_ENTRIES: Readonly<Record<string, string>> = {
   "chart-theme": "src/blocks/chart-theme.ts",
   icons: "src/icons.tsx",
   "layout-patch": "src/layout-patch.ts",
+  picture: "src/picture/index.ts",
   version: "src/version.ts",
 };
 

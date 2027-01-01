@@ -172,3 +172,304 @@
 .wv-share-access legend {
   padding: 0;
 }
+
+/* Saving it as a picture («Saving it as a picture»). */
+.wv-modal.wv-picture {
+  width: min(860px, 100%);
+  --stage: min(520px, calc(100dvh - 240px));
+}
+
+.wv-picture > .wv-drawer-body:has(.wv-picture-stage) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 272px;
+  gap: 24px;
+}
+
+.wv-picture-stage {
+  height: var(--stage);
+  min-height: 220px;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  container-type: size;
+  background: var(--ssui-well);
+  border-radius: var(--ssui-radius-card);
+}
+
+.wv-picture-paper {
+  position: relative;
+  box-shadow:
+    0 0 0 1px var(--ssui-line-2),
+    0 4px 16px rgba(0, 0, 0, 0.12);
+}
+
+.wv-picture-paper.is-portrait {
+  width: min(100cqw, 75cqh);
+  aspect-ratio: 3 / 4;
+}
+
+.wv-picture-paper.is-landscape {
+  width: min(100cqw, 160cqh);
+  aspect-ratio: 8 / 5;
+}
+
+.wv-picture-paper canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* A place that can hold something else. The sign is there without a pointer over it: a phone has none. */
+.wv-picture-slot {
+  position: absolute;
+  padding: 0;
+  border: 1.5px solid transparent;
+  border-radius: 6px;
+  background: none;
+  cursor: pointer;
+}
+
+.wv-picture-slot::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 17px;
+  height: 17px;
+  border-radius: 50%;
+  background: #525666
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='white' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5.5 8h9l-2.5-2.5M14.5 12h-9L8 14.5'/%3E%3C/svg%3E");
+  opacity: 0.8;
+}
+
+/* Around a number there is no room for the sign: it would cover the end of the name or of the number. */
+.wv-picture-slot.is-number::after {
+  content: none;
+}
+
+.wv-picture-slot.is-number {
+  border: 1px dashed #8b8f9c;
+}
+
+.wv-picture-slot:hover {
+  border-color: var(--ssui-ink-4);
+  background: rgba(127, 127, 127, 0.08);
+}
+
+.wv-picture-slot[aria-expanded="true"] {
+  border: 1.5px solid #d9951a;
+}
+
+.wv-picture-slot:focus-visible {
+  outline: 2px solid #d9951a;
+  outline-offset: 2px;
+}
+
+.wv-picture-side {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  min-width: 0;
+  min-height: 0;
+  max-height: var(--stage);
+}
+
+.wv-picture-side fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.wv-picture-side legend {
+  margin-bottom: 6px;
+  padding: 0;
+  font-size: 13px;
+  color: var(--ssui-ink-3);
+}
+
+.wv-picture-side .wv-hint-text {
+  margin: 0;
+}
+
+.wv-picture-pair {
+  display: contents;
+}
+
+.wv-segs {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--ssui-radius-card);
+  background: var(--ssui-well);
+}
+
+.wv-segs label {
+  position: relative;
+  flex: 1;
+  padding: 4px 6px;
+  border-radius: var(--ssui-radius-inner);
+  text-align: center;
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 20px;
+  color: var(--ssui-ink-3);
+}
+
+.wv-segs label:hover {
+  color: var(--ssui-ink);
+}
+
+.wv-segs label:has(:checked) {
+  background: var(--ssui-card);
+  box-shadow: 0 0 0 1px var(--ssui-line-1);
+  font-weight: 600;
+  color: var(--ssui-ink);
+}
+
+.wv-segs label:has(:focus-visible) {
+  outline: 2px solid var(--ssui-blue);
+  outline-offset: 1px;
+}
+
+.wv-segs input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.wv-picture-which {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.wv-share .wv-picture-which h3 {
+  margin: 0;
+}
+
+.wv-picture-list {
+  min-height: 0;
+  overflow-y: auto;
+  border: 1px solid var(--ssui-line-2);
+  border-radius: var(--ssui-radius-card);
+}
+
+.wv-picture-list label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 48px;
+  padding: 6px 12px;
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--ssui-ink);
+  cursor: pointer;
+}
+
+.wv-picture-list label + label {
+  border-top: 1px solid var(--ssui-line-1);
+}
+
+.wv-picture-list label:is(:hover, :has(:checked)) {
+  background: var(--ssui-row);
+}
+
+.wv-picture-list input {
+  flex: none;
+  margin: 0;
+  accent-color: var(--ssui-ink);
+}
+
+.wv-picture-item {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.wv-picture-item small {
+  display: block;
+  font-size: 12px;
+  color: var(--ssui-ink-3);
+}
+
+.wv-share > .wv-picture-foot {
+  align-items: center;
+}
+
+.wv-picture-foot [role="status"] {
+  flex: 1;
+  font-size: 13px;
+  color: var(--ssui-ink-3);
+}
+
+/* A finger needs more than the smallest places have. */
+@media (pointer: coarse) {
+  .wv-picture-slot::before {
+    content: "";
+    position: absolute;
+    inset: -6px 0;
+  }
+}
+
+@media (max-width: 700px) {
+  .wv-modal.wv-picture {
+    --stage: min(380px, 42dvh);
+  }
+
+  .wv-picture > .wv-drawer-body:has(.wv-picture-stage) {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
+    padding: 14px 16px;
+  }
+
+  .wv-picture-stage {
+    padding: 8px;
+  }
+
+  /* The picture stays where it is while the list below it scrolls. */
+  .wv-modal.wv-picture:has(.is-choosing) {
+    height: calc(100dvh - 32px);
+  }
+
+  .wv-picture > .wv-drawer-body.is-choosing {
+    flex: 1;
+    grid-template-rows: auto minmax(0, 1fr);
+    overflow: hidden;
+  }
+
+  .wv-picture-slot::after {
+    top: 1px;
+    right: 1px;
+    width: 14px;
+    height: 14px;
+  }
+
+  .wv-picture-side {
+    gap: 12px;
+    max-height: none;
+  }
+
+  .wv-picture-pair {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+  }
+
+  .wv-picture-foot [role="status"] {
+    flex-basis: 100%;
+  }
+
+  .wv-picture-foot [role="status"]:empty {
+    display: none;
+  }
+
+  .wv-picture-foot .wv-btn {
+    flex: 1;
+    min-height: 40px;
+  }
+}

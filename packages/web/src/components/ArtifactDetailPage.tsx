@@ -34,9 +34,18 @@ import { useViewerTitle } from "../viewer-title.ts";
 import { Breadcrumb } from "./Breadcrumb.tsx";
 import { DeleteConfirmModal } from "./DeleteConfirmModal.tsx";
 import { HealthDrawer } from "./HealthDrawer.tsx";
-import { ActivityIcon, HistoryIcon, LayoutIcon, MoreIcon, ShareIcon, TrashIcon } from "./Icons.tsx";
+import {
+  ActivityIcon,
+  HistoryIcon,
+  LayoutIcon,
+  MoreIcon,
+  PictureIcon,
+  ShareIcon,
+  TrashIcon,
+} from "./Icons.tsx";
 import { LayoutEditorDrawer } from "./LayoutEditorDrawer.tsx";
 import { NotFoundView } from "./NotFoundView.tsx";
+import { PictureDialog } from "./PictureDialog.tsx";
 import { RevisionsDrawer } from "./RevisionsDrawer.tsx";
 import { ShareDialog } from "./ShareDialog.tsx";
 
@@ -100,7 +109,7 @@ const TIMEOUT_MS = 60_000;
 /** Readings of the Artifact in a row, when each time it changed before its evaluation. */
 const READ_TRIES = 3;
 
-type DrawerKind = "none" | "layout" | "revisions" | "health" | "share" | "delete";
+type DrawerKind = "none" | "layout" | "revisions" | "health" | "share" | "picture" | "delete";
 
 function healthLabel(health: ArtifactHealth, locale: ViewerLocale): string {
   const s = getStrings(locale);
@@ -732,6 +741,9 @@ export function ArtifactDetailPage({
     return people > 0 || anyone ? s.shared.deleteShared(people, anyone) : undefined;
   };
 
+  /** Something was chosen that the page does not begin with. */
+  const chosen = hasParams && activeParams !== undefined;
+
   const freshnessControls = (
     <Freshness
       evaluation={evaluation}
@@ -761,10 +773,21 @@ export function ArtifactDetailPage({
 
         <div className="wv-detail-actions">
           {!hasParams && freshnessControls}
-          {shareable && (
+          {shareable ? (
             <button type="button" className="wv-btn wv-btn-subtle" onClick={openShare}>
               <ShareIcon />
               <span>{s.shared.share}</span>
+            </button>
+          ) : (
+            // With sharing, it is in its dialog.
+            <button
+              type="button"
+              className="wv-btn wv-btn-subtle"
+              disabled={evaluation === null}
+              onClick={() => openDrawer("picture")}
+            >
+              <PictureIcon />
+              <span>{s.picture.heading}</span>
             </button>
           )}
           <button
@@ -966,6 +989,8 @@ export function ArtifactDetailPage({
           shares={{ ...shares, loading: shares.loading || rereading > 0, reload: rereadShared }}
           rev={data.artifact.rev}
           seen={seenShared}
+          evaluation={evaluation}
+          chosen={chosen}
           onSeen={setSeenShared}
           theme={theme}
           locale={locale}
@@ -974,6 +999,18 @@ export function ArtifactDetailPage({
             dropShareHash();
           }}
           onUnauthorized={onUnauthorized}
+        />
+      )}
+
+      {drawer === "picture" && evaluation !== null && (
+        <PictureDialog
+          title={displayTitle}
+          blocks={rawBlocks}
+          evaluation={evaluation}
+          chosen={chosen}
+          theme={theme}
+          locale={locale}
+          onClose={() => setDrawer("none")}
         />
       )}
 
