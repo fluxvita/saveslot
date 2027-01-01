@@ -72,6 +72,7 @@ import fc from "fast-check";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import type { PgliteTenantStore } from "../backend.ts";
 import { asGivenSeen, expectAsGiven, expectNoGuard } from "./as-given.fixture.ts";
+import { confirmationsOver } from "./confirmed-entries.fixture.ts";
 import {
   COMPILED,
   cellsTable,
@@ -324,13 +325,19 @@ const SKIPPED: readonly { type: string; path: RegExp }[] = [
 
 /**
  * A list of positions as (giver, item): the block model's terms. The checksums of switches
- * (`<seq> tables/<t>`) are returned apart, and so are unknown paths.
+ * (`<seq> tables/<t>`) are returned apart, the hashes of decisions (`<seq> confirmation`, those still
+ * there) too, and so are unknown paths.
  */
 export async function listedOf(
   tx: ReadTx,
   seq: number,
   idOfSeq: ReadonlyMap<number, string>,
-): Promise<{ listed: string[]; checksums: string[]; unknown: string[] }> {
+): Promise<{
+  listed: string[];
+  checksums: string[];
+  confirmations: { listed: string[]; due: string[] };
+  unknown: string[];
+}> {
   const r = await tx.query<{ body: string }>(
     "SELECT body FROM log_content WHERE seq = $1 AND path = 'positions'",
     [seq],
@@ -347,6 +354,7 @@ export async function listedOf(
   );
   const listed = new Set<string>();
   const checksums: string[] = [];
+  const confirmations: string[] = [];
   const unknown: string[] = [];
   for (const p of positions) {
     const type = types.get(p.seq) ?? "?";
@@ -376,11 +384,22 @@ export async function listedOf(
       listed.add(`${idOfSeq.get(p.seq) ?? `?${p.seq}`} ${x.event}/${target}/${k}`);
     } else if (type === "schema.switched" && /^tables\/t\d+$/.test(p.path)) {
       checksums.push(`${p.seq} ${p.path}`);
+    } else if (type === "item.resolved" && p.path === "confirmation") {
+      const there = await tx.query(
+        "SELECT 1 FROM log_content WHERE seq = $1 AND path = 'confirmation' AND body IS NOT NULL",
+        [p.seq],
+      );
+      if (there.rows.length > 0) confirmations.push(`${p.seq} ${p.path}`);
     } else if (!SKIPPED.some((s) => s.type === type && s.path.test(p.path))) {
       unknown.push(`${type} ${p.seq} ${p.path}`);
     }
   }
-  return { listed: [...listed].sort(), checksums: checksums.sort(), unknown };
+  return {
+    listed: [...listed].sort(),
+    checksums: checksums.sort(),
+    confirmations: { listed: confirmations, due: await confirmationsOver(tx, positions) },
+    unknown,
+  };
 }
 
 export let main: ReusableStore;
@@ -868,7 +887,9 @@ export function compareOn(schema: TableSchema, unknownPaths: Set<string>): Compa
     // Rule 1, apart from the delete operation's code: each deletion's list as the block model has it.
     const idOfSeq = new Map(confirmed.map((d) => [d.seq, d.id]));
     for (const d of done) {
-      const { listed, checksums, unknown } = await store.read((tx) => listedOf(tx, d.seq, idOfSeq));
+      const { listed, checksums, confirmations, unknown } = await store.read((tx) =>
+        listedOf(tx, d.seq, idOfSeq),
+      );
       for (const u of unknown) unknownPaths.add(u);
       const blocks = model.deletions.get(d.id)?.positions ?? new Set();
       const want = [...blocks]
@@ -877,6 +898,11 @@ export function compareOn(schema: TableSchema, unknownPaths: Set<string>): Compa
       expect({ deletion: d.id, listed: [...new Set(listed)] }).toEqual({
         deletion: d.id,
         listed: [...new Set(want)],
+      });
+      // The hash of each decision that confirmed an entry listed, and no other (09 §5.8, §5.9).
+      expect({ deletion: d.id, confirmations: confirmations.listed }).toEqual({
+        deletion: d.id,
+        confirmations: confirmations.due,
       });
       // The checksum a switch recorded for the row's table comes from every row written before it
       // (09 §5.5): listed for each switch between a write the list takes something of and the deletion.

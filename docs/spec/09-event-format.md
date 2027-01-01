@@ -1560,7 +1560,7 @@ A head event. A privacy deletion is confirmed and enters the grace period. It ca
 |---|---|---|---|
 | `target` | metadata | see below | — |
 | `positions` | metadata | the content blocks to be emptied at expiry: `[{"seq": 26, "path": "text"}, {"seq": 27, "path": "fields/f3/0"}, {"seq": 42, "path": "summary"}]` (42 is this event itself: `summary` is listed in its own position list). An empty array for a whole-slot deletion | — |
-| `summary` | data | `{"hash": <hash>}`: the hash of the impact summary (the one the confirmation handle is bound to) | the content being deleted; it lists itself in `positions` |
+| `summary` | data | `{"hash": <hash>}`: the hash of the impact summary. The hash the confirmation handle is bound to also covers the derived groups this deletion writes (their keys and checksums); this one does not: the block stays when the deletion is cancelled, and content deleted later could otherwise be guessed by comparing candidate values with it | the content being deleted; it lists itself in `positions` |
 | `results/<k>/target` | metadata | one affected row or entity: `{"table": …, "row": …, "outcome": <enum>}` (a state table writes `entity`) | — |
 | `results/<k>/fields/<field ID>/<j>` | data | one segment of that field after the deletion, see below | the contribution that `carried` in the block refers to, plus the `deps` of the block |
 | `results/<k>/existence` | data | state table: all intervals without a value after the deletion, `{"gaps": [{"from": …, "to": …}], "deps": […]}`; `gaps` is an empty array when there is no interval without a value. When it must be given, see "Which to list" below | `deps`: the revokes that left these gaps, and the contributions that cut them short |

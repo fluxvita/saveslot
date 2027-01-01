@@ -74,6 +74,7 @@ import { EVENT, propRuns, STATE } from "@fluxvita/saveslot-reference/testing";
 import fc from "fast-check";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { PgliteTenantStore } from "./backend.ts";
+import { confirmationsOver } from "./testing/confirmed-entries.fixture.ts";
 import { openReusable, type ReusableStore, snapshot } from "./testing/reusable-store.fixture.ts";
 
 vi.setConfig({ testTimeout: 600_000 });
@@ -1037,7 +1038,12 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
       );
       const followed = [...reached].flatMap(([at, p]) => (has.has(at) ? [] : [p]));
       seen.followed += followed.length;
-      const positions = [...byDeps, ...followed].sort(
+      // The hashes of the decisions that confirmed an entry listed (09 §5.8, §5.9).
+      const decisions = (await confirmationsOver(tx, [...byDeps, ...followed])).map((at) => ({
+        seq: Number(at.split(" ")[0]) as never,
+        path: "confirmation",
+      }));
+      const positions = [...byDeps, ...followed, ...decisions].sort(
         (a, b) => a.seq - b.seq || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0),
       );
       const r = replay.result;

@@ -1073,7 +1073,10 @@ export interface ListedDeletionBlock {
 /** `positions` (meta): content blocks to clear (confirmed) or cleared (executed). */
 export type PositionsBlock = readonly BlockAddress[];
 
-/** `summary` (data): hash of the impact summary bound by the confirmation handle. */
+/**
+ * `summary` (data): hash of the impact summary, without the derived groups the hash the confirmation
+ * handle is bound to also covers (09-event-format §5.9).
+ */
 export interface SummaryBlock {
   readonly hash: Hash;
 }

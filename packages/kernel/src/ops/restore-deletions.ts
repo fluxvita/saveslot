@@ -42,6 +42,7 @@
 // all.
 
 import type { Instant, Seq } from "@fluxvita/saveslot-contract-core";
+import { decisionsDue } from "../apply/confirmation.ts";
 import { applyEvents, eventsOf } from "../apply/index.ts";
 import { appendOperation, readMetaBlocks, readTail } from "../log/log.ts";
 import { isMetaBlock } from "../log/verify.ts";
@@ -73,7 +74,7 @@ import {
   planCancellation,
   type SettledAgainListener,
 } from "./deletion-cancel.ts";
-import type { DerivedBehindListener } from "./deletion-derived.ts";
+import { type DerivedBehindListener, keysDue } from "./deletion-derived.ts";
 import { appendTombstone, type ExecutionReason } from "./deletion-execute.ts";
 import { type DeletionPlan, planDeletionOf } from "./deletion-plan.ts";
 import { entryFromLog, loggedDeletions, slotInRestoredLog } from "./deletion-registry.ts";
@@ -1035,6 +1036,18 @@ export interface DeletionsReapplied {
    * slot's tombstone carried out with it are in `executed` too (`alsoExecuted`).
    */
   readonly slots: readonly SlotReapplied[];
+  /** Blocks executed deletions had to clear that are still in the restored log; absent: none. */
+  readonly left?: LeftInLog;
+}
+
+/**
+ * How many blocks the register lists for an executed deletion are still in the restored log, whose
+ * own confirmation, an earlier release's, does not list them (`stillDue`): group keys of derived
+ * tables, and hashes of decisions. Numbers only.
+ */
+export interface LeftInLog {
+  readonly groupKeys: number;
+  readonly decisions: number;
 }
 
 /** Why the restore flow appends a tombstone (09 §5.9). */
@@ -1188,8 +1201,8 @@ export async function reapplyDeletions(o: {
         break;
     }
   }
-  await checkCleared(o);
-  return out;
+  const left = await checkCleared(o);
+  return left === undefined ? out : { ...out, left };
 }
 
 /**
@@ -2450,10 +2463,17 @@ async function checkCleared(o: {
   readonly store: TenantStore;
   readonly anchor: AnchorStore;
   readonly tenant: TenantId;
-}): Promise<void> {
+}): Promise<LeftInLog | undefined> {
   const executed = (await o.anchor.read(o.tenant)).deletions.filter((e) => e.state === "executed");
-  const held = await positionsHeld(o.store, executed);
+  // By address: two deletions may have to list the same block.
+  const left = new Map<string, BlockPosition>();
+  const held = await positionsHeld(o.store, executed, (blocks) => {
+    for (const p of blocks) left.set(`${p.seq} ${p.path}`, p);
+  });
   if (held.length > 0) throw new RestoreDeletionsError("positions_not_cleared", held);
+  if (left.size === 0) return undefined;
+  const keys = [...left.values()].filter((p) => p.path === "key").length;
+  return { groupKeys: keys, decisions: left.size - keys };
 }
 
 /**
@@ -2517,9 +2537,10 @@ export interface PositionsPassedOver {
 async function positionsHeld(
   store: TenantStore,
   entries: readonly DeletionEntry[],
+  onLeft?: (blocks: readonly BlockPosition[]) => void,
 ): Promise<DeletionId[]> {
   if (entries.length === 0) return [];
-  return store.read((tx) => heldIn(tx, entries));
+  return store.read((tx) => heldIn(tx, entries, undefined, onLeft));
 }
 
 /** A privacy deletion's confirmation as the log has it. */
@@ -2640,6 +2661,26 @@ async function operationEnd(tx: ReadTx, seq: number): Promise<number> {
 }
 
 /**
+ * Whether the register's listing of `p` does not say that it has to be gone from this log: the group
+ * key of a derived write, the hash of a decision. A group's key is listed by the deletion that leaves
+ * the group without rows, though the events it is in may be older than every source that deletion
+ * took: in a log without them the group can have its rows, and the key is the log's as it should be.
+ * And a deletion of an earlier release had to list both kinds and did not always. Which of them are
+ * due in this log is worked out from the log (`stillDue`).
+ */
+const byThisLog = (p: BlockPosition): boolean => p.path === "key" || p.path === "confirmation";
+
+/** Of `blocks`, each there and of `byThisLog`'s kinds, those a deletion this log has had to clear. */
+async function stillDue(tx: ReadTx, blocks: readonly BlockPosition[]): Promise<BlockPosition[]> {
+  const of = (path: string) => blocks.flatMap((p) => (p.path === path ? [p.seq as number] : []));
+  const due = {
+    key: await keysDue(tx, of("key")),
+    confirmation: await decisionsDue(tx, of("confirmation")),
+  };
+  return blocks.filter((p) => due[p.path as keyof typeof due].has(p.seq));
+}
+
+/**
  * `positionsHeld` in `tx`: a privacy deletion's at `positionsToClear`. A whole slot's entry lists no
  * positions: for it, every data block of its slot up to its confirmation's `upto` in the log
  * (03-deletion, the check after re-applying deletions), when the log has the confirmation.
@@ -2648,6 +2689,8 @@ async function heldIn(
   tx: ReadTx,
   entries: readonly DeletionEntry[],
   onPassedOver?: (p: PositionsPassedOver) => void,
+  /** Told of the blocks of `byThisLog`'s kinds the log should not have any more. */
+  onLeft?: (blocks: readonly BlockPosition[]) => void,
 ): Promise<DeletionId[]> {
   const out: DeletionId[] = [];
   if (entries.length === 0) return out;
@@ -2666,14 +2709,19 @@ async function heldIn(
     );
     if (passedOver > 0) onPassedOver?.({ deletion: e.deletion, positions: passedOver });
     const held = await holdingContent(tx, positions);
-    if (held.length === 0) continue;
     // What the log's own confirmation lists is to be cleared, whatever it is. Of the places only the
-    // register has, an earlier release's list has blocks nobody gave, which nothing clears now.
+    // register has, an earlier release's list has blocks nobody gave, which nothing clears now; and
+    // those of `byThisLog`'s kinds are never refused: this log may rightly have them, and those it
+    // should not have are told of.
     const own = inLog.get(e.deletion);
     const at = (p: BlockPosition) => `${p.seq} ${p.path}`;
-    const logs = new Set(own === undefined || own === "none" ? [] : own.positions.map(at));
-    const nobodys = e.places === undefined ? new Set<string>() : await givenByNobody(tx, held);
-    if (held.some((p) => logs.has(at(p)) || !nobodys.has(at(p)))) out.push(e.deletion);
+    const logs = new Set(own !== undefined && own !== "none" ? own.positions.map(at) : []);
+    const left = own === undefined ? [] : held.filter((p) => !logs.has(at(p)) && byThisLog(p));
+    if (left.length > 0 && onLeft !== undefined) onLeft(await stillDue(tx, left));
+    const rest = held.filter((p) => !left.includes(p));
+    if (rest.length === 0) continue;
+    const nobodys = e.places === undefined ? new Set<string>() : await givenByNobody(tx, rest);
+    if (rest.some((p) => logs.has(at(p)) || !nobodys.has(at(p)))) out.push(e.deletion);
   }
   return out;
 }

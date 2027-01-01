@@ -61,6 +61,7 @@ import {
   type Seq,
   type TableId,
 } from "@fluxvita/saveslot-contract-core";
+import { decisionsOver } from "../apply/confirmation.ts";
 import { lastTable, type NamedTable, slotVersions as shapesOf } from "../apply/shapes.ts";
 import { itemsResting, oldPlanNow, positionsOf, readPositionIndex } from "../delete/positions.ts";
 import type { DerivedWrite } from "../derive/index.ts";
@@ -282,6 +283,14 @@ export const affectedHash = (a: AffectedSet): string =>
   createHash("sha256")
     .update(canonicalize(a as unknown as JsonValue))
     .digest("hex");
+
+/**
+ * The hash the log keeps of the impact summary (09 §5.9 `summary`): of the affected set without the
+ * derived groups, whose keys and checksums come from content. The block stays when the deletion is
+ * cancelled, and content deleted later could be guessed from a hash that covers them. What is left
+ * is IDs, event numbers, versions and states.
+ */
+export const recordedHash = ({ derived: _, ...a }: AffectedSet): string => affectedHash(a);
 
 /**
  * The sources by their external IDs: one slot, none deleted or pending deletion, all in a slot the
@@ -1620,6 +1629,7 @@ export async function planDeletionOf(
   besides([...new Map(removalEnds.map((p) => [`${p.seq} ${p.path}`, p])).values()]);
   // By the whole list: what is cleared besides the contributions deleted counts too.
   besides(await checksumsInvalidated(tx, slot, positions));
+  besides(await decisionsOver(tx, slot, positions));
   const listed = new Set(positions.map((p) => `${p.seq} ${p.path}`));
   const otherPending = withDays.length === 0 ? [] : await otherDeletions(tx, prior);
   for (const days of withDays)
