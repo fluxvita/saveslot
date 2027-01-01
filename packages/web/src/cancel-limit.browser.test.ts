@@ -86,3 +86,44 @@ it(
   },
   T,
 );
+
+it(
+  "after a cancellation, the rows another deletion had taken are listed with the fields that are back, and no others",
+  async (ctx) => {
+    if (skipped()) return ctx.skip();
+    const { page, cancel } = await itemPage(() => ({}));
+    await page.route(`**/web/pending/${MOCK_PENDING_4_ID}/resolution`, async (r) => {
+      const target = { slot: "health", table: "runs", row: `r_${"D".repeat(16)}` };
+      const cancelled = {
+        rows: [
+          { target: { ...target, row: `r_${"E".repeat(16)}` } },
+          { target, came_back: { fields: ["note", "distance"] } },
+        ],
+        reverted: [],
+        restored: [],
+        kept_superseded: [],
+        kept_effective: [],
+        rejudged: [],
+        derived: [],
+      };
+      const id = MOCK_PENDING_4_ID;
+      await r.fulfill({
+        json: {
+          id,
+          type: "deletion",
+          decision: "cancel",
+          item_ver: "2",
+          status: "resolved",
+          cancelled,
+        },
+      });
+    });
+    await cancel.click();
+    const note = page.locator(".wv-banner", { hasText: s.deletionRowsCameBack });
+    await note.waitFor();
+    expect(await note.textContent()).toMatch(/D{16}: note, distance$/);
+    expect(await note.textContent()).not.toContain("E".repeat(16));
+    await page.context().close();
+  },
+  T,
+);

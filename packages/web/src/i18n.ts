@@ -444,6 +444,8 @@ export interface ViewerStrings extends UiStrings {
   deletionUncancellableWritten: string;
   deletionCancelFirst: string;
   deletionStillPending: string;
+  /** Before the rows a cancellation brought back that another deletion had taken. */
+  deletionRowsCameBack: string;
   deletionDue: (at: string) => string;
   /** After `deletionDue`, where its way back ends sooner, or has ended. */
   deletionDueSooner: (until: string) => string;
@@ -1078,6 +1080,8 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     deletionUncancellableWritten: "确认删除之后，它涉及的记录又有写入。",
     deletionCancelFirst:
       "同样的记录上，或与之牵连的记录上，还有比这一项更晚确认的删除。那些也想撤回的话，请按下面的次序先撤回它们：先撤回这一项，可能让它们再也不能撤回，到期就会执行。",
+    deletionRowsCameBack:
+      "下面的记录此前被另一次删除去掉，后来它们缺的字段改成了可不填，所以这次撤回让它们重新出现。冒号后是重新有值的字段；已经抹除的内容不会回来。",
     deletionStillPending:
       "同样的记录上，或与之牵连的记录上，还有下面这些删除没有执行，它们现在可能互相挡住。也想撤回的话，请按这个次序撤回（最后确认的在前）；不能撤回的，到期就会执行。",
     deletionDue: (at) => `${at} 到期`,
@@ -1775,6 +1779,8 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     deletionUncancellableWritten: "A row it changes was written to after it was confirmed.",
     deletionCancelFirst:
       "Other deletions of the same or connected rows were confirmed after this one. To have those back too, cancel them first, in this order: cancelling this one first may leave them impossible to cancel, and each is then carried out when it is due.",
+    deletionRowsCameBack:
+      "Another deletion had taken these rows. A field they lack was made optional since, so this cancellation brings them back. The fields that have a value again follow the colon; what was erased does not come back.",
     deletionStillPending:
       "These deletions of the same or connected rows are still pending and may now hold each other up. To have them back too, cancel them in this order, the last confirmed first; one that cannot be cancelled is carried out when it is due.",
     deletionDue: (at) => `due ${at}`,

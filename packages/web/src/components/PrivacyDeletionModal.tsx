@@ -33,6 +33,7 @@ import {
 import { formatRecordValue, formatTargetLabel, formatTargetTable } from "../record-format.ts";
 import { RequestGate } from "../request-gate.ts";
 import { artifactPath, pendingItemPath } from "../routes.ts";
+import { CameBackNote, type CancelledRows } from "./CameBackNote.tsx";
 import { DeletionOrderNote } from "./DeletionOrderNote.tsx";
 import { GraceBox } from "./GraceBox.tsx";
 import { Overlay } from "./Overlay.tsx";
@@ -559,6 +560,7 @@ export function PrivacyDeletionModal({
   const [receipt, setReceipt] = useState<DeleteResult | null>(null);
   const [cancelled, setCancelled] = useState(false);
   // The deletions the cancellation left on the same rows.
+  const [cancelledRows, setCancelledRows] = useState<CancelledRows | undefined>(undefined);
   const [left, setLeft] = useState<DeletionDetail["cancel_first"]>(undefined);
   const [cancelClosed, setCancelClosed] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -718,6 +720,7 @@ export function PrivacyDeletionModal({
     try {
       const r = await client.resolvePendingItem(receipt.deletion.id, { decision: "cancel" });
       setLeft(r.cancelled?.still_pending);
+      setCancelledRows(r.cancelled?.rows);
       setCancelled(true);
       onDeletionChanged?.();
     } catch (err: unknown) {
@@ -882,6 +885,7 @@ export function PrivacyDeletionModal({
             {cancelled ? (
               <div className="wv-banner wv-banner-good" role="status">
                 <span>{s.privacyDeleteCancelledBanner}</span>
+                <CameBackNote rows={cancelledRows} locale={locale} />
                 <DeletionOrderNote
                   text={s.deletionStillPending}
                   deletions={left}

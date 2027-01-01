@@ -58,6 +58,7 @@ import type { WebSession } from "../session.ts";
 import { useViewerTitle } from "../viewer-title.ts";
 import { ActivityBanner } from "./ActivityBanner.tsx";
 import { Breadcrumb } from "./Breadcrumb.tsx";
+import { CameBackNote, type CancelledRows } from "./CameBackNote.tsx";
 import { DeletionOrderNote } from "./DeletionOrderNote.tsx";
 import { GraceBox } from "./GraceBox.tsx";
 import { RefreshIcon } from "./Icons.tsx";
@@ -1158,6 +1159,7 @@ export function PendingDetailPage({
     readonly text: string;
     /** The deletions a cancellation left on the same rows. */
     readonly left?: DeletionDetail["cancel_first"];
+    readonly rows?: CancelledRows | undefined;
   } | null>(null);
   const [copiedCommand, setCopiedCommand] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
@@ -1359,7 +1361,12 @@ export function PendingDetailPage({
       if (result.cancelled !== undefined) {
         parts.push(s.pendingResolveSuccessCancelled(result.cancelled.rows.length));
       }
-      setActionNotice({ tone, text: parts.join(" "), left: result.cancelled?.still_pending });
+      setActionNotice({
+        tone,
+        text: parts.join(" "),
+        left: result.cancelled?.still_pending,
+        rows: result.cancelled?.rows,
+      });
       setNote("");
       onPendingMutated?.();
       await loadDetail();
@@ -1493,6 +1500,7 @@ export function PendingDetailPage({
           <span>{actionNotice.text}</span>
         </div>
       )}
+      <CameBackNote rows={actionNotice?.rows} locale={locale} />
       <DeletionOrderNote
         text={s.deletionStillPending}
         deletions={actionNotice?.left}
