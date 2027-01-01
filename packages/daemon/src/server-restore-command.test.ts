@@ -479,6 +479,32 @@ describe("saveslot server restore", () => {
     expect(told([])).not.toContain("carried out again");
   });
 
+  it("blocks an earlier version's deletions left, by kind and number, and nothing where there are none", () => {
+    const none = { confirmed: [], executed: [], cancelled: [], marked: [], corrected: [] };
+    const told = (left?: { groupKeys: number; decisions: number }) =>
+      TEXTS.server
+        .restored("tn_00000000000000000000000001", {
+          restoreCount: 1,
+          logEnd: 12,
+          resumed: false,
+          reapplied: { revoked: [], ranges: [], members: { revoked: [], changed: [] } },
+          deletions: { ...none, ...(left === undefined ? {} : { left }) },
+        })
+        .split("\n");
+    const under = (lines: string[]) => {
+      const at = lines.findIndex((l) => l.startsWith("Left in the restored database"));
+      return at < 0 ? undefined : lines.slice(at + 1, -1);
+    };
+    expect(under(told())).toBeUndefined();
+    expect(under(told({ groupKeys: 2, decisions: 0 }))).toEqual([
+      "  group keys of derived tables (deleted text itself): 2",
+    ]);
+    expect(under(told({ groupKeys: 1, decisions: 3 }))).toEqual([
+      "  group keys of derived tables (deleted text itself): 1",
+      "  hashes of decisions (short deleted content can be guessed from one): 3",
+    ]);
+  });
+
   it("a whole slot's deletion made up: its slot, when due again and how to cancel, a backup older than the slot, the privacy deletions carried out with it", () => {
     const tenant = "tn_00000000000000000000000001";
     const W1 = "pi_0000000000000011";
