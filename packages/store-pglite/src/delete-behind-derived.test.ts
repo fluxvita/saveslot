@@ -284,13 +284,14 @@ describe.each(["none", "event"] as const)("a table of kind %s", (kind: Kind) => 
   );
 
   it(
-    "the switch made between the preview and the confirmation: outdated where it filled a row to be deleted, the same deletion where not",
+    "the switch made between the preview and the confirmation: outdated, whether or not it filled a row to be deleted, and carried out once previewed again",
     async () => {
       await written(BY_OWNER);
       const [gone, both] = [await preview("goneword"), await preview("goneword", "keepword")];
       await filled(BY_OWNER);
-      await expect(confirm(both)).rejects.toMatchObject({ code: "preview_outdated" });
-      const d = await confirm(gone);
+      for (const before of [both, gone])
+        await expect(confirm(before)).rejects.toMatchObject({ code: "preview_outdated" });
+      const d = await confirm(await preview("goneword"));
       await end("executed", d.deletion.id);
       expect(await read()).toEqual([{ owner: "unset", n: "1" }]);
       await right();
