@@ -2066,7 +2066,11 @@ function restOf(steps: readonly RestoreRow[], left: readonly number[]): number[]
  *   withdrawal on a row once a deletion of it was carried out;
  * - an erasure's tombstone comes right after its confirmation, the two placed as one step, or,
  *   where those orders are refused, with other steps between them (below), but never with its
- *   slot's whole-slot confirmation between them.
+ *   slot's whole-slot confirmation between them;
+ * - the steps of a clearing (`clearingsAmong`) come after every other step of the group: its
+ *   confirmation comes after the tombstone of the deletion it was made up for, which removes its
+ *   sources, and that one after the other confirmations. It judges no row, so no tombstone before it
+ *   stands in its way.
  *
  * Two rounds. `together(p)` goes through the orders that begin with `p` and keep each erasure's two
  * steps together, and tries at most `ORDERS_TRIED` past its first: a function of `p` and the
@@ -2118,6 +2122,8 @@ async function groupOrder<R extends { readonly at: number }>(
   };
   const sources = (i: number) =>
     new Set<number>(entries.get((steps[i] as RestoreRow).deletion)?.sources ?? []);
+  const clearings = clearingsAmong([...entries.values()]);
+  const clears = (i: number) => clearings.has((steps[i] as RestoreRow).deletion);
   const slotOf = (i: number) => (steps[i] as RestoreRow).slotId;
   const inSlotOf = (i: number) => (steps[i] as RestoreRow).inSlot;
   // A privacy deletion's confirmation or withdrawal comes after the withdrawal of a whole-slot
@@ -2168,7 +2174,7 @@ async function groupOrder<R extends { readonly at: number }>(
   const next = (placed: ReadonlySet<number>): number[] => {
     const left = own.filter((i) => !placed.has(i));
     const tails = dangling(steps, left);
-    const confirm = left.find((i) => kind(i) === "confirm");
+    const confirm = left.find((i) => kind(i) === "confirm" && !clears(i));
     const out = left.filter(
       (i) => kind(i) === "cancel" && (after.get(i) as number[]).every((x) => placed.has(x)),
     );
@@ -2180,8 +2186,9 @@ async function groupOrder<R extends { readonly at: number }>(
     )
       out.push(confirm);
     if (out.length === 0 && tails.length === 0) {
-      const tombstone = left.find((i) => kind(i) === "tombstone");
-      if (tombstone !== undefined) out.push(tombstone);
+      const last =
+        left.find((i) => kind(i) === "tombstone" && !clears(i)) ?? left.find((i) => clears(i));
+      if (last !== undefined) out.push(last);
     }
     return out.sort((a, b) => a - b);
   };

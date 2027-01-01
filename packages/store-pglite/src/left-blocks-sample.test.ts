@@ -10,9 +10,12 @@ import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
 import {
   appendImportEvent,
+  confirmDeletion,
   createOpsContext,
+  executeDeletion,
   importIntoStaging,
   logVerify,
+  previewDeletion,
   query,
   type ReadTx,
   reconcileLog,
@@ -263,13 +266,7 @@ describe("a backup from before the clearing", () => {
       await load(name);
       await reconcileAnchor();
       await clear();
-      const backups = [
-        ...readdirSync(SAMPLES)
-          .filter((f) => f.startsWith(`${name}.before-`))
-          .map((f) => f.replace(".ndjson.gz", ""))
-          .sort(),
-        name,
-      ];
+      const backups = [...backupsOf(name), name];
       expect(backups.length).toBeGreaterThan(3);
       const put = async (lines: readonly string[], upto?: number) => {
         await s.reset();
@@ -311,55 +308,95 @@ describe("a backup from before the clearing", () => {
     T,
   );
 
+  const backupsOf = (name: string): string[] =>
+    readdirSync(SAMPLES)
+      .filter((f) => f.startsWith(`${name}.before-`))
+      .map((f) => f.replace(".ndjson.gz", ""))
+      .sort();
+
+  /** Each of `backups` restored, stopped after each entry written in turn, then whole. */
+  async function stoppedAnywhere(backups: readonly string[], name: string): Promise<void> {
+    const registered = readFileSync(join(root, `${anchors}.json`));
+    let stops = 0;
+    for (const backup of backups)
+      for (let k = 1; ; k++) {
+        await s.reset();
+        await load(backup);
+        const at = join(root, `${++anchors}.json`);
+        writeFileSync(at, registered);
+        const real = openFileAnchorStore(at);
+        anchor = real;
+        let puts = 0;
+        const stopping = new Proxy(real, {
+          get: (target, p) => {
+            const fn = Reflect.get(target, p);
+            if (typeof fn !== "function") return fn;
+            return async (...args: unknown[]) => {
+              const r = await fn.apply(target, args);
+              if (p === "putDeletion" && ++puts === k) throw new Error("stopped here");
+              return r;
+            };
+          },
+        });
+        const stopped = await restoreTenant({
+          store: s.store,
+          anchor: stopping,
+          tenant: TENANT as never,
+          now: now() as never,
+        }).then(
+          () => false,
+          (e: unknown) => {
+            if (puts < k) throw e;
+            return true;
+          },
+        );
+        if (!stopped) break;
+        stops++;
+        await clean(await restore(), name);
+      }
+    expect(stops).toBeGreaterThan(backups.length);
+  }
+
   it.each(Object.keys(LEFT).filter((name) => (LEFT[name] as string[]).length > 0))(
     "%s: a restore stopped after any entry of the registry is written is finished by the next",
     async (name) => {
       await load(name);
       await reconcileAnchor();
       await clear();
-      const file = join(root, `${anchors}.json`);
-      const cleared = readFileSync(file);
-      const backups = readdirSync(SAMPLES)
-        .filter((f) => f.startsWith(`${name}.before-`))
-        .map((f) => f.replace(".ndjson.gz", ""));
-      let stops = 0;
-      for (const backup of [...backups, name])
-        for (let k = 1; ; k++) {
-          await s.reset();
-          await load(backup);
-          const at = join(root, `${++anchors}.json`);
-          writeFileSync(at, cleared);
-          const real = openFileAnchorStore(at);
-          anchor = real;
-          let puts = 0;
-          const stopping = new Proxy(real, {
-            get: (target, p) => {
-              const fn = Reflect.get(target, p);
-              if (typeof fn !== "function") return fn;
-              return async (...args: unknown[]) => {
-                const r = await fn.apply(target, args);
-                if (p === "putDeletion" && ++puts === k) throw new Error("stopped here");
-                return r;
-              };
-            },
-          });
-          const stopped = await restoreTenant({
-            store: s.store,
-            anchor: stopping,
-            tenant: TENANT as never,
-            now: now() as never,
-          }).then(
-            () => false,
-            (e: unknown) => {
-              if (puts < k) throw e;
-              return true;
-            },
-          );
-          if (!stopped) break;
-          stops++;
-          await clean(await restore(), name);
-        }
-      expect(stops).toBeGreaterThan(backups.length);
+      await stoppedAnywhere([...backupsOf(name), name], name);
+    },
+    2 * T,
+  );
+
+  it(
+    "another deletion confirmed after the clearing while one on the same row waits: an order is found",
+    async () => {
+      await load("waiting");
+      await reconcileAnchor();
+      await clear();
+      // The second row's own sentence: its deletion is confirmed while that of both rows waits.
+      const [source] = await rows(
+        "SELECT s.source_id AS id FROM sources s JOIN log_content c ON c.seq = s.seq WHERE c.path = 'text' AND c.body LIKE '%said five%'",
+      );
+      const { binding } = await previewDeletion(s.store, { sources: [source.id] });
+      await confirmDeletion(s.store, anchor, ctx(), { binding, handle: "dc_five" } as never);
+      const pending = (await anchor.read(TENANT as never)).deletions.filter(
+        (e) => e.state === "pending",
+      );
+      expect(pending).toHaveLength(2);
+      for (const e of pending)
+        await executeDeletion(s.store, anchor, {
+          tenant: TENANT,
+          id: e.deletion,
+          now: now(),
+        } as never);
+      const backups = [...backupsOf("waiting"), "waiting"];
+      for (const backup of [...backups, ...backups.toReversed()]) {
+        await s.reset();
+        await load(backup);
+        await clean(await restore(), "waiting");
+      }
+      await stoppedAnywhere(backups.slice(-3), "waiting");
     },
     2 * T,
   );

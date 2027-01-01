@@ -264,8 +264,13 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
       readers: { slotVersions: 2 },
     },
     "apply/confirmation.ts": {
-      why: "checksums of item entries (confirmation_mismatch): only the hash is used; and for a deletion's list (decisionsOver), which entries a decision confirmed and whether its `confirmation` is there: addresses, with the items' `target` (metadata), pending and removed blocks included on purpose, never what an entry or a hash holds; which entries of a decision's item a tombstone cleared (decisionsDue): addresses, with the `target`",
-      readers: { confirmedChecksums: 2, entryChecksums: 1, decisionsOver: 5, decisionsDue: 3 },
+      why: "checksums of item entries (confirmation_mismatch): only the hash is used; and for a deletion's list (decisionsWithConfirmed), which entries a decision confirmed and whether its `confirmation` is there: addresses, with the items' `target` (metadata), pending and removed blocks included on purpose, never what an entry or a hash holds; which entries of a decision's item a tombstone cleared (decisionsDue): addresses, with the `target`",
+      readers: {
+        confirmedChecksums: 2,
+        entryChecksums: 1,
+        decisionsWithConfirmed: 5,
+        decisionsDue: 3,
+      },
     },
     "delete/positions.ts": {
       why: "a deletion's positions: pending blocks included, on purpose; the indices only cancelled deletions gave (their restatements' identity and status, the operations' item paths)",

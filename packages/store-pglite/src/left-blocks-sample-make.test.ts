@@ -47,6 +47,10 @@ interface Steps {
   readonly move: (said: string, of: string, note: string) => Promise<void>;
   /** The amount of that row put right twice from the same version, the item decided. */
   readonly decide: (of: string, one: string, other: string) => Promise<void>;
+  /** In one request, the note of the row `of` was said of put right, and a row with `other` added. */
+  readonly moveAndAdd: (said: string, of: string, note: string, other: string) => Promise<void>;
+  /** The amount of that row put right. */
+  readonly amount: (said: string, of: string, amount: number) => Promise<void>;
   readonly confirm: (said: string) => Promise<string>;
   readonly cancel: (id: string) => Promise<void>;
   readonly carryOut: (id: string) => Promise<void>;
@@ -110,6 +114,21 @@ const HISTORIES: readonly {
       await h.add("one", "nutmeg");
       await h.decide("one", "two", "three");
       await h.carryOut(await h.confirm("three"));
+    },
+  },
+  {
+    // Another deletion on the row waits when the one that leaves the block is carried out, and it is
+    // on a second row too, which has a sentence of its own.
+    name: "waiting",
+    hashes: ["confirmation"],
+    go: async (h) => {
+      await h.add("one", "nutmeg");
+      await h.decide("one", "two", "three");
+      await h.moveAndAdd("four", "one", "rhubarb", "plum");
+      await h.amount("five", "four", 8);
+      const left = await h.confirm("three");
+      await h.confirm("four");
+      await h.carryOut(left);
     },
   },
   {
@@ -241,6 +260,22 @@ it.runIf(OUT !== undefined)(
           move: async (said, of, note) => {
             const ver = await verOf(of);
             await say(said, { intent: "correct", row: row[of], ver, set: { note } });
+          },
+          moveAndAdd: async (said, of, note, other) => {
+            const at = { row: row[of], ver: await verOf(of) };
+            const r: Any = await write(store, ctx(), {
+              sv,
+              evidence: [{ kind: "user_message", text: `said ${said}` }],
+              ops: [
+                { table: "budget", intent: "correct", ...at, set: { note } },
+                { table: "budget", intent: "insert", set: { amount: 7, note: other } },
+              ],
+            } as never);
+            row[said] = r.ops[1].target.row;
+          },
+          amount: async (said, of, amount) => {
+            const ver = await verOf(of);
+            await say(said, { intent: "correct", row: row[of], ver, set: { amount } });
           },
           decide: async (of, one, other) => {
             const ver = await verOf(of);
