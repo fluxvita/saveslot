@@ -3120,7 +3120,7 @@ interface ValuesRepairResult {
     partition?: string;         // a derived group registered
     group?: Values;             // a derived group: its key; empty for a whole aggregate
     whole?: "extra" | "missing";   // the derived row should not be there, or is not there
-    fields?: FieldName[];       // a row or entity: the fields put right; one not in values reads right now and wrong as of earlier
+    fields?: FieldName[];       // a row or entity: the fields put right; one not in values reads right now and wrong as of earlier; one in values and not here was not wrong: a required field was made optional, and it shows once the row is put right
     values: Array<{
       field: FieldName;
       valid?: { from: string | null; to: string | null };   // state tables: the stretch, open where null

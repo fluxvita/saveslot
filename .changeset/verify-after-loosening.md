@@ -1,4 +1,5 @@
 ---
+"@fluxvita/saveslot-contract": patch
 "@fluxvita/saveslot-kernel": patch
 "@fluxvita/saveslot-server": patch
 "@fluxvita/saveslot-cli": patch

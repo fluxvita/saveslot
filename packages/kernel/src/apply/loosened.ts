@@ -41,6 +41,9 @@ export function definitionsBefore(
   });
 }
 
+/** An open cell, as far as what it says and where goes. */
+export type SaidCell = Omit<OpenCell, "rec_from">;
+
 /** The last event that listed a row or entity among those it settled, by its ID. */
 export type Listings = () => Promise<ReadonlyMap<string, Seq>>;
 
@@ -126,7 +129,7 @@ export function gainedByDefinition(
   now: CompiledBaseTable,
   items: readonly SettleItem[],
   settled: Settled,
-  openCells: readonly OpenCell[],
+  openCells: readonly SaidCell[],
 ): IntervalSet {
   const others = askingOtherwise(before, now);
   if (others.length === 0) return [];
@@ -174,7 +177,7 @@ export function gainedEmpties(
   now: CompiledBaseTable,
   items: readonly SettleItem[],
   settled: Settled,
-  openCells: readonly OpenCell[],
+  openCells: readonly SaidCell[],
 ): (field: string) => IntervalSet {
   if (now.time.type !== "state" || !settled.cells.some((c) => c.noValue || c.revoked))
     return () => [];
@@ -198,7 +201,7 @@ export function lostEmpties(
   now: CompiledBaseTable,
   items: readonly SettleItem[],
   settled: Settled,
-  openCells: readonly OpenCell[],
+  openCells: readonly SaidCell[],
 ): (field: string) => IntervalSet {
   if (now.time.type !== "state" || !openCells.some((c) => c.no_value || c.revoked)) return () => [];
   const others = askingOtherwise(before, now).map((t) => settledBy(t, items));
@@ -220,7 +223,7 @@ export function gainedOf(
   now: CompiledBaseTable,
   items: readonly SettleItem[],
   settled: Settled,
-  openCells: readonly OpenCell[],
+  openCells: readonly SaidCell[],
 ): (field: string) => IntervalSet {
   const values = gainedByDefinition(before, now, items, settled, openCells);
   const empties = gainedEmpties(before, now, items, settled, openCells);

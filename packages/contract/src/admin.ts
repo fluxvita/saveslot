@@ -332,7 +332,7 @@ export interface ValuesRepairEntry {
   group?: Record<string, unknown>;
   /** The derived row should not be there (`extra`) or is not there (`missing`). */
   whole?: "extra" | "missing";
-  /** A row's or entity's fields put right; one not in `values` reads right now and wrong as of earlier. */
+  /** A row's or entity's fields put right; one not in `values` reads right now and wrong as of earlier. One in `values` and not here was not wrong: a required field was made optional, and it shows once the row is put right. */
   fields?: string[];
   /** `valid`: the stretch of an entity's timeline the value holds on. */
   values: Array<{

@@ -124,7 +124,7 @@ import { type DaysInput, leftAt, type OtherDeletion, unsaidAt } from "./deletion
 import { type ItemEventsOut, itemEventsOf, itemsFromLog, type LogItem } from "./deletion-items.ts";
 import { refusedForConstant } from "./filled-rows.ts";
 import { gapsClosed, type RevertedTo, revertedTo } from "./reverted-to.ts";
-import { misreadFields, storedThere } from "./wrong-rows.ts";
+import { listingsNow, misreadFields, storedThere } from "./wrong-rows.ts";
 
 /** The kinds of deletion this version refuses (see the file's head). */
 export type RefusedKind =
@@ -1174,6 +1174,12 @@ export async function planDeletionOf(
     return p;
   };
   const slotShapes = await shapesOf(tx, slot);
+  const listings = new Map<string, ReturnType<typeof listingsNow>>();
+  const listingsOf = (table: string) => {
+    const found = listings.get(table) ?? listingsNow(tx, table);
+    listings.set(table, found);
+    return found;
+  };
   const versions = slotShapes.map((v) => v.compiled);
   // A slot that never had `undo_revoke_others` at `user_confirms`: nothing for `other_writer` to
   // judge again or to list (decision record undo-of-another-writer-by-policy.md §4).
@@ -1407,7 +1413,7 @@ export async function planDeletionOf(
             : undefined,
           replayOthers,
           state,
-          await misreadFields(tx, slot, slotShapes, table, id),
+          await misreadFields(tx, slot, slotShapes, table, id, listingsOf(table.id)),
           {
             origin: creationInLog(events, prior.events),
             ...(there === undefined ? {} : { there }),

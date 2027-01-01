@@ -33,15 +33,7 @@ import {
 } from "@fluxvita/saveslot-contract-core";
 import { physical, selectOf } from "../store/layout.ts";
 import type { ReadTx } from "../store/ports.ts";
-import {
-  canonical,
-  type IntervalSet,
-  interval,
-  meet,
-  minus,
-  unionOf,
-  WHOLE,
-} from "../time/index.ts";
+import { canonical, interval, meet, minus, WHOLE } from "../time/index.ts";
 import { movedOutside } from "./deletion.ts";
 import { pendingByRow } from "./deletion-version.ts";
 import { definitionsSettling, gainedOf, type Listings, listingsBefore } from "./loosened.ts";
