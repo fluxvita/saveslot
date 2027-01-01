@@ -188,6 +188,13 @@ describe("import: the files' manifests, then one body", () => {
     expect(await said()).toContain(`${TEXTS.importUnregistered} 1`);
   });
 
+  it("groups of derived tables gone past: how many, and nothing said without any", async () => {
+    const said = async () => (await cli([file(exportText({ events: 4 })), "--yes"])).out;
+    expect(await said()).not.toContain(TEXTS.importPassed);
+    answer = (res) => json(res, 200, { ...RESULT, derived_groups_passed_total: 2 });
+    expect(await said()).toContain(`${TEXTS.importPassed} 2`);
+  });
+
   it("--json: the result as the service gave it", async () => {
     const r = await cli([file(exportText({ events: 4 })), "--yes"], { json: true });
     expect([r.code, JSON.parse(r.out)], r.err).toEqual([0, RESULT]);

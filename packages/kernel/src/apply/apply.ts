@@ -90,6 +90,13 @@ import { eraseRetiredIn, eraseStretchIn } from "./erase.ts";
 import { filledStretches, fillingSwitches, rowConstants } from "./fills.ts";
 import type { FreshRows, SlotVersions } from "./fresh-rows.ts";
 import { flagOf, type ItemInput, planItem } from "./items.ts";
+import {
+  currentSchema,
+  LeftBehind,
+  leftBySwitch,
+  noteComputed,
+  type PassedGroup,
+} from "./left-behind.ts";
 import { definitionsSettling, type Listings, listingsBefore } from "./loosened.ts";
 import {
   ApplyError,
@@ -914,14 +921,15 @@ async function readDerived(
     heldPending,
     deferred,
     rowUnknown: at === "ending",
-    resettled:
+    inStoreAlone:
       target["emptied"] === true &&
       !exists &&
-      (
+      ((
         await tx.query("SELECT 1 FROM log_events WHERE seq = $1 AND type = 'values.resettled'", [
           ev.header["op"] as Seq,
         ])
-      ).rows.length > 0,
+      ).rows.length > 0 ||
+        opts.leftBehind?.since(tableId, ev.header["op"] as Seq) !== undefined),
   };
 }
 
@@ -3073,6 +3081,14 @@ export interface ApplyOptions {
    * (./unchecked-rebuilds.ts). Not given: such a table stops the replay, as any other does.
    */
   readonly onUnchecked?: (rebuild: UncheckedRebuild) => void;
+  /**
+   * With `clearedStretches`, the derived tables the switches replayed so far may have left behind
+   * (./left-behind.ts): one for the whole of a replay that applies the log in parts. One of this call
+   * where not given.
+   */
+  readonly leftBehind?: LeftBehind;
+  /** Told of each group a replay went past, of a table a switch may have left behind (./left-behind.ts). */
+  readonly onPassed?: (group: PassedGroup) => void;
 }
 
 /** The row or entity an event's target block names, if any. */
@@ -3134,10 +3150,14 @@ export async function applyEvents(
   events: Iterable<ApplyEvent>,
   given: ApplyOptions = {},
 ): Promise<void> {
-  const opts: ApplyOptions =
-    given.deletedSlots === undefined || given.clearedStretches !== undefined
-      ? given
-      : { ...given, clearedStretches: await clearedStretches(tx) };
+  const left = given.leftBehind ?? new LeftBehind();
+  const opts: ApplyOptions = {
+    ...given,
+    leftBehind: left,
+    ...(given.deletedSlots === undefined || given.clearedStretches !== undefined
+      ? {}
+      : { clearedStretches: await clearedStretches(tx) }),
+  };
   // A head read for this call's write.base events is kept for this call only (`headEventOf`).
   heads.delete(tx);
   // Each table's count changes of this call, summed and written once, as the first
@@ -3203,6 +3223,12 @@ export async function applyEvents(
         // format 7 reads them (activityBlocksOf).
         present: withBackfillAddresses(p.present, p.paths),
       };
+      const slot = ev.header["slot"] as string;
+      const fills =
+        opts.clearedStretches !== undefined &&
+        p.type === "schema.switched" &&
+        p.paths.some((x) => x.startsWith("backfill_rows/"));
+      const was = fills ? await currentSchema(tx, slot) : undefined;
       for (const c of planEvent(ev, inputs)) {
         if (c.kind === "counts_add") {
           const d = counted.get(c.table_id);
@@ -3218,8 +3244,18 @@ export async function applyEvents(
           ev.seq,
           ev.header["slot"] as string,
           opts.clearedStretches,
+          left,
+          opts.onPassed,
         ))
           await write(tx, ev.seq, c, opts);
+      if (was !== undefined)
+        for (const t of await leftBySwitch(tx, activityEvent.op, slot, p.paths, was))
+          left.left(t, activityEvent.op, ev.seq);
+      if (
+        opts.clearedStretches !== undefined &&
+        (p.type === "schema.switched" || p.type === "values.resettled")
+      )
+        await noteComputed(tx, activityEvent.op, left);
       await activityWriter.add(activityEvent, await tableActivityOf(tx, activityEvent));
     }
     await flushCounts();

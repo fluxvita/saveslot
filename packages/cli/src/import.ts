@@ -284,6 +284,8 @@ function resultLines(r: ImportResult): Line[] {
   ];
   if (r.unregistered_actors_total !== undefined)
     out.push(t`${words(TEXTS.importUnregistered)} ${num(r.unregistered_actors_total)}`);
+  if (r.derived_groups_passed_total !== undefined)
+    out.push(t`${words(TEXTS.importPassed)} ${num(r.derived_groups_passed_total)}`);
   if (r.not_imported.length > 0) {
     out.push([
       ...t`${words(TEXTS.importNotImported)} `,

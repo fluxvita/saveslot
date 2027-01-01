@@ -9,7 +9,8 @@
 // ends, each partition with a derived write in it is brought to what the rule gives then
 // (`refreshAfter`): the store had that row, or none, since the partition's last derived write, whose
 // operation is the row's `ver`. What that write says, whether the partition has a row, is held
-// against the rule's result there, and apply stops where they differ. A partition with no derived
+// against the rule's result there, and apply stops where they differ, but in a derived table a
+// switch of a release before 0.7.3 may have left behind (./left-behind.ts). A partition with no derived
 // write in the stretch had the same result all along, and has it here.
 //
 // The derived rows are not right within a stretch, and nothing reads them there: a rule reads base
@@ -35,6 +36,7 @@ import {
 import { CONTRIBUTION } from "../store/erased.ts";
 import type { ReadTx, Tx } from "../store/ports.ts";
 import { derivedSet } from "./derived.ts";
+import { currentSchema, type LeftBehind, type PassedGroup } from "./left-behind.ts";
 import { ApplyError, type Change } from "./model.ts";
 
 /** By base table: stretches of the log, first to last event, in order and apart. */
@@ -129,24 +131,21 @@ export async function refreshAfter(
   seq: Seq,
   slot: string,
   stretches: ClearedStretches,
+  left: LeftBehind,
+  onPassed?: (group: PassedGroup) => void,
 ): Promise<Change[]> {
   const ended = new Map<string, number>();
   for (const [table, list] of stretches)
     for (const [from, to] of list) if (to === seq) ended.set(table, from);
   if (ended.size === 0) return [];
-  const v = await tx.query<{ body: string | null }>(
-    `SELECT c.body FROM schema_versions s JOIN log_content c ON c.seq = s.compiled_seq AND c.path = 'compiled'
-     WHERE s.slot_id = $1 AND s.state = 'current'`,
-    [slot],
-  );
-  const body = v.rows[0]?.body;
-  if (body == null) return [];
-  const schema = JSON.parse(body) as CompiledSchema;
+  const schema = await currentSchema(tx, slot);
+  if (schema === undefined) return [];
   const out: Change[] = [];
   for (const t of schema.tables) {
     if (t.kind !== "derived" || computedAtRead(t)) continue;
     const from = ended.get(evaluateRule(schema, t.id).base);
-    if (from !== undefined) out.push(...(await refreshTable(tx, seq, from, schema, t)));
+    if (from !== undefined)
+      out.push(...(await refreshTable(tx, seq, from, schema, t, left, onPassed)));
   }
   return out;
 }
@@ -157,6 +156,8 @@ async function refreshTable(
   from: number,
   schema: CompiledSchema,
   t: CompiledDerivedTable,
+  left: LeftBehind,
+  onPassed: ((group: PassedGroup) => void) | undefined,
 ): Promise<Change[]> {
   // The partitions with a mapping written in the stretch, each with its last derived write.
   const written = await tx.query<{
@@ -200,12 +201,17 @@ async function refreshTable(
     const partition = p.partition_id as PartitionId;
     const row = now.get(p.group_key);
     const emptied = emptiedOf(p);
-    if (emptied !== (row === undefined))
-      throw new ApplyError(
-        "inconsistent",
-        seq,
-        `partition ${partition} gives ${row === undefined ? "no row" : "a row"}, its last derived write ${emptied ? "none" : "one"}`,
-      );
+    if (emptied !== (row === undefined)) {
+      const by = left.since(t.id, seq);
+      if (by === undefined)
+        throw new ApplyError(
+          "inconsistent",
+          seq,
+          `partition ${partition} gives ${row === undefined ? "no row" : "a row"}, its last derived write ${emptied ? "none" : "one"}`,
+        );
+      onPassed?.({ seq, switch: by, table: t.id, partition, reason: "cannot_tell" });
+      return p.there ? [{ kind: "derived_delete", table: t.physical.table, partition }] : [];
+    }
     if (row !== undefined) return [derivedSet(t, partition, row, Number(p.op) as Seq)];
     return p.there ? [{ kind: "derived_delete", table: t.physical.table, partition }] : [];
   });

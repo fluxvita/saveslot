@@ -210,6 +210,7 @@ describe("a file replayed into an empty storage", () => {
         placeholders: [],
         deletedSlots: new Set(),
         actors: new Map([[USER, tail?.seq]]),
+        passed: [],
       });
       expect(await staging.store.read(replicated)).toEqual(await source.read(replicated));
       expect(await staging.store.read((tx) => verifyLog(tx))).toEqual(
