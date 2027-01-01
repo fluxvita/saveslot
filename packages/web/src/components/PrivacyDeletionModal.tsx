@@ -29,12 +29,17 @@ import {
   formatGraceCountdown,
   type PreviewRefusedInfo,
   runPrivacyDeletionPreviewLoad,
+  type Uncancelled,
+  uncancelledOf,
 } from "../pending-helpers.ts";
 import { formatRecordValue, formatTargetLabel, formatTargetTable } from "../record-format.ts";
 import { RequestGate } from "../request-gate.ts";
 import { artifactPath, pendingItemPath } from "../routes.ts";
+import { CameBackNote, type CancelledRows } from "./CameBackNote.tsx";
 import { DeletionOrderNote } from "./DeletionOrderNote.tsx";
+import { GraceBox } from "./GraceBox.tsx";
 import { Overlay } from "./Overlay.tsx";
+import { UncancelledNote } from "./UncancelledNote.tsx";
 import { deadlineText } from "./Zones.tsx";
 
 const INITIAL_VISIBLE_ROWS = 50;
@@ -76,8 +81,6 @@ export function PrivacyDeletionPreviewBody({
   readonly onOpenPendingItem?: ((itemId: string) => void) | undefined;
 }) {
   const s = getStrings(locale);
-  const countdown = computeGraceCountdown(preview.grace_until, nowMs);
-  const formattedGraceUntil = deadlineText(preview.grace_until, locale, timeZone);
   const formattedPreviewExpires =
     preview.confirm_expires_at !== ""
       ? deadlineText(preview.confirm_expires_at, locale, timeZone)
@@ -115,22 +118,24 @@ export function PrivacyDeletionPreviewBody({
         {s.privacyDeleteTotals(preview.totals.sources, preview.totals.rows, preview.totals.derived)}
       </div>
 
-      <div className={`wv-grace-box ${countdown.expired ? "is-expired" : ""}`}>
-        <span className="wv-meta-k">{s.privacyDeleteGraceNote}</span>
-        <div className="wv-grace-countdown num">{formatGraceCountdown(countdown, locale)}</div>
-        <div className="wv-grace-deadline num">
-          {s.pendingDeletionAbsoluteDeadline(formattedGraceUntil)}
-        </div>
+      <GraceBox
+        limit={preview}
+        expiresAt={preview.grace_until}
+        label={s.privacyDeleteGraceNote}
+        nowMs={nowMs}
+        locale={locale}
+        timeZone={timeZone}
+        onOpenPendingItem={onOpenPendingItem}
+      >
         {formattedPreviewExpires !== undefined && (
           <div className="wv-grace-deadline num">
             {s.privacyDeleteHandleExpires(formattedPreviewExpires)}
           </div>
         )}
-        <div className="wv-rev-meta">{s.deletionCancelCondition}</div>
         {preview.local_deferred === true && (
           <div className="wv-rev-meta">{s.privacyDeleteLocalDeferred}</div>
         )}
-      </div>
+      </GraceBox>
 
       {removesOthersTotal > 0 && (
         <section className="wv-impact-warn-card" aria-label={s.privacyDeleteRemovesOthersHeading}>
@@ -558,6 +563,9 @@ export function PrivacyDeletionModal({
   const [receipt, setReceipt] = useState<DeleteResult | null>(null);
   const [cancelled, setCancelled] = useState(false);
   // The deletions the cancellation left on the same rows.
+  const [cancelledRows, setCancelledRows] = useState<CancelledRows | undefined>(undefined);
+  /** With the error of the cancellation: the deletion is as it was. */
+  const [uncancelled, setUncancelled] = useState<Uncancelled>();
   const [left, setLeft] = useState<DeletionDetail["cancel_first"]>(undefined);
   const [cancelClosed, setCancelClosed] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -708,10 +716,6 @@ export function PrivacyDeletionModal({
     }
   };
 
-  const receiptCountdown =
-    receipt !== null ? computeGraceCountdown(receipt.deletion.expires_at, nowMs) : undefined;
-  const receiptLocalClockPast = receiptCountdown?.expired === true;
-
   const handleCancelDeletion = async () => {
     if (receipt === null || cancelling || cancelled || cancelClosed || receipt.replayed === true) {
       return;
@@ -721,6 +725,7 @@ export function PrivacyDeletionModal({
     try {
       const r = await client.resolvePendingItem(receipt.deletion.id, { decision: "cancel" });
       setLeft(r.cancelled?.still_pending);
+      setCancelledRows(r.cancelled?.rows);
       setCancelled(true);
       onDeletionChanged?.();
     } catch (err: unknown) {
@@ -728,6 +733,7 @@ export function PrivacyDeletionModal({
         onUnauthorized(err.login, err.reason);
         return;
       }
+      setUncancelled(uncancelledOf(err));
       const closed = extractItemClosedInfo(err);
       if (closed !== undefined) {
         setCancelClosed(true);
@@ -849,7 +855,13 @@ export function PrivacyDeletionModal({
 
       {error !== null && (
         <div className="wv-banner wv-banner-bad" role="alert">
-          <span>{error}</span>
+          <UncancelledNote
+            of={uncancelled}
+            message={error}
+            locale={locale}
+            timeZone={timeZone}
+            onOpenPendingItem={handleOpenPendingById}
+          />
           {preview === null && !loading && refusedInfo === null && unsupportedInfo === null && (
             <button type="button" className="wv-btn wv-btn-sm" onClick={() => void loadPreview()}>
               {s.retry}
@@ -885,6 +897,7 @@ export function PrivacyDeletionModal({
             {cancelled ? (
               <div className="wv-banner wv-banner-good" role="status">
                 <span>{s.privacyDeleteCancelledBanner}</span>
+                <CameBackNote rows={cancelledRows} locale={locale} />
                 <DeletionOrderNote
                   text={s.deletionStillPending}
                   deletions={left}
@@ -894,25 +907,17 @@ export function PrivacyDeletionModal({
                 />
               </div>
             ) : receipt.replayed !== true ? (
-              <div className={`wv-grace-box ${receiptLocalClockPast ? "is-expired" : ""}`}>
-                <span className="wv-meta-k">{s.pendingDeletionCountdownLabel}</span>
-                <div className="wv-grace-countdown num">
-                  {receiptCountdown !== undefined
-                    ? formatGraceCountdown(receiptCountdown, locale)
-                    : "—"}
-                </div>
-                <div className="wv-grace-deadline num">
-                  {s.pendingDeletionAbsoluteDeadline(
-                    deadlineText(receipt.deletion.expires_at, locale, timeZone),
-                  )}
-                </div>
-                {receiptLocalClockPast && !cancelClosed && (
-                  <div className="wv-rev-meta">{s.pendingDeletionGraceEndedNote}</div>
-                )}
-                {!receiptLocalClockPast && !cancelClosed && (
-                  <div className="wv-rev-meta">{s.deletionCancelCondition}</div>
-                )}
-              </div>
+              <GraceBox
+                limit={receipt.deletion}
+                expiresAt={receipt.deletion.expires_at}
+                label={s.pendingDeletionCountdownLabel}
+                overdue={cancelClosed}
+                tryAnyway
+                nowMs={nowMs}
+                locale={locale}
+                timeZone={timeZone}
+                onOpenPendingItem={handleOpenPendingById}
+              />
             ) : null}
 
             <div className="wv-modal-actions">
@@ -923,16 +928,19 @@ export function PrivacyDeletionModal({
               >
                 {s.sourceViewPendingItem}
               </a>
-              {!cancelled && !cancelClosed && receipt.replayed !== true && (
-                <button
-                  type="button"
-                  className="wv-btn wv-btn-danger"
-                  disabled={cancelling}
-                  onClick={() => void handleCancelDeletion()}
-                >
-                  {cancelling ? s.privacyDeleteCancelling : s.privacyDeleteCancelBtn}
-                </button>
-              )}
+              {!cancelled &&
+                !cancelClosed &&
+                receipt.replayed !== true &&
+                receipt.deletion.uncancellable === undefined && (
+                  <button
+                    type="button"
+                    className="wv-btn wv-btn-danger"
+                    disabled={cancelling}
+                    onClick={() => void handleCancelDeletion()}
+                  >
+                    {cancelling ? s.privacyDeleteCancelling : s.privacyDeleteCancelBtn}
+                  </button>
+                )}
               <button type="button" className="wv-btn wv-btn-primary" onClick={onClose}>
                 {s.close}
               </button>

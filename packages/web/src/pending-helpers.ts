@@ -5,6 +5,7 @@ import type {
   Decision,
   DeleteConfirm,
   DeletionPreviewResult,
+  ErrorDetails,
   ItemBase,
   ItemDetail,
   ItemResolution,
@@ -240,6 +241,15 @@ export function extractItemClosedInfo(err: unknown): ItemClosedInfo | undefined 
       : undefined,
     expiresAt: typeof raw?.["expires_at"] === "string" ? raw["expires_at"] : undefined,
   };
+}
+
+export type Uncancelled = NonNullable<ErrorDetails["uncancelled"]>;
+
+/** What a cancellation that did not go through leaves as it was; nothing where the service does not say. */
+export function uncancelledOf(err: unknown): Uncancelled | undefined {
+  const raw = err instanceof WebError ? err.body?.error["uncancelled"] : undefined;
+  if (!isObjectRecord(raw) || typeof raw["expires_at"] !== "string") return undefined;
+  return raw as unknown as Uncancelled;
 }
 
 /**
