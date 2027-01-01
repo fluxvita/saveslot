@@ -26,7 +26,8 @@
 //      new block; nothing is restated for it;
 //   6. the event's own `summary`.
 // What becomes invalid with them (§5.9 «those that become invalid as a consequence»: the checksums of
-// the switches that rebuild a table otherwise) the caller adds, by the whole list.
+// the switches that rebuild a table otherwise, and the hash of a decision that confirmed an item
+// entry listed) the caller adds, by the whole list.
 // Blocks of the deletion event itself are never listed besides its `summary`: what it gives
 // is what holds after it. Blocks removed by a tombstone are not listed; blocks another pending
 // deletion lists are (each deletion lists its own in full).

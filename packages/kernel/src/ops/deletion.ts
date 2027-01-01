@@ -100,6 +100,7 @@ import {
   type PreviewRow,
   planDeletion,
   previewRows,
+  recordedHash,
   targetOf,
 } from "./deletion-plan.ts";
 import { type RegistryRefusal, registerIntent } from "./deletion-registry.ts";
@@ -1413,7 +1414,7 @@ export async function appendDeletion(
       dueAt: d.dueAt,
       origin: d.origin ?? "request",
       positions: plan.positions,
-      summaryHash: plan.hash,
+      summaryHash: recordedHash(plan.affected),
       results: listed.map((r) => ({
         table: r.table.id,
         id: r.id,

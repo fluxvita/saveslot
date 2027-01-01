@@ -199,3 +199,34 @@ export function planItem(
       return undefined;
   }
 }
+
+/** An event that gives an open item entries, as the log has it: `target` and every block's path. */
+export interface GivingEvent {
+  readonly seq: Seq;
+  readonly type: string;
+  readonly target: Obj;
+  readonly paths: readonly string[];
+}
+
+/**
+ * The entry blocks an item is left with after `events`, its own in log order: what `planItem` leaves in
+ * `pending_entries`, worked out from addresses alone, a block a tombstone cleared since included.
+ */
+export function entriesGiven(events: readonly GivingEvent[]): EntryRef[] {
+  let out: EntryRef[] = [];
+  for (const e of events) {
+    const changes = planItem(e.type, e.seq, e.seq, undefined, { target: e.target }, e.paths, {
+      item: { state: "open", nextEntry: 0 },
+    });
+    for (const c of changes ?? []) {
+      if (c.kind === "entries_drop")
+        out = out.filter(
+          (x) =>
+            !c.paths.includes(x.path) &&
+            !c.groups.some((g) => x.path === g || x.path.startsWith(`${g}/`)),
+        );
+      if (c.kind === "entries_insert") out.push(...c.entries);
+    }
+  }
+  return out;
+}

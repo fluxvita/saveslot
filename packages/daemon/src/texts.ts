@@ -1081,6 +1081,8 @@ export const TEXTS = {
             readonly dueAt?: string;
             readonly alsoExecuted?: readonly string[];
           }[];
+          /** Blocks deletions of an earlier version left in the restored database, by kind. */
+          readonly left?: { readonly groupKeys: number; readonly decisions: number };
         };
         /** The Artifacts that came back, by ID and revision; absent before the restore knew any. */
         readonly artifacts?: {
@@ -1147,6 +1149,22 @@ export const TEXTS = {
           : [
               "Deletions the registry was behind on, set as the restored database has them:",
               ...r.deletions.corrected.map((d) => `  ${d}`),
+            ]),
+        // Numbers and kinds only: the blocks hold what was deleted, or what it can be guessed from.
+        ...(r.deletions.left === undefined
+          ? []
+          : [
+              "Left in the restored database by deletions an earlier version carried out, which did not clear everything they had to:",
+              ...(r.deletions.left.groupKeys === 0
+                ? []
+                : [
+                    `  group keys of derived tables (deleted text itself): ${r.deletions.left.groupKeys}`,
+                  ]),
+              ...(r.deletions.left.decisions === 0
+                ? []
+                : [
+                    `  hashes of decisions (short deleted content can be guessed from one): ${r.deletions.left.decisions}`,
+                  ]),
             ]),
         // Only IDs and revisions: titles are the user's text (12-artifacts/04-lifecycle §2).
         ...(r.artifacts === undefined || r.artifacts.cameBack.length === 0

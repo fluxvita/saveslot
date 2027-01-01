@@ -400,3 +400,42 @@ async function readsTakenEarlier(tx: ReadTx, seqs: readonly number[]): Promise<S
   );
   return new Set(r.rows.map((x) => Number(x.derived_seq)));
 }
+
+/**
+ * Of the derived writes `seqs`, whose `key` block is there, those whose key the deletions this log
+ * has had to clear, as `derivedPositions` judges it for a deletion made now (09 §5.7): the write's
+ * own read set holds a contribution taken away, and, for the block holding the mapping of a
+ * partition of a derived table still stored, the group has no rows. The key of a group with rows,
+ * or of one no deletion took a contribution from, is the log's as it should be.
+ */
+export async function keysDue(tx: ReadTx, seqs: readonly number[]): Promise<Set<number>> {
+  const taken = [...(await readsTakenEarlier(tx, seqs))];
+  const due = new Set(taken);
+  if (taken.length === 0) return due;
+  const held = await tx.query<{
+    seq: unknown;
+    partition_id: string;
+    table_id: string;
+    slot: string;
+  }>(
+    `SELECT DISTINCT d.derived_seq AS seq, d.partition_id, pt.derived_table_id AS table_id, e.slot
+     FROM derived_reads d JOIN log_events e ON e.seq = d.derived_seq
+     JOIN partitions pt ON pt.partition_id = d.partition_id AND pt.group_key IS NOT NULL
+     WHERE d.derived_seq = ANY($1) AND NOT EXISTS (
+       SELECT 1 FROM derived_reads l JOIN log_content c ON c.seq = l.derived_seq AND c.path = 'key'
+       WHERE l.partition_id = d.partition_id AND l.derived_seq > d.derived_seq)`,
+    [taken] as never,
+  );
+  for (const h of held.rows) {
+    const t = (await slotVersions(tx, h.slot))
+      .at(-1)
+      ?.compiled.tables.find((x) => x.kind === "derived" && x.id === h.table_id);
+    if (t === undefined) continue;
+    const l = derivedLayout(t as CompiledDerivedTable);
+    const r = await tx.query(`SELECT 1 FROM "${l.table}" WHERE ${l.partition} = $1 LIMIT 1`, [
+      h.partition_id,
+    ]);
+    if (r.rows.length > 0) due.delete(Number(h.seq));
+  }
+  return due;
+}
