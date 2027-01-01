@@ -88,6 +88,7 @@ import {
   type Interval,
   intervalOut,
 } from "../write/receipt.ts";
+import { type ErasedThere, erasedFor } from "../write/receipt-taken.ts";
 import { findRequest, type RequestKey, requestKeyOf } from "../write/request-key.ts";
 import type { OpsContext } from "./context.ts";
 import { sourceIdsOf } from "./deleted-sources.ts";
@@ -338,7 +339,11 @@ export interface DeletionReceipt
     };
   };
   readonly seq: Seq;
-  readonly rows: readonly (PreviewRow & { readonly ver?: string })[];
+  readonly rows: readonly (PreviewRow & {
+    readonly ver?: string;
+    /** In a replayed receipt: the version of then, or whether the row was there, is not known. */
+    readonly ver_unknown?: true;
+  })[];
   readonly rows_total: number;
   /** The derived values the deletion changes, the first `DERIVED_SHOWN` (first receipt only). */
   readonly derived: readonly DerivedChange[];
@@ -351,8 +356,12 @@ export interface DeletionReceipt
   readonly states: readonly PlaceState[];
   readonly retained_metadata: typeof RETAINED_METADATA;
   readonly replayed?: true;
-  /** A replayed receipt rebuilt from the event: the rows' details are not (04-contract-types §5.4). */
-  readonly omitted?: readonly ("rows" | "lists" | "derived_values")[];
+  /**
+   * A replayed receipt rebuilt from the event: the rows' details are not (04-contract-types §5.4).
+   * `deleted_content`: what a deletion carried out or confirmed since took is left out: an entry's
+   * `impact`, `now_effective_total` (neither there then, whatever their types say), a row's `ver`.
+   */
+  readonly omitted?: readonly ("rows" | "lists" | "derived_values" | "deleted_content")[];
 }
 
 /** The ops an opened item's impact entries name: whose writers the impact gives. */
@@ -495,6 +504,8 @@ function previewOf(
       });
     }
   });
+  // By item, as the deletion's event keeps them (`superseded_items`): the same in a replayed receipt.
+  superseded.sort((a, b) => (a.item < b.item ? -1 : a.item > b.item ? 1 : 0));
   const byFirst = <T extends { seq?: Seq; item?: unknown }>(xs: T[]) => xs.slice(0, LIST_LIMIT);
   // The derived values the deletion changes (03-deletion «What the preview and the receipt must state»: "重算多少个派生
   // 值"), counted as a write's receipt counts them; and the groups whose key it clears (their
@@ -744,6 +755,12 @@ export async function premisesAffectedBy(
 }
 
 export const verOf = (seq: Seq, rc: number) => `v${seq}.${rc}`;
+/** A listed row's `ver`, or that it is not known (a receipt sent again); nothing: no such row then. */
+export const verOut = (
+  v: number | "unknown" | undefined,
+  rc: number,
+): { readonly ver?: string; readonly ver_unknown?: true } =>
+  v === undefined ? {} : v === "unknown" ? { ver_unknown: true } : { ver: verOf(v as Seq, rc) };
 export const itemVerOf = (id: string, seq: Seq, rc: number) => `iv_${id.slice(3)}.${seq}.${rc}`;
 
 function receiptOf(
@@ -751,7 +768,7 @@ function receiptOf(
   d: { readonly id: string; readonly seq: Seq; readonly dueAt: string; readonly rc: number },
   states: readonly PlaceState[],
   /** Each listed row or entity still there after the deletion, with its version's operation. */
-  vers: ReadonlyMap<string, number>,
+  vers: ReadonlyMap<string, number | "unknown">,
   replayed: boolean,
   /** The items opened, in the order of `now_awaiting` (the item events'). */
   opened: readonly string[] = [],
@@ -782,8 +799,7 @@ function receiptOf(
     })),
     rows: rows.slice(0, RECEIPT_ROWS).map((r) => {
       const id = r.target.row ?? r.target.entity ?? "";
-      const v = vers.get(id);
-      return v !== undefined ? { ...r, ver: verOf(v as Seq, d.rc) } : r;
+      return { ...r, ...verOut(vers.get(id), d.rc) };
     }),
     rows_total: rows.length,
     derived: derived.slice(0, DERIVED_SHOWN),
@@ -848,8 +864,9 @@ async function confirmedAs(
 /**
  * A replayed receipt's item lists, from the deletion's operation: `superseded` from its
  * `superseded_items` and the items' types, `now_awaiting` from its `item.created` events (the item
- * opened, its impact as the pending details give it). `now_effective` needs the replay's values,
- * which the log does not keep apart: not rebuilt (`omitted: ["lists"]`).
+ * opened, its impact as the pending details give it; not given when a later deletion took part of
+ * it, `taken`). `now_effective` needs the replay's values, which the log does not keep apart: not
+ * rebuilt (`omitted: ["lists"]`), only counted (`putInEffect`).
  */
 async function replayedItems(
   tx: ReadTx,
@@ -860,7 +877,8 @@ async function replayedItems(
   superseded: SupersededItem[];
   now_awaiting: NowAwaitingOpened[];
   now_effective_known: boolean;
-  now_effective_total: number;
+  now_effective_total: number | undefined;
+  taken: boolean;
 }> {
   const last = await tx.query<{ m: unknown }>(
     "SELECT max(seq) AS m FROM log_events WHERE seq = $1 OR op = $1",
@@ -873,6 +891,7 @@ async function replayedItems(
     blocks: Object.fromEntries(
       [...e.blocks].flatMap(([p, b]) => (b.state === "present" ? [[p, b.value]] : [])),
     ) as Record<string, unknown>,
+    impactTaken: [...e.blocks].some(([p, b]) => p.startsWith("impact/") && b.state !== "present"),
   }));
   const head = events.find((e) => e.seq === seq);
   const ids = (head?.blocks["superseded_items"] ?? []) as string[];
@@ -921,143 +940,165 @@ async function replayedItems(
           ? { table: name, entity: t.entity }
           : { table: name, row: t.row as string },
       item: { id: t.item, item_ver: itemVerOf(t.item, seq, rc) },
-      impact: impactOut(
-        { actorOfOp: writers.byOp } as unknown as ItemEntries,
-        namingFor(table, t.entity !== undefined, writers),
-        blocks,
-      ),
-    };
+      // Whole or not at all: a part of it would read as all that confirming changes.
+      ...(e.impactTaken
+        ? {}
+        : {
+            impact: impactOut(
+              { actorOfOp: writers.byOp } as unknown as ItemEntries,
+              namingFor(table, t.entity !== undefined, writers),
+              blocks,
+            ),
+          }),
+    } as NowAwaitingOpened;
   });
-  // Writes put in effect (§4.7 `now_effective`, one per write and item): a member of an item the
-  // deletion superseded or refreshed (a candidate's write, an awaiting item's origin) that this
-  // event restates in effect. Counted; the list needs the replay's values (`omitted`).
   const touched = [
     ...ids,
     ...events
       .filter((e) => e.type === "item.refreshed")
       .map((e) => (e.blocks["target"] as { item: string }).item),
   ];
-  const nowIn = new Set(
-    Object.entries(head?.blocks ?? {})
-      .filter(([p, b]) => {
-        const st = (b as { status?: string } | null)?.status;
-        return p.startsWith("restated/") && (st === "applied" || st === "corroborated");
-      })
-      .map(([, b]) => (b as { event: number }).event),
-  );
-  let effective = 0;
-  let closedAlready = false;
-  for (const item of new Set(touched)) {
-    const given = await tx.query<{ body: string; path: string }>(
-      `SELECT c.body, c.path FROM log_events e
-       JOIN log_content t ON t.seq = e.seq AND t.path = 'target' AND t.body IS NOT NULL
-       JOIN log_content c ON c.seq = e.seq AND c.body IS NOT NULL
-         AND (c.path LIKE 'candidates/%' OR (e.type = 'item.created' AND c.path = 'target'))
-       WHERE e.type IN ('item.created', 'item.merged') AND (t.body::jsonb ->> 'item') = $1`,
-      [item],
-    );
-    const members = new Set(
-      given.rows.flatMap((x) => {
-        const b = JSON.parse(x.body) as { event?: number; type?: string; origin_event?: number };
-        if (x.path === "target") return b.type === "awaiting_confirmation" ? [b.origin_event] : [];
-        return [b.event];
-      }),
-    );
-    for (const m of members) if (m !== undefined && nowIn.has(m)) effective++;
-  }
-  // A member of an item closed before this deletion for another reason than a deletion's or a
-  // cancellation's (a later write that read it, `overwritten`; `nothing_to_revert`; an item a
-  // cancellation superseded is on the deletion's side, 03-deletion «Cancelling a deletion and the
-  // grace period», as fates.ts has it), put in effect here: counted once per write and item, as the first receipt
-  // lists it (judge/fates.ts `closedAlready`). Matched by (event, target): this event restates the
-  // candidate's own target in effect, and its latest earlier restatement did not (or there is
-  // none: its own record had it a candidate or awaiting), so a write in effect in part on another
-  // target is not counted. An awaiting write awaits on every target it gives: any of its targets.
-  const keyOf = (b: { event: number; field?: string }) => `${b.event}/${b.field ?? "existence"}`;
-  const nowKeys = new Set(
-    Object.entries(head?.blocks ?? {})
-      .filter(([p, b]) => {
-        const st = (b as { status?: string } | null)?.status;
-        return p.startsWith("restated/") && (st === "applied" || st === "corroborated");
-      })
-      .map(([, b]) => keyOf(b as { event: number; field?: string })),
-  );
-  if (nowKeys.size > 0) {
-    const of = await tx.query<{ item: string; path: string; body: string }>(
-      `SELECT (t.body::jsonb ->> 'item') AS item, c.path, c.body FROM log_events e
-       JOIN log_content t ON t.seq = e.seq AND t.path = 'target' AND t.body IS NOT NULL
-       JOIN log_content c ON c.seq = e.seq AND c.body IS NOT NULL
-         AND (c.path LIKE 'candidates/%' OR (e.type = 'item.created' AND c.path = 'target'))
-       WHERE e.type IN ('item.created', 'item.merged') AND e.seq < $1`,
-      [seq],
-    );
-    /** By item: its members' (event, target) keys this event restates in effect, by event. */
-    const byItem = new Map<string, Map<number, string[]>>();
-    for (const x of of.rows) {
-      if (touched.includes(x.item)) continue;
-      const b = JSON.parse(x.body) as {
-        event?: number;
-        type?: string;
-        origin_event?: number;
-        items?: { field?: string }[];
-      };
-      const keys =
-        x.path === "target"
-          ? b.type === "awaiting_confirmation" && b.origin_event !== undefined
-            ? [...nowKeys].filter((k) => k.startsWith(`${b.origin_event}/`))
-            : []
-          : b.event === undefined
-            ? []
-            : (b.items ?? [])
-                .map((y) => keyOf({ event: b.event as number, ...y }))
-                .filter((k) => nowKeys.has(k));
-      if (keys.length === 0) continue;
-      const ev = Number(keys[0]?.split("/")[0]);
-      const m = byItem.get(x.item) ?? new Map<number, string[]>();
-      m.set(ev, [...(m.get(ev) ?? []), ...keys]);
-      byItem.set(x.item, m);
-    }
-    if (byItem.size > 0) {
-      const closed = await tx.query<{ item: string }>(
-        `SELECT DISTINCT (t.body::jsonb ->> 'item') AS item FROM log_events e
-         JOIN log_content t ON t.seq = e.seq AND t.path = 'target' AND t.body IS NOT NULL
-         WHERE e.type = 'item.superseded' AND e.seq < $1
-           AND (t.body::jsonb ->> 'item') = ANY($2)
-           AND coalesce(t.body::jsonb ->> 'reason', '') NOT IN ('deleted', 'deletion_cancelled')`,
-        [seq, [...byItem.keys()]] as never,
-      );
-      const events = [...new Set([...nowKeys].map((k) => Number(k.split("/")[0])))];
-      const restated = await tx.query<{ seq: string; body: string }>(
-        `SELECT seq, body FROM log_content
-         WHERE path LIKE 'restated/%' AND body IS NOT NULL AND seq < $1
-           AND (body::jsonb ->> 'event')::bigint = ANY($2)`,
-        [seq, events] as never,
-      );
-      // By (event, target), at its latest restatement: whether it was in effect.
-      const latest = new Map<string, { seq: number; effective: boolean }>();
-      for (const x of restated.rows) {
-        const b = JSON.parse(x.body) as { event: number; field?: string; status?: string };
-        const key = keyOf(b);
-        const at = Number(x.seq);
-        const was = latest.get(key);
-        const eff = b.status === "applied" || b.status === "corroborated";
-        if (was === undefined || at > was.seq) latest.set(key, { seq: at, effective: eff });
-        else if (at === was.seq && eff) was.effective = true;
-      }
-      for (const { item } of closed.rows)
-        for (const keys of byItem.get(item)?.values() ?? [])
-          if (keys.some((k) => latest.get(k)?.effective !== true)) {
-            effective++;
-            closedAlready = true;
-          }
-    }
-  }
+  const { total, closedAlready } = await putInEffect(tx, seq, new Set(touched));
   return {
     superseded,
     now_awaiting: nowAwaiting,
-    now_effective_known: touched.length === 0 && !closedAlready,
-    now_effective_total: effective,
+    now_effective_known: touched.length === 0 && !closedAlready && total !== undefined,
+    now_effective_total: total,
+    taken: total === undefined || created.some((e) => e.impactTaken),
   };
+}
+
+/**
+ * How many writes the deletion confirmed at `seq` put in effect (04-contract-types §4.7
+ * `now_effective`, one per write and item), counted from its event for a replayed receipt:
+ *
+ * - a member of an item it superseded or refreshed (`touched`) that the event restates in effect;
+ * - a member of an item closed before for another reason than a deletion's or a cancellation's (a
+ *   later write that read it, `overwritten`; `nothing_to_revert`; an item a cancellation superseded
+ *   is on the deletion's side, 03-deletion «Cancelling a deletion and the grace period», as fates.ts
+ *   has it), as the first receipt lists it (judge/fates.ts `closedAlready`). Matched by (event,
+ *   target): the event restates it in effect, and its latest earlier restatement did not (or there
+ *   is none: its own record had it a candidate or awaiting).
+ *
+ * The members of an item are read from its events' `target` (`origin_event`, `unit`), metadata no
+ * deletion clears; its candidate blocks may be listed by this deletion or another. Blocks another
+ * deletion lists are counted while they are there, and nothing of them is given. `total` undefined:
+ * a restatement the count rests on is cleared, and a count without it would be wrong.
+ */
+async function putInEffect(
+  tx: ReadTx,
+  seq: Seq,
+  touched: ReadonlySet<string>,
+): Promise<{ readonly total: number | undefined; readonly closedAlready: boolean }> {
+  const restated = await tx.query<{ body: string | null }>(
+    "SELECT body FROM log_content WHERE seq = $1 AND path LIKE 'restated/%'",
+    [seq],
+  );
+  if (restated.rows.some((x) => x.body === null)) return { total: undefined, closedAlready: false };
+  type Restated = { event: number; field?: string; status?: string };
+  const inEffect = (b: Restated) => b.status === "applied" || b.status === "corroborated";
+  const now = restated.rows.map((x) => JSON.parse(x.body as string) as Restated).filter(inEffect);
+  if (now.length === 0) return { total: 0, closedAlready: false };
+  const targetOfKey = (b: Restated) => b.field ?? "existence";
+  /** The targets the event restates in effect, by write. */
+  const nowOf = new Map<number, Set<string>>();
+  for (const b of now) nowOf.set(b.event, (nowOf.get(b.event) ?? new Set()).add(targetOfKey(b)));
+
+  const given = await tx.query<{ type: string; body: string }>(
+    `SELECT e.type, t.body FROM log_events e
+     JOIN log_content t ON t.seq = e.seq AND t.path = 'target' AND t.body IS NOT NULL
+     WHERE e.type IN ('item.created', 'item.merged') AND e.op < $1
+       AND (t.body::jsonb ->> 'origin_event')::bigint = ANY($2)`,
+    [seq, [...nowOf.keys()]] as never,
+  );
+  type Target = { item: string; type?: string; unit?: string[]; origin_event: number };
+  const members = given.rows.map((x) => JSON.parse(x.body) as Target);
+  const creation = await tx.query<{ body: string }>(
+    `SELECT t.body FROM log_events e
+     JOIN log_content t ON t.seq = e.seq AND t.path = 'target' AND t.body IS NOT NULL
+     WHERE e.type = 'item.created' AND (t.body::jsonb ->> 'item') = ANY($1)`,
+    [[...new Set(members.map((m) => m.item))]] as never,
+  );
+  const itemOf = new Map(
+    creation.rows.map((x) => {
+      const t = JSON.parse(x.body) as Target;
+      return [t.item, t] as const;
+    }),
+  );
+  let total = 0;
+  /** By item closed before, if it is: its members' (event, target)s the event restates in effect. */
+  const others = new Map<string, Map<number, string[]>>();
+  const seen = new Set<string>();
+  for (const m of members) {
+    const item = itemOf.get(m.item);
+    if (item?.type !== "conflict" && item?.type !== "awaiting_confirmation") continue;
+    if (seen.has(`${m.item} ${m.origin_event}`)) continue;
+    seen.add(`${m.item} ${m.origin_event}`);
+    if (touched.has(m.item)) {
+      total++;
+      continue;
+    }
+    // An awaiting write awaits on every target it gives; a candidate is one on its item's unit, and
+    // in an item on existence on the targets no other item of its write names.
+    const named = (x: Target | undefined) => (x?.type === "conflict" ? (x.unit ?? []) : []);
+    const elsewhere = new Set(
+      members
+        .filter((y) => y.origin_event === m.origin_event && y.item !== m.item)
+        .flatMap((y) => named(itemOf.get(y.item))),
+    );
+    const mine = [...(nowOf.get(m.origin_event) ?? [])].filter((t) =>
+      item.type === "awaiting_confirmation"
+        ? true
+        : named(item).includes("existence")
+          ? !elsewhere.has(t) || t === "existence"
+          : named(item).includes(t),
+    );
+    if (mine.length === 0) continue;
+    const of = others.get(m.item) ?? new Map<number, string[]>();
+    of.set(m.origin_event, mine);
+    others.set(m.item, of);
+  }
+  if (others.size === 0) return { total, closedAlready: false };
+  const closed = await tx.query<{ item: string }>(
+    `SELECT DISTINCT (t.body::jsonb ->> 'item') AS item FROM log_events e
+     JOIN log_content t ON t.seq = e.seq AND t.path = 'target' AND t.body IS NOT NULL
+     WHERE e.type = 'item.superseded' AND e.seq < $1
+       AND (t.body::jsonb ->> 'item') = ANY($2)
+       AND coalesce(t.body::jsonb ->> 'reason', '') NOT IN ('deleted', 'deletion_cancelled')`,
+    [seq, [...others.keys()]] as never,
+  );
+  if (closed.rows.length === 0) return { total, closedAlready: false };
+  // The earlier restatements of the events that list one of the rows this deletion lists: with one
+  // cleared, the latest of a target is not known.
+  const before = await tx.query<{ seq: unknown; body: string | null }>(
+    `SELECT c.seq, c.body FROM log_content c
+     WHERE c.path LIKE 'restated/%' AND c.seq < $1 AND (c.body IS NOT NULL OR EXISTS (
+       SELECT 1 FROM log_content x JOIN log_content y
+         ON y.seq = $1 AND y.path LIKE 'results/%/target' AND y.body IS NOT NULL
+        AND COALESCE(y.body::jsonb ->> 'row', y.body::jsonb ->> 'entity')
+          = COALESCE(x.body::jsonb ->> 'row', x.body::jsonb ->> 'entity')
+       WHERE x.seq = c.seq AND (x.path LIKE 'results/%/target' OR x.path LIKE 'rows/%')
+         AND x.body IS NOT NULL))`,
+    [seq],
+  );
+  if (before.rows.some((x) => x.body === null)) return { total: undefined, closedAlready: true };
+  const latest = new Map<string, { seq: number; effective: boolean }>();
+  for (const x of before.rows) {
+    const b = JSON.parse(x.body as string) as Restated;
+    const key = `${b.event}/${targetOfKey(b)}`;
+    const at = Number(x.seq);
+    const was = latest.get(key);
+    if (was === undefined || at > was.seq) latest.set(key, { seq: at, effective: inEffect(b) });
+    else if (at === was.seq && inEffect(b)) was.effective = true;
+  }
+  let closedAlready = false;
+  for (const { item } of closed.rows)
+    for (const [event, targets] of others.get(item) ?? [])
+      if (targets.some((t) => latest.get(`${event}/${t}`)?.effective !== true)) {
+        total++;
+        closedAlready = true;
+      }
+  return { total, closedAlready };
 }
 
 /** How a deletion's lists name an awaiting item's impact: as the pending details do. */
@@ -1101,6 +1142,105 @@ export async function versionsAt(
       [ids, upTo] as never,
     );
     for (const x of r.rows) if (x.v !== null) out.set(x.id, Number(x.v));
+  }
+  return out;
+}
+
+/**
+ * Of `rows`, those that exist as of operation `seq`, by the version table's cells open then (its
+ * `rec_from` at or before, its `rec_to` after or none): an entity where some field cell is not a
+ * no-value one (05-time «Intervals without a value»: it has a value at some time); an event or timeless row likewise,
+ * and not revoked (no open `existence` cell marked revoked). As of one operation, whatever comes
+ * after it: the first receipt and a replayed one read the same.
+ */
+export async function existingAt(
+  tx: ReadTx,
+  slot: string,
+  rows: readonly { readonly table: string; readonly id: string; readonly isState: boolean }[],
+  seq: Seq,
+): Promise<Set<string>> {
+  const out = new Set<string>();
+  const versions = (await slotVersions(tx, slot)).map((v) => v.compiled);
+  const byTable = new Map<string, { ids: string[]; isState: boolean }>();
+  for (const r of rows) {
+    const x = byTable.get(r.table) ?? { ids: [], isState: r.isState };
+    x.ids.push(r.id);
+    byTable.set(r.table, x);
+  }
+  const open = "v.rec_from <= $2 AND (v.rec_to IS NULL OR v.rec_to > $2)";
+  for (const [tableId, x] of byTable) {
+    const t = lastTable(versions, tableId);
+    if (t === undefined || t.kind !== "base") continue;
+    const ver = `"${t.physical.table}__ver"`;
+    const r = await tx.query<{ row_id: string }>(
+      `SELECT DISTINCT v.row_id FROM ${ver} v
+       WHERE v.row_id = ANY($1) AND ${open} AND v.field_id <> 'existence' AND v.no_value IS NOT TRUE
+       ${
+         x.isState
+           ? ""
+           : `AND NOT EXISTS (SELECT 1 FROM ${ver} v2 WHERE v2.row_id = v.row_id
+               AND v2.field_id = 'existence' AND v2.revoked IS TRUE
+               AND v2.rec_from <= $2 AND (v2.rec_to IS NULL OR v2.rec_to > $2))`
+       }`,
+      [x.ids, seq] as never,
+    );
+    for (const y of r.rows) out.add(y.row_id);
+  }
+  return out;
+}
+
+/** A row a deletion's or a cancellation's event lists (`results/<k>/target`), with its outcome. */
+export interface ListedRow {
+  readonly table: string;
+  readonly id: string;
+  readonly isState: boolean;
+  readonly outcome: string;
+}
+
+/**
+ * The version each row listed by the deletion or cancellation `seq` had after it, for its receipt
+ * sent again (04-contract «A replay after a deletion»), by row ID: its operation, or `"unknown"`. A
+ * row not in the map did not exist.
+ *
+ * - An outcome the operation gave the row a version for (any but `sources_changed` and, of a row,
+ *   `fields_reverted`) says it by itself: the operation. No later deletion changes that.
+ * - Otherwise the version table says it, unless a deletion carried out since, this one included, has
+ *   erased the row's cells of then, or moved the version to its own confirmation (`erasedFor`). The
+ *   cells are then gone or another's: neither the version nor whether the row was there is known.
+ */
+export async function versionsAgain(
+  tx: ReadTx,
+  slot: string,
+  rows: readonly ListedRow[],
+  seq: Seq,
+): Promise<ReadonlyMap<string, number | "unknown">> {
+  const out = new Map<string, number | "unknown">();
+  const read: ListedRow[] = [];
+  for (const r of rows) {
+    if (r.outcome === "deleted") continue;
+    if (r.outcome === "sources_changed" || (r.outcome === "fields_reverted" && !r.isState))
+      read.push(r);
+    else out.set(r.id, seq);
+  }
+  if (read.length === 0) return out;
+  const versions = (await slotVersions(tx, slot)).map((v) => v.compiled);
+  const erased = new Map<string, ErasedThere>();
+  for (const table of new Set(read.map((r) => r.table))) {
+    const t = lastTable(versions, table);
+    if (t === undefined || t.kind !== "base") continue;
+    const ids = read.filter((r) => r.table === table).map((r) => r.id);
+    for (const [id, x] of await erasedFor(tx, t, ids, seq as unknown as OpNumber))
+      erased.set(id, x);
+  }
+  const existing = await existingAt(tx, slot, read, seq);
+  const vers = await versionsAt(tx, slot, read, seq);
+  for (const r of read) {
+    const x = erased.get(r.id);
+    if (x?.at === true) out.set(r.id, "unknown");
+    else if (existing.has(r.id)) {
+      const v = vers.get(r.id);
+      if (v !== undefined) out.set(r.id, x?.moved.has(v) === true ? "unknown" : v);
+    }
   }
   return out;
 }
@@ -1190,12 +1330,7 @@ export async function confirmDeletion(
           // one that exists after the deletion and did not before (09 §5.9 `outcome`).
           ...(r.isState && r.outcome === "fields_reverted" ? { absent_before: true as const } : {}),
         }));
-        const vers = await versionsAt(
-          tx,
-          input.binding.slot,
-          was.rows.filter((r) => r.outcome !== "deleted"),
-          was.seq,
-        );
+        const vers = await versionsAgain(tx, input.binding.slot, was.rows, was.seq);
         const lists = await replayedItems(tx, input.binding.slot, was.seq, rc);
         // The derived writes it appended, one for each partition: the values they changed are not
         // in the log, so neither the first receipt's count of them nor `derived` is rebuilt.
@@ -1210,28 +1345,34 @@ export async function confirmDeletion(
           superseded_total: lists.superseded.length,
           ...(premises !== undefined ? { premise_affected: premises } : {}),
         };
+        const { now_effective_total: _none, ...rebuilt } = receiptOf(
+          withLocal(preview, input.local),
+          { ...was, rc },
+          await deletionStatesOf(tx, statesInput),
+          vers,
+          true,
+          [],
+          [],
+          await cancelLimit(tx, was.id),
+        );
         return {
           receipt: {
-            ...receiptOf(
-              withLocal(preview, input.local),
-              { ...was, rc },
-              await deletionStatesOf(tx, statesInput),
-              vers,
-              true,
-              [],
-              [],
-              await cancelLimit(tx, was.id),
-            ),
+            ...rebuilt,
+            ...(lists.now_effective_total !== undefined
+              ? { now_effective_total: lists.now_effective_total }
+              : {}),
             now_awaiting: lists.now_awaiting.slice(0, LIST_LIMIT),
             now_awaiting_total: lists.now_awaiting.length,
-            now_effective_total: lists.now_effective_total,
             derived_total: derivedWritten,
             omitted: [
               "rows",
               ...(lists.now_effective_known && !lostHistory ? [] : (["lists"] as const)),
               ...(derivedWritten > 0 ? (["derived_values"] as const) : []),
+              ...(lists.taken || [...vers.values()].includes("unknown")
+                ? (["deleted_content"] as const)
+                : []),
             ],
-          },
+          } as DeletionReceipt,
           effect: { effect: "replayed", seq: was.seq, restores: rc },
         };
       }
