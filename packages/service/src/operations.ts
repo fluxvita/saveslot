@@ -1618,9 +1618,24 @@ async function operate(o: RunOperation): Promise<unknown> {
           keysOnly(params, []);
           return logEnd(store, ctx);
         case "values.repair": {
-          keysOnly(params, ["confirm"]);
+          keysOnly(params, ["confirm", "left"]);
+          const left = params["left"] ?? false;
+          if (typeof left !== "boolean")
+            throw new ContractError("invalid_argument", "left is true or false", {
+              reason: "malformed",
+              param: "left",
+            });
           const confirm = params["confirm"] === undefined ? undefined : text(params, "confirm");
-          return noted(await repairValues(store, ctx, confirm !== undefined ? { confirm } : {}));
+          return noted(
+            await repairValues(
+              store,
+              ctx,
+              { left, ...(confirm !== undefined ? { confirm } : {}) },
+              {
+                anchor: o.tenant.anchor,
+              },
+            ),
+          );
         }
         case "export":
           // Streamed: the server calls `runExport`.

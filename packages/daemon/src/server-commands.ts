@@ -68,6 +68,11 @@ import {
   checkDerivedTarget,
   serverCheckDerived,
 } from "./server-check-derived-command.ts";
+import {
+  type ClearLeftTarget,
+  clearLeftTarget,
+  serverClearLeft,
+} from "./server-clear-left-command.ts";
 import type { ServerCommandIO } from "./server-command-io.ts";
 import { readServerConfig, type ServerConfig, ServerConfigInvalid } from "./server-config.ts";
 import {
@@ -172,6 +177,7 @@ export async function serverCommand(argv: readonly string[], io: ServerRestoreIO
   let user: UserTarget | undefined;
   let tenantDelete: TenantDeleteTarget | undefined;
   let checking: CheckDerivedTarget | undefined;
+  let clearing: ClearLeftTarget | undefined;
   let first: FirstUser = {};
   let web: "revoke-all" | undefined;
   let downgrade: DowngradeTarget | undefined;
@@ -191,8 +197,12 @@ export async function serverCommand(argv: readonly string[], io: ServerRestoreIO
     const t = userTarget(rest, io);
     if (typeof t === "number") return t;
     user = t;
-  } else if (sub === "tenant" && rest[0] === "check-derived") {
-    const t = checkDerivedTarget(rest.slice(1), io);
+  } else if (sub === "tenant" && rest[0] === "clear-left") {
+    const t = clearLeftTarget(rest.slice(1), io);
+    if (typeof t === "number") return t;
+    clearing = t;
+  } else if (sub === "tenant" && (rest[0] === "check-derived" || rest[0] === "check-left")) {
+    const t = checkDerivedTarget(rest.slice(1), io, rest[0] === "check-left" ? "left" : "derived");
     if (typeof t === "number") return t;
     checking = t;
   } else if (sub === "tenant") {
@@ -232,6 +242,7 @@ export async function serverCommand(argv: readonly string[], io: ServerRestoreIO
         io,
         io.stopped === undefined ? stopSignal() : { stopped: io.stopped(), cancel: () => {} },
       );
+    if (clearing !== undefined) return await serverClearLeft(config, clearing, io);
     if (tenantDelete !== undefined) return await serverTenant(config, tenantDelete, io);
     return sub === "start" ? await serverStart(config, io) : await serverInit(config, first, io);
   } catch (e) {

@@ -1279,7 +1279,7 @@ describe("pending, reads, verify", () => {
         "POST /v1/values/repair",
         "POST /v1/values/repair",
       ]);
-      expect(bodies).toEqual([{}, { confirm }]);
+      expect(bodies).toEqual([{ left: true }, { left: true, confirm }]);
       expect(asked).toHaveLength(1);
       expect(asked[0]).toContain("「amount」: 「5」 -> 「5000」");
       expect(r.out).toContain("put right: 1");
@@ -1288,10 +1288,23 @@ describe("pending, reads, verify", () => {
     it("declined, or no terminal to ask on: nothing is confirmed", async () => {
       repairing();
       expect((await cli(["verify", "--repair"], { env: {}, answers: ["n"] })).code).toBe(8);
-      expect(bodies).toEqual([{}]);
+      expect(bodies).toEqual([{ left: true }]);
       repairing();
       expect((await cli(["verify", "--repair"], { env: {} })).code).toBe(8);
       expect(bodies).toEqual([]);
+    });
+
+    it("a service from before `left` refuses it: asked for the values alone", async () => {
+      repairing();
+      const values = answer;
+      answer = (req, res) => {
+        if ((bodies.at(-1) as { left?: true }).left === undefined) return values(req, res);
+        json(res, 400, { error: { code: "invalid_argument", message: "unknown parameter" } });
+      };
+      const r = await cli(["verify", "--repair", "--yes"], { env: { NO_COLOR: "1" } });
+      expect(r.code).toBe(0);
+      expect(bodies).toEqual([{ left: true }, {}, { confirm }]);
+      expect(r.out).toContain("put right: 1");
     });
 
     it("confirmed, and no operation in the answer: not called done", async () => {
@@ -1308,7 +1321,7 @@ describe("pending, reads, verify", () => {
       const r = await cli(["verify", "--repair", "--yes"], { env: { NO_COLOR: "1" }, tty: true });
       expect(r.code).toBe(0);
       expect(asked).toEqual([]);
-      expect(bodies).toEqual([{}, { confirm }]);
+      expect(bodies).toEqual([{ left: true }, { left: true, confirm }]);
       expect(r.out).toContain("「amount」: 「5」 -> 「5000」");
       expect(r.out).toContain("put right: 1");
       expect((await cli(["verify", "--yes"], { env: {} })).code).toBe(2);

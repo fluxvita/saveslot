@@ -60,6 +60,7 @@ import { copyEntry } from "../store/anchor-check.ts";
 import type { ReadTx, TenantStore, Tx } from "../store/ports.ts";
 import { rawContentOf } from "../store/readable-content.ts";
 import { WriteError } from "../write/errors.ts";
+import { withPositions } from "./clear-left.ts";
 import {
   allIdsKnown,
   idsFromConfirmation,
@@ -1273,17 +1274,45 @@ export function refusedRows(rows: readonly RestoreRow[]): RestoreDeletionsError 
 }
 
 /**
+ * Those of `entries` that are of deletions made up to clear blocks an earlier version left
+ * (./clear-left.ts): carried out, of the same sources as another one carried out, and, unlike that one,
+ * with no position in an event of those sources. Neither changes with a restore: the one made up for
+ * lists its sources' content whenever it is worked out again, and a clearing never does. No key of the
+ * entry says so, as earlier versions refuse a register with a key they do not know.
+ */
+export function clearingsAmong(entries: readonly DeletionEntry[]): ReadonlySet<string> {
+  const executed = entries.filter(
+    (e) => e.state === "executed" && (e.kind as string) !== "slot" && e.sources.length > 0,
+  );
+  const sourcesOf = (e: DeletionEntry) => [...new Set(e.sources)].sort((a, b) => a - b).join(",");
+  const listsSources = (e: DeletionEntry) => {
+    const own = new Set<number>(e.sources);
+    return [...e.positions, ...(e.places ?? [])].some((p) => own.has(p.seq));
+  };
+  const whole = new Set(executed.filter(listsSources).map(sourcesOf));
+  return new Set(
+    executed.filter((e) => !listsSources(e) && whole.has(sourcesOf(e))).map((e) => e.deletion),
+  );
+}
+
+/**
  * The confirmation the restored log lacks, worked out again from the entry's sources it has, in
  * `tx`; undefined when the log has it already (appended since the rows were read). A source another
  * deletion holds or removed in the restored log is a combination no timeline leaves (one pending
  * deletion holds a source at a time; the registry's order puts back a withdrawal before a later
- * confirmation of the same source). A shape this version refuses throws as the confirmation does
- * (`not_implemented`, with its kind).
+ * confirmation of the same source). Of a clearing (`clearingsAmong`), whose sources the deletion it
+ * made up for removed, it is the blocks its entry lists that are in this log, known by their events,
+ * and still there. A shape this version refuses throws as the confirmation does (`not_implemented`,
+ * with its kind).
  */
-async function planAgain(tx: Tx, entry: DeletionEntry): Promise<DeletionPlan | undefined> {
+async function planAgain(
+  tx: Tx,
+  entry: DeletionEntry,
+  clearing: boolean,
+): Promise<DeletionPlan | undefined> {
   if ((await deletionRow(tx, entry.deletion)) !== undefined) return undefined;
   const sources = await sourcesInLog(tx, entry);
-  if (sources.some((s) => s.state !== "present")) {
+  if (sources.some((s) => s.state !== (clearing ? "removed" : "present"))) {
     throw new RestoreDeletionsError("registry_log_impossible", [entry.deletion]);
   }
   const slots = [...new Set(sources.map((s) => s.slot))];
@@ -1291,10 +1320,12 @@ async function planAgain(tx: Tx, entry: DeletionEntry): Promise<DeletionPlan | u
     throw new RestoreDeletionsError("registry_log_impossible", [entry.deletion]);
   }
   await notFrozenByAnother(tx, slots[0] as string, entry.deletion);
-  return planWithDerived(
-    tx,
-    await planDeletionOf(tx, { slot: slots[0] as string, sources: sources.map((s) => s.seq) }),
-  );
+  const plan = await planDeletionOf(tx, {
+    slot: slots[0] as string,
+    sources: sources.map((s) => s.seq),
+  });
+  if (!clearing) return planWithDerived(tx, plan);
+  return withPositions(plan, await holdingContent(tx, await placesInLog(tx, entry.places ?? [])));
 }
 
 /**
@@ -1325,14 +1356,17 @@ const dueAtOf = (
  * `entry` with the confirmation `plan` its deletion gets again in this log: its `seq`, its list, and
  * the events of that in place of all the entry had of this log: the list worked out by the rules in
  * use prevails, as refusing the backup for an earlier one would leave no way on (`leftOut` tells of
- * what it lacks). The events of other timelines stay.
+ * what it lacks). The events of other timelines stay. A clearing's list keeps all it had: what it
+ * finds to clear depends on the log, and the next backup restored may have more of it.
  */
 async function listedAgain(
   tx: ReadTx,
   entry: DeletionEntry,
   plan: DeletionPlan,
+  clearing: boolean,
 ): Promise<DeletionEntry> {
-  const others = await placesNotInLog(tx, entry.places ?? []);
+  const had = entry.places ?? [];
+  const others = clearing ? had : await placesNotInLog(tx, had);
   return {
     ...withoutPlaces(entry),
     confirmedSeq: plan.self,
@@ -1398,11 +1432,11 @@ async function confirmAgain(
 ): Promise<void> {
   const dueAt = dueAtOf(entry, origin, o.now, o.restoreCount);
   const written = await o.store.write(async (tx) => {
-    const plan = await planAgain(tx, entry);
+    const plan = await planAgain(tx, entry, false);
     if (plan === undefined) return undefined;
     tellLeftOut(o, entry, await leftOut(tx, entry, plan));
     const next: DeletionEntry = {
-      ...(await listedAgain(tx, unmarked(entry), plan)),
+      ...(await listedAgain(tx, unmarked(entry), plan, false)),
       dueAt,
       ...(origin === "restored_unconfirmed" ? { confirmedAtRestore: o.restoreCount } : {}),
     };
@@ -1446,11 +1480,12 @@ async function confirmExecutedAgain(
   },
   entry: DeletionEntry,
 ): Promise<void> {
+  const clearing = clearingsAmong((await o.anchor.read(o.tenant)).deletions).has(entry.deletion);
   const behind = await o.store.write(async (tx) => {
-    const plan = await planAgain(tx, entry);
+    const plan = await planAgain(tx, entry, clearing);
     if (plan === undefined) return undefined;
     tellLeftOut(o, entry, await leftOut(tx, entry, plan));
-    await o.anchor.putDeletion(o.tenant, await listedAgain(tx, unmarked(entry), plan));
+    await o.anchor.putDeletion(o.tenant, await listedAgain(tx, unmarked(entry), plan, clearing));
     return {
       slot: plan.slot,
       tables: await appendExecutedAgain(tx, entry.deletion, plan, o.now),
@@ -2031,7 +2066,11 @@ function restOf(steps: readonly RestoreRow[], left: readonly number[]): number[]
  *   withdrawal on a row once a deletion of it was carried out;
  * - an erasure's tombstone comes right after its confirmation, the two placed as one step, or,
  *   where those orders are refused, with other steps between them (below), but never with its
- *   slot's whole-slot confirmation between them.
+ *   slot's whole-slot confirmation between them;
+ * - the steps of a clearing (`clearingsAmong`) come after every other step of the group: its
+ *   confirmation comes after the tombstone of the deletion it was made up for, which removes its
+ *   sources, and that one after the other confirmations. It judges no row, so no tombstone before it
+ *   stands in its way.
  *
  * Two rounds. `together(p)` goes through the orders that begin with `p` and keep each erasure's two
  * steps together, and tries at most `ORDERS_TRIED` past its first: a function of `p` and the
@@ -2083,6 +2122,8 @@ async function groupOrder<R extends { readonly at: number }>(
   };
   const sources = (i: number) =>
     new Set<number>(entries.get((steps[i] as RestoreRow).deletion)?.sources ?? []);
+  const clearings = clearingsAmong([...entries.values()]);
+  const clears = (i: number) => clearings.has((steps[i] as RestoreRow).deletion);
   const slotOf = (i: number) => (steps[i] as RestoreRow).slotId;
   const inSlotOf = (i: number) => (steps[i] as RestoreRow).inSlot;
   // A privacy deletion's confirmation or withdrawal comes after the withdrawal of a whole-slot
@@ -2133,7 +2174,7 @@ async function groupOrder<R extends { readonly at: number }>(
   const next = (placed: ReadonlySet<number>): number[] => {
     const left = own.filter((i) => !placed.has(i));
     const tails = dangling(steps, left);
-    const confirm = left.find((i) => kind(i) === "confirm");
+    const confirm = left.find((i) => kind(i) === "confirm" && !clears(i));
     const out = left.filter(
       (i) => kind(i) === "cancel" && (after.get(i) as number[]).every((x) => placed.has(x)),
     );
@@ -2145,8 +2186,9 @@ async function groupOrder<R extends { readonly at: number }>(
     )
       out.push(confirm);
     if (out.length === 0 && tails.length === 0) {
-      const tombstone = left.find((i) => kind(i) === "tombstone");
-      if (tombstone !== undefined) out.push(tombstone);
+      const last =
+        left.find((i) => kind(i) === "tombstone" && !clears(i)) ?? left.find((i) => clears(i));
+      if (last !== undefined) out.push(last);
     }
     return out.sort((a, b) => a - b);
   };
@@ -2287,6 +2329,7 @@ class TrialRun {
   readonly now: Instant;
   readonly entries: ReadonlyMap<string, DeletionEntry>;
   readonly steps: readonly RestoreRow[];
+  readonly clearings: ReadonlySet<string>;
 
   constructor(
     tx: Tx,
@@ -2298,6 +2341,7 @@ class TrialRun {
     this.now = now;
     this.entries = entries;
     this.steps = steps;
+    this.clearings = clearingsAmong([...entries.values()]);
   }
 
   async run(
@@ -2344,7 +2388,7 @@ class TrialRun {
     if (row.slotId !== undefined) return this.#makeSlot(row, row.slotId);
     if (row.step.kind === "confirm") {
       const entry = this.entries.get(row.deletion) as DeletionEntry;
-      const plan = await planAgain(tx, entry);
+      const plan = await planAgain(tx, entry, false);
       if (plan === undefined) return undefined;
       await appendDeletion(tx, plan, {
         id: entry.deletion,
@@ -2358,9 +2402,10 @@ class TrialRun {
     }
     if (row.step.kind === "erase" && row.part === "confirmation") {
       const entry = this.entries.get(row.deletion) as DeletionEntry;
-      const plan = await planAgain(tx, entry);
+      const clearing = this.clearings.has(entry.deletion);
+      const plan = await planAgain(tx, entry, clearing);
       if (plan === undefined) return undefined;
-      const again = await listedAgain(tx, entry, plan);
+      const again = await listedAgain(tx, entry, plan, clearing);
       await appendExecutedAgain(tx, entry.deletion, plan, this.now);
       // Checked once every step is made, its tombstone among them, as the entry will list them.
       return again;

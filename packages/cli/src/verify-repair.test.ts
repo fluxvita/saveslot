@@ -63,6 +63,26 @@ describe("verify --repair", () => {
     ]);
   });
 
+  it("content earlier deletions left: where and of which kind, that it cannot be undone, and what was cleared", () => {
+    const left = [
+      { slot: "home", seq: 12, path: "confirmation", kind: "decision" as const, deletion: "pi_1" },
+      { slot: "home", seq: 9, path: "key", kind: "group_key" as const, deletion: "pi_1" },
+    ];
+    expect(lines(valuesToRepair({ wrong: [], left }))).toEqual([
+      "no value differs from what the log gives",
+      "content deletions of earlier versions left: 2; clearing it cannot be undone, and a backup made before can then only be restored with this version or a later one, in rare histories not at all: make a new backup right after",
+      "    hashes of decisions, from which something short can be found by trying:",
+      "      #12 at 「confirmation」 (deletion 「pi_1」)",
+      "    group keys of derived tables, the deleted text itself:",
+      "      #9 at 「key」 (deletion 「pi_1」)",
+    ]);
+    const cleared = [{ slot: "home", deletion: "pi_1", op: 42 }];
+    expect(lines(valuesRepaired({ wrong: [], left, repaired: [], cleared }))).toEqual([
+      "cleared what deletions of earlier versions left; backups and export files made before still have it",
+      "  「home」, deletion 「pi_1」: #42",
+    ]);
+  });
+
   it("a derived table not checked is named: in the list, with nothing wrong, and once done", () => {
     const unchecked = [{ slot: "home", table: "daily" }];
     const said = "  not checked, the rule fails on the data as it is: 「home.daily」";

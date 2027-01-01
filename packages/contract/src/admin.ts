@@ -273,6 +273,12 @@ export interface LogVerifyResult {
    */
   left_values?: { failed: true } | { left: LeftValue[]; untold: LeftValue[] };
   /**
+   * Blocks deletions carried out by earlier versions had to clear and did not; not problems of the
+   * log, but still in it. `deletion`: the one that left it. `values.repair` with `left` clears them.
+   * Given from 0.7.4.
+   */
+  left_blocks?: { failed: true } | { left: LeftBlock[] };
+  /**
    * Values that read as something other than what the log gives (decision record
    * put-wrong-values-right.md), not problems of the log: at most 100, `wrong_total` counts all. One
    * of `row`, `entity` and `partition`; none for a derived group never registered. `fields` is
@@ -309,6 +315,8 @@ export interface LogVerifyResult {
  * right. A user session's.
  */
 export interface ValuesRepairParams {
+  /** The blocks deletions of earlier versions left are listed too, and cleared; from 0.7.4. */
+  left?: boolean;
   confirm?: string;
 }
 
@@ -348,10 +356,14 @@ export interface ValuesRepairResult {
    * comes to with the rows right took too long; it is worked out when they are put right.
    */
   unchecked?: Array<{ slot: string; table: string; reason?: "took_too_long" }>;
-  /** Given without `confirm` when there is something to put right. */
+  /** With `left`, when there are any: the blocks deletions of earlier versions left. */
+  left?: Array<LeftBlock & { slot: string }>;
+  /** Given without `confirm` when there is something to put right or to clear. */
   confirm?: string;
   /** Given with `confirm`: the operation that put each slot's values right. */
   repaired?: Array<{ slot: string; op: number }>;
+  /** Given with `confirm`, when blocks were cleared: for which deletion, and the operation. */
+  cleared?: Array<{ slot: string; deletion: string; op: number }>;
 }
 
 /** An entry of `LogVerifyResult.covered`. */
@@ -373,6 +385,18 @@ export interface CoveredPeriod {
   certain: boolean;
   /** The field was converted after the write: its value is as written, in the form of then. */
   converted_since?: true;
+}
+
+/**
+ * A block a deletion of an earlier version left: where it is, never what it holds. `group_key`: a
+ * derived table's group key, the text itself; `decision`: a hash, from which something short can be
+ * found by trying.
+ */
+export interface LeftBlock {
+  seq: number;
+  path: string;
+  kind: "group_key" | "decision";
+  deletion: string;
 }
 
 /** A block of `LogVerifyResult.left_values`, with what kind of copy it is. */

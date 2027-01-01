@@ -1755,25 +1755,42 @@ async function verifyRepair(
   const asks = !ownFlag(o, "yes");
   if (asks && (io.stdinIsTTY !== true || io.ask === undefined))
     throw new NotDone(TEXTS.verifyRepairNoTerminal);
-  const found = await c.repairValues().catch((e: unknown) => {
-    // A service from before the operation has no such route.
-    if (e instanceof ContractCallError && e.code === "not_found")
-      throw new Failed(TEXTS.verifyRepairOlderService, 1);
-    throw e;
-  });
+  // A service from before `left` refuses it: its values alone then.
+  let left: { left?: true } = { left: true };
+  const found = await c
+    .repairValues(left)
+    .catch((e: unknown) => {
+      if (!(e instanceof ContractCallError) || e.code !== "invalid_argument") throw e;
+      left = {};
+      return c.repairValues();
+    })
+    .catch((e: unknown) => {
+      // A service from before the operation has no such route.
+      if (e instanceof ContractCallError && e.code === "not_found")
+        throw new Failed(TEXTS.verifyRepairOlderService, 1);
+      throw e;
+    });
   const { confirm } = found;
   if (confirm === undefined) return { json: found, lines: valuesToRepair(found) };
+  const values = found.wrong.some((w) => w.blocked === undefined);
+  const ask =
+    (found.left ?? []).length === 0
+      ? TEXTS.verifyRepairAsk
+      : values
+        ? TEXTS.verifyRepairAskBoth
+        : TEXTS.verifyRepairAskClear;
   if (asks && io.ask !== undefined) {
     const prompt = render(
-      [...valuesToRepair(found), [words(TEXTS.verifyRepairAsk)]],
+      [...valuesToRepair(found), [words(ask)]],
       boundaryFor(io.stderrIsTTY, o.tags, env),
     );
     const answer = await io.ask(prompt);
     if (!/^(y|yes)$/i.test((answer ?? "").trim())) throw new NotDone(TEXTS.declined);
   }
-  const r = await c.repairValues({ confirm });
+  const r = await c.repairValues({ ...left, confirm });
   // The list says what was to be put right; only the operations say that it was.
-  if ((r.repaired ?? []).length === 0) throw new Failed(TEXTS.verifyRepairNotDone, 1);
+  if ((r.repaired ?? []).length === 0 && (r.cleared ?? []).length === 0)
+    throw new Failed(TEXTS.verifyRepairNotDone, 1);
   // Not asked: what was changed is said after all, once.
   return { json: r, lines: [...(asks ? [] : valuesToRepair(found)), ...valuesRepaired(r)] };
 }

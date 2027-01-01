@@ -467,6 +467,8 @@ describe("saveslot server restore", () => {
         restoreCount: 1,
         logEnd: 12,
         resumed: false,
+        leftBlocks: 0,
+        clearingsAbsent: 0,
         reapplied: { revoked: [], ranges: [], members: { revoked: [], changed: [] } },
         deletions: { ...none, executed },
       });
@@ -481,12 +483,14 @@ describe("saveslot server restore", () => {
 
   it("blocks an earlier version's deletions left, by kind and number, and nothing where there are none", () => {
     const none = { confirmed: [], executed: [], cancelled: [], marked: [], corrected: [] };
-    const told = (left?: { groupKeys: number; decisions: number }) =>
+    const told = (left?: { groupKeys: number; decisions: number }, leftBlocks = 0) =>
       TEXTS.server
         .restored("tn_00000000000000000000000001", {
           restoreCount: 1,
           logEnd: 12,
           resumed: false,
+          leftBlocks,
+          clearingsAbsent: 0,
           reapplied: { revoked: [], ranges: [], members: { revoked: [], changed: [] } },
           deletions: { ...none, ...(left === undefined ? {} : { left }) },
         })
@@ -503,6 +507,31 @@ describe("saveslot server restore", () => {
       "  group keys of derived tables (deleted text itself): 1",
       "  hashes of decisions (short deleted content can be guessed from one): 3",
     ]);
+    // Counted with every other, and the command to clear them named: not said twice.
+    expect(under(told({ groupKeys: 1, decisions: 3 }, 4))).toBeUndefined();
+  });
+
+  it("content earlier versions left: how much is in the backup, and the clearings it has nothing of yet", () => {
+    const tenant = "tn_00000000000000000000000001";
+    const told = (leftBlocks: number | "failed", clearingsAbsent: number | "failed") =>
+      TEXTS.server.restored(tenant, {
+        restoreCount: 1,
+        logEnd: 12,
+        resumed: false,
+        leftBlocks,
+        clearingsAbsent,
+        reapplied: { revoked: [], ranges: [], members: { revoked: [], changed: [] } },
+        deletions: { confirmed: [], executed: [], cancelled: [], marked: [], corrected: [] },
+      });
+    expect(told(0, 0)).not.toMatch(/left content|earlier versions/);
+    expect(told(2, 0)).toContain(
+      `is in the restored database: 2. To see where and clear it: saveslot server tenant clear-left --tenant ${tenant}`,
+    );
+    expect(told("failed", 0)).toContain("could not be checked");
+    expect(told(0, "failed")).toContain("could not be checked");
+    expect(told(0, 1)).toContain(
+      "which this backup has nothing of yet: 1. When a later backup that has it is restored, it is cleared again.",
+    );
   });
 
   it("a whole slot's deletion made up: its slot, when due again and how to cancel, a backup older than the slot, the privacy deletions carried out with it", () => {
@@ -519,6 +548,8 @@ describe("saveslot server restore", () => {
         restoreCount: 1,
         logEnd: 12,
         resumed: false,
+        leftBlocks: 0,
+        clearingsAbsent: 0,
         reapplied: { revoked: [], ranges: [], members: { revoked: [], changed: [] } },
         deletions: {
           confirmed: [W1, W4],

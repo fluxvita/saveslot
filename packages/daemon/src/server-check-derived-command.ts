@@ -6,9 +6,18 @@
 // One tenant at a time, by ID, on one connection, with `--pause <ms>` between two and `--timeout
 // <seconds>` for each. A stop signal ends it after the tenant it is at, and it says from where
 // `--after <tenant>` goes on; so does a line on stderr as it goes, for one killed.
+//
+// `check-left` is the same over the blocks deletions of earlier versions left (03-deletion «Clearing
+// what earlier versions left»), and names by ID the tenants that have some too: each is then cleared
+// by itself (./server-clear-left-command.ts).
 
 import { parseArgs } from "node:util";
-import { activeTenantsAfter, derivedStandingOf, tableFormats } from "@fluxvita/saveslot-service";
+import {
+  activeTenantsAfter,
+  derivedStandingOf,
+  leftStandingOf,
+  tableFormats,
+} from "@fluxvita/saveslot-service";
 import {
   type ControlDatabase,
   openControlDatabase,
@@ -21,7 +30,11 @@ import { releaseSharedServerLock, tryShareServerLock } from "./server-lock.ts";
 import { refuseFormats } from "./server-table-formats.ts";
 import { TEXTS } from "./texts.ts";
 
+/** What is counted: derived tables not as their rules give, or what earlier deletions left. */
+export type Counted = "derived" | "left";
+
 export interface CheckDerivedTarget {
+  readonly what: Counted;
   readonly after?: string;
   readonly pauseMs: number;
   readonly timeoutS: number;
@@ -32,13 +45,14 @@ const DEFAULT_TIMEOUT_S = 30;
 /** Tenants read from the directory at a time, and between two lines saying where it is. */
 const PAGE = 100;
 
-/** The request, from the arguments after `check-derived`; a number is the exit code of a usage error. */
+/** The request, from the arguments after `check-derived` or `check-left`; a number is the exit code of a usage error. */
 export function checkDerivedTarget(
   args: readonly string[],
   io: Pick<ServerRestoreIO, "err">,
+  what: Counted = "derived",
 ): CheckDerivedTarget | number {
   const usage = () => {
-    io.err(TEXTS.usage(TEXTS.server.checkDerivedUsage));
+    io.err(TEXTS.usage(TEXTS.server.countUsage(what)));
     return 2;
   };
   let values: Record<string, string[] | undefined>;
@@ -69,10 +83,10 @@ export function checkDerivedTarget(
   const timeoutS = count("timeout", DEFAULT_TIMEOUT_S, 1, 3_600);
   if (pauseMs === undefined || timeoutS === undefined) return usage();
   const after = values["after"]?.[0];
-  return { pauseMs, timeoutS, ...(after === undefined ? {} : { after }) };
+  return { what, pauseMs, timeoutS, ...(after === undefined ? {} : { after }) };
 }
 
-/** Runs `saveslot server tenant check-derived`; resolves with the exit code. */
+/** Runs `saveslot server tenant check-derived` or `check-left`; resolves with the exit code. */
 export async function serverCheckDerived(
   config: ServerConfig,
   target: CheckDerivedTarget,
@@ -130,31 +144,41 @@ async function run(
     } catch (e) {
       if (!outOfReach(e)) throw e;
       io.err(TEXTS.server.controlUnreachable);
-      io.out(TEXTS.server.derivedChecked(found, after ?? "", true));
+      io.out(TEXTS.server.derivedChecked(target.what, found, after ?? "", true));
       return 7;
     }
     for (const t of page) {
       if (!first) await pause(target.pauseMs, stopped);
       if (stop) break;
       first = false;
-      const standing = await derivedStandingOf(backend, t.ref, target.timeoutS * 1_000);
-      if (standing === "right" || standing === "behind") {
+      const limitMs = target.timeoutS * 1_000;
+      const standing =
+        target.what === "left"
+          ? await leftStandingOf(backend, t.ref, limitMs)
+          : await derivedStandingOf(backend, t.ref, limitMs);
+      if (standing === "right" || standing === "none") found.checked++;
+      else if (standing === "behind" || standing === "some") {
         found.checked++;
-        if (standing === "behind") found.behind++;
+        found.behind++;
+        if (standing === "some") warn("left_found", { tenant: t.id });
       } else {
         found.notChecked++;
-        warn("derived_not_checked", { tenant: t.id, why: standing });
+        const left = target.what === "left";
+        warn(left ? "left_not_checked" : "derived_not_checked", {
+          tenant: t.id,
+          why: standing,
+        });
       }
       after = t.id;
     }
     if (stop) {
-      io.out(TEXTS.server.derivedChecked(found, after, true));
+      io.out(TEXTS.server.derivedChecked(target.what, found, after, true));
       return 130;
     }
     if (page.length < PAGE) break;
-    io.err(TEXTS.server.derivedSoFar(found, after as string));
+    io.err(TEXTS.server.derivedSoFar(target.what, found, after as string));
   }
-  io.out(TEXTS.server.derivedChecked(found, after, false));
+  io.out(TEXTS.server.derivedChecked(target.what, found, after, false));
   return 0;
 }
 

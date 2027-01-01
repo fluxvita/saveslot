@@ -879,6 +879,10 @@ export const TEXTS = {
     "the service did not say that anything was put right: look at the values again with saveslot verify",
   ),
   verifyRepairAsk: s("Put these values right? They stay in the history as they were read. [y/N] "),
+  verifyRepairAskClear: s("Clear what earlier deletions left? It cannot be undone. [y/N] "),
+  verifyRepairAskBoth: s(
+    "Put these values right, and clear what earlier deletions left? The values stay in the history as they were read; the clearing cannot be undone. [y/N] ",
+  ),
 
   // query and history (06 §4.7)
   queryTableMissing: s("give the table: saveslot record read <table> [--where 'field>value']…"),

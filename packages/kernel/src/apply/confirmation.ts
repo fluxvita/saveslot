@@ -79,6 +79,24 @@ export async function decisionsOver(
   slot: string,
   blocks: readonly { readonly seq: number; readonly path: string }[],
 ): Promise<{ seq: number; path: string }[]> {
+  return (await decisionsWithConfirmed(tx, slot, blocks)).map(({ seq, path }) => ({ seq, path }));
+}
+
+/**
+ * `decisionsOver`, each with the blocks it confirmed: one pass over the slot's decisions tells, for
+ * the blocks of many deletions together, whose each is.
+ */
+export async function decisionsWithConfirmed(
+  tx: ReadTx,
+  slot: string,
+  blocks: readonly { readonly seq: number; readonly path: string }[],
+): Promise<
+  {
+    seq: number;
+    path: string;
+    confirmed: readonly { readonly seq: number; readonly path: string }[];
+  }[]
+> {
   const listed = new Set(blocks.map((b) => `${b.seq} ${b.path}`));
   const decided = await tx.query<{ seq: unknown; item: string }>(
     `WITH items AS MATERIALIZED (
@@ -109,10 +127,11 @@ export async function decisionsOver(
      ORDER BY e.seq`,
     [slot, decided.rows.map((x) => x.item)] as never,
   );
+  const ofItem = Map.groupBy(events.rows, (e) => e.item);
   return decided.rows.flatMap((d) => {
     const confirmed = entriesGiven(
-      events.rows
-        .filter((e) => e.item === d.item && Number(e.seq) < Number(d.seq))
+      (ofItem.get(d.item) ?? [])
+        .filter((e) => Number(e.seq) < Number(d.seq))
         .map((e) => ({
           seq: Number(e.seq),
           type: e.type,
@@ -121,7 +140,7 @@ export async function decisionsOver(
         })),
     );
     return confirmed.some((x) => listed.has(`${x.seq} ${x.path}`))
-      ? [{ seq: Number(d.seq), path: "confirmation" }]
+      ? [{ seq: Number(d.seq), path: "confirmation", confirmed }]
       : [];
   });
 }

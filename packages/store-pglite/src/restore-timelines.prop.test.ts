@@ -37,6 +37,7 @@ import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
 import { enoughSamples, propRuns } from "@fluxvita/saveslot-reference/testing";
 import fc from "fast-check";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { clearingsAmong } from "../../kernel/src/ops/restore-deletions.ts";
 import { insertRows } from "./testing/copy-log.fixture.ts";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
 
@@ -245,6 +246,8 @@ async function run(taken: readonly Step[]): Promise<number> {
         if (listed.some((x) => (hashes.get(x.seq) ?? x.hash) !== x.hash)) parted++;
         clock += 2 * DAY;
         await restoreTenant({ store: now.store, anchor, tenant: TENANT, now: at() });
+        // No deletion here is a clearing of what an earlier version left.
+        expect([...clearingsAmong((await anchor.read(TENANT)).deletions)]).toEqual([]);
         expect(
           await reconcileDeletionRegistry({ store: now.store, anchor, tenant: TENANT }),
         ).toMatchObject({

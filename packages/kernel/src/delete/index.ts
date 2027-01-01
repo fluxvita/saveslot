@@ -16,6 +16,7 @@ export {
   type TouchedRow,
   touchedByDeletion,
 } from "./erased.ts";
+export { blocksLeftBehind, type LeftBlock } from "./left-blocks.ts";
 export { entriesLeftBehind, type LeftEntry, type LeftInEntries } from "./left-in-entries.ts";
 export { type LeftValues, valuesLeftBehind } from "./left-values.ts";
 export {

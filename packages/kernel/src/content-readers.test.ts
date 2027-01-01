@@ -264,8 +264,13 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
       readers: { slotVersions: 2 },
     },
     "apply/confirmation.ts": {
-      why: "checksums of item entries (confirmation_mismatch): only the hash is used; and for a deletion's list (decisionsOver), which entries a decision confirmed and whether its `confirmation` is there: addresses, with the items' `target` (metadata), pending and removed blocks included on purpose, never what an entry or a hash holds; which entries of a decision's item a tombstone cleared (decisionsDue): addresses, with the `target`",
-      readers: { confirmedChecksums: 2, entryChecksums: 1, decisionsOver: 5, decisionsDue: 3 },
+      why: "checksums of item entries (confirmation_mismatch): only the hash is used; and for a deletion's list (decisionsWithConfirmed), which entries a decision confirmed and whether its `confirmation` is there: addresses, with the items' `target` (metadata), pending and removed blocks included on purpose, never what an entry or a hash holds; which entries of a decision's item a tombstone cleared (decisionsDue): addresses, with the `target`",
+      readers: {
+        confirmedChecksums: 2,
+        entryChecksums: 1,
+        decisionsWithConfirmed: 5,
+        decisionsDue: 3,
+      },
     },
     "delete/positions.ts": {
       why: "a deletion's positions: pending blocks included, on purpose; the indices only cancelled deletions gave (their restatements' identity and status, the operations' item paths)",
@@ -305,6 +310,18 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
     "delete/left-in-entries.ts": {
       why: "the entries carried-out deletions left behind (entriesLeftBehind, decision record residue-in-item-entries-from-carried-out-deletions.md): blocks a pending deletion lists count as present on purpose, so it reads `log_content` itself; proposal entries and their item's own `fields`/`span` blocks (value and interval, compared, never returned), the item events' `target` (the item), deletion and cancellation events' `restated/*` (identity, value and interval, compared) and `results/*/target` (the rows named), tombstones' `target` (the deletion), and the schema compilations' and switches' `target` and `changes` (the fields a switch converted; metadata); it returns positions, item and deletion IDs only",
       readers: { entriesLeftBehind: 7, convertingSwitches: 3 },
+    },
+    "delete/left-keys.ts": {
+      why: "the group keys carried-out deletions of earlier versions left (keysLeftBehind, 03-deletion «Clearing what earlier versions left»): whether a `key` block is there, by its address, never what it holds; the deletions' `positions` and the derived writes' `target` (metadata)",
+      readers: { carriedOut: 1, registrations: 1, writesOf: 1 },
+    },
+    "delete/left-blocks.ts": {
+      why: "the same of every kind (blocksLeftBehind): the deletions' `positions` (metadata)",
+      readers: { executed: 1 },
+    },
+    "ops/clear-left.ts": {
+      why: "the sources of the deletion made up for (clearLeft): its confirmation's `target` (metadata)",
+      readers: { clearLeft: 1 },
     },
     "delete/left-values.ts": {
       why: "the copies of a value carried-out deletions left behind (valuesLeftBehind, 04-contract-types §8.4 `left_values`): a write a pending deletion lists still states its value, so it reads `log_content` itself, and leaves the copies such a deletion lists out by `pending_blocks`; the tombstones' `positions`, the value blocks of the writes on the rows they cleared, and the value blocks deletion and cancellation operations and `values.resettled` events gave (compared, never returned); it returns positions and kinds only",
