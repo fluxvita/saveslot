@@ -1224,7 +1224,7 @@ export interface ListedRow {
 
 /**
  * The version each row listed by the deletion or cancellation `seq` had after it, for its receipt
- * sent again (04-contract «A replay after a deletion»), by row ID: its operation, or `"unknown"`. A
+ * sent again (04-contract «A deletion's or a cancellation's receipt sent again»), by row ID: its operation, or `"unknown"`. A
  * row not in the map did not exist.
  *
  * - An outcome the operation gave the row a version for (any but `sources_changed` and, of a row,

@@ -1,4 +1,5 @@
-// A deletion's and a cancellation's receipt sent again (04-contract «14. Idempotency and resending»), one case for each
+// A deletion's and a cancellation's receipt sent again (04-contract
+// «A deletion's or a cancellation's receipt sent again»), one case for each
 // part a deletion since can take: a row's version, its own carrying out and another deletion's; the
 // count of the writes put in effect, which another deletion pending does not lower and one carried
 // out may make unknown; what confirming a write would change; the order of the items superseded.
