@@ -3,17 +3,23 @@
 // with units (e.g. "10,972 kcal") keep full sibling font size whenever they fit, while genuinely
 // overflowing strings step down cleanly ("is-long" -> "is-xlong") without ellipsis truncation.
 
-import { useLayoutEffect, useRef, useState } from "react";
+import { type ComponentProps, useLayoutEffect, useRef, useState } from "react";
+import { ArrivedText, ValueTint } from "./ArrivalMarks.tsx";
 
 type KpiSizeClass = "" | "is-long" | "is-xlong";
 
 export function KpiValue({
+  raw,
   main,
+  format,
   unit,
   isNull,
   title,
 }: {
+  readonly raw: ComponentProps<typeof ArrivedText>["raw"];
+  /** `format(raw)`. */
   readonly main: string;
+  readonly format: ComponentProps<typeof ArrivedText>["format"];
   readonly unit?: string | undefined;
   readonly isNull: boolean;
   readonly title: string;
@@ -73,8 +79,11 @@ export function KpiValue({
   const cls = isNull ? "is-null" : sizeCls;
   return (
     <div ref={ref} className={`ss-kpi-val num ${cls}`} title={title}>
-      {main}
-      {unit !== undefined && unit !== "" && <span className="ss-kpi-unit">{unit}</span>}
+      <span className="ss-kpi-num">
+        <ArrivedText raw={raw} format={format} />
+        {unit !== undefined && unit !== "" && <span className="ss-kpi-unit">{unit}</span>}
+        <ValueTint of={raw} />
+      </span>
     </div>
   );
 }

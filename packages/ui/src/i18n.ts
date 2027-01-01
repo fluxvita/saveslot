@@ -177,6 +177,10 @@ export interface UiStrings {
   /** When the tables the page uses last changed; `linked`: linked tables are read too. */
   tablesChanged: (time: string, linked: boolean) => string;
   unchangedBadge: string;
+  /** The data shown has just come in. */
+  justUpdated: string;
+  /** What a screen reader is told when new data came in. */
+  blocksChanged: (n: number) => string;
   refreshNow: string;
   paramsAria: string;
   customRange: string;
@@ -291,6 +295,8 @@ const STRINGS: Record<ViewerLocale, UiStrings> = {
     tablesChanged: (time, linked) =>
       `所用的表最近变动于 ${time}${linked ? "（不含外部只读表）" : ""}`,
     unchangedBadge: "已是最新",
+    justUpdated: "刚更新",
+    blocksChanged: (n) => `数据已更新，${n} 个区块有变化`,
     refreshNow: "立即刷新",
     paramsAria: "页面筛选参数",
     customRange: "自定义日期",
@@ -407,6 +413,8 @@ const STRINGS: Record<ViewerLocale, UiStrings> = {
     tablesChanged: (time, linked) =>
       `Tables used last changed ${time}${linked ? " (linked tables not included)" : ""}`,
     unchangedBadge: "Up to date",
+    justUpdated: "Just updated",
+    blocksChanged: (n) => `New data: ${n} ${n === 1 ? "block" : "blocks"} changed`,
     refreshNow: "Refresh",
     paramsAria: "Artifact parameters",
     customRange: "Custom range",

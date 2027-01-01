@@ -5,6 +5,7 @@
 import type { ParamDecl } from "@fluxvita/saveslot-artifact";
 import type { DateRangePreset, DateStr, ParamValue } from "@fluxvita/saveslot-contract";
 import { useId, useMemo, useState } from "react";
+import { usePhase, useShown } from "./blocks/ArrivalMarks.tsx";
 import type { ShownEvaluation } from "./blocks/outcome.ts";
 import { isDateRangePreset, isParamDecl, specTooNew } from "./blocks/spec-guards.ts";
 import {
@@ -359,7 +360,7 @@ function TablesChanged({
 
 /**
  * The instant the evaluation shown was made, or that a refresh found nothing new (`unchangedAt`),
- * when the tables it read last changed, and a refresh button, which emits `onRefresh`.
+ * or for a moment that new data came in, when the tables it read last changed, and a refresh button, which emits `onRefresh`.
  */
 export function Freshness({
   evaluation,
@@ -379,10 +380,16 @@ export function Freshness({
   // A locale the components do not have (a host's mistake) is English.
   const locale = normalizeLocale(given);
   const s = getStrings(locale);
+  const updated = usePhase(useShown(evaluation)) !== undefined;
   return (
     <div className="wv-freshness-row">
       <span className="wv-freshness-meta num">
-        {unchangedAt !== undefined ? (
+        {updated ? (
+          <span className="wv-uptodate-pill">
+            <span className="ss-lamp ok" />
+            <span>{s.justUpdated}</span>
+          </span>
+        ) : unchangedAt !== undefined ? (
           <span className="wv-uptodate-pill">
             <span className="ss-lamp ok" />
             <span>

@@ -145,8 +145,8 @@ export function outcomeToObjects(
   };
 }
 
-/** Extracts unique query names referenced via `{{query.col}}` in a plain-text body (skipping `\{{`). */
-export function extractReferencedQueries(body: string): string[] {
+/** Extracts what a plain-text body refers to via `{{query.col}}`, as `query.col`, each once (skipping `\{{`). */
+export function extractReferencedColumns(body: string): string[] {
   const seen = new Set<string>();
   const out: string[] = [];
   let i = 0;
@@ -167,15 +167,20 @@ export function extractReferencedQueries(body: string): string[] {
       const qName = inner.slice(0, dot);
       const colName = inner.slice(dot + 1);
       if (/^[a-z][a-z0-9_]{0,31}$/.test(qName) && colName !== "" && colName.trim() === colName) {
-        if (!seen.has(qName)) {
-          seen.add(qName);
-          out.push(qName);
+        if (!seen.has(inner)) {
+          seen.add(inner);
+          out.push(inner);
         }
       }
     }
     i = end + 2;
   }
   return out;
+}
+
+/** The names of the queries a plain-text body refers to, each once. */
+export function extractReferencedQueries(body: string): string[] {
+  return [...new Set(extractReferencedColumns(body).map((c) => c.slice(0, c.indexOf("."))))];
 }
 
 /** Merges `marks_summary` across multiple referenced queries for text/callout/insight blocks. */

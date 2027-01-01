@@ -331,6 +331,7 @@ p.ss-note-foot {
   border-right: 0;
 }
 .ss-kpi-top {
+  position: relative;
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
@@ -350,6 +351,10 @@ p.ss-note-foot {
   word-break: keep-all;
   overflow-wrap: break-word;
 }
+.ss-kpi-num {
+  position: relative;
+  isolation: isolate;
+}
 .ss-kpi-val {
   margin-top: 3px;
   font-size: 22px;
@@ -362,6 +367,9 @@ p.ss-note-foot {
   text-overflow: clip;
   overflow-wrap: anywhere;
   max-width: 100%;
+}
+.ss-hero-val .ss-kpi-top {
+  justify-content: flex-end;
 }
 .ss-hero-val .ss-kpi-val {
   margin-top: 1px;
@@ -434,6 +442,8 @@ p.ss-note-foot {
   padding-top: 2px;
 }
 .ss-kpi-foot {
+  position: relative;
+  isolation: isolate;
   padding: 5px 0 0;
   font-size: 11.5px;
   color: var(--ssui-ink-3);
@@ -1262,6 +1272,8 @@ button.ss-mark-item-tag:hover {
   gap: 20px 28px;
 }
 .ss-goal-item {
+  position: relative;
+  isolation: isolate;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -1769,4 +1781,183 @@ button.ss-mark-item-tag:hover {
   color: var(--ssui-ink-4);
   padding-top: 6px;
   border-top: 1px solid var(--ssui-line-1);
+}
+
+/* New data on an open page (ArrivalMarks.tsx): only what changed is marked. */
+.ss-arrival-told {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.ss-arrival-tint {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: 3px;
+  background: var(--ssui-arrival);
+  box-shadow: 0 0 0 3px var(--ssui-arrival);
+  opacity: 0;
+  pointer-events: none;
+  animation: ssui-arrival-tint 2.6s linear;
+}
+/* Clear of the label above the number. */
+.ss-kpi-num > .ss-arrival-tint {
+  inset: 3px 0 2px;
+}
+@keyframes ssui-arrival-tint {
+  0%,
+  19% {
+    opacity: 0.26;
+  }
+}
+.ss-arrival-by {
+  position: absolute;
+  top: 0;
+  right: 0;
+  padding-left: 6px;
+  background: var(--ssui-bg);
+  color: var(--ssui-ink-2);
+  font-size: 11.5px;
+  line-height: 1.35;
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+  user-select: none;
+  animation: ssui-arrival-by 2.6s linear;
+}
+@keyframes ssui-arrival-by {
+  0%,
+  14% {
+    opacity: 0;
+  }
+  24%,
+  64% {
+    opacity: 1;
+  }
+}
+/* The new character is the text; the old one is drawn, and is no text. */
+.ss-arrival-ch {
+  position: relative;
+  display: inline-block;
+  overflow: hidden;
+  vertical-align: bottom;
+}
+.ss-arrival-ch::before {
+  content: attr(data-old);
+  position: absolute;
+  inset: 0;
+  text-align: center;
+  animation: ssui-arrival-out 0.45s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+/* The old characters past the new number: outside of its width. */
+.ss-arrival-gone {
+  position: absolute;
+  top: 0;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.ss-arrival-gone.is-start {
+  left: 100%;
+}
+.ss-arrival-gone.is-end {
+  right: 100%;
+}
+.ss-arrival-gone > span::before {
+  content: attr(data-old);
+  animation: ssui-arrival-fade 0.45s linear both;
+}
+@keyframes ssui-arrival-fade {
+  from {
+    opacity: 0.6;
+  }
+  to {
+    opacity: 0;
+  }
+}
+/* As wide as the text, line by line. */
+.ss-arrival-text {
+  padding: 2px 0;
+  border-radius: 3px;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+  animation:
+    ssui-arrival-text 2.6s linear,
+    ssui-arrival-in-text 0.3s linear;
+}
+@keyframes ssui-arrival-text {
+  0%,
+  19% {
+    background-color: color-mix(in srgb, var(--ssui-arrival) 26%, transparent);
+  }
+}
+@keyframes ssui-arrival-in-text {
+  from {
+    opacity: 0.3;
+  }
+}
+.ss-arrival-ch > span {
+  display: inline-block;
+  min-width: 0.3em;
+  animation: ssui-arrival-in 0.45s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+@keyframes ssui-arrival-out {
+  to {
+    opacity: 0;
+    transform: translateY(-55%);
+  }
+}
+@keyframes ssui-arrival-in {
+  from {
+    opacity: 0;
+    transform: translateY(55%);
+  }
+}
+.ss-goal-fill.is-moving {
+  transition: width 0.45s cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+/* Without motion: the same places, marked and still for 4 s. */
+@media (prefers-reduced-motion: reduce) {
+  .ss-arrival-tint {
+    animation: ssui-arrival-still 4s;
+  }
+  .ss-arrival-by {
+    animation: ssui-arrival-shown 4s;
+  }
+  .ss-arrival-text {
+    animation: ssui-arrival-still-text 4s;
+  }
+  .ss-arrival-gone {
+    display: none;
+  }
+  .ss-arrival-ch::before {
+    content: none;
+    animation: none;
+  }
+  .ss-arrival-ch > span {
+    animation: none;
+  }
+  .ss-goal-fill.is-moving {
+    transition: none;
+  }
+}
+@keyframes ssui-arrival-still {
+  0%,
+  100% {
+    opacity: 0.15;
+  }
+}
+@keyframes ssui-arrival-still-text {
+  0%,
+  100% {
+    background-color: color-mix(in srgb, var(--ssui-arrival) 15%, transparent);
+  }
+}
+@keyframes ssui-arrival-shown {
+  0%,
+  100% {
+    opacity: 1;
+  }
 }

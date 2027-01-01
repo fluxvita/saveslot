@@ -19,7 +19,7 @@ They take contract data (an Artifact's Spec and its evaluation) as properties an
 
 Held by tests in a real browser (`src/guarantees.browser.test.ts`) and a check of the sources (`src/no-html.test.ts`):
 
-- User content (anything a Spec, an evaluation or a record holds) never becomes HTML. It is shown as text, or set through the DOM in one of these attributes only: `title`, `aria-label`, `value`, `placeholder`. It is never in `id`, `name`, `href`, `src`, `style` or any other attribute, and is never read as a link, Markdown or a URL.
+- User content (anything a Spec, an evaluation or a record holds) never becomes HTML. It is shown as text, or set through the DOM in one of these attributes only: `title`, `aria-label`, `value`, `placeholder`. While a number changes, the digits and signs it had are in `data-old`, one character each. User content is never in `id`, `name`, `href`, `src`, `style` or any other attribute, and is never read as a link, Markdown or a URL.
 - The components work under a content security policy with `script-src 'self'`, `style-src 'self'`, no `eval`, and Trusted Types required with no policy allowed, and cause no violation. Styles are set through the CSSOM only. There is no server-side rendering.
 - They load only their own files, make no request, read or write no cookie, Web Storage or IndexedDB, send no message to another window, open no window and navigate nowhere.
 - A `locale` they do not have gives English's texts, with no error.
@@ -45,6 +45,7 @@ The package is released with SaveSlot, at SaveSlot's version. Install the versio
 - Text: `--ssui-ink`, `--ssui-ink-2`, `--ssui-ink-3`, `--ssui-ink-4`.
 - Surfaces and lines: `--ssui-bg`, `--ssui-card`, `--ssui-row`, `--ssui-row-hover`, `--ssui-well`, `--ssui-glass`, `--ssui-glass-border`, `--ssui-line-1`, `--ssui-line-2`, `--ssui-line-3`, `--ssui-card-shadow`.
 - Accents: `--ssui-blue`, `--ssui-blue-soft`, `--ssui-mint`, `--ssui-orange`, `--ssui-amber`, `--ssui-amber-ink`.
+- What new data changed, tinted for a moment: `--ssui-arrival`.
 - States: `--ssui-good`, `--ssui-good-bg`, `--ssui-bad`, `--ssui-bad-bg`, `--ssui-warn`, `--ssui-warn-bg`, `--ssui-flat`, `--ssui-lamp-ok`, `--ssui-lamp-warn`, `--ssui-lamp-bad`, `--ssui-lamp-unk`.
 - Fonts and corners: `--ssui-sans`, `--ssui-mono`, `--ssui-radius-card`.
 

@@ -50,6 +50,8 @@
   --ssui-rose: #ba6a63;
   --ssui-other: #d6d8dc;
   --ssui-amber: #d9951a;
+  /* What new data changed on an open page. */
+  --ssui-arrival: #d9951a;
   --ssui-amber-ink: #8a5607;
 
   --ssui-good: #1f6b49;
@@ -122,6 +124,7 @@
   --ssui-rose: #d6857e;
   --ssui-other: #2c3038;
   --ssui-amber: #f2b33d;
+  --ssui-arrival: #f2b33d;
   --ssui-amber-ink: #f2b33d;
 
   --ssui-good: #52c794;
