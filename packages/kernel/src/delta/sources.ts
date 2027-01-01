@@ -120,7 +120,8 @@ export async function cellsOfRows(
 
 /**
  * The stretches fields `fields` of a row had a value on that ended by operation `ver`, not revoked,
- * with the operation that ended each, the last first.
+ * with the operation that began and the one that ended each and the item that gave its value (`src`,
+ * that of the event `event`), the last ended first.
  */
 export async function valuesEnded(
   tx: ReadTx,
@@ -128,9 +129,19 @@ export async function valuesEnded(
   rowId: string,
   ver: number,
   fields: readonly string[],
-): Promise<{ field_id: string; vf: string | null; vt: string | null; ended: number }[]> {
+): Promise<
+  {
+    field_id: string;
+    vf: string | null;
+    vt: string | null;
+    began: number;
+    ended: number;
+    event: number;
+    src: string;
+  }[]
+> {
   const r = await tx.query<StateCell>(
-    `SELECT field_id, ${stretchOfCell(t)}, rec_to FROM ${physical(t).versions}
+    `SELECT field_id, ${stretchOfCell(t)}, rec_from, rec_to, src_event, src_field, src_k FROM ${physical(t).versions}
      WHERE row_id = $1 AND rec_to <= $2 AND field_id = ANY($3) AND src_event IS NOT NULL
        AND revoked IS NOT TRUE AND no_value IS NOT TRUE
      ORDER BY rec_to DESC`,
@@ -140,7 +151,10 @@ export async function valuesEnded(
     field_id: x.field_id,
     vf: x.vf,
     vt: x.vt,
+    began: Number(x["rec_from"]),
     ended: Number(x["rec_to"]),
+    event: Number(x.src_event),
+    src: `${x.src_event}/${x.src_field}/${x.src_k}`,
   }));
 }
 

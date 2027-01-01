@@ -517,6 +517,118 @@ describe("a field declared was dropped since: the mark stays", () => {
   });
 });
 
+// The write on other days cut the stretch of the word, and emptied nothing in November.
+it(
+  "seen empty: with a write of other days deleted, and a value there cleared, current again",
+  async () => {
+    const December = ["2026-12-01", "2027-01-01"] as const;
+    const t = await insert("things", {}, { valid_from: "2026-10-01" });
+    const word = (w: string, ver: string, days: readonly [string, string]) =>
+      send({
+        table: "things",
+        ...t.on,
+        ver,
+        intent: "update",
+        set: { word: w },
+        valid_from: days[0],
+        valid_to: days[1],
+        acknowledge: ["overwrite"],
+      });
+    const a = await word("a", t.ver, ["2026-10-01", December[1]]);
+    const b = await word("b", a.ver, December);
+    await word("c", b.ver, December);
+    await remove(a);
+    const now: Any = await query(s.store, ctx(), { table: "things", ...t.on } as never);
+    expect(now.rows[0].values.word).toBeNull();
+    const p = await insert(
+      "plans",
+      {},
+      on("things", t, now.rows[0].ver, { fields: ["word"], valid_during: NOVEMBER }),
+    );
+    await remove(b);
+    const x = await change("things", t, { word: "d" }, NOVEMBER);
+    expect(await mark(p)).toMatchObject({ state: "changed", since: x.op });
+    await change("things", t, { word: null }, NOVEMBER);
+    expect(await mark(p)).toMatchObject({ state: "current" });
+    await same();
+  },
+  T,
+);
+
+// One operation, several events: the last gave a value, and what is seen empty without it rests on
+// the revoke before it all the same.
+it(
+  "seen empty by a revoke whose request then gave a value, since deleted: with the revoke deleted, not compared",
+  async () => {
+    const t = await insert("things", { word: "a" }, { valid_from: "2026-10-01" });
+    const op = (said: string, more: Any) => ({
+      table: "things",
+      ...t.on,
+      ver: t.ver,
+      valid_from: NOVEMBER[0],
+      valid_to: NOVEMBER[1],
+      acknowledge: ["overwrite"],
+      evidence: [{ kind: "user_message", text: said }],
+      ...more,
+    });
+    const r: Any = await write(s.store, ctx(), {
+      sv: 1,
+      ops: [
+        op("not in November", { intent: "revoke" }),
+        op("there, as u", { intent: "update", set: { title: "u" } }),
+        op("with b", { intent: "update", set: { word: "b" } }),
+      ],
+    } as never);
+    expect(r.pending ?? []).toEqual([]);
+    const said = await rows(
+      `SELECT s.source_id AS id FROM sources s JOIN log_events e ON e.seq = s.seq
+       WHERE e.op = $1 ORDER BY s.seq`,
+      [r.seq],
+    );
+    const [revoke, , gave] = said.map((x) => ({ ...t, op: r.seq, source: x.id }));
+    await remove(gave as Written);
+    const now: Any = await query(s.store, ctx(), { table: "things", ...t.on } as never);
+    expect(now.rows[0].values.title).toBe("u");
+    expect(now.rows[0].values.word).toBeNull();
+    const p = await insert(
+      "plans",
+      {},
+      on("things", t, now.rows[0].ver, { fields: ["word"], valid_during: NOVEMBER }),
+    );
+    const d = await remove(revoke as Written);
+    expect(await mark(p)).toMatchObject({ state: "changed", since: d.seq });
+    await change("things", t, { word: null }, NOVEMBER);
+    expect(await mark(p)).toMatchObject({ state: "changed" });
+    await same();
+  },
+  T,
+);
+
+// A deletion of an undo's source takes only its text: what it undid stays undone.
+it(
+  "seen empty by an undo whose value was deleted: with the undo's source deleted, as it was seen",
+  async () => {
+    const t = await insert("items");
+    const a = await change("items", t, { word: "a" });
+    const b = await change("items", t, { word: "b" });
+    const undo = await send({ table: "items", ...t.on, ver: b.ver, revert: { undo: b.op } });
+    await remove(a);
+    const now: Any = await query(s.store, ctx(), { table: "items", ...t.on } as never);
+    expect(now.rows[0].values.word).toBeNull();
+    const p = await insert("plans", {}, on("items", t, now.rows[0].ver, { fields: ["word"] }));
+    await remove(undo);
+    const then: Any = await query(s.store, ctx(), { table: "items", ...t.on } as never);
+    expect(then.rows[0].values.word).toBeNull();
+    expect(await mark(p)).toMatchObject({ state: "current" });
+    const x = await change("items", t, { word: "c" });
+    expect(await mark(p)).toMatchObject({ state: "changed", since: x.op });
+    await change("items", t, { word: null });
+    expect(await mark(p)).toMatchObject({ state: "current" });
+    await same();
+  },
+  T,
+);
+
 describe("marks after cancellations", () => {
   it(
     "a mark is never since a write that gave the row's existence and not the field declared: once a constant is filled in, such a write is refused",

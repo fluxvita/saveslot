@@ -94,10 +94,12 @@ const covers = (c: Cell, from: string | null, to: string | null): boolean =>
 
 /**
  * The writes in effect at `ver` that left the cells `empty` without a value: what is seen there
- * rests on a revoke or an undo as a value does on the write giving it. By piece of a stretch, the
- * write that ended the last value it had; past one a deletion had taken by then, and past a
- * deletion, the one before. A piece `all`, the row's cells at `ver`, has a value on (a constant's
- * beside the cell it was filled into) is not empty.
+ * rests on a revoke or a clear as a value does on the write giving it. By piece of a stretch, the
+ * write that ended the last value it had; past one a deletion had taken by then, past a deletion,
+ * and past one that emptied nothing there, the one before. A write emptied nothing where it gave a
+ * value itself (by event: one of the same request that cleared the field did), or where the value
+ * went on after it, cut elsewhere. A piece `all`, the row's cells at `ver`, has a value on (a
+ * constant's beside the cell it was filled into) is not empty.
  */
 async function emptiedBy(
   tx: ReadTx,
@@ -109,19 +111,21 @@ async function emptiedBy(
 ): Promise<number[]> {
   const was = await valuesEnded(tx, t, id, ver, [...new Set(empty.map((c) => c.field_id))]);
   if (was.length === 0) return [];
-  const standing = new Set(
-    (
-      await tx.query<{ op: unknown }>(
-        `SELECT DISTINCT e.op FROM log_events e
+  /** The events of each operation still in effect at `ver`. */
+  const standing = new Map<number, number[]>();
+  const events = await tx.query<{ op: unknown; seq: unknown }>(
+    `SELECT e.op, e.seq FROM log_events e
          WHERE e.type = 'write.base' AND e.target_row = $1 AND e.op = ANY($2)
            AND NOT EXISTS (SELECT 1 FROM pending_blocks p WHERE p.seq = e.seq AND p.deletion_seq <= $3
              AND p.path ~ '^(fields|span)/')
            AND NOT EXISTS (SELECT 1 FROM log_content c WHERE c.seq = e.seq AND c.removed_by IS NOT NULL
              AND c.path ~ '^(fields|span)/')`,
-        [id, [...new Set(was.map((c) => c.ended))], ver] as never,
-      )
-    ).rows.map((x) => Number(x.op)),
+    [id, [...new Set(was.map((c) => c.ended))], ver] as never,
   );
+  for (const x of events.rows) {
+    const op = Number(x.op);
+    standing.set(op, [...(standing.get(op) ?? []), Number(x.seq)]);
+  }
   const out = new Set<number>();
   for (const c of empty) {
     const inside = (p: string | null) =>
@@ -133,8 +137,11 @@ async function emptiedBy(
       const [from, to] = [ends[i] ?? null, ends[i + 1] ?? null];
       if (all.some((x) => x.giver != null && x.field_id === c.field_id && covers(x, from, to)))
         continue;
-      const by = was.find(
-        (x) => x.field_id === c.field_id && covers(x, from, to) && standing.has(x.ended),
+      const had = was.filter((x) => x.field_id === c.field_id && covers(x, from, to));
+      const by = had.find(
+        (x) =>
+          (standing.get(x.ended) ?? []).some((e) => !had.some((y) => y.event === e)) &&
+          !had.some((y) => y.began === x.ended && y.src === x.src),
       );
       if (by !== undefined) out.add(by.ended);
     }

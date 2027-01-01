@@ -12,6 +12,8 @@
 //
 // The values the reference works out are compared with the version table's as well. A deletion that
 // would leave a write awaiting confirmation, and what this version refuses, are not made.
+// Undos, revokes and clears are not made either: what is seen empty because of one is in the fixed
+// histories of confirm-premises.test.ts and premises-pending-deletion.test.ts.
 
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -37,6 +39,8 @@ import { replaysAsLive } from "./testing/replays-as-live.fixture.ts";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
 
 const T = 600_000;
+// Stopped before the test's own limit, while shrinking as well: the failure then prints its seed.
+fc.configureGlobal({ interruptAfterTimeLimit: T - 60_000, markInterruptAsFailure: true });
 const TENANT = `tn_${"3".repeat(26)}`;
 const USER = `u_${"4".repeat(26)}`;
 // biome-ignore lint/suspicious/noExplicitAny: results read as JSON
@@ -1567,5 +1571,36 @@ it(
       ...[wrote("c"), wrote("b"), deletes(1), deletes(0), cancels(1), deletes(0)],
       ...[declares(2), cancels(0)],
     ]).then((marks) => expect(marks.at(-1)).toMatchObject({ state: "changed", reason: "deleted" })),
+  T,
+);
+
+// What is seen empty does not rest on a write that left a value there itself, here one that put
+// another word, its deletion pending then and cancelled since: with that write deleted, it is as it
+// was seen and can be compared, so the premise is current again.
+it(
+  "seen empty, and not by a write that replaced the word",
+  async () => {
+    const steps = [wrote("a"), wrote("c"), deletes(0), deletes(0), cancels(1), declares(1)];
+    expect((await run(false, steps)).at(-1)).toMatchObject({ state: "changed" });
+    expect((await run(false, [...steps, deletes(0)])).at(-1)).toMatchObject({ state: "current" });
+  },
+  T,
+);
+
+// The same on a state table: both words were taken by one deletion, cancelled since.
+it(
+  "seen empty by a deletion cancelled since, and not by the write on the days of the other",
+  () =>
+    run(true, [
+      { do: "declare", span: [0, 1], given: false, back: 0 },
+      { do: "declare", span: [0, 4], given: false, back: 0, also: "b" },
+      { do: "declare", span: [0, 4], given: true, back: 0 },
+      ...[deletes(13), deletes(-1)],
+      { do: "write", word: "a", span: [1, 2], points: true },
+      cancels(-1),
+      { do: "delete", pick: [80, 97], undo: true },
+      { do: "declare", span: [1, 2], given: true, back: 1 },
+      ...[deletes(55), deletes(60)],
+    ]).then((marks) => expect(marks.at(-1)).toMatchObject({ state: "current" })),
   T,
 );
