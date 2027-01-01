@@ -532,18 +532,28 @@ export function deleteReceipt(d: DeleteResult): Line[] {
   if (r["replayed"] === true) {
     out.push(t`This deletion was confirmed already: its receipt again; nothing new was done`);
   }
-  out.push(
-    t`Deleted: ${idOf(del["id"])} (${op(r["seq"])}) · its grace period ends ${time(String(del["expires_at"] ?? ""))}`,
-  );
-  out.push(
-    ...(isObj(del["uncancellable"])
-      ? [t`It ${cancelWhen(del, del["expires_at"])}`]
-      : [
-          t`It ${cancelWhen(del, del["expires_at"])}: saveslot deletion cancel ${idOf(del["id"])}`,
-          ...cancelSooner(del),
-          [words(TEXTS.cancelBeforeWriting)],
-        ]),
-  );
+  // Sent again past its grace period: by the state of the store, carried out or overdue.
+  const store = arr(r["states"])
+    .map(obj)
+    .find((x) => x["place"] === "store");
+  const done = store?.["state"] === "physically_deleted";
+  const due = time(String(del["expires_at"] ?? ""));
+  if (r["replayed"] === true && (done || store?.["overdue"] === true))
+    out.push(
+      t`Deleted: ${idOf(del["id"])} (${op(r["seq"])})`,
+      t`Its grace period ended at ${due}: it can no longer be cancelled; ${done ? t`it was carried out` : t`not carried out yet`}`,
+    );
+  else
+    out.push(
+      t`Deleted: ${idOf(del["id"])} (${op(r["seq"])}) · its grace period ends ${due}`,
+      ...(isObj(del["uncancellable"])
+        ? [t`It ${cancelWhen(del, del["expires_at"])}`]
+        : [
+            t`It ${cancelWhen(del, del["expires_at"])}: saveslot deletion cancel ${idOf(del["id"])}`,
+            ...cancelSooner(del),
+            [words(TEXTS.cancelBeforeWriting)],
+          ]),
+    );
   out.push(
     t`Deleted ${sources(totalOf(r, "sources"))}; ${rowCount(totalOf(r, "rows"))} affected; ${derived(totalOf(r, "derived"))} recomputed`,
   );

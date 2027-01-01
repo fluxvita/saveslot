@@ -4769,10 +4769,20 @@ function deleteReceipt(r: R, now: Date): Line[] {
   // The way to cancel it, as the receipt gives it (04-contract-types `cancel_with`): a resolve.
   const w = obj(d["cancel_with"]);
   need(w["op"] === "resolve" && w["decision"] === "cancel");
+  // Sent again past its grace period: by the state of the store, carried out or overdue.
+  const store = arr(r["states"])
+    .map(obj)
+    .find((x) => x["place"] === "store");
+  const done = store?.["state"] === "physically_deleted";
+  const over = r["replayed"] === true && (done || store?.["overdue"] === true);
+  const no = over || isObj(d["uncancellable"]);
+  const when = over
+    ? t`its grace period ended ${timeOf(d["expires_at"])}: it can no longer be cancelled; ${done ? t`it was carried out` : t`not carried out yet, and it will be tried again`}`
+    : t`it ${cancelWhen(d, d["expires_at"])}`;
   out.push(
-    t`Deletion confirmed · ${idOf(d["id"])} (version ${idOf(d["item_ver"])}) · ${op(r["seq"])} · it ${cancelWhen(d, d["expires_at"])}${isObj(d["uncancellable"]) ? [] : t`: pending_resolve ${idOf(w["id"])} cancel`}`,
-    ...cancelSooner(d),
-    ...(isObj(d["uncancellable"]) ? [] : [CANCEL_BEFORE_WRITING]),
+    t`Deletion confirmed · ${idOf(d["id"])} (version ${idOf(d["item_ver"])}) · ${op(r["seq"])} · ${when}${no ? [] : t`: pending_resolve ${idOf(w["id"])} cancel`}`,
+    ...(over ? [] : cancelSooner(d)),
+    ...(no ? [] : [CANCEL_BEFORE_WRITING]),
   );
   const totals = obj(r["totals"]);
   const rowsN = int(totals["rows"]) ?? 0;

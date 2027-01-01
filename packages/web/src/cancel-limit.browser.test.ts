@@ -217,3 +217,39 @@ it(
   },
   T,
 );
+
+it(
+  "a source whose deletion is overdue says that the grace period ended, not until when it can be cancelled",
+  async (ctx) => {
+    if (skipped()) return ctx.skip();
+    const ended = "2026-11-11T08:00:00.000Z";
+    let overdue = true;
+    const page = await open(ROW_PAGE, "UTC");
+    await page.getByRole("tab", { name: s.rowTabHistory }).click();
+    await page.route("**/web/sources/*", async (r) => {
+      const answer = await r.fetch();
+      const { text: _, file: __, produced: ___, ...source } = await answer.json();
+      const deletion = { state: "pending", item: OTHER, expires_at: ended };
+      await r.fulfill({
+        response: answer,
+        json: { ...source, deletion: overdue ? { ...deletion, overdue } : deletion },
+      });
+    });
+    const said = async () => {
+      await page.locator(".wv-tl-sources button, .wv-tl-sources a").first().click();
+      const banner = page.locator(".wv-drawer .wv-banner");
+      await banner.waitFor();
+      const text = await banner.textContent();
+      await page.locator(".wv-drawer").getByRole("button", { name: s.close, exact: true }).click();
+      await page.locator(".wv-drawer").waitFor({ state: "detached" });
+      return text;
+    };
+    const text = await said();
+    expect(text).toMatch(/Its grace period ended at .*2026.* and it can no longer be cancelled/);
+    expect(text).not.toContain("can be cancelled until");
+    overdue = false;
+    expect(await said()).toContain("It can be cancelled until");
+    await page.context().close();
+  },
+  T,
+);

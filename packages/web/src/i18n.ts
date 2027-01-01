@@ -928,7 +928,7 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     sourceDeletionUncancellable: (at) =>
       `等待删除，内容已隐藏，已经不能撤回。内容将在 ${at} 抹除。`,
     sourceDeletionOverdue: (at) =>
-      `等待删除，内容已隐藏。宽限期已在 ${at} 结束，不能再撤回；内容还没有抹除。`,
+      `等待删除，内容已隐藏。撤回期限已在 ${at} 结束，不能再撤回；内容还没有抹除。`,
     sourceDeletionRemoved: (at, reason) => `已于 ${at} 删除（原因：${reason}）。`,
     sourceViewPendingItem: "查看待处理事项",
     sourceNotFound: "找不到该源数据，或当前会话无法查看。",

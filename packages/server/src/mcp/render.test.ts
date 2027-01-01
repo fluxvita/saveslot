@@ -2741,6 +2741,31 @@ describe("a deletion item's detail over MCP (05 §6 `pending_show`, #1136 D1)", 
     }
   });
 
+  it("a receipt sent again once the grace period ended: said so, carried out or not yet, and no way to cancel", () => {
+    const due = DEL.receipt.deletion.expires_at;
+    const since = "2026-11-11T09:12:30Z";
+    const again = (store: object) =>
+      renderStrict("deletion_apply", {
+        ...DEL.receipt,
+        replayed: true,
+        states: [{ place: "store", since, ...store }],
+      });
+    const late = again({ state: "logically_deleted", due, overdue: true });
+    expect(late).toContain(
+      `its grace period ended ${due}: it can no longer be cancelled; not carried out yet, and it will be tried again`,
+    );
+    const done = again({ state: "physically_deleted", since: due });
+    expect(done).toContain(
+      `its grace period ended ${due}: it can no longer be cancelled; it was carried out`,
+    );
+    for (const text of [late, done]) {
+      expect(text).not.toContain("can be cancelled until");
+      expect(text).not.toContain("pending_resolve");
+      expect(text).not.toContain("cancel first, then write");
+    }
+    expect(again({ state: "logically_deleted", due })).toContain(`can be cancelled until ${due}`);
+  });
+
   it("a source whose deletion is overdue: its grace period ended, never until when it can be cancelled", () => {
     const { "sources-get": get } = JSON.parse(
       readFileSync(new URL("./reads.samples.json", import.meta.url), "utf8"),
