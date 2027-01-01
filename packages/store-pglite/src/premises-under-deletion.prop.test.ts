@@ -418,6 +418,12 @@ class Reference {
     if (w === undefined) return false;
     const gone = this.#at(v, world);
     if (gone.some((x) => x.sources.has(w.source))) return true;
+    // A mark can be since a write of the other field: the first version that differs from what was
+    // seen, a constant filled in before it. It gives the word nothing (the decision record §3, the
+    // second case of moving a mark to the deletion), nor the row's existence, which would count: the
+    // row is there on every day before it. One that does give it is a case in
+    // premises-pending-deletion.test.ts.
+    if (w.word === null) return true;
     const [from, to] = this.#range(d, v);
     for (let n = Math.max(from, w.from); n < Math.min(to, w.to); n++) {
       let word: string | null = null;
@@ -1471,5 +1477,27 @@ it.each<readonly [string, "kept" | "unchanged" | "since the cancellation", reado
     const since = expected === "kept" ? stands.seq : end.seq;
     expect(mark).toEqual({ state: "changed", reason: "deleted", since });
   },
+  T,
+);
+
+// The mark is since the write of the other field, the first change of the row after the constant was
+// filled in. It has nothing in effect on the word, so a deletion of the declaration's days alone
+// moves the mark to itself (the decision record §3); cancelled at once, it is as it was.
+it.each([false, true])(
+  "since a write of the other field, its days then taken; cancelled at once %s",
+  (undo) =>
+    run(true, [
+      { do: "write", word: "b", span: [2, 3], points: true },
+      { do: "write", word: "c", span: [3, 4], points: false },
+      { do: "switch" },
+      { do: "write", word: null, span: [1, 3], points: false },
+      { do: "declare", span: [0, 3], given: false, back: 2, also: "c" },
+      { do: "declare", span: [1, 3], given: true, back: 3 },
+      { do: "delete", pick: [-1], undo },
+    ]).then((marks) =>
+      expect(marks.at(-1)).toMatchObject(
+        undo ? { reason: "plan_changed" } : { state: "changed", reason: "deleted" },
+      ),
+    ),
   T,
 );
