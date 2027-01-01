@@ -627,7 +627,9 @@ async function targetWalk(
         step.kind === "values"
           ? (await ownVersions()).has(step.op)
           : premiseDelta(before, after, {}).length > 0;
-      if (!moved && !own) return null;
+      // Changing nothing of what was declared, it is the one only where that did not differ before:
+      // a constant filled in counted as seen up to it. Else the difference is of what is left out.
+      if (!moved && (!own || (await differs(before, scope, step.op - 1)))) return null;
       const reason = await reasonOf(tx, t, id, step.op as OpNumber, before, after, scope);
       return { reason, since: step.op };
     };

@@ -95,10 +95,10 @@ const covers = (c: Cell, from: string | null, to: string | null): boolean =>
 /**
  * The writes in effect at `ver` that can have left the cells `empty` without a value: what is seen
  * there rests on a revoke as a value does on the write giving it. By piece of a stretch, each write
- * that ended a value it had, and not the last alone: one whose request only gave another field as
- * well cannot be told from one that revoked the days, and must not hide an earlier revoke. Not one a
- * deletion had taken by then, and not one that emptied nothing there: where it gave a value itself
- * (by event: a revoke of the same request did empty it), or where the value went on after it, cut
+ * that ended a value it had, and not the last alone: one that cannot be told from a revoke of the days
+ * must not hide an earlier one. Not one a deletion had taken by then, and not one that emptied
+ * nothing there: where it gave a value itself (by event: a revoke of the same request did empty it),
+ * where it is of other fields or other days (`touches`), or where the value went on after it, cut
  * elsewhere. A piece `all`, the row's cells at `ver`, has a value on (a constant's beside the cell it
  * was filled into) is not empty.
  */
@@ -127,6 +127,7 @@ async function emptiedBy(
     const op = Number(x.op);
     standing.set(op, [...(standing.get(op) ?? []), Number(x.seq)]);
   }
+  const touches = await touchedBy(tx, [...standing.values()].flat());
   const out = new Set<number>();
   for (const c of empty) {
     const inside = (p: string | null) =>
@@ -141,11 +142,52 @@ async function emptiedBy(
       const had = was.filter((x) => x.field_id === c.field_id && covers(x, from, to));
       for (const x of had)
         if (
-          (standing.get(x.ended) ?? []).some((e) => !had.some((y) => y.event === e)) &&
+          (standing.get(x.ended) ?? []).some(
+            (e) => !had.some((y) => y.event === e) && touches(e, c.field_id, from, to),
+          ) &&
           !had.some((y) => y.began === x.ended && y.src === x.src)
         )
           out.add(x.ended);
     }
   }
   return [...out];
+}
+
+/**
+ * Whether event `seq` can have left field `field` without a value on [from, to): it has an item on
+ * the field, or on the row's existence, whose days meet those. By the names of its blocks, which no
+ * deletion takes away; its days where they can be read, and any where not. One that reverts or takes a
+ * candidate can leave a field without a value that it gives no item for: always.
+ */
+async function touchedBy(
+  tx: ReadTx,
+  seqs: readonly number[],
+): Promise<(seq: number, field: string, from: string | null, to: string | null) => boolean> {
+  const blocks = await tx.query<{ seq: unknown; path: string; body: string | null }>(
+    `SELECT seq, path, CASE WHEN path LIKE 'span/%' THEN body END AS body FROM log_content
+     WHERE seq = ANY($1) AND path ~ '^((fields|span|existence)/|revert$|take$)'`,
+    [[...seqs]] as never,
+  );
+  const of = new Map<number, Map<string, string | null>>();
+  for (const x of blocks.rows) {
+    const seq = Number(x.seq);
+    of.set(seq, (of.get(seq) ?? new Map<string, string | null>()).set(x.path, x.body));
+  }
+  const time = (p: string | null | undefined, open: number) =>
+    p === null || p === undefined ? open : Date.parse(p);
+  return (seq, field, from, to) => {
+    const paths = of.get(seq);
+    if (paths === undefined || paths.has("revert") || paths.has("take")) return true;
+    return [...paths.keys()].some((path) => {
+      const item = new RegExp(`^(?:fields/(${field}/\\d+)|(existence/\\d+))$`).exec(path);
+      if (item === null) return false;
+      const span = JSON.parse(paths.get(`span/${item[1] ?? item[2]}`) ?? "{}") as {
+        valid?: { from?: string; to?: string };
+      };
+      // Of other days only where both ends are told apart (a date not read as one compares as false).
+      const before = time(span.valid?.to, Infinity) <= time(from, -Infinity);
+      const after = time(to, Infinity) <= time(span.valid?.from, -Infinity);
+      return !before && !after;
+    });
+  };
 }

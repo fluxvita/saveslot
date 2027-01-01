@@ -451,11 +451,12 @@ class Reference {
       const moved = this.#moved(d, v, world);
       if (this.#sameAsSeen(d, v, world)) mark = null;
       // The first version that differs, though it changed no word on the range itself: a constant a
-      // switch filled in since is there, and a switch gives the row no version.
+      // switch filled in since is there, and a switch gives the row no version. Where the words
+      // differed before it already, it is not what they differ since.
       else if (
         moved.length > 0 ||
-        this.writes.some((w) => w.op === v) ||
-        this.#rowChanged(v - 1, v + 1, world)
+        (this.#sameAsSeen(d, v - 1, world) &&
+          (this.writes.some((w) => w.op === v) || this.#rowChanged(v - 1, v + 1, world)))
       )
         mark ??= this.#changedAt(d, v, moved);
     }
