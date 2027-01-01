@@ -264,8 +264,8 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
       readers: { slotVersions: 2 },
     },
     "apply/confirmation.ts": {
-      why: "checksums of item entries (confirmation_mismatch): only the hash is used; and for a deletion's list (decisionsOver), which entries a decision confirmed and whether its `confirmation` is there: addresses, with the items' `target` (metadata), pending and removed blocks included on purpose, never what an entry or a hash holds",
-      readers: { confirmedChecksums: 2, entryChecksums: 1, decisionsOver: 5 },
+      why: "checksums of item entries (confirmation_mismatch): only the hash is used; and for a deletion's list (decisionsOver), which entries a decision confirmed and whether its `confirmation` is there: addresses, with the items' `target` (metadata), pending and removed blocks included on purpose, never what an entry or a hash holds; which entries of a decision's item a tombstone cleared (decisionsDue): addresses, with the `target`",
+      readers: { confirmedChecksums: 2, entryChecksums: 1, decisionsOver: 5, decisionsDue: 3 },
     },
     "delete/positions.ts": {
       why: "a deletion's positions: pending blocks included, on purpose; the indices only cancelled deletions gave (their restatements' identity and status, the operations' item paths)",
@@ -330,8 +330,8 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
       readers: { keysPending: 1 },
     },
     "ops/deletion-derived.ts": {
-      why: "a deletion's derived positions: which `write.derived` holds each partition's mapping, and whether its `key` and `checksum` blocks are there; addresses and states only, never bodies, pending blocks included on purpose; which derived writes' read sets hold a contribution a deletion not withdrawn took away (readsTakenEarlier): the `fields/…` and `span/…` blocks taken, from `pending_blocks` and from the `positions` block of each `deletion.executed` (block addresses, a tombstone's own metadata, which no deletion lists), never a base write's bodies",
-      readers: { derivedPositions: 2, keysReading: 1, readsTakenEarlier: 1 },
+      why: "a deletion's derived positions: which `write.derived` holds each partition's mapping, and whether its `key` and `checksum` blocks are there; addresses and states only, never bodies, pending blocks included on purpose; which derived writes' read sets hold a contribution a deletion not withdrawn took away (readsTakenEarlier): the `fields/…` and `span/…` blocks taken, from `pending_blocks` and from the `positions` block of each `deletion.executed` (block addresses, a tombstone's own metadata, which no deletion lists), never a base write's bodies; and which derived write holds a mapping (keysDue)",
+      readers: { derivedPositions: 2, keysReading: 1, readsTakenEarlier: 1, keysDue: 1 },
     },
     "ops/deletion-execute.ts": {
       why: "a tombstone's positions: its deletion's own deletion.confirmed `positions` (metadata no deletion lists), and which of them a tombstone removed already (addresses and states only, never bodies)",

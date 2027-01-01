@@ -1,6 +1,7 @@
-// Makes the samples older-then-newer-sample.test.ts reads: for each history, the export before a
-// deletion (`before`) and the one after it was carried out (`after`), written by an earlier release's
-// own kernel, whose deletion left a block it had to clear (09-event-format §5.7, §5.8).
+// Makes the samples older-then-newer-sample.test.ts reads, written by an earlier release's own kernel:
+// for each history, the export before a deletion (`before`), the one after it was carried out
+// (`after`), and for some others. In `key` and `confirmation` the deletion left a block it had to
+// clear (09-event-format §5.7, §5.8).
 //
 // Skipped unless SAVESLOT_OLDER_NEWER_OUT names the output directory. The file is copied into a
 // worktree of the release's tag and run there unchanged:
@@ -66,7 +67,7 @@ interface World {
   readonly settle: (item: string) => Promise<void>;
   /** Deletes what was `said`, and carries it out. */
   readonly erase: (said: string) => Promise<void>;
-  readonly save: (at: "before" | "after") => Promise<void>;
+  readonly save: (at: string) => Promise<void>;
 }
 
 const HISTORIES: Readonly<Record<string, (w: World) => Promise<void>>> = {
@@ -78,6 +79,19 @@ const HISTORIES: Readonly<Record<string, (w: World) => Promise<void>>> = {
     await w.erase("one");
     await w.draft([BUDGET, tally("max(amount)")]);
     await w.save("before");
+    await w.erase("two");
+    await w.save("after");
+  },
+  // Two rows of a group, deleted one after the other: the second deletion lists the group's key in
+  // the event of the first row too, older than its own source.
+  group: async (w) => {
+    await w.draft([BUDGET, tally("count(*)")]);
+    await w.say("one", { intent: "insert", set: { amount: 5, note: "marmalade" } });
+    await w.save("first");
+    await w.say("two", { intent: "insert", set: { amount: 5, note: "marmalade" } });
+    await w.save("before");
+    await w.erase("one");
+    await w.save("between");
     await w.erase("two");
     await w.save("after");
   },

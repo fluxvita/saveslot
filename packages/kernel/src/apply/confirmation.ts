@@ -125,3 +125,34 @@ export async function decisionsOver(
       : [];
   });
 }
+
+/**
+ * Of the decisions `seqs` (`item.resolved`), those that confirmed an entry a tombstone has cleared:
+ * their `confirmation` is one a deletion this log has had to clear (`decisionsOver`).
+ */
+export async function decisionsDue(tx: ReadTx, seqs: readonly number[]): Promise<Set<number>> {
+  const due = new Set<number>();
+  if (seqs.length === 0) return due;
+  const cleared = await tx.query<{ slot: string; seq: unknown; path: string }>(
+    `WITH items AS MATERIALIZED (
+       SELECT DISTINCT t.body::jsonb ->> 'item' AS item
+       FROM log_events d JOIN log_content t ON t.seq = d.seq AND t.path = 'target'
+       WHERE d.seq = ANY($1)
+     )
+     SELECT e.slot, c.seq, c.path FROM items i
+       JOIN log_events e ON e.type IN ('item.created', 'item.merged', 'item.refreshed')
+       JOIN log_content t ON t.seq = e.seq AND t.path = 'target' AND (t.body::jsonb ->> 'item') = i.item
+       JOIN log_content c ON c.seq = e.seq AND c.removed_by IS NOT NULL`,
+    [seqs] as never,
+  );
+  const asked = new Set(seqs);
+  const bySlot = Map.groupBy(cleared.rows, (x) => x.slot);
+  for (const [slot, blocks] of bySlot)
+    for (const d of await decisionsOver(
+      tx,
+      slot,
+      blocks.map((b) => ({ seq: Number(b.seq), path: b.path })),
+    ))
+      if (asked.has(d.seq)) due.add(d.seq);
+  return due;
+}

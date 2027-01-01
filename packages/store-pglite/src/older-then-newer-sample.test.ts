@@ -119,6 +119,34 @@ async function alsoListed(at: { seq: number; path: string }): Promise<void> {
   });
 }
 
+describe("two rows of a group, deleted one after the other", () => {
+  it(
+    "each backup twice, and each two in turn",
+    async () => {
+      const points = ["first", "before", "between", "after"];
+      const refused: string[] = [];
+      for (const a of points)
+        for (const b of points) {
+          anchor = openFileAnchorStore(join(root, `${++anchors}.json`));
+          await registered("group");
+          for (const at of [a, b]) {
+            await load(`group-${at}`);
+            const left = await restore().catch((e: Error) => {
+              refused.push(`${a}, ${b}: ${at}: ${e.message}`);
+            });
+            expect(left).toBeUndefined();
+          }
+          if (refused.length === 0)
+            expect(await rows("SELECT seq FROM log_content WHERE body LIKE '%marmalade%'")).toEqual(
+              [],
+            );
+        }
+      expect(refused).toEqual([]);
+    },
+    T,
+  );
+});
+
 describe("the hash of a decision left by the deletion", () => {
   it(
     "the older first, then the newer, each twice",
