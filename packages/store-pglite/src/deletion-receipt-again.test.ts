@@ -372,6 +372,33 @@ describe("the writes put in effect", () => {
     T,
   );
 
+  // What is restated is whether the entity is there, which an item numbers by `existence`, not `k`.
+  it.each(["closed by the deletion", "overwritten before"])(
+    "an awaiting undo of whether an entity is there, its item %s: one",
+    async (item) => {
+      const e = await w([plan("2026-11-01", "2026-12-01", { note: "x" })], "there");
+      const entity = e.ops[0].target.entity as string;
+      const on = { table: "plans", entity, valid_from: "2026-11-03", valid_to: "2026-11-05" };
+      const v = await w([{ ...on, intent: "revoke", ver: e.ops[0].ver }], "gone for two days");
+      const r = await w([{ table: "plans", entity, revert: { undo: v.seq } }], "not gone");
+      const later = await w(
+        [{ ...on, intent: "update", ver: r.ops[0].ver, set: { place: "park" } }],
+        "a place since",
+      );
+      const u = await w([{ table: "plans", entity, revert: { undo: r.seq } }], "gone after all");
+      expect(u.pending).toMatchObject([{ type: "awaiting_confirmation" }]);
+      if (item === "overwritten before")
+        await w([{ ...on, intent: "revoke", ver: later.ops[0].ver }], "gone again");
+      const d = await remove("a place since");
+      expect(d.first.superseded).toHaveLength(item === "overwritten before" ? 0 : 1);
+      expect(d.first.now_effective_total).toBe(1);
+      expect((await sentAgain(d)).now_effective_total).toBe(1);
+      await carryOut(d);
+      await sentAgain(d);
+    },
+    T,
+  );
+
   it(
     "not known, and said so, once another deletion cleared what it is counted from",
     async () => {
