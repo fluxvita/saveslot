@@ -200,8 +200,8 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
       readers: { deletionsMetadata: 1 },
     },
     "write/comparable-premise.ts": {
-      why: "whether a block that gave a value a premise saw, or the revoke that left none there, is cleared: addresses and `removed_by` only, never a body",
-      readers: { comparable: 1, emptiedBy: 1 },
+      why: "whether a block that gave a value a premise saw, or the revoke that left none there, is cleared: addresses and `removed_by` only; and the days of a write that may have left none there (touchedBy: the interval of its `span/…`, which a deletion may list), to tell whether they are those: compared, never returned. Never a value",
+      readers: { comparable: 1, emptiedBy: 1, touchedBy: 1 },
     },
     "write/cancel-premises.ts": {
       why: "what a cancelled deletion's premises are marked by: the deletion a cancellation's `target` names, a declaration's own state, reason and since (`ops/<i>/premises/<j>`), the `targets/*` of `premise.changed`, and the rows a `values.resettled` lists (`rows/<k>`), the deletion a `deletion.executed` names (`target`): metadata, never a value",

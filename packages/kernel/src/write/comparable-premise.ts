@@ -7,6 +7,7 @@ import type { PremiseScope } from "../delta/index.ts";
 import { cellsOfRows, valuesEnded } from "../delta/sources.ts";
 import { inErasedStretch } from "../store/erased.ts";
 import type { ReadTx } from "../store/ports.ts";
+import { rawContentOf } from "../store/readable-content.ts";
 import { stretchesOf } from "./erased-versions.ts";
 
 /** Whether `[from, to)` (texts of one writing; `null`: open) meets the scope's business time. */
@@ -93,11 +94,14 @@ const covers = (c: Cell, from: string | null, to: string | null): boolean =>
   (c.vt === null || (to !== null && to <= c.vt));
 
 /**
- * The writes in effect at `ver` that left the cells `empty` without a value: what is seen there
- * rests on a revoke or an undo as a value does on the write giving it. By piece of a stretch, the
- * write that ended the last value it had; past one a deletion had taken by then, and past a
- * deletion, the one before. A piece `all`, the row's cells at `ver`, has a value on (a constant's
- * beside the cell it was filled into) is not empty.
+ * The writes in effect at `ver` that can have left the cells `empty` without a value: what is seen
+ * there rests on a revoke as a value does on the write giving it. By piece of a stretch, each write
+ * that ended a value it had, and not the last alone: one that cannot be told from a revoke of the days
+ * must not hide an earlier one. Not one a deletion had taken by then, and not one that emptied
+ * nothing there: where it gave a value itself (by event: a revoke of the same request did empty it),
+ * where it is of other fields or other days (`touches`), or where the value went on after it, cut
+ * elsewhere. A piece `all`, the row's cells at `ver`, has a value on (a constant's beside the cell it
+ * was filled into) is not empty.
  */
 async function emptiedBy(
   tx: ReadTx,
@@ -109,19 +113,22 @@ async function emptiedBy(
 ): Promise<number[]> {
   const was = await valuesEnded(tx, t, id, ver, [...new Set(empty.map((c) => c.field_id))]);
   if (was.length === 0) return [];
-  const standing = new Set(
-    (
-      await tx.query<{ op: unknown }>(
-        `SELECT DISTINCT e.op FROM log_events e
+  /** The events of each operation still in effect at `ver`. */
+  const standing = new Map<number, number[]>();
+  const events = await tx.query<{ op: unknown; seq: unknown }>(
+    `SELECT e.op, e.seq FROM log_events e
          WHERE e.type = 'write.base' AND e.target_row = $1 AND e.op = ANY($2)
            AND NOT EXISTS (SELECT 1 FROM pending_blocks p WHERE p.seq = e.seq AND p.deletion_seq <= $3
              AND p.path ~ '^(fields|span)/')
            AND NOT EXISTS (SELECT 1 FROM log_content c WHERE c.seq = e.seq AND c.removed_by IS NOT NULL
              AND c.path ~ '^(fields|span)/')`,
-        [id, [...new Set(was.map((c) => c.ended))], ver] as never,
-      )
-    ).rows.map((x) => Number(x.op)),
+    [id, [...new Set(was.map((c) => c.ended))], ver] as never,
   );
+  for (const x of events.rows) {
+    const op = Number(x.op);
+    standing.set(op, [...(standing.get(op) ?? []), Number(x.seq)]);
+  }
+  const touches = await touchedBy(tx, [...standing.values()].flat());
   const out = new Set<number>();
   for (const c of empty) {
     const inside = (p: string | null) =>
@@ -133,11 +140,55 @@ async function emptiedBy(
       const [from, to] = [ends[i] ?? null, ends[i + 1] ?? null];
       if (all.some((x) => x.giver != null && x.field_id === c.field_id && covers(x, from, to)))
         continue;
-      const by = was.find(
-        (x) => x.field_id === c.field_id && covers(x, from, to) && standing.has(x.ended),
-      );
-      if (by !== undefined) out.add(by.ended);
+      const had = was.filter((x) => x.field_id === c.field_id && covers(x, from, to));
+      for (const x of had)
+        if (
+          (standing.get(x.ended) ?? []).some(
+            (e) => !had.some((y) => y.event === e) && touches(e, c.field_id, from, to),
+          ) &&
+          !had.some((y) => y.began === x.ended && y.src === x.src)
+        )
+          out.add(x.ended);
     }
   }
   return [...out];
+}
+
+/**
+ * Whether event `seq` can have left field `field` without a value on [from, to): it has an item on
+ * the field, or on the row's existence, whose days meet those. By the names of its blocks, which no
+ * deletion takes away; its days where they can be read, and any where not. One that reverts or takes a
+ * candidate can leave a field without a value that it gives no item for: always.
+ */
+async function touchedBy(
+  tx: ReadTx,
+  seqs: readonly number[],
+): Promise<(seq: number, field: string, from: string | null, to: string | null) => boolean> {
+  const blocks = await tx.query<{ seq: unknown; path: string; body: string | null }>(
+    `SELECT seq, path, CASE WHEN path LIKE 'span/%' THEN body END AS body
+     FROM ${rawContentOf("$1", "x.path ~ '^((fields|span|existence)/|revert$|take$)'")} c`,
+    [[...seqs]] as never,
+  );
+  const of = new Map<number, Map<string, string | null>>();
+  for (const x of blocks.rows) {
+    const seq = Number(x.seq);
+    of.set(seq, (of.get(seq) ?? new Map<string, string | null>()).set(x.path, x.body));
+  }
+  const time = (p: string | null | undefined, open: number) =>
+    p === null || p === undefined ? open : Date.parse(p);
+  return (seq, field, from, to) => {
+    const paths = of.get(seq);
+    if (paths === undefined || paths.has("revert") || paths.has("take")) return true;
+    return [...paths.keys()].some((path) => {
+      const item = new RegExp(`^(?:fields/(${field}/\\d+)|(existence/\\d+))$`).exec(path);
+      if (item === null) return false;
+      const span = JSON.parse(paths.get(`span/${item[1] ?? item[2]}`) ?? "{}") as {
+        valid?: { from?: string; to?: string };
+      };
+      // Of other days only where both ends are told apart (a date not read as one compares as false).
+      const before = time(span.valid?.to, Infinity) <= time(from, -Infinity);
+      const after = time(to, Infinity) <= time(span.valid?.from, -Infinity);
+      return !before && !after;
+    });
+  };
 }
