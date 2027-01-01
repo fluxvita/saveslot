@@ -467,6 +467,7 @@ describe("saveslot server restore", () => {
         restoreCount: 1,
         logEnd: 12,
         resumed: false,
+        leftBlocks: 0,
         reapplied: { revoked: [], ranges: [], members: { revoked: [], changed: [] } },
         deletions: { ...none, executed },
       });
@@ -519,6 +520,7 @@ describe("saveslot server restore", () => {
         restoreCount: 1,
         logEnd: 12,
         resumed: false,
+        leftBlocks: 0,
         reapplied: { revoked: [], ranges: [], members: { revoked: [], changed: [] } },
         deletions: {
           confirmed: [W1, W4],

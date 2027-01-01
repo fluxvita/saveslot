@@ -20,6 +20,12 @@
 // makes fail is worked out whole once the row is right, and what changes of it is in the list; one
 // that fails whatever the rows is `unchecked`. A rule that fails with the rows right holds back the
 // rows of the tables it reads, as its derived rows could not follow them; the rest is put right.
+//
+// The blocks carried-out deletions of earlier versions left (../delete/left-blocks.ts) are, for a
+// caller that asks for them (`left`: one that does not know them would have them cleared without
+// showing them), in the same list, by position only, bound by the same `confirm` and cleared in the same transaction
+// (./clear-left.ts): after the values, since a derived row that should not be there is found by the
+// mapping of its group, which clearing its key takes away.
 
 import { createHash } from "node:crypto";
 import {
@@ -34,9 +40,11 @@ import {
   type RowId,
   type Seq,
   type TableId,
+  type TenantId,
 } from "@fluxvita/saveslot-contract-core";
 import { applyEvents, eventsOf } from "../apply/index.ts";
 import type { SettleItem } from "../apply/settle.ts";
+import { blocksLeftBehind, type LeftBlock } from "../delete/left-blocks.ts";
 import { type BaseChange, type DerivedWrite, derivedWrites, memberKeys } from "../derive/index.ts";
 import {
   appendOperation,
@@ -48,6 +56,7 @@ import {
 } from "../log/index.ts";
 import { SQL_TIMEOUT_MS } from "../read/sql.ts";
 import { computedAtRead, type RecomputedPartition, RuleEvaluationError } from "../rules/index.ts";
+import type { AnchorStore } from "../store/anchor.ts";
 import type { ReadTx, TenantStore, Tx } from "../store/ports.ts";
 import { READABLE_CONTENT } from "../store/readable-content.ts";
 import { restoreHistory } from "../store/restore-point.ts";
@@ -57,6 +66,7 @@ import { WriteError } from "../write/errors.ts";
 import { loadRow, type RowWork, refreshReferenced, settleItems } from "../write/pipeline.ts";
 import { tableShape, todayIn } from "../write/plan.ts";
 import { readSlots } from "../write/reads.ts";
+import { type ClearedFor, clearLeft, registerCleared } from "./clear-left.ts";
 import type { OpsContext } from "./context.ts";
 import { randomCrockford } from "./ids.ts";
 import { begin } from "./management.ts";
@@ -92,14 +102,27 @@ export interface RepairEntry {
   readonly rule_of?: string;
 }
 
+/** A block a carried-out deletion of an earlier version left: where it is, never what it holds. */
+export interface LeftEntryShown {
+  readonly slot: string;
+  readonly seq: Seq;
+  readonly path: string;
+  readonly kind: LeftBlock["kind"];
+  readonly deletion: string;
+}
+
 export interface ValuesRepairResult {
   readonly wrong: readonly RepairEntry[];
+  /** The blocks deletions of earlier versions left; not given when there are none. */
+  readonly left?: readonly LeftEntryShown[];
   /** The derived tables whose own values could not be checked. */
   readonly unchecked?: readonly UncheckedTable[];
   /** Given with something to put right and nothing written: what to send to have it done. */
   readonly confirm?: string;
   /** Given once done: the operations that did it, one for each slot. */
   readonly repaired?: readonly { readonly slot: string; readonly op: Seq }[];
+  /** Given once done, when blocks left were cleared: for which deletions, and the operations. */
+  readonly cleared?: readonly ClearedFor[];
 }
 
 function entriesOf(found: readonly WrongInSlot[], held: HeldBack = new Map()): RepairEntry[] {
@@ -158,12 +181,18 @@ function entriesOf(found: readonly WrongInSlot[], held: HeldBack = new Map()): R
 
 /**
  * What a confirmation is bound to: every entry with its values, by ID, what the event would list
- * and restate, what is left since a rule fails, and the version each slot is at. A name changed
- * since does not matter.
+ * and restate, what is left since a rule fails, the version each slot is at, and the blocks deletions
+ * of earlier versions left. A name changed since does not matter.
  */
-const boundTo = (tenant: string, shown: readonly WrongInSlot[], held: HeldBack): string => {
+const boundTo = (
+  tenant: string,
+  shown: readonly WrongInSlot[],
+  held: HeldBack,
+  left: readonly LeftBlock[],
+): string => {
   const list = canonicalize({
     tenant,
+    left: left.map(({ seq, path }) => ({ seq, path })),
     slots: shown.map(({ slot, rows, partitions, unchecked, late = [] }) => ({
       slot: slot.slot,
       sv: slot.sv,
@@ -219,37 +248,52 @@ interface Attempt {
   readonly found: readonly WrongInSlot[];
   readonly shown: readonly WrongInSlot[];
   readonly repaired: readonly { readonly slot: string; readonly op: Seq }[];
+  /** The blocks left, as read before anything was done, and what was cleared of them. */
+  readonly left: readonly LeftBlock[];
+  readonly cleared: readonly ClearedFor[];
+  readonly names: ReadonlyMap<string, string>;
 }
 
 /** `values.repair` for a user session. */
 export async function repairValues(
   store: TenantStore,
   ctx: OpsContext,
-  input: { readonly confirm?: string } = {},
+  input: { readonly confirm?: string; readonly left?: boolean } = {},
   /** How long a list may hold the write lock, where the store enforces it: that of `sql`. */
-  o: { readonly limitMs?: number } = {},
+  o: {
+    readonly limitMs?: number;
+    /** The tenant's anchor: the deletions made up for are entered in its registry at once. */
+    readonly anchor?: AnchorStore;
+  } = {},
 ): Promise<ValuesRepairResult> {
   const { confirm } = input;
+  const withLeft = input.left === true;
   const limitMs =
     store.enforcesStatementTimeout === true ? (o.limitMs ?? SQL_TIMEOUT_MS) : undefined;
-  const listed = (shown: readonly WrongInSlot[], held: HeldBack): ValuesRepairResult =>
+  const listed = (
+    shown: readonly WrongInSlot[],
+    held: HeldBack,
+    { left, names }: Pick<Attempt, "left" | "names">,
+  ): ValuesRepairResult =>
     noteEffect(
       {
         wrong: entriesOf(shown, held),
         ...uncheckedOf(shown),
-        ...(shown.some((x) => anyToRepair(withoutHeld(x, held)))
-          ? { confirm: boundTo(ctx.tenant, shown, held) }
+        ...leftOf(left, names),
+        ...(left.length > 0 || shown.some((x) => anyToRepair(withoutHeld(x, held)))
+          ? { confirm: boundTo(ctx.tenant, shown, held, left) }
           : {}),
       },
       { effect: "none" },
     );
   let read: readonly WrongInSlot[] = [];
+  let blocks: Pick<Attempt, "left" | "names"> = { left: [], names: new Map() };
   if (confirm === undefined) {
-    read = await store.read(async (tx) => {
+    [read, blocks] = await store.read(async (tx) => {
       await begin(tx, ctx);
-      return wrongValues(tx);
+      return [await wrongValues(tx), withLeft ? await leftIn(tx) : blocks] as const;
     });
-    if (!read.some(derivedFollow)) return listed(read, new Map());
+    if (!read.some(derivedFollow)) return listed(read, new Map(), blocks);
   }
   // A rule that still fails with the rows put right holds back the rows of the tables it reads, and
   // nothing else: all is undone and done again without them.
@@ -257,16 +301,18 @@ export async function repairValues(
   for (;;) {
     try {
       if (confirm === undefined) {
-        const a = await tried(store, ctx, held, limitMs);
+        const a = await tried(store, ctx, held, withLeft, limitMs);
         // Too long: the rows as read, and the derived tables that follow them as not worked out.
-        return a === undefined ? listed(read.map(notWorkedOut), new Map()) : listed(a.shown, held);
+        return a === undefined
+          ? listed(read.map(notWorkedOut), new Map(), blocks)
+          : listed(a.shown, held, a);
       }
-      return await store.write(async (tx) => {
-        const a = await repairIn(tx, ctx, held);
+      const done = await store.write(async (tx) => {
+        const a = await repairIn(tx, ctx, held, withLeft);
         // Of either list: the one worked out with the rows right, or the one of the rows alone.
         if (
-          boundTo(ctx.tenant, a.shown, held) !== confirm &&
-          boundTo(ctx.tenant, a.found.map(notWorkedOut), new Map()) !== confirm
+          boundTo(ctx.tenant, a.shown, held, a.left) !== confirm &&
+          boundTo(ctx.tenant, a.found.map(notWorkedOut), new Map(), a.left) !== confirm
         )
           throw new WriteError(
             "confirmation_mismatch",
@@ -274,14 +320,25 @@ export async function repairValues(
             { reason: "changed" },
           );
         // The call's own record names one operation: the last, when several slots had one each.
-        const seq = a.repaired.at(-1)?.op;
+        const seq = a.cleared.at(-1)?.op ?? a.repaired.at(-1)?.op;
         return noteEffect(
-          { wrong: entriesOf(a.shown, held), ...uncheckedOf(a.shown), repaired: a.repaired },
+          {
+            wrong: entriesOf(a.shown, held),
+            ...uncheckedOf(a.shown),
+            ...leftOf(a.left, a.names),
+            repaired: a.repaired,
+            ...(a.cleared.length > 0
+              ? { cleared: a.cleared.map((c) => ({ ...c, slot: a.names.get(c.slot) ?? c.slot })) }
+              : {}),
+          } as ValuesRepairResult,
           seq === undefined
             ? { effect: "none" }
             : { effect: "appended", seq, restores: await restoresOf(store, tx) },
         );
       });
+      if (done.cleared !== undefined && o.anchor !== undefined)
+        await registerCleared(store, o.anchor, ctx.tenant as TenantId);
+      return done;
     } catch (e) {
       if (!(e instanceof RuleStillFails)) throw e;
       const tables = held.get(e.slot) ?? new Map<string, string>();
@@ -298,6 +355,7 @@ async function tried(
   store: TenantStore,
   ctx: OpsContext,
   held: HeldBack,
+  withLeft: boolean,
   limitMs: number | undefined,
 ): Promise<Attempt | undefined> {
   const late = new Error("a repair tried for too long, and undone");
@@ -305,7 +363,9 @@ async function tried(
   const out: Attempt[] = [];
   try {
     await store.write(async (tx) => {
-      out.push(await repairIn(limitMs === undefined ? tx : within(tx, limitMs, late), ctx, held));
+      out.push(
+        await repairIn(limitMs === undefined ? tx : within(tx, limitMs, late), ctx, held, withLeft),
+      );
       throw undo;
     });
   } catch (e) {
@@ -315,11 +375,17 @@ async function tried(
   return out.at(-1);
 }
 
-async function repairIn(tx: Tx, ctx: OpsContext, held: HeldBack): Promise<Attempt> {
+async function repairIn(
+  tx: Tx,
+  ctx: OpsContext,
+  held: HeldBack,
+  withLeft: boolean,
+): Promise<Attempt> {
   await begin(tx, ctx);
   const shown: WrongInSlot[] = [];
   const repaired: { slot: string; op: Seq }[] = [];
   const found = await wrongValues(tx);
+  const { left, names } = withLeft ? await leftIn(tx) : { left: [], names: new Map() };
   for (const all of found) {
     const x = withoutHeld(all, held);
     if (!anyToRepair(x)) {
@@ -330,8 +396,33 @@ async function repairIn(tx: Tx, ctx: OpsContext, held: HeldBack): Promise<Attemp
     repaired.push({ slot: x.slot.name, op });
     shown.push(asPutRight(all, followed));
   }
-  return { found, shown, repaired };
+  // Those the values put right still leave: a group that has rows again keeps its key.
+  const cleared = await clearLeft(tx, ctx.now, left);
+  return { found, shown, repaired, left, cleared, names };
 }
+
+/** The blocks left, and the slots' names by ID. */
+async function leftIn(tx: ReadTx): Promise<Pick<Attempt, "left" | "names">> {
+  const left = await blocksLeftBehind(tx);
+  const slots = left.length === 0 ? [] : await readSlots(tx);
+  return { left, names: new Map(slots.map((s) => [s.slot as string, s.name as string])) };
+}
+
+const leftOf = (
+  left: readonly LeftBlock[],
+  names: ReadonlyMap<string, string>,
+): Pick<ValuesRepairResult, "left"> =>
+  left.length === 0
+    ? {}
+    : {
+        left: left.map(({ slot, seq, path, kind, deletion }) => ({
+          slot: names.get(slot) ?? slot,
+          seq,
+          path,
+          kind,
+          deletion,
+        })),
+      };
 
 /**
  * `x` with the partitions of the derived tables in `followed` as they were written: of a table

@@ -44,11 +44,19 @@ export async function activeTenantsAfter(
 const LOCK_WAIT_MS = 5_000;
 
 /** One tenant's, opened for it alone; of an error, only which kind it is. */
-export async function derivedStandingOf(
+export const derivedStandingOf = (
   backend: Pick<StorageBackend, "open">,
   ref: TenantRef,
   limitMs: number,
-): Promise<"right" | "behind" | NotChecked> {
+): Promise<"right" | "behind" | NotChecked> =>
+  openedAlone(backend, ref, (store) => checkDerived(store, { limitMs }));
+
+/** `check` on one tenant's storage, opened for it alone and not upgraded. */
+export async function openedAlone<R>(
+  backend: Pick<StorageBackend, "open">,
+  ref: TenantRef,
+  check: (store: TenantStore) => Promise<R>,
+): Promise<R | "older_format" | "not_opened" | "failed"> {
   let store: TenantStore;
   try {
     store = await backend.open(ref, { lockWaitMs: LOCK_WAIT_MS, upgrade: false });
@@ -58,7 +66,7 @@ export async function derivedStandingOf(
       : "not_opened";
   }
   try {
-    return await checkDerived(store, { limitMs });
+    return await check(store);
   } catch {
     return "failed";
   } finally {

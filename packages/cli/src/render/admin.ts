@@ -182,6 +182,16 @@ export function logVerified(r: LogVerifyResult): Line[] {
     for (const c of untold)
       out.push(t`    cannot be told, the field was converted since: ${at(c)}`);
   }
+  // Blocks deletions of earlier versions had to clear: not problems either, by position only.
+  const blocks = obj(x["left_blocks"]);
+  if (blocks["failed"] === true)
+    out.push(t`  content deletions of earlier versions left: could not be worked out`);
+  const leftBlocks = arr(blocks["left"]).map(obj);
+  if (leftBlocks.length > 0)
+    out.push(
+      t`  content deletions of earlier versions left: ${num(leftBlocks.length)}; it still goes into exports and backups; to clear it: saveslot verify --repair`,
+      ...leftLines(leftBlocks),
+    );
   // Values that are not what the log gives: not problems of the log (06 §4.8), by ID and name only.
   const differing = obj(x["values"]);
   if (differing["failed"] === true)
@@ -311,6 +321,25 @@ export function periodsCovered(r: NonNullable<LogVerifyResult["covered"]>): Line
 const notChecked = (tables: readonly { slot: string; table: string }[]): Line =>
   t`  not checked, the rule fails on the data as it is: ${untrusted(tables.map((u) => `${u.slot}.${u.table}`).join(", "))}`;
 
+const LEFT_KINDS: Readonly<Record<string, Line>> = {
+  group_key: t`group keys of derived tables, the deleted text itself`,
+  decision: t`hashes of decisions, from which something short can be found by trying`,
+};
+
+/** The blocks left, by kind: where each is and which deletion left it, never what it holds. */
+function leftLines(blocks: readonly Record<string, unknown>[]): Line[] {
+  const kinds = [...new Set(blocks.map((b) => String(b["kind"] ?? "")))].sort();
+  return kinds.flatMap((kind) => [
+    t`    ${LEFT_KINDS[kind] ?? untrusted(kind)}:`,
+    ...blocks
+      .filter((b) => String(b["kind"] ?? "") === kind)
+      .map(
+        (b) =>
+          t`      ${op(b["seq"])} at ${untrusted(String(b["path"] ?? ""))} (deletion ${untrusted(String(b["deletion"] ?? ""))})`,
+      ),
+  ]);
+}
+
 /** A value as it is shown in a repair: none said as such. */
 const shownValue = (v: unknown): string =>
   v === null || v === undefined ? "none" : typeof v === "string" ? v : JSON.stringify(v);
@@ -371,17 +400,27 @@ export function valuesToRepair(r: ValuesRepairResult): Line[] {
         ]
       : []),
   ];
+  const left = r.left ?? [];
+  const blocks =
+    left.length === 0
+      ? []
+      : [
+          t`content deletions of earlier versions left: ${num(left.length)}; clearing it cannot be undone, and a backup made before can then only be restored with this version or a later one`,
+          ...leftLines(left as unknown as Record<string, unknown>[]),
+        ];
   if (r.wrong.length === 0)
     return [
       unchecked.length > 0
         ? t`no value found that differs from what the log gives`
         : t`no value differs from what the log gives`,
       ...unchecked,
+      ...blocks,
     ];
   return [
     t`values that differ from what the log gives: ${num(r.wrong.length)}`,
     ...repairEntries(r),
     ...unchecked,
+    ...blocks,
   ];
 }
 
@@ -389,9 +428,20 @@ export function valuesToRepair(r: ValuesRepairResult): Line[] {
 export function valuesRepaired(r: ValuesRepairResult): Line[] {
   const left = r.wrong.filter((w) => w.blocked !== undefined);
   return [
-    t`put right: ${num(r.wrong.length - left.length)}`,
+    // With nothing but blocks to clear, no value is spoken of.
+    ...(r.wrong.length > 0 || (r.repaired ?? []).length > 0
+      ? [t`put right: ${num(r.wrong.length - left.length)}`]
+      : []),
     ...(r.repaired ?? []).map((x) => t`  ${untrusted(x.slot)}: ${op(x.op)}`),
     ...repairEntries({ wrong: left }),
+    ...((r.cleared ?? []).length > 0
+      ? [
+          t`cleared what deletions of earlier versions left; backups and export files made before still have it`,
+          ...(r.cleared ?? []).map(
+            (x) => t`  ${untrusted(x.slot)}, deletion ${untrusted(x.deletion)}: ${op(x.op)}`,
+          ),
+        ]
+      : []),
     ...(r.unchecked === undefined
       ? []
       : [

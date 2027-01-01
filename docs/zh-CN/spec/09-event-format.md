@@ -1584,7 +1584,7 @@ revert        {"before_op":20,"items":[{"event":22,"field":"f2"}]}
 | `due_at` | 宽限期到期时刻 |
 | `sources` | 被删的源数据（`source.recorded` 的 `seq`）。整个 slot 的删除为空数组 |
 | `upto` | 只在整个 slot 的删除里有：位置的序号上限（`seq`），见「整个 slot 的删除」 |
-| `origin` | `request` / `restored_unconfirmed`（登记里有、恢复出的日志里没有，重新生成并给新的宽限期；源数据只凭 `seq` 找到的也是，03-deletion「源数据按 ID 认」）/ `restored_pending`（登记待执行，沿用原到期时刻）/ `restored_executed`（登记已执行，`due_at` 即本事件的 `at`，墓碑由同一次恢复追加：紧接在本事件之后，或者排在这次恢复在它这一组的行上补的其他确认与撤回之后；整个 slot 的删除，墓碑紧接着、在同一事务里） |
+| `origin` | `request` / `restored_unconfirmed`（登记里有、恢复出的日志里没有，重新生成并给新的宽限期；源数据只凭 `seq` 找到的也是，03-deletion「源数据按 ID 认」）/ `restored_pending`（登记待执行，沿用原到期时刻）/ `restored_executed`（已执行的删除再补做一次，两种情形：清掉更早版本漏清的块，见 03-deletion「清掉旧版本漏下的」，`due_at` 即本事件的 `at`，墓碑在同一个事务里紧接其后；或者恢复时登记已执行，`due_at` 即本事件的 `at`，墓碑由同一次恢复追加：紧接在本事件之后，或者排在这次恢复在它这一组的行上补的其他确认与撤回之后；整个 slot 的删除，墓碑紧接着、在同一事务里） |
 
 `results/<k>/target` 的 `outcome`：`deleted`（整行删除）/ `kept_fields_cleared`（保留，部分字段变空）/ `fields_reverted`（部分字段回到更早的值，或没转换的值被改对，见下文「列哪些」）/ `resegmented`（状态类表重新分段）/ `sources_changed`（取值没变，这一行因为给出者、判定结果或给出它们的块被重新给出而列出：例如只换了给出它的贡献；给出空洞的撤销被重新解析、空洞仍在原处；或某一项只是被原样重述）。
 

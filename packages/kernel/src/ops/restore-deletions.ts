@@ -60,6 +60,7 @@ import { copyEntry } from "../store/anchor-check.ts";
 import type { ReadTx, TenantStore, Tx } from "../store/ports.ts";
 import { rawContentOf } from "../store/readable-content.ts";
 import { WriteError } from "../write/errors.ts";
+import { withPositions } from "./clear-left.ts";
 import {
   allIdsKnown,
   idsFromConfirmation,
@@ -1273,17 +1274,37 @@ export function refusedRows(rows: readonly RestoreRow[]): RestoreDeletionsError 
 }
 
 /**
+ * Whether `entry` is of a deletion made up to clear blocks an earlier version left: besides its own
+ * `summary` it lists only group keys and decisions' hashes. Any other lists its sources' own content.
+ */
+const listsOnlyLeft = (entry: DeletionEntry): boolean =>
+  entry.places?.some((x) => x.paths.some((p) => p === "key" || p === "confirmation")) === true &&
+  entry.positions.every(
+    (p) =>
+      p.path === "key" ||
+      p.path === "confirmation" ||
+      (p.path === "summary" && p.seq === entry.confirmedSeq),
+  );
+
+/**
  * The confirmation the restored log lacks, worked out again from the entry's sources it has, in
  * `tx`; undefined when the log has it already (appended since the rows were read). A source another
  * deletion holds or removed in the restored log is a combination no timeline leaves (one pending
  * deletion holds a source at a time; the registry's order puts back a withdrawal before a later
- * confirmation of the same source). A shape this version refuses throws as the confirmation does
- * (`not_implemented`, with its kind).
+ * confirmation of the same source). But for one carried out whose sources another deletion removed,
+ * all of them, and whose entry lists nothing but blocks an earlier version left: it made up for that
+ * one (./clear-left.ts), and clears those again that are in this log, known by their events. One not
+ * in it is passed by; what is left all the same the restore's result counts. A shape this version
+ * refuses throws as the confirmation does (`not_implemented`, with its kind).
  */
 async function planAgain(tx: Tx, entry: DeletionEntry): Promise<DeletionPlan | undefined> {
   if ((await deletionRow(tx, entry.deletion)) !== undefined) return undefined;
   const sources = await sourcesInLog(tx, entry);
-  if (sources.some((s) => s.state !== "present")) {
+  const madeUpFor =
+    entry.state === "executed" &&
+    sources.every((s) => s.state === "removed") &&
+    listsOnlyLeft(entry);
+  if (!madeUpFor && sources.some((s) => s.state !== "present")) {
     throw new RestoreDeletionsError("registry_log_impossible", [entry.deletion]);
   }
   const slots = [...new Set(sources.map((s) => s.slot))];
@@ -1291,10 +1312,12 @@ async function planAgain(tx: Tx, entry: DeletionEntry): Promise<DeletionPlan | u
     throw new RestoreDeletionsError("registry_log_impossible", [entry.deletion]);
   }
   await notFrozenByAnother(tx, slots[0] as string, entry.deletion);
-  return planWithDerived(
-    tx,
-    await planDeletionOf(tx, { slot: slots[0] as string, sources: sources.map((s) => s.seq) }),
-  );
+  const plan = await planDeletionOf(tx, {
+    slot: slots[0] as string,
+    sources: sources.map((s) => s.seq),
+  });
+  if (!madeUpFor) return planWithDerived(tx, plan);
+  return withPositions(plan, await holdingContent(tx, await placesInLog(tx, entry.places ?? [])));
 }
 
 /**

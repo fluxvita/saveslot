@@ -189,6 +189,7 @@ $ saveslot connect http --name "手环 · 连接器" --slots health
 | 看谁读过什么 | `saveslot reads` |
 | 校验、对拍（对拍这一版尚未提供） | `saveslot verify`、`saveslot verify --replay` |
 | 旧版本留下的、与日志给出的不一致的值：先看，确认后修好 | `saveslot verify --repair` |
+| 旧版本的删除没清干净、还留在日志里的内容（派生表的分组键、已决事项的哈希）：先看几处、在哪里，确认后清掉，不能恢复 | `saveslot verify --repair` |
 | 删除之后由冲突里选的值盖住了别的写入的时段：看一遍，请自己核对 | `saveslot verify --covered` |
 | 导出（可选口令加密）、导入到空的账户 | `saveslot export`、`saveslot import` |
 

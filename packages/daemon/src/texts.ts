@@ -714,24 +714,62 @@ export const TEXTS = {
     nothingDone: "nothing was done",
     tenantUsage:
       "usage: saveslot server tenant delete --tenant <tenant> | --user <name> | --subject <account ID> [--issuer <issuer>] [--preview] [--grace <seconds>] [--yes] [--database-missing] | --cancel <deletion> | --status <deletion or tenant> | --list; --grace is 0 to 1814400",
-    checkDerivedUsage:
-      "usage: saveslot server tenant check-derived [--after <tenant>] [--pause <ms>] [--timeout <seconds>]; --pause is 0 to 60000 (100 by default), --timeout, for each tenant, 1 to 3600 (30 by default)",
+    countUsage: (what: "derived" | "left") =>
+      `usage: saveslot server tenant check-${what} [--after <tenant>] [--pause <ms>] [--timeout <seconds>]; --pause is 0 to 60000 (100 by default), --timeout, for each tenant, 1 to 3600 (30 by default)`,
     /** The three numbers; `cut`: it did not come to the last tenant. */
-    derivedChecked: (n: DerivedCounts, after: string | undefined, cut: boolean) =>
+    derivedChecked: (
+      what: "derived" | "left",
+      n: DerivedCounts,
+      after: string | undefined,
+      cut: boolean,
+    ) =>
       [
         `Tenants checked: ${n.checked}`,
-        `With a derived table that is not what its rule gives: ${n.behind}`,
+        what === "left"
+          ? `With content deletions of earlier versions left: ${n.behind}`
+          : `With a derived table that is not what its rule gives: ${n.behind}`,
         `Not checked: ${n.notChecked}`,
         ...(cut
           ? [
               after === undefined || after === ""
                 ? "Stopped before the first tenant."
-                : `Stopped. To go on from there: saveslot server tenant check-derived --after ${after} (its numbers add to these)`,
+                : `Stopped. To go on from there: saveslot server tenant check-${what} --after ${after} (its numbers add to these)`,
             ]
           : []),
       ].join("\n"),
-    derivedSoFar: (n: DerivedCounts, after: string) =>
-      `so far: ${n.checked} checked, ${n.behind} behind, ${n.notChecked} not checked; at ${after}`,
+    derivedSoFar: (what: "derived" | "left", n: DerivedCounts, after: string) =>
+      `so far: ${n.checked} checked, ${n.behind} ${what === "left" ? "with some left" : "behind"}, ${n.notChecked} not checked; at ${after}`,
+    clearLeftUsage: "usage: saveslot server tenant clear-left --tenant <tenant ID> [--yes]",
+    /** Where the blocks are and of which kind, never what they hold. */
+    leftToClear: (
+      tenant: string,
+      left: readonly { readonly seq: number; readonly path: string; readonly kind: string }[],
+    ) =>
+      [
+        `Content deletions of earlier versions left in tenant ${tenant}: ${left.length}`,
+        ...(["group_key", "decision"] as const).flatMap((kind) => {
+          const of = left.filter((b) => b.kind === kind);
+          return of.length === 0
+            ? []
+            : [
+                kind === "group_key"
+                  ? "  group keys of derived tables, the deleted text itself:"
+                  : "  hashes of decisions, from which something short can be found by trying:",
+                ...of.map((b) => `    #${b.seq} ${b.path}`),
+              ];
+        }),
+        "Clearing it cannot be undone. Backups and export files made before still have it, and such a backup can then only be restored with this version or a later one.",
+      ].join("\n"),
+    leftAsk: "Clear it? [y/N] ",
+    leftNeedsYes: "error: there is no terminal to ask on; give --yes to clear it. Nothing was done",
+    leftNone: "No content deletions of earlier versions left. Nothing was done",
+    leftCleared: (n: number) => `Cleared: ${n}`,
+    leftRefused: (why: "not_found" | "older_format" | "changed") =>
+      why === "not_found"
+        ? "error: no such tenant in use here; nothing was done"
+        : why === "older_format"
+          ? "error: the tenant's storage is of an older format; it is upgraded when the server opens it. Nothing was done"
+          : "error: what is left changed meanwhile; look at it again. Nothing was done",
     tenantUserExternal:
       "error: with the external login configured, there are no local account names: name the account with --subject <account ID> [--issuer <issuer>], or the tenant with --tenant; nothing was done",
     tenantLockHeld:
@@ -1084,6 +1122,8 @@ export const TEXTS = {
           /** Blocks deletions of an earlier version left in the restored database, by kind. */
           readonly left?: { readonly groupKeys: number; readonly decisions: number };
         };
+        /** The blocks deletions of earlier versions left in the restored log. */
+        readonly leftBlocks: number | "failed";
         /** The Artifacts that came back, by ID and revision; absent before the restore knew any. */
         readonly artifacts?: {
           readonly cameBack: readonly { readonly id: string; readonly rev: number }[];
@@ -1183,6 +1223,15 @@ export const TEXTS = {
           : [
               `Its Artifacts' storage could not be opened (${r.artifacts.unsettled}): Artifacts deleted after the backup are deleted again when it can be, before any is served.`,
             ]),
+        ...(r.leftBlocks === 0
+          ? []
+          : r.leftBlocks === "failed"
+            ? [
+                `Whether content deletions of earlier versions left is in it could not be checked; to check and clear it: saveslot server tenant clear-left --tenant ${tenant}`,
+              ]
+            : [
+                `Content deletions of earlier versions left is in the restored database: ${r.leftBlocks}. To see where and clear it: saveslot server tenant clear-left --tenant ${tenant}`,
+              ]),
         `Its restore count is ${r.restoreCount}; its log ends at seq ${r.logEnd}. The server can be started`,
       ].join("\n"),
   },

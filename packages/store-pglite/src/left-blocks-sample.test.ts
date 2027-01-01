@@ -1,0 +1,278 @@
+// Blocks deletions of earlier versions left (03-deletion «Clearing what earlier versions left»), on
+// logs 0.7.2 wrote (left-blocks-sample-make.test.ts made
+// packages/test-backend/fixtures/left-blocks/v0.7.2/): `log.verify` lists those blocks and no other,
+// `values.repair` clears them once asked and confirmed, a second run finds nothing, and the log
+// cleared replays and imports to the same state.
+
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { gunzipSync } from "node:zlib";
+import {
+  appendImportEvent,
+  confirmDeletion,
+  createOpsContext,
+  importIntoStaging,
+  logVerify,
+  previewDeletion,
+  query,
+  type ReadTx,
+  reconcileLog,
+  repairValues,
+  restoreTenant,
+  writeExport,
+} from "@fluxvita/saveslot-kernel";
+import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { bodyOf } from "./testing/export-file.fixture.ts";
+import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
+
+const T = 180_000;
+const SAMPLES = join(import.meta.dirname, "../../test-backend/fixtures/left-blocks/v0.7.2");
+const TENANT = `tn_${"7".repeat(26)}`;
+const USER = `u_${"1".repeat(26)}`;
+// biome-ignore lint/suspicious/noExplicitAny: results read as JSON
+type Any = any;
+/** The blocks the release left, told apart by the maker, not by the rule under test. */
+const LEFT = JSON.parse(readFileSync(join(SAMPLES, "left.json"), "utf8")) as Record<
+  string,
+  string[]
+>;
+const KIND: Record<string, string> = {
+  key: "group_key",
+  confirmation: "decision",
+  summary: "summary",
+};
+
+let s: ReusableStore;
+let scratch: ReusableStore;
+let root: string;
+beforeAll(async () => {
+  s = await openReusable("saveslot-left-blocks-");
+  scratch = await openReusable("saveslot-left-blocks-scratch-");
+  root = mkdtempSync(join(tmpdir(), "saveslot-left-blocks-anchor-"));
+}, T);
+afterAll(async () => {
+  await s?.close();
+  await scratch?.close();
+  rmSync(root, { recursive: true, force: true });
+}, T);
+let minute = 0;
+let anchors = 0;
+let anchor: ReturnType<typeof openFileAnchorStore>;
+beforeEach(async () => {
+  await s.reset();
+  await scratch.reset();
+  anchor = openFileAnchorStore(join(root, `${++anchors}.json`));
+}, T);
+
+const now = () =>
+  new Date(Date.parse("2027-06-01T08:00:00.000Z") + ++minute * 60_000).toISOString();
+const ctx = () =>
+  createOpsContext({
+    tenant: TENANT,
+    actor: USER,
+    trigger: null,
+    task: "t",
+    visibility: { kind: "all" },
+    idempotency_window: 600_000,
+    idempotency_key_window: 86_400_000,
+    now: now(),
+    confirmation: null,
+  });
+const rows = async (sql: string, params: readonly unknown[] = []): Promise<Any[]> =>
+  (await s.store.read((tx: ReadTx) => tx.query(sql, params as never))).rows as Any[];
+
+async function load(name: string): Promise<void> {
+  const lines = gunzipSync(readFileSync(join(SAMPLES, `${name}.ndjson.gz`)))
+    .toString("utf8")
+    .split("\n")
+    .filter((l) => l !== "");
+  const { manifest } = await importIntoStaging({ staging: s.store, body: bodyOf(lines) });
+  await appendImportEvent(s.store, {
+    user: USER as never,
+    tenant: TENANT as never,
+    manifest,
+    now: now() as never,
+  });
+}
+/** What `log.verify` lists, as `<seq> <path>`. */
+async function listed(): Promise<string[]> {
+  const r = await logVerify(s.store, ctx());
+  if (r.left_blocks === undefined || "failed" in r.left_blocks) throw new Error("not worked out");
+  expect(r.chain).toEqual({ intact: true });
+  for (const b of r.left_blocks.left) expect(b.kind).toBe(KIND[b.path]);
+  return r.left_blocks.left.map((b) => `${b.seq} ${b.path}`);
+}
+const exported = async (): Promise<string[]> => {
+  const out: string[] = [];
+  await s.store.read((tx: ReadTx) =>
+    writeExport(tx, { exportedAt: now() as never }, async (l) => {
+      out.push(l.replace(/\n$/, ""));
+    }),
+  );
+  return out;
+};
+/** The rows, with their values and versions. */
+const budget = async (): Promise<Any[]> =>
+  ((await query(s.store, ctx(), { table: "budget" } as never)) as Any).rows;
+const repair = (input: { left?: boolean; confirm?: string }, register = true) =>
+  repairValues(s.store, ctx(), input, register ? { anchor } : {});
+
+describe.each(Object.keys(LEFT))("%s", (name) => {
+  it(
+    "listed, cleared once confirmed, and nothing the second time",
+    async () => {
+      await load(name);
+      const left = LEFT[name] as string[];
+      expect(await listed()).toEqual(left);
+      const shown = await repair({ left: true });
+      expect((shown.left ?? []).map((b) => `${b.seq} ${b.path}`)).toEqual(left);
+      expect(shown.confirm === undefined).toBe(left.length === 0);
+      if (shown.confirm === undefined) return;
+      const derived = await rows("SELECT partition_id, group_key FROM partitions ORDER BY 1");
+      const live = await budget();
+      const done = await repair({ left: true, confirm: shown.confirm });
+      expect(done.cleared?.length).toBeGreaterThan(0);
+      expect(done.repaired).toEqual([]);
+      expect(await listed()).toEqual([]);
+      const tail = await rows("SELECT max(seq)::int AS seq FROM log_events");
+      const again = await repair({ left: true });
+      expect(again).toEqual({ wrong: [] });
+      expect(await rows("SELECT max(seq)::int AS seq FROM log_events")).toEqual(tail);
+      // The deleted word is nowhere in an export, nor in a mapping.
+      const lines = await exported();
+      if (left.some((x) => x.endsWith(" key")))
+        expect(lines.filter((l) => l.includes("marmalade"))).toEqual([]);
+      const after = await rows("SELECT partition_id, group_key FROM partitions ORDER BY 1");
+      expect(after.filter((p) => (p.group_key ?? "").includes("marmalade"))).toEqual([]);
+      // Every other group keeps its mapping, and no row changed.
+      expect(after.filter((p) => p.group_key !== null)).toEqual(
+        derived.filter((p) => p.group_key !== null && !p.group_key.includes("marmalade")),
+      );
+      expect(await budget()).toEqual(live);
+      expect((await reconcileLog({ live: s.store, scratch: scratch.store })).mismatches).toEqual(
+        [],
+      );
+      // The deletions made up for are in the registry, as carried out.
+      const made = await rows(
+        "SELECT id FROM deletions WHERE state = 'executed' ORDER BY confirmed_seq DESC LIMIT $1",
+        [done.cleared?.length],
+      );
+      const registry = (await anchor.read(TENANT as never)).deletions;
+      for (const d of made)
+        expect(registry.find((e) => e.deletion === d.id)?.state).toBe("executed");
+    },
+    T,
+  );
+});
+
+it(
+  "a caller that does not ask for them neither sees nor clears them",
+  async () => {
+    await load("overlap");
+    expect(await repair({})).toEqual({ wrong: [] });
+    const { confirm } = await repair({ left: true });
+    await expect(repair({ confirm: confirm as string })).rejects.toMatchObject({
+      code: "confirmation_mismatch",
+    });
+    expect(await listed()).toEqual(LEFT["overlap"]);
+  },
+  T,
+);
+
+it(
+  "what is left changed since it was shown: nothing is written",
+  async () => {
+    await load("overlap");
+    const { confirm } = await repair({ left: true });
+    // Cleared meanwhile, by another client.
+    const meanwhile = await repair({ left: true });
+    await repair({ left: true, confirm: meanwhile.confirm as string });
+    const tail = await rows("SELECT max(seq)::int AS seq FROM log_events");
+    await expect(repair({ left: true, confirm: confirm as string })).rejects.toMatchObject({
+      code: "confirmation_mismatch",
+      detail: { reason: "changed" },
+    });
+    expect(await rows("SELECT max(seq)::int AS seq FROM log_events")).toEqual(tail);
+  },
+  T,
+);
+
+describe("a backup from before the clearing", () => {
+  const restore = () =>
+    restoreTenant({ store: s.store, anchor, tenant: TENANT as never, now: now() as never });
+
+  it.each(Object.keys(LEFT).filter((name) => (LEFT[name] as string[]).length > 0))(
+    "%s: the restore clears them again, from the registry",
+    async (name) => {
+      await load(name);
+      await reconcileAnchor();
+      const { confirm } = await repair({ left: true });
+      await repair({ left: true, confirm: confirm as string });
+      // The storage as it was before, the anchor as it is now.
+      await s.reset();
+      await load(name);
+      const r = await restore();
+      expect(r.leftBlocks).toBe(0);
+      expect(r.deletions.executed).toHaveLength(1);
+      expect(await listed()).toEqual([]);
+      if (name !== "decision")
+        expect((await exported()).filter((l) => l.includes("marmalade"))).toEqual([]);
+      expect((await reconcileLog({ live: s.store, scratch: scratch.store })).mismatches).toEqual(
+        [],
+      );
+    },
+    T,
+  );
+
+  it(
+    "stopped once cleared, before the registry had it: the restore only says how many",
+    async () => {
+      await load("overlap");
+      await reconcileAnchor();
+      const before = JSON.stringify(await anchor.read(TENANT as never));
+      const { confirm } = await repair({ left: true }, false);
+      await repair({ left: true, confirm: confirm as string }, false);
+      expect(await listed()).toEqual([]);
+      expect(JSON.stringify(await anchor.read(TENANT as never))).toBe(before);
+      await s.reset();
+      await load("overlap");
+      expect((await restore()).leftBlocks).toBe((LEFT["overlap"] as string[]).length);
+    },
+    T,
+  );
+
+  it(
+    "a backup from after the clearing: nothing to do again",
+    async () => {
+      await load("overlap");
+      await reconcileAnchor();
+      const { confirm } = await repair({ left: true });
+      await repair({ left: true, confirm: confirm as string });
+      const r = await restore();
+      expect(r.leftBlocks).toBe(0);
+      expect(r.deletions.executed).toEqual([]);
+    },
+    T,
+  );
+
+  it(
+    "never cleared: the restore only says how many",
+    async () => {
+      await load("overlap");
+      await reconcileAnchor();
+      await s.reset();
+      await load("overlap");
+      expect((await restore()).leftBlocks).toBe((LEFT["overlap"] as string[]).length);
+      expect(await listed()).toEqual(LEFT["overlap"]);
+    },
+    T,
+  );
+});
+
+/** The registry filled in from the log imported, as the tenant's opening does. */
+async function reconcileAnchor(): Promise<void> {
+  const { reconcileDeletionRegistry } = await import("@fluxvita/saveslot-kernel");
+  await reconcileDeletionRegistry({ store: s.store, anchor, tenant: TENANT as never });
+}
