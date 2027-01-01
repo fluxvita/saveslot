@@ -494,7 +494,9 @@ describe.each(Object.keys(TABLES) as TableName[])(
               }
               if (d.write?.seq !== undefined) {
                 seqs.push(d.write.seq);
-                madeBy.set(d.write.seq, decider);
+                // The same decision sent again gives the first one's write (04-contract §6), which
+                // whoever sends it again did not make.
+                if (d.replayed !== true) madeBy.set(d.write.seq, decider);
               }
             }
           }
