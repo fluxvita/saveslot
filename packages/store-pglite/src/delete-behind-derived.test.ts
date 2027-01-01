@@ -347,13 +347,22 @@ describe.each(["none", "event"] as const)("a table of kind %s", (kind: Kind) => 
       await put("two", { amount: "a2", note: "n1" });
     };
 
-    /** The row whose `amount` is this given a value the rule can add up. */
-    const corrected = async (amount: string) => {
+    /** The rows whose `amount` are these given a value the rule can add up, in one write. */
+    const corrected = async (...amounts: string[]) => {
       const r: Any = await query(s.store, ctx(), { table: "budget" } as never);
-      const x = r.rows.find((y: Any) => y.values.amount === amount);
-      await w("we said it again", [
-        { table: "budget", row: x.row, ver: x.ver, intent: "correct", set: { laps: "0" } },
-      ]);
+      await w(
+        "we said it again",
+        amounts.map((amount) => {
+          const x = r.rows.find((y: Any) => y.values.amount === amount);
+          return {
+            table: "budget",
+            row: x.row,
+            ver: x.ver,
+            intent: "correct",
+            set: { laps: "0" },
+          };
+        }),
+      );
     };
     /** `then` done, the store put back as it is now, and restored: the derived tables told of. */
     const restoredAfter = async (then: () => Promise<unknown>) => {
@@ -401,6 +410,25 @@ describe.each(["none", "event"] as const)("a table of kind %s", (kind: Kind) => 
         });
         await corrected("a1");
         await deleted("dc_2");
+      },
+      T,
+    );
+
+    it(
+      "three values of one group to correct: refused one at a time, taken in one write",
+      async () => {
+        await two();
+        await put("three", { amount: "a3", note: "n1" });
+        await asBefore(fill);
+        await expect(preview("goneword")).rejects.toMatchObject({
+          message: expect.stringContaining("those of one group in one write"),
+        });
+        await expect(corrected("a1")).rejects.toMatchObject({
+          code: "validation_failed",
+          detail: { details: [{ code: "rule_eval_failed" }] },
+        });
+        await corrected("a1", "a2");
+        await deleted();
       },
       T,
     );
@@ -594,7 +622,7 @@ describe.each(["none", "event"] as const)("a table of kind %s", (kind: Kind) => 
     async () => {
       await made(BY_OWNER);
       const d = await asBefore(async () => confirm(await preview("goneword")));
-      await expect(same()).rejects.toThrow("apply stopped at this event");
+      await same();
       await end("cancelled", d.deletion.id);
       await right();
       await same();

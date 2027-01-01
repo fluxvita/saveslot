@@ -2797,6 +2797,9 @@ interface LogReconcileResult {
   /** 写过事件、到日志末尾仍没有登记的用户与连接（09-event-format §5.3「经手人要登记过」），按事件数从多到少，最多 100 个；没有时不给。 */
   unregistered_actors?: Array<{ principal: string; events: number }>;
   unregistered_actors_total?: number;   // 一共有多少个；没有时不给
+  /** 重放越过的派生表分组（09-event-format §5.7「`apply`」），按日志里的先后，每个一次，至多 100 个；只有 ID；没有时不给。switch 是可能留下这张派生表的那次 schema 切换的 seq，seq 是越过它时那次删除确认的 seq；reason 总是 cannot_tell：日志说不出这个分组是不是那次切换留下的。重放出来的数据里这个分组没有行，原来的数据里可能还有。values.repair 修好这张表。 */
+  derived_groups_passed?: Array<{ table: string; partition: string; switch: number; seq: number; reason: "cannot_tell" }>;
+  derived_groups_passed_total?: number;   // 一共有多少个；没有时不给
 }
 
 /** 导入到空租户。只给用户会话。输入是导出文件的字节流（一个文件，或按 after 续传切出的几段、按顺序接在一起），没有其他参数。 */
@@ -2814,6 +2817,9 @@ interface ImportResult {
   /** 写过事件、到日志末尾仍没有登记的用户与连接（09-event-format §5.3「经手人要登记过」），按事件数从多到少，最多 100 个；没有时不给。 */
   unregistered_actors?: Array<{ principal: string; events: number }>;
   unregistered_actors_total?: number;   // 一共有多少个；没有时不给
+  /** 重放越过的派生表分组（09-event-format §5.7「`apply`」），按日志里的先后，每个一次，至多 100 个；只有 ID；没有时不给。switch 是可能留下这张派生表的那次 schema 切换的 seq，seq 是越过它时那次删除确认的 seq；reason 总是 cannot_tell：日志说不出这个分组是不是那次切换留下的。重放出来的数据里这个分组没有行，原来的数据里可能还有。values.repair 修好这张表。 */
+  derived_groups_passed?: Array<{ table: string; partition: string; switch: number; seq: number; reason: "cannot_tell" }>;
+  derived_groups_passed_total?: number;   // 一共有多少个；没有时不给
 }
 
 interface ExportParams {

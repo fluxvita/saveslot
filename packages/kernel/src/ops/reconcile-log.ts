@@ -40,6 +40,12 @@
 import type { Seq } from "@fluxvita/saveslot-contract-core";
 import { applyEvents } from "../apply/apply.ts";
 import { type ClearedStretches, clearedStretches } from "../apply/derived-ahead.ts";
+import {
+  LeftBehind,
+  type PassedGroup,
+  type PassedGroups,
+  passedGroups,
+} from "../apply/left-behind.ts";
 import type { UncheckedRebuild } from "../apply/unchecked-rebuilds.ts";
 import {
   readEvents,
@@ -63,7 +69,7 @@ export interface ReconcileMismatch {
 }
 
 /** 04-contract-types §8.4 `LogReconcileResult`. */
-export interface ReconcileResult extends UnregisteredActors {
+export interface ReconcileResult extends UnregisteredActors, PassedGroups {
   readonly compared_to: Seq;
   readonly tables: readonly {
     readonly name: string;
@@ -94,6 +100,8 @@ export interface ReconcileOptions {
    * 0.7.0-rc.0 could leave a log. Not given: such a table stops the replay.
    */
   readonly onUnchecked?: (rebuild: UncheckedRebuild) => void;
+  /** Told of each group of a derived table the replay went past (../apply/left-behind.ts). */
+  readonly onPassed?: (group: PassedGroup) => void;
   /** Rows a page takes on each side when tables are compared. */
   readonly page?: number;
 }
@@ -139,6 +147,15 @@ export async function reconcileLog(o: ReconcileOptions): Promise<ReconcileResult
     return cleared.stretches;
   };
   const actors = new Map<string, number>();
+  const left = new LeftBehind();
+  const passed: PassedGroup[] = [];
+  const told = {
+    ...o,
+    onPassed: (x: PassedGroup) => {
+      passed.push(x);
+      o.onPassed?.(x);
+    },
+  };
   let done = 0;
   o.onPhase?.("replay", done);
   for (;;) {
@@ -153,7 +170,7 @@ export async function reconcileLog(o: ReconcileOptions): Promise<ReconcileResult
         await same(tx);
         return { ...(await batchOf(tx, done, end, batch)), cleared: await stretches(tx) };
       });
-      done = await copy(o.scratch, rows, deleted, rows.cleared, actors, o.onUnchecked);
+      done = await copy(o.scratch, rows, deleted, rows.cleared, actors, left, told);
     }
   }
   return o.live.read(async (live) => {
@@ -167,12 +184,14 @@ export async function reconcileLog(o: ReconcileOptions): Promise<ReconcileResult
         deleted,
         await stretches(live),
         actors,
-        o.onUnchecked,
+        left,
+        told,
       );
     o.onPhase?.("compare", end);
     return o.scratch.read(async (scratch) => ({
       ...(await compare(live, scratch, end, o.page ?? 1000)),
       ...(await unregisteredOf(scratch, actors)),
+      ...passedGroups(passed),
     }));
   });
 }
@@ -230,12 +249,15 @@ async function copy(
   deleted: ReadonlySet<string>,
   cleared: ClearedStretches,
   actors: Map<string, number>,
-  onUnchecked: ((rebuild: UncheckedRebuild) => void) | undefined,
+  leftBehind: LeftBehind,
+  { onUnchecked, onPassed }: Pick<ReconcileOptions, "onUnchecked" | "onPassed">,
 ): Promise<Seq> {
   // Of this batch, kept only once it is committed.
   let found: UncheckedRebuild[] = [];
+  let passed: PassedGroup[] = [];
   await scratch.write(async (tx) => {
     found = [];
+    passed = [];
     for (const [table, rows] of [
       ["log_events", b.events],
       ["log_content", b.content],
@@ -255,10 +277,13 @@ async function copy(
       await applyEvents(tx, await readEvents(tx, first, b.to), {
         deletedSlots: deleted,
         clearedStretches: cleared,
+        leftBehind,
+        onPassed: (x) => passed.push(x),
         ...(onUnchecked === undefined ? {} : { onUnchecked: (x) => found.push(x) }),
       });
   });
   for (const x of found) onUnchecked?.(x);
+  for (const x of passed) onPassed?.(x);
   tallyActors(
     actors,
     b.events.map((e) => e["actor"]),
