@@ -569,13 +569,10 @@ it(
   async (ctx) => {
     if (skip) return ctx.skip();
     const page = await open({ viewport: { width: 330, height: 900 } }, "stats,table");
+    // Wide enough in any font that the second column is out of sight at the far end.
+    const LONG = "987654321098765";
     const wide = ROWS.map(
-      (r): Row => [
-        r[0],
-        r[1],
-        `${r[2]} and a longer name that needs its room`,
-        `9876543210${r[3]}`,
-      ],
+      (r): Row => [r[0], r[1], `${r[2]} and a longer name that needs its room`, `${LONG}${r[3]}`],
     );
     await arrive(page, { month: "2026-11", rows: wide });
     await expect.poll(() => page.locator("tbody").textContent()).toContain("longer");
@@ -593,7 +590,7 @@ it(
     await expect.poll(() => marked(page)).toEqual(["Pears:0", "Pears:1"]);
     // The one in sight is marked alone.
     await arrive(page, {
-      rows: wide.map((r, i): Row => (i === 1 ? [r[0], "Pears", r[2], "9876543210.00"] : r)),
+      rows: wide.map((r, i): Row => (i === 1 ? [r[0], "Pears", r[2], `${LONG}.00`] : r)),
     });
     await expect.poll(() => marked(page)).toEqual(["Pears:3"]);
     expect(await left()).toBe(at);
