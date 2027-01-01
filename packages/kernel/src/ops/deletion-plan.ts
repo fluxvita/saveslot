@@ -280,18 +280,19 @@ export interface DeletionPlan {
 }
 
 /** The impact summary's hash: SHA-256 over the JCS of the affected set. */
-export const affectedHash = (a: AffectedSet): string =>
+export const affectedHash = (a: Partial<AffectedSet>): string =>
   createHash("sha256")
     .update(canonicalize(a as unknown as JsonValue))
     .digest("hex");
 
 /**
  * The hash the log keeps of the impact summary (09 §5.9 `summary`): of the affected set without the
- * derived groups, whose keys and checksums come from content. The block stays when the deletion is
+ * derived groups, whose keys and checksums come from content, and the schema version, which only
+ * tells whether a preview still holds. The block stays when the deletion is
  * cancelled, and content deleted later could be guessed from a hash that covers them. What is left
  * is IDs, event numbers, versions and states.
  */
-export const recordedHash = ({ derived: _, ...a }: AffectedSet): string => affectedHash(a);
+export const recordedHash = ({ derived: _, sv: _sv, ...a }: AffectedSet): string => affectedHash(a);
 
 /**
  * The sources by their external IDs: one slot, none deleted or pending deletion, all in a slot the
