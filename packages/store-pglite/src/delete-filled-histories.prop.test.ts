@@ -43,7 +43,6 @@ import {
   checkEndsNow,
   endsMayBeUnnamed,
 } from "../../test-backend/src/interval-ends-off.fixture.ts";
-import { takeFilledRows } from "./testing/filled-rows-taken.fixture.ts";
 import { listedOfOtherRows } from "./testing/listed-rows.fixture.ts";
 import { replaysAsLive } from "./testing/replays-as-live.fixture.ts";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
@@ -71,7 +70,6 @@ const count = (k: string, by = 1) => {
   const at = afterwards ? AFTERWARDS + k : k;
   tally[at] = (tally[at] ?? 0) + by;
 };
-takeFilledRows();
 let s: ReusableStore;
 let ra: ReusableStore;
 let rb: ReusableStore;

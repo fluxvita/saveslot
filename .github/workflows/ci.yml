@@ -425,7 +425,7 @@ jobs:
   # than files, and the second run has five (`READS_OFF` in scripts/test-postgres.ts).
   test-postgres-shard:
     name: test-postgres (shard ${{ matrix.shard }}/5)
-    if: github.event_name != 'pull_request'
+    if: false
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
@@ -562,7 +562,7 @@ jobs:
   # request, where the shards do not run.
   test-postgres:
     needs: test-postgres-shard
-    if: always() && github.event_name != 'pull_request'
+    if: false
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

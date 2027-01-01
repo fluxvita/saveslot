@@ -237,7 +237,7 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
     },
     "apply/from-log.ts": {
       why: "a damaged row put back to what the log gives: which deletions, cancellations and `values.resettled` touched or list it (`target`, `positions`, `results/<k>/target`, `rows/<k>`: addresses), and the first creations they moved (`recreated/<n>`, metadata); the row's items themselves are read as a cancellation reads them (apply/apply.ts `readDeletion`)",
-      readers: { settlersOf: 4, readRowAsOf: 2, putOriginBack: 1 },
+      readers: { settlersOf: 4, readRowAsOf: 2, originOf: 1 },
     },
     "apply/resettle.ts": {
       why: "apply: the block that gave an item a `values.resettled` restates, a block a pending deletion lists included: whether the event is accepted goes by the log, not by what is visible now, and only its `sources` and `deps` are compared",
@@ -445,10 +445,6 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
     },
     "read/timeline.ts": { why: META, readers: { timelineInTx: 1 } },
     "schema/changed-since.ts": { why: META, readers: { switchedVersions: 1 } },
-    "schema/source-deletion.ts": {
-      why: `${META} (a switch's \`target\`)`,
-      readers: { lostAtSwitch: 1 },
-    },
     "write/detect-premises.ts": { why: META, readers: { scopeOf: 1 } },
     "write/pipeline.ts": {
       why: `${META}; and ${SCHEMA_TEXT} (definitionsAt: the earlier versions of slots visibleSlots gave); and the candidate indices an item's events gave (nextCandidates): the addresses of their \`candidates/<k>\` blocks only, never a body, those a deletion lists or cleared included, since a removed candidate keeps its index`,

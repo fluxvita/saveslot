@@ -24,7 +24,7 @@ import {
   w,
 } from "./testing/filled-constants.fixture.ts";
 
-useFilledConstants(false);
+useFilledConstants();
 beforeAll(() => loadRsql(), T);
 
 const mass = (unit: string, more: Any = {}) => ({

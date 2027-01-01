@@ -26,5 +26,6 @@ export {
   type PositionsInput,
   positionsOf,
   readDeletionPositions,
+  readOperationsCiting,
   readPositionIndex,
 } from "./positions.ts";

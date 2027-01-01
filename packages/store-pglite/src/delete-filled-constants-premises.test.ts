@@ -364,5 +364,74 @@ describe.each(["state", "none"] as const)(
       },
       T,
     );
+
+    // The premise is on the field the constant was filled into: what gave its value deleted, and the
+    // deletion cancelled, the mark is as if neither had been. `kindword` says the field over the
+    // constant; `one` is the row's first write, without which the row, constant and all, is gone.
+    it.each([
+      ["the value said over it", "kindword", "after"],
+      ["the constant, a value said over it since", "kindword", "before"],
+      ["the constant", "one", "before"],
+      ["the value said over it, the row going", "one", "after"],
+    ] as const)(
+      "on a field a constant was filled into, seen %s: its source (%s) deleted and the deletion cancelled",
+      async (_, words, seenWhen) => {
+        const verNow = async () =>
+          ((await query(s.store, ctx(), { table: "budget", ...target } as never)) as Any).rows[0]
+            .ver;
+        const mark = async () =>
+          (await rows("SELECT state, reason, since::int AS since FROM premise_decls"))[0];
+        await draft([budget(free, kind), PLAN]);
+        const one: Any = await w("we said one", [
+          { table: "budget", intent: "insert", ...at("2026-01-01"), set: { amount: "1" } },
+        ]);
+        const { target } = one.ops[0];
+        await draft([budget([...free, required], kind), PLAN]);
+        const before = await verNow();
+        let said: Any;
+        if (words === "kindword" || seenWhen === "after")
+          said = await w("we said kindword", [
+            {
+              table: "budget",
+              ...target,
+              ver: before,
+              intent: "update",
+              ...at("2026-01-01"),
+              set: { kind: "z" },
+            },
+          ]);
+        const ver = seenWhen === "after" ? await verNow() : before;
+        await w("we said plan", [
+          {
+            table: "plan",
+            intent: "insert",
+            valid_from: "2026-01-01",
+            set: { goal: "g" },
+            premises: [{ table: "budget", ...target, ver, fields: ["kind"] }],
+          },
+        ]);
+        const was = await mark();
+        expect(was).toEqual(
+          said !== undefined && seenWhen === "before"
+            ? {
+                state: "changed",
+                reason: kind === "state" ? "retroactive" : "update",
+                since: said.seq,
+              }
+            : { state: "current", reason: null, since: null },
+        );
+        const gone = await drop(words);
+        const [{ seq }] = await rows(
+          "SELECT max(seq)::int AS seq FROM log_events WHERE type = 'deletion.confirmed'",
+        );
+        if (was.state === "current")
+          expect(await mark()).toEqual({ state: "changed", reason: "deleted", since: seq });
+        await same();
+        await end("cancelled", gone.id);
+        expect(await mark()).toEqual(was);
+        await same();
+      },
+      T,
+    );
   },
 );

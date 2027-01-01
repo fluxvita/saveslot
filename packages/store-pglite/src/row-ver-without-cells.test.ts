@@ -5,10 +5,9 @@
 // versions, so with no cell giving one, its latest deletion version.
 //
 // The shape is a row whose only cells are a schema switch's (they give no version) and a deletion
-// that changed it. In this version no operation reaches it: a schema switch's cells come only from
-// a constant `backfill`, and a deletion's confirmation or cancellation is refused on a row holding
-// a schema constant (the deletion plan's `refuseRowShapes`). So the shape is made here in the
-// materialized state directly: the row's cells marked as the switch's, a deletion version added.
+// that changed it: a deletion that takes every value of a row a constant `backfill` was filled into
+// leaves it so (delete-filled-constants.test.ts). Here it is made in the materialized state
+// directly: the row's cells marked as the switch's, a deletion version added.
 // Fictional data.
 
 import {
