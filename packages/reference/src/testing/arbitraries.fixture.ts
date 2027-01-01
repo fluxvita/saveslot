@@ -99,8 +99,10 @@ export function toOps(steps: Step[], state: boolean, head: readonly Op[] = []): 
   steps.forEach((s, i) => {
     const op = start + 10 * (i + 1);
     const event = op + 1;
-    const first = i === 0 && head.length === 0;
-    const seen = Math.max(0, op - 10 * (1 + (s.t === "write" || s.t === "revoke" ? s.lag : 0)));
+    // Not the first step: an undo before any write is left out, as there is nothing to undo.
+    const first = ops.length === 0;
+    const lag = s.t === "write" || s.t === "revoke" ? s.lag : 0;
+    const seen = first ? 0 : Math.max(0, op - 10 * (1 + lag));
     if (s.t === "write" || (first && s.t !== "undo")) {
       const w = s.t === "write" ? s : undefined;
       const from = DAYS[w?.from ?? 0] ?? DAYS[0];
