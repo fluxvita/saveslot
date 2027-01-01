@@ -1,9 +1,14 @@
 // A deletion another one of the same row limits (04-contract-types §4.8 `CancelLimit`), on its page: when that
 // one is due, and when cancelling is refused, the item is read again and says what the service says.
 
+import type { Page } from "playwright";
 import { expect, it } from "vitest";
 import { getStrings } from "./i18n.ts";
-import { MOCK_PENDING_4_ID } from "./mock/browsing-fixtures.ts";
+import {
+  MOCK_LEDGER_SLOT_ID,
+  MOCK_PENDING_4_ID,
+  MOCK_TABLE_EXPENSES_ID,
+} from "./mock/browsing-fixtures.ts";
 import { pendingItemPath } from "./routes.ts";
 import { T, viewerOnMock } from "./viewer-on-mock.fixture.ts";
 
@@ -11,6 +16,7 @@ const { open, skipped } = viewerOnMock();
 const s = getStrings("en");
 const OTHER = `pi_${"C".repeat(16)}`;
 const DAY = 86_400_000;
+const ROW_PAGE = `/slots/${MOCK_LEDGER_SLOT_ID}/tables/${MOCK_TABLE_EXPENSES_ID}/rows/r_${"0".repeat(15)}1`;
 
 /** The item's page, with what the service adds to the item as `limit` has it now. */
 async function itemPage(limit: () => object) {
@@ -123,6 +129,64 @@ it(
     await note.waitFor();
     expect(await note.textContent()).toMatch(/D{16}: note, distance$/);
     expect(await note.textContent()).not.toContain("E".repeat(16));
+    await page.context().close();
+  },
+  T,
+);
+
+it(
+  "one that did not go through says first that the deletion is still carried out, then which to cancel first, in the dialog and on the item's page",
+  async (ctx) => {
+    if (skipped()) return ctx.skip();
+    const expires_at = new Date(Date.now() + 6 * DAY).toISOString();
+    const refusal = (more: object) => ({
+      status: 500,
+      json: { error: { code: "internal", message: "the change was not applied", ...more } },
+    });
+    const uncancelled = {
+      deletion: MOCK_PENDING_4_ID,
+      expires_at,
+      cancellable_until: new Date(Date.now() + 2 * DAY).toISOString(),
+      others: [OTHER],
+    };
+    // As the service gives it, alone, and from a service that does not say it.
+    const cases = [{ uncancelled }, { uncancelled: { ...uncancelled, others: undefined } }, {}];
+    const first = s.deletionNotCancelled("").slice(0, 14);
+    const check = async (page: Page, press: () => Promise<void>) => {
+      let n = 0;
+      await page.route(/\/web\/pending\/[^/]+\/resolution$/, (r) =>
+        r.fulfill(refusal(cases[n++] ?? {})),
+      );
+      const texts: string[] = [];
+      for (const _ of cases) {
+        const answered = page.waitForResponse((r) => r.url().endsWith("/resolution"));
+        await press();
+        await answered;
+        const alert = page.getByRole("alert").filter({ hasText: "the change was not applied" });
+        await alert.waitFor();
+        texts.push((await alert.textContent()) ?? "");
+      }
+      expect(texts[0]?.startsWith(first)).toBe(true);
+      expect(texts[0]).toContain(OTHER);
+      expect(texts[0]?.indexOf(OTHER)).toBeLessThan(texts[0]?.indexOf("the change was") ?? 0);
+      expect(texts[1]?.startsWith(first)).toBe(true);
+      expect(texts[1]).not.toContain(OTHER);
+      expect(texts[2]).toMatch(/^the change was not applied/);
+    };
+    const item = await itemPage(() => ({}));
+    await check(item.page, () => item.cancel.click());
+    await item.page.context().close();
+
+    const page = await open(ROW_PAGE, "UTC");
+    await page.getByRole("tab", { name: s.rowTabHistory }).click();
+    await page.locator(".wv-tl-sources button, .wv-tl-sources a").first().click();
+    await page.getByRole("button", { name: s.sourceDeleteAction }).click();
+    const modal = page.locator(".wv-modal-wide");
+    await modal.locator(".wv-grace-box").waitFor();
+    await modal.locator(".wv-btn-danger").click();
+    const cancel = modal.getByRole("button", { name: s.privacyDeleteCancelBtn, exact: true });
+    await cancel.waitFor();
+    await check(page, () => cancel.click());
     await page.context().close();
   },
   T,

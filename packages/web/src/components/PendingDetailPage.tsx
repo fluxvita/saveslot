@@ -49,6 +49,8 @@ import {
   isSafeConfirmUrl,
   nextSelectedCandidate,
   runPendingDetailLoad,
+  type Uncancelled,
+  uncancelledOf,
   viewerSubmittableDecisions,
 } from "../pending-helpers.ts";
 import { formatRecordValue, formatTargetLabel, formatTargetTable } from "../record-format.ts";
@@ -63,6 +65,7 @@ import { DeletionOrderNote } from "./DeletionOrderNote.tsx";
 import { GraceBox } from "./GraceBox.tsx";
 import { RefreshIcon } from "./Icons.tsx";
 import { NotFoundView } from "./NotFoundView.tsx";
+import { UncancelledNote } from "./UncancelledNote.tsx";
 import { deadlineText, InstantText, segmentText, valueHover, ZoneNote } from "./Zones.tsx";
 
 /** What the item's table says of its values: their types, and the slot's time zone. */
@@ -1154,6 +1157,8 @@ export function PendingDetailPage({
   const [reviewAcknowledged, setReviewAcknowledged] = useState(false);
   const [rejectedDecisions, setRejectedDecisions] = useState<ReadonlySet<string>>(() => new Set());
   const [actionError, setActionError] = useState<string | null>(null);
+  /** With the error of a cancellation: the deletion is as it was. */
+  const [uncancelled, setUncancelled] = useState<Uncancelled>();
   const [actionNotice, setActionNotice] = useState<{
     readonly tone: "good" | "warn" | "bad";
     readonly text: string;
@@ -1375,6 +1380,7 @@ export function PendingDetailPage({
         onUnauthorized(err.login, err.reason);
         return;
       }
+      setUncancelled(uncancelledOf(err));
       const updatedCurrent = extractConfirmationMismatchCurrent(err);
       if (updatedCurrent !== undefined) {
         // Refresh UI to server's `current`, clear candidate choice, and require explicit review ack.
@@ -1482,7 +1488,13 @@ export function PendingDetailPage({
 
       {actionError !== null && (
         <div className="wv-banner wv-banner-bad" role="alert">
-          <span>{actionError}</span>
+          <UncancelledNote
+            of={uncancelled}
+            message={actionError}
+            locale={locale}
+            timeZone={shape.timeZone}
+            onOpenPendingItem={onOpenPendingItem}
+          />
         </div>
       )}
 

@@ -29,6 +29,8 @@ import {
   formatGraceCountdown,
   type PreviewRefusedInfo,
   runPrivacyDeletionPreviewLoad,
+  type Uncancelled,
+  uncancelledOf,
 } from "../pending-helpers.ts";
 import { formatRecordValue, formatTargetLabel, formatTargetTable } from "../record-format.ts";
 import { RequestGate } from "../request-gate.ts";
@@ -37,6 +39,7 @@ import { CameBackNote, type CancelledRows } from "./CameBackNote.tsx";
 import { DeletionOrderNote } from "./DeletionOrderNote.tsx";
 import { GraceBox } from "./GraceBox.tsx";
 import { Overlay } from "./Overlay.tsx";
+import { UncancelledNote } from "./UncancelledNote.tsx";
 import { deadlineText } from "./Zones.tsx";
 
 const INITIAL_VISIBLE_ROWS = 50;
@@ -561,6 +564,8 @@ export function PrivacyDeletionModal({
   const [cancelled, setCancelled] = useState(false);
   // The deletions the cancellation left on the same rows.
   const [cancelledRows, setCancelledRows] = useState<CancelledRows | undefined>(undefined);
+  /** With the error of the cancellation: the deletion is as it was. */
+  const [uncancelled, setUncancelled] = useState<Uncancelled>();
   const [left, setLeft] = useState<DeletionDetail["cancel_first"]>(undefined);
   const [cancelClosed, setCancelClosed] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -728,6 +733,7 @@ export function PrivacyDeletionModal({
         onUnauthorized(err.login, err.reason);
         return;
       }
+      setUncancelled(uncancelledOf(err));
       const closed = extractItemClosedInfo(err);
       if (closed !== undefined) {
         setCancelClosed(true);
@@ -849,7 +855,13 @@ export function PrivacyDeletionModal({
 
       {error !== null && (
         <div className="wv-banner wv-banner-bad" role="alert">
-          <span>{error}</span>
+          <UncancelledNote
+            of={uncancelled}
+            message={error}
+            locale={locale}
+            timeZone={timeZone}
+            onOpenPendingItem={handleOpenPendingById}
+          />
           {preview === null && !loading && refusedInfo === null && unsupportedInfo === null && (
             <button type="button" className="wv-btn wv-btn-sm" onClick={() => void loadPreview()}>
               {s.retry}
