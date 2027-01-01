@@ -665,6 +665,37 @@ it(
   T,
 );
 
+it.each([
+  ["is at its new place still", true],
+  ["is gone altogether", false],
+] as const)(
+  "a row waiting to move, and new data once more, in which it %s: shown once while it waits, and then as the data has it",
+  async (_, stays) => {
+    if (skip) return;
+    const page = await open({}, "stats,table");
+    const [a, b, c, d] = ROWS as [Row, Row, Row, Row];
+    await arrive(page, { rows: [d, a, b, c] });
+    await expect.poll(() => rowsOf(page)).toEqual(["Train", "Market", "Fruit", "Dinner"]);
+    await page.waitForTimeout(600);
+    await page.locator("tbody tr", { hasText: "Fruit" }).hover();
+    await arrive(page, { rows: [a, b, c, d] });
+    const button = page.getByRole("button", { name: "Show 1 changed row" });
+    await button.waitFor();
+    const dearer: Row = [a[0], a[1], a[2], "99.00"];
+    await arrive(page, { rows: stays ? [dearer, b, c, d] : [dearer, b, c] });
+    await expect.poll(() => marked(page)).toEqual(["Market:3"]);
+    expect(await rowsOf(page)).toEqual(["Train", "Market", "Fruit", "Dinner"]);
+    expect(await button.count()).toBe(1);
+    await page.mouse.move(5, 5);
+    await expect
+      .poll(() => rowsOf(page))
+      .toEqual(["Market", "Fruit", "Dinner", ...(stays ? ["Train"] : [])]);
+    expect(await button.count()).toBe(0);
+    await page.close();
+  },
+  T,
+);
+
 it(
   "on a touch screen the row touched last is where the person is, for a while",
   async (ctx) => {

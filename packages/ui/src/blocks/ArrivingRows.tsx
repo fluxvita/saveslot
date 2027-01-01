@@ -264,7 +264,7 @@ export function useArrivingRows(
           });
         else if (from === undefined) continue;
         else if (c.kind === "removed") {
-          if (arrived) items.push({ ...from, state: "out", quiet: isFolded.has(key) });
+          if (arrived) items.push({ ...bare(from), state: "out", quiet: isFolded.has(key) });
         } else if (c.kind === "changed")
           items.push({
             id: from.id,
