@@ -160,9 +160,15 @@ export const refused = async (id: string): Promise<{ still?: Any; kind?: string 
     return { kind };
   }
 };
-/** What the details of each say is to be cancelled first, by its ID. */
+/**
+ * What the details of `id` say is to be cancelled first, in what order and when each is due. The
+ * limit each has of its own is cancel-limit.test.ts's.
+ */
 export const first = async (id: string, later = 0): Promise<Any> =>
-  ((await pending(s.store, ctx(later), { id } as never)) as Any).cancel_first;
+  ((await pending(s.store, ctx(later), { id } as never)) as Any).cancel_first?.map((x: Any) => ({
+    deletion: x.deletion,
+    expires_at: x.expires_at,
+  }));
 
 /** An entity whose amount and place were changed once each, by writes that do not conflict. */
 export const plain = async (tag = "") => {

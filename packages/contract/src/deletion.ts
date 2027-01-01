@@ -35,6 +35,7 @@ import type {
 } from "./common.ts";
 import type {
   AwaitingImpact,
+  CancelLimit,
   Decision,
   DeletionState,
   ItemType,
@@ -184,6 +185,9 @@ export interface DeletionPreviewResult extends CommonResult, PageResult {
    * binds.
    */
   grace_until: Instant;
+  /** As `CancelLimit`, if confirmed now; as `grace_until`, not part of what `confirm` binds. */
+  cancellable_until?: Instant;
+  cancellable_until_by?: ItemId;
   slot: SlotName;
   kind: "privacy";
   totals: { sources: number; rows: number; derived: number };
@@ -281,7 +285,7 @@ export const RETAINED_METADATA = ["event_headers", "row_existence", "actors_and_
 
 /** 04-contract-types §5.4 `DeleteResult`. */
 export interface DeleteResult extends CommonResult {
-  deletion: {
+  deletion: CancelLimit & {
     id: ItemId;
     item_ver: ItemVer;
     expires_at: Instant;

@@ -941,7 +941,7 @@ interface SourcesGetResult extends CommonResult {
 
 /** pending：宽限期内，内容读不到，可撤回。removed：已物理删除。 */
 type SourceDeletion =
-  | { state: "pending"; item: ItemId; expires_at: Instant }
+  | ({ state: "pending"; item: ItemId; expires_at: Instant } & CancelLimit)   // CancelLimit: 见 4.8
   | { state: "removed"; at: Instant; reason: TombstoneReason };
 
 /** expiry：宽限期到期。restore_backfill：恢复备份后按删除登记补做。import_placeholder：导入时为导出里占位的待删除项补的墓碑。 */
@@ -990,6 +990,9 @@ interface DeletionPreviewResult extends CommonResult, PageResult {   // 分页�
   /** 宽限期的到期时刻（假如此刻确认：确认时刻加上宽限期），与整个 slot 的预览相同；确认后由 DeleteResult.deletion.expires_at 给出到期时刻。
    *  在生成预览的那一刻算，凭 {confirm} 重新生成时也是；不在 dc_ 绑定的影响摘要里。 */
   grace_until: Instant;
+  /** 同 CancelLimit（4.8），假如此刻确认；何时算、不在 dc_ 绑定的内容里，都同 grace_until。 */
+  cancellable_until?: Instant;
+  cancellable_until_by?: ItemId;
   slot: SlotName;
   kind: "privacy" | "evidence" /* @later */;
   totals: { sources: number; rows: number; derived: number };
@@ -1184,7 +1187,7 @@ interface PendingListResult extends CommonResult, PageResult {
     target?: ItemTarget;
     reason: ItemReason;
     opened_at: Instant; opened_by: Actor;
-    overdue?: true;              // deletion：已到期但尚未物理删除
+    overdue?: true;              // deletion：已到期但尚未物理删除；能撤回到何时只在详情里给（CancelLimit）
     blocked?: true;              // 目标受一项仍待执行的删除影响，此刻不能处理（schema_change：此刻不能确认，仍可拒绝）；原因与到期时刻在详情的 blocked 里
     /** 只在 summary: true 时给，已关闭的事项也给。一行摘要，不含字段的值：值只在详情里，看详情才算读到（ItemBase.item_ver）。
      *  fields：按事项 sv 里的名字，按表的字段顺序：awaiting_confirmation 是其提议的字段；conflict 是其冲突单元的字段
@@ -1360,7 +1363,18 @@ interface SchemaChangeDetail extends ItemBase {
   migration?: MigrationStatus;   // 确认之后、迁移进行中或失败时。已解决的事项按 ID 一直可查
 }
 
-interface DeletionDetail extends ItemBase {
+/** 除自己的宽限期之外，还有什么限制撤回这项删除，按给出时的情形（data-model 03-deletion「撤回与宽限期」）。已不是待执行的，各键都不给。 */
+interface CancelLimit {
+  /** 只在早于自己的到期时刻时给：它影响的某一行上的另一项删除（cancellable_until_by）那时执行，之后这一项不能再撤回。 */
+  cancellable_until?: Instant;
+  cancellable_until_by?: ItemId;
+  /** 仍待执行、但已不能撤回：decisions 为空，不给 cancellable_until。以后的版本可能增加原因；客户端遇到不认识的，按「已不能撤回」处理。 */
+  uncancellable?:
+    | { reason: "row_erased"; deletion: ItemId }   // 这项删除已在它影响的某一行上执行
+    | { reason: "row_written"; op: Seq };          // 确认之后写过它影响的某一行、或那一行上的事项的最早一次操作
+}
+
+interface DeletionDetail extends ItemBase, CancelLimit {
   type: "deletion";
   kind: "privacy" | "evidence" /* @later */;
   expires_at: Instant;
@@ -1373,8 +1387,8 @@ interface DeletionDetail extends ItemBase {
   sources: SourceId[];
   rows: TargetRef[];
   /** 应先于这一项撤回的删除，确认得最晚的在前：这一项仍可撤回、且它影响的某一行上仍可撤回的删除有三项以上（含它自己）时给，列其中确认在它之后的，以及按同一规则要先于这些撤回的。
-   *  先撤回这一项可能通过，却让其余的再也撤不回（data-model 03-deletion「撤回与宽限期」）。只在详情里给；没有时不给。 */
-  cancel_first?: Array<{ deletion: ItemId; expires_at: Instant }>;
+   *  先撤回这一项可能通过，却让其余的再也撤不回（data-model 03-deletion「撤回与宽限期」）。每一项带它自己的 CancelLimit，算法与这一项的相同：限制它的可以是这一项不影响的行上的删除。只在详情里给；没有时不给。 */
+  cancel_first?: Array<{ deletion: ItemId; expires_at: Instant } & CancelLimit>;
   states: DeletionState[];
 }
 
@@ -2344,7 +2358,7 @@ interface DeleteParams extends WriteCommonParams {
 
 interface DeleteResult extends CommonResult {
   /** 删除 ID 与宽限期内的 deletion 事项是同一个对象。 */
-  deletion: {
+  deletion: CancelLimit & {   // 重发的回执按那时的情形给 CancelLimit
     id: ItemId; item_ver: ItemVer; expires_at: Instant;
     cancel_with: { op: "resolve"; id: ItemId; decision: "cancel" };
   };

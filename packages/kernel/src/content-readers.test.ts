@@ -157,7 +157,7 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
     },
     "pending/cancellable-until.ts": {
       why: "which of a slot's pending deletions touch given rows: their own `positions` (the `seq` of each entry, never a value) and the `target` of an item's event they point at (the item's ID), metadata both; a block a deletion lists has to count, as the refusal it foretells counts it (write/deletion-row.ts `executedOn`)",
-      readers: { cancellableUntil: 2 },
+      readers: { touching: 2, cancelLimits: 1, writtenSince: 1 },
     },
     "write/row-as-given.ts": {
       why: "whether any deletion's confirmation or cancellation before the read lists the row, to skip decoding the slot's deletions when none does (listedByDeletion): their `positions` (the `seq` of each entry), `results/<k>/target` (the row named) and the `event` of `restated/<k>`, never a value; looked up by `log_content`'s key for the deletion events `log_events` gives by type (rawContentOf), as deletionChanges reads them; a block a later deletion lists may be read, which only lets more rows through to the reading that hides it",
@@ -197,7 +197,7 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
     },
     "apply/deletion-version.ts": {
       why: "which rows a deletion or a cancellation touched, for a cancellation's `v` and a premise's mark: its `target`, `positions` and `results/<k>/target` (metadata)",
-      readers: { deletionMetadata: 1 },
+      readers: { deletionsMetadata: 1 },
     },
     "write/comparable-premise.ts": {
       why: "whether a block that gave a value a premise saw, or the revoke that left none there, is cleared: addresses and `removed_by` only, never a body",

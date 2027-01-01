@@ -2707,6 +2707,40 @@ describe("a deletion item's detail over MCP (05 §6 `pending_show`, #1136 D1)", 
     expect(detail("open")).toContain("deciding a deletion item needs saveslot.delete");
   });
 
+  it("another deletion of the row due first: until then, and which; carried out, or the row written since: no longer, why, and no way to cancel named", () => {
+    const other = `pi_${"B".repeat(16)}`;
+    const until = "2026-11-11T05:00:00.000Z";
+    const sooner = detail("open", {
+      decisions: ["cancel"],
+      cancellable_until: until,
+      cancellable_until_by: other,
+    });
+    expect(sooner).toContain(
+      `it can be cancelled until ${until}, unless a row it changes is written to`,
+    );
+    expect(sooner).toContain(
+      `  Another deletion of the same row (${other}) is carried out at ${until}, and this one can no longer be cancelled after it. To keep this content, cancel before that.`,
+    );
+    for (const [uncancellable, why] of [
+      [
+        { reason: "row_erased", deletion: other },
+        `: another deletion of the same row (${other}) was carried out`,
+      ],
+      [{ reason: "row_written", op: 61 }, ": #61 wrote to a row it changes"],
+      // A reason of a later version.
+      [{ reason: "something_else" }, ""],
+    ] as const) {
+      const text = detail("open", { uncancellable });
+      expect(text).toContain(
+        ` · it can no longer be cancelled${why}; what it deletes is erased at 2026-11-11T08:00:00.000Z`,
+      );
+      expect(text).not.toContain("pending_resolve");
+      expect(text).not.toContain("can be cancelled until");
+      expect(text).not.toContain("needs saveslot.delete");
+      expect(text).not.toContain("something_else");
+    }
+  });
+
   it("the deletions to cancel before it: which, when each is due, and what may happen otherwise; nothing without them", () => {
     const more = {
       decisions: ["cancel"],
@@ -2719,6 +2753,15 @@ describe("a deletion item's detail over MCP (05 §6 `pending_show`, #1136 D1)", 
       `Deletions of the same or connected rows confirmed after this one: pi_${"C".repeat(16)} (due 2026-11-11T10:00:00.000Z), pi_${"B".repeat(16)} (due 2026-11-11T09:00:00.000Z). If the user wants those back too, cancel them first, in this order: cancelling this one first may leave them impossible to cancel`,
     );
     expect(detail("open", { decisions: ["cancel"] })).not.toContain("confirmed after this one");
+    // Each with its own limit, where it has one.
+    const [c, b] = more.cancel_first;
+    const limited = [
+      { ...c, uncancellable: { reason: "row_erased", deletion: `pi_${"D".repeat(16)}` } },
+      { ...b, cancellable_until: "2026-11-11T07:00:00.000Z" },
+    ];
+    expect(detail("open", { ...more, cancel_first: limited })).toContain(
+      `pi_${"C".repeat(16)} (due 2026-11-11T10:00:00.000Z, can no longer be cancelled), pi_${"B".repeat(16)} (due 2026-11-11T09:00:00.000Z, can be cancelled only until 2026-11-11T07:00:00.000Z).`,
+    );
   });
 });
 
