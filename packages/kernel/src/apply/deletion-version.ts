@@ -7,6 +7,7 @@
 import type { JsonValue, Seq } from "@fluxvita/saveslot-contract-core";
 import { CONTRIBUTION } from "../store/erased.ts";
 import type { ReadTx } from "../store/ports.ts";
+import { rawContentOf } from "../store/readable-content.ts";
 import { rebuildsOf, type SlotVersion, slotVersions } from "./shapes.ts";
 
 type Blocks = Readonly<Record<string, JsonValue>>;
@@ -25,12 +26,22 @@ const listsPremiseTime = (blocks: Blocks): boolean =>
  * `target`.
  */
 export async function deletionMetadata(tx: ReadTx, seq: Seq): Promise<Blocks> {
-  const r = await tx.query<{ path: string; body: string }>(
-    `SELECT path, body FROM log_content WHERE seq = $1 AND body IS NOT NULL
-     AND (path IN ('positions', 'target') OR path LIKE 'results/%/target')`,
-    [seq],
+  return (await deletionsMetadata(tx, [seq]))[0] as Blocks;
+}
+
+/** `deletionMetadata` of each of `seqs`, in their order, read at once. */
+export async function deletionsMetadata(tx: ReadTx, seqs: readonly Seq[]): Promise<Blocks[]> {
+  const r = await tx.query<{ seq: unknown; path: string; body: string }>(
+    `SELECT seq, path, body FROM ${rawContentOf(
+      "$1",
+      "x.path IN ('positions', 'target') OR x.path LIKE 'results/%/target'",
+    )} c WHERE body IS NOT NULL`,
+    [[...seqs]] as never,
   );
-  return Object.fromEntries(r.rows.map((x) => [x.path, JSON.parse(x.body)]));
+  const by = new Map<number, Record<string, JsonValue>>(seqs.map((x) => [x, {}]));
+  for (const x of r.rows)
+    (by.get(Number(x.seq)) as Record<string, JsonValue>)[x.path] = JSON.parse(x.body);
+  return seqs.map((x) => by.get(x) as Blocks);
 }
 
 /**
@@ -41,25 +52,41 @@ export async function rowsTouched(
   tx: ReadTx,
   events: readonly Blocks[],
 ): Promise<ReadonlyMap<string, string>> {
-  const rows = new Map<string, string>();
+  return new Map((await rowsTouchedByEach(tx, events)).flatMap((x) => [...x]));
+}
+
+/** `rowsTouched` of each of `events` by itself, in their order, read at once. */
+export async function rowsTouchedByEach(
+  tx: ReadTx,
+  events: readonly Blocks[],
+): Promise<ReadonlyMap<string, string>[]> {
   const seqs = new Set<Seq>();
-  for (const blocks of events) {
+  const each = events.map((blocks) => {
+    const rows = new Map<string, string>();
+    const own = new Set<Seq>();
     for (const x of (blocks["positions"] ?? []) as unknown as readonly { seq: Seq; path: string }[])
-      if (CONTRIBUTION.test(x.path)) seqs.add(x.seq);
+      if (CONTRIBUTION.test(x.path)) own.add(x.seq);
+    for (const x of own) seqs.add(x);
     for (const [path, t] of Object.entries(blocks))
       if (RESULT_TARGET.test(path)) {
         const x = t as unknown as { table: string; row?: string; entity?: string };
         rows.set((x.row ?? x.entity) as string, x.table);
       }
-  }
+    return { rows, own };
+  });
   if (seqs.size > 0) {
-    const r = await tx.query<{ target_table: string; target_row: string }>(
-      `SELECT DISTINCT target_table, target_row FROM log_events WHERE type = 'write.base' AND seq = ANY($1)`,
+    const r = await tx.query<{ seq: unknown; target_table: string; target_row: string }>(
+      `SELECT seq, target_table, target_row FROM log_events WHERE type = 'write.base' AND seq = ANY($1)`,
       [[...seqs]] as never,
     );
-    for (const x of r.rows) rows.set(x.target_row, x.target_table);
+    const at = new Map(r.rows.map((x) => [Number(x.seq), x]));
+    for (const { rows, own } of each)
+      for (const seq of own) {
+        const x = at.get(seq);
+        if (x !== undefined) rows.set(x.target_row, x.target_table);
+      }
   }
-  return rows;
+  return each.map((x) => x.rows);
 }
 
 /** The deletions by source pending at this point of the log that touched each row, by its ID. */

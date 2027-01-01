@@ -501,7 +501,7 @@ pi_9B… 待确认 · budgets 推广 · 抹掉已记录的变化点 · 已挂 3 
   未生效，当前值不变。可选：confirm / reject
 ```
 
-已确认的 `schema_change` 事项在迁移期间写进度："正在迁移到 v2：已完成 120 / 2300"（第一版没有进度，只写正在迁移到哪一版）。`deletion` 事项写它删除的总量与可撤回到何时（除非它改动的行又有写入），过了到期还没执行的（`overdue`）写明已逾期、会再试；随后每处的状态，与 `deletion_apply` 回执同一写法；已关闭的写怎样结束（到期执行或被撤回），到期执行的照 `deletion_apply` 回执一节再写一次 `external_key_resync` 的提醒。内容同 `saveslot deletion status`（[`06-cli.md`](06-cli.md) 5.3）。撤回不列成一般的可选处理：未决且这个连接能撤回时写"撤回会把删掉的东西放回来，只有用户要求时才做：pending_resolve pi_… cancel"；这个连接不能撤回时，照上文写明缺 `saveslot.delete`。带 `cancel_first` 时多写一行：按给出的次序写这些删除、各自何时到期，并说用户也要撤回它们时先撤回它们，因为先撤回这一项可能让它们不能再撤回。
+已确认的 `schema_change` 事项在迁移期间写进度："正在迁移到 v2：已完成 120 / 2300"（第一版没有进度，只写正在迁移到哪一版）。`deletion` 事项写它删除的总量与可撤回到何时（除非它改动的行又有写入；给了 `cancellable_until` 时写那个时刻，并写明到时执行的是哪一项删除、想留下内容要在那之前撤回，`deletion_preview`、`deletion_apply` 的回执与 `source_find` 同样写）；带 `uncancellable` 时写已不能撤回、原因（认识的才写）与内容何时被物理删除；过了到期还没执行的（`overdue`）写明已逾期、会再试；随后每处的状态，与 `deletion_apply` 回执同一写法；已关闭的写怎样结束（到期执行或被撤回），到期执行的照 `deletion_apply` 回执一节再写一次 `external_key_resync` 的提醒。内容同 `saveslot deletion status`（[`06-cli.md`](06-cli.md) 5.3）。撤回不列成一般的可选处理：未决且这个连接能撤回时写"撤回会把删掉的东西放回来，只有用户要求时才做：pending_resolve pi_… cancel"；这个连接不能撤回时，照上文写明缺 `saveslot.delete`。带 `cancel_first` 时多写一行：按给出的次序写这些删除、各自何时到期（给了更早的可撤回时刻或已不能撤回时一并写），并说用户也要撤回它们时先撤回它们，因为先撤回这一项可能让它们不能再撤回。
 
 **回执里的链接**：`record_write`、`record_undo`、`record_upsert`、`slot_create`、`slot_change` 的回执把结果里的 `link`（contract-types 5.1、5.3）单独写一行，紧跟第一行之后：`查看：https://view.example.com/slots/sl_…/tables/…/rows/r_…`。本机模式下结果里没有 `link`，而是 `path`（页面地址本身），这一行写成 `查看：saveslot open /slots/sl_…/tables/…/rows/r_…`（[`13-web-viewer/01-origins.md`](13-web-viewer/01-origins.md) §2）。两者都没有就没有这一行。
 

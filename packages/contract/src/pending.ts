@@ -352,8 +352,33 @@ export interface DeletionState {
   left?: Array<"write_ahead_log">;
 }
 
+/**
+ * 04-contract-types §4.8 `Uncancellable`: why a deletion still pending can no longer be cancelled.
+ * `row_erased`: `deletion` was carried out on one of its rows. `row_written`: operation `op` wrote to
+ * one after its confirmation. Later versions may give other reasons: read one not known as "it can no
+ * longer be cancelled".
+ */
+export type Uncancellable =
+  | { reason: "row_erased"; deletion: ItemId }
+  | { reason: "row_written"; op: Seq };
+
+/**
+ * 04-contract-types §4.8 `CancelLimit`: what limits cancelling a deletion besides its own grace
+ * period, as things stand when it is given.
+ */
+export interface CancelLimit {
+  /**
+   * Only when sooner than its own expiry: another deletion of one of its rows,
+   * `cancellable_until_by`, is carried out then, and this one can no longer be cancelled after it.
+   */
+  cancellable_until?: Instant;
+  cancellable_until_by?: ItemId;
+  /** It can no longer be cancelled, though still pending; `cancellable_until` is then not given. */
+  uncancellable?: Uncancellable;
+}
+
 /** 04-contract-types §4.8 `DeletionDetail`. */
-export interface DeletionDetail extends ItemBase {
+export interface DeletionDetail extends ItemBase, CancelLimit {
   type: "deletion";
   /** A whole slot's deletion gives no `deletion` item (09-event-format «Deleting a whole slot»). */
   kind: Exclude<DeletionKind, "slot">;
@@ -371,9 +396,10 @@ export interface DeletionDetail extends ItemBase {
   /**
    * The deletions to cancel before this one, the last confirmed first, with when each is carried
    * out, those to cancel before these included: cancelling this one first may leave them
-   * impossible to cancel. Details only; absent when there are none.
+   * impossible to cancel. Each with its own `CancelLimit`: another deletion of one of its rows can
+   * end sooner until when it can be cancelled. Details only; absent when there are none.
    */
-  cancel_first?: Array<{ deletion: ItemId; expires_at: Instant }>;
+  cancel_first?: Array<{ deletion: ItemId; expires_at: Instant } & CancelLimit>;
   states: DeletionState[];
 }
 

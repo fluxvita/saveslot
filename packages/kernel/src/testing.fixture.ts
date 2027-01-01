@@ -80,6 +80,8 @@ export { catalogOf } from "./ops/reconcile-log.ts";
 export { registerActors } from "./ops/register-actors.fixture.ts";
 export { ORDERS_TRIED, restoreOrderSearchForTests } from "./ops/restore-deletions.ts";
 // An item's entries as its events give them (tests check a detail against them).
+// What limits cancelling each deletion, for the plans of its reads (store-pglite cancel-limit-plan.test).
+export { cancelLimits } from "./pending/cancellable-until.ts";
 export { actorsNow, itemEntries } from "./pending/index.ts";
 // The pending deletions read once in a transaction that pins them (store-pglite
 // pending-targets-pin.test).

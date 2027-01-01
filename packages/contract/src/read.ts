@@ -53,7 +53,7 @@ import type {
   Ver,
 } from "./common.ts";
 import type { InputMarks, Marks, PremiseReason } from "./marks.ts";
-import type { Decision, ItemType, SourceLevel, TombstoneReason } from "./pending.ts";
+import type { CancelLimit, Decision, ItemType, SourceLevel, TombstoneReason } from "./pending.ts";
 import type { MigrationStatus, SchemaDocument, SlotPolicy } from "./schema.ts";
 import type {
   DerivedChange,
@@ -795,7 +795,7 @@ export interface SourcesParams extends CommonParams, PageParams {
 
 /** 04-contract-types §4.6 `SourceDeletion`: pending (in the grace period) or removed. */
 export type SourceDeletion =
-  | { state: "pending"; item: ItemId; expires_at: Instant }
+  | ({ state: "pending"; item: ItemId; expires_at: Instant } & CancelLimit)
   | { state: "removed"; at: Instant; reason: TombstoneReason };
 
 /** 04-contract-types §4.6 `SourcesListResult`: newest first (by `seq`). */

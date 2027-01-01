@@ -718,6 +718,7 @@ async function deletionPreview(
         binding: v.binding as unknown as DeletionBinding,
         ...(v.expired ? { expired: true } : {}),
         visibility: ctx.visibility,
+        now: ctx.now,
         ...(o.tenant.local === true ? { local: true } : {}),
       }),
     );
@@ -748,7 +749,11 @@ async function deletionPreview(
   const out = await previewDeletion(
     store,
     { sources: ids as string[] },
-    { visibility: ctx.visibility, ...(o.tenant.local === true ? { local: true } : {}) },
+    {
+      visibility: ctx.visibility,
+      now: ctx.now,
+      ...(o.tenant.local === true ? { local: true } : {}),
+    },
   );
   const signed = o.cursors.signConfirm(
     out.binding as unknown as Record<string, unknown>,

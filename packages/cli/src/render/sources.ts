@@ -11,6 +11,7 @@ import {
   type SourcesListResult,
   type TombstoneReason,
 } from "@fluxvita/saveslot-client";
+import { cancelWhen } from "./pending.ts";
 import { warningsAndNotices } from "./results.ts";
 import { code, handle, join, type Line, name, num, type Part, t, time, untrusted } from "./text.ts";
 import { actorOf, arr, idOf, isObj, obj, op, type R, str, targetOf } from "./values.ts";
@@ -28,7 +29,7 @@ function deletionOf(d: unknown): Part[] | undefined {
   if (!isObj(d)) return undefined;
   const x = obj(d);
   if (x["state"] === "pending")
-    return t`pending deletion (${idOf(x["item"])}, can be cancelled until ${time(String(x["expires_at"] ?? ""))}, unless a row it changes is written to)`;
+    return t`pending deletion (${idOf(x["item"])}, ${cancelWhen(x, x["expires_at"])})`;
   const reason = x["reason"];
   const why =
     typeof reason === "string" && Object.hasOwn(REMOVED_WHY, reason)

@@ -38,6 +38,7 @@ import { createHash } from "node:crypto";
 import {
   type CompiledBaseTable,
   canonicalize,
+  type Instant,
   type JsonValue,
   type OpNumber,
   type PartitionId,
@@ -45,7 +46,7 @@ import {
   type TableId,
   type TenantId,
 } from "@fluxvita/saveslot-contract-core";
-import { deletionVersion } from "../apply/deletion-version.ts";
+import { deletionVersion, rowsTouched } from "../apply/deletion-version.ts";
 import { applyEvents, eventsOf } from "../apply/index.ts";
 import { lastTable, type NamedTable, slotVersions, tableNaming } from "../apply/shapes.ts";
 import { encodeDeletion } from "../delete/index.ts";
@@ -53,6 +54,7 @@ import type { DerivedWrite } from "../derive/index.ts";
 import type { NewEvent } from "../log/build.ts";
 import { type CallEffect, noteEffect } from "../log/effect.ts";
 import { appendOperation, continueOperation, readEvents, readTail } from "../log/log.ts";
+import { type CancelLimit, cancelLimit, limitByOthers } from "../pending/cancellable-until.ts";
 import {
   actorsNow,
   type Blocks,
@@ -238,7 +240,8 @@ const RECEIPT_ROWS = 200;
  */
 const RETAINED_METADATA = ["event_headers", "row_existence", "actors_and_intents"] as const;
 
-export interface DeletionPreview {
+/** `cancellable_until` and `_by`: where another deletion is carried out sooner, `now` given. */
+export interface DeletionPreview extends Omit<CancelLimit, "uncancellable"> {
   readonly slot: string;
   readonly kind: "privacy";
   readonly totals: { readonly sources: number; readonly rows: number; readonly derived: number };
@@ -323,7 +326,7 @@ export interface PreviewOutcome {
 export interface DeletionReceipt
   extends Omit<DeletionPreview, "slot" | "rows" | "total" | "now_awaiting"> {
   readonly now_awaiting: readonly NowAwaitingOpened[];
-  readonly deletion: {
+  readonly deletion: CancelLimit & {
     readonly id: string;
     readonly item_ver: string;
     readonly expires_at: string;
@@ -572,6 +575,8 @@ async function outcomeOf(
   tx: ReadTx,
   plan: DeletionPlan,
   local: boolean | undefined,
+  /** The preview's instant: with it, until when the deletion could be cancelled if confirmed then. */
+  now: string | undefined,
 ): Promise<PreviewOutcome> {
   // The result names the slot as every result does (04-contract-types `DeletionPreviewResult`);
   // the binding keeps its ID.
@@ -590,6 +595,7 @@ async function outcomeOf(
           await notDeletedOf(tx, plan.sourceIds),
         ),
         slot: name,
+        ...(now === undefined ? {} : await limitIfConfirmed(tx, plan, now)),
       },
       local,
     ),
@@ -604,11 +610,21 @@ async function outcomeOf(
   };
 }
 
+/** What would limit cancelling `plan` if confirmed at `now`; no part of what its handle binds. */
+async function limitIfConfirmed(tx: ReadTx, plan: DeletionPlan, now: string): Promise<CancelLimit> {
+  const listed = await rowsTouched(tx, [{ positions: plan.positions as never }]);
+  return limitByOthers(tx, {
+    slot: plan.slot,
+    rows: [...listed.keys(), ...plan.rows.map((r) => r.id)],
+    dueAt: new Date(Date.parse(now) + GRACE_MS).toISOString() as Instant,
+  });
+}
+
 /** Previews a privacy deletion of `params.sources` (`s_…` IDs). */
 export async function previewDeletion(
   store: TenantStore,
   params: { readonly sources: readonly string[] },
-  o: { readonly visibility?: Visibility; readonly local?: boolean } = {},
+  o: { readonly visibility?: Visibility; readonly local?: boolean; readonly now?: string } = {},
 ): Promise<PreviewOutcome> {
   return withPlan(store, async (tx, derive) =>
     outcomeOf(
@@ -620,6 +636,7 @@ export async function previewDeletion(
         }),
       ),
       o.local,
+      o.now,
     ),
   );
 }
@@ -647,6 +664,7 @@ export async function repreviewDeletion(
     readonly visibility?: Visibility;
     /** Local mode (`local_deferred`). */
     readonly local?: boolean;
+    readonly now?: string;
   },
 ): Promise<PreviewOutcome> {
   return withPlan(store, async (tx, derive) => {
@@ -685,7 +703,7 @@ export async function repreviewDeletion(
         preview_refused: { code: e.code, ...(e.detail as Record<string, unknown>) },
       } as never);
     }
-    const now = await outcomeOf(tx, plan, input.local);
+    const now = await outcomeOf(tx, plan, input.local, input.now);
     if (plan.hash !== input.binding.hash || plan.slot !== input.binding.slot) {
       throw new WriteError("preview_outdated", "what the preview lists has changed", {
         preview: now.preview as unknown as JsonValue,
@@ -738,6 +756,8 @@ function receiptOf(
   opened: readonly string[] = [],
   /** The derived values the deletion changed, all of them (first receipt). */
   derived: readonly DerivedChange[] = [],
+  /** What limits cancelling it, as of now. */
+  limit: CancelLimit = {},
 ): DeletionReceipt {
   const { slot: _slot, rows, total: _total, now_awaiting, history_erased, ...rest } = preview;
   return {
@@ -745,6 +765,7 @@ function receiptOf(
       id: d.id,
       item_ver: itemVerOf(d.id, d.seq, d.rc),
       expires_at: d.dueAt,
+      ...limit,
       cancel_with: { op: "resolve", id: d.id, decision: "cancel" },
     },
     seq: d.seq,
@@ -1196,6 +1217,9 @@ export async function confirmDeletion(
               await deletionStatesOf(tx, statesInput),
               vers,
               true,
+              [],
+              [],
+              await cancelLimit(tx, was.id),
             ),
             now_awaiting: lists.now_awaiting.slice(0, LIST_LIMIT),
             now_awaiting_total: lists.now_awaiting.length,
@@ -1244,7 +1268,7 @@ export async function confirmDeletion(
         });
       }
       if (plan.hash !== input.binding.hash || plan.slot !== input.binding.slot) {
-        const fresh = await outcomeOf(tx, plan, input.local);
+        const fresh = await outcomeOf(tx, plan, input.local, ctx.now);
         throw outdated({
           preview: fresh.preview as unknown as JsonValue,
           binding: fresh.binding as unknown as JsonValue,
@@ -1311,6 +1335,7 @@ export async function confirmDeletion(
             plan.schema,
             (await readSlots(tx)).find((x) => x.slot === plan.slot)?.name ?? plan.slot,
           ),
+          await cancelLimit(tx, id),
         ),
         registered: { id, seq, dueAt, positions: plan.positions, sources: plan.sources, ids },
         effect: { effect: "appended", seq, restores: rc },
