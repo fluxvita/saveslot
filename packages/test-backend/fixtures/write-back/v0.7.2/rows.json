@@ -1,0 +1,23 @@
+{
+  "none": {
+    "on": {
+      "table": "home.t",
+      "row": "r_Q2DGRRHDAA2DYK7PEEAWMD0E79"
+    },
+    "cancelled": "pi_MQJ41F0F5AY0FQ94"
+  },
+  "event": {
+    "on": {
+      "table": "home.t",
+      "row": "r_9366XZGB3D9TBCT3DAFM64QXTF"
+    },
+    "cancelled": "pi_N7EAA3TZYX1GB2SR"
+  },
+  "state": {
+    "on": {
+      "table": "home.t",
+      "entity": "e_SG203QDW1QHKXT2BWR8NCPP55H"
+    },
+    "cancelled": "pi_V74JPB1ZKKX97QNQ"
+  }
+}

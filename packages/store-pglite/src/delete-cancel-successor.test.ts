@@ -1459,7 +1459,16 @@ describe("a refused cancellation names the row's later pending deletions to canc
             }
             const ids = others.map((x) => x.id);
             expect({ at, named: e.detail?.deletions }).toEqual({ at, named: ids });
-            expect(e.message.endsWith(FIRST(ids))).toBe(true);
+            // Then that it is still pending, when it is erased, and until when this can be tried: the
+            // earliest due time of those pending.
+            const due = new Map(
+              (await h.rows("SELECT id, due_at FROM deletions WHERE state = 'pending'")).map(
+                (x: Any) => [x.id as string, x.due_at as string],
+              ),
+            );
+            const until = [d.id, ...ids].map((x) => due.get(x) as string).sort()[0];
+            const ending = `${FIRST(ids)}. The deletion is still pending: what it deletes is erased at ${due.get(d.id)}. This can be tried until ${until}`;
+            expect(e.message.slice(-ending.length)).toBe(ending);
             for (const x of others)
               expect({ at, first: x.name, refused: await h.refused(x.id) }).toEqual({
                 at,
@@ -1481,6 +1490,27 @@ describe("a refused cancellation names the row's later pending deletions to canc
     );
   }
 });
+
+it.each([false, true])(
+  "until when cancelling another first can be tried: the deletion of another row that one touches counts, due first (03-deletion «Cancelling a deletion and the grace period»); carried out: %s",
+  async (out) => {
+    await h.history(false);
+    await h.history(false, false, " #2");
+    const z = await h.deleteAll(["nine early #2"], "Z");
+    const d = await h.deleteAll(["nine wide"], "d");
+    const x = await h.deleteAll(["five", "five #2"], "X");
+    const [due] = await h.rows("SELECT due_at FROM deletions WHERE id = $1", [z.id]);
+    const e: Any = await h.refused(d.id);
+    // Z touches no row of d, so it is not among the others; X cannot be cancelled once Z is carried out.
+    expect(e.uncancelled).toMatchObject({ cancellable_until: due?.due_at, others: [x.id] });
+    if (out) await h.carryOut(z.id);
+    expect((await h.refused(x.id))?.detail?.kind).toBe(
+      out ? "executed_deletion_on_row" : undefined,
+    );
+    expect((await h.refused(d.id)) === undefined).toBe(!out);
+  },
+  T,
+);
 
 it(
   "an earlier deletion cancelled first: one of the two left is refused for the other, and none is named (07-scope-v1 «Cancellations in this version»); that one cancelled, it goes through",
