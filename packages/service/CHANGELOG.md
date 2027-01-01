@@ -1,5 +1,31 @@
 # @fluxvita/saveslot-service
 
+## 0.7.3
+
+### Patch Changes
+
+- 213162f: Where several deletions touched one row, cancelling one of them could fail with an internal error, and the deletion was then carried out when due, though it was to be kept. It happened when what that deletion removed had been undone before, and the value it went back to had been given twice. It can now be cancelled, also where the deletions were confirmed with an earlier version and are still in their grace period.
+  
+  When a cancellation does not go through, for whatever reason, the error now says that the deletion is still pending and when what it deletes is erased (`uncancelled`). Where cancelling another deletion of the same row first may help, it names them and says until when this can be tried.
+- 312329a: On PostgreSQL, `saveslot server restore` on a tenant whose database is missing or empty, as before the backup is put back, ended in an uncaught error. It now says to put back the backup first, with exit code 5, and, where a restore has begun, that it must be the same backup.
+- 49c3b37: A deletion says until when it can really be cancelled. Once one deletion of a row is carried out, no other deletion of that row can be cancelled, but a later one was shown as cancellable until its own time. Its preview, its receipt, the details of its item and its source now also give the earlier time and the deletion carried out then (`cancellable_until`, `cancellable_until_by`). When a deletion still pending can no longer be cancelled, because that has happened or because a row it changes was written to, the details of its item say so and why (`uncancellable`) and no longer offer `cancel`. The deletions it says to cancel first (`cancel_first`) each say the same of themselves.
+- Updated dependencies [ae972cd]
+- Updated dependencies [213162f]
+- Updated dependencies [eb8f13c]
+- Updated dependencies [b01ef47]
+- Updated dependencies [33b2306]
+- Updated dependencies [843e346]
+- Updated dependencies [b01ef47]
+- Updated dependencies [a293aed]
+- Updated dependencies [d093e92]
+- Updated dependencies [b206874]
+- Updated dependencies [ebe2f90]
+- Updated dependencies [49c3b37]
+  - @fluxvita/saveslot-contract@0.7.3
+  - @fluxvita/saveslot-kernel@0.7.3
+  - @fluxvita/saveslot-artifact@0.7.3
+  - @fluxvita/saveslot-contract-core@0.7.3
+
 ## 0.7.2
 
 ### Patch Changes
