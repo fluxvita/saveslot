@@ -911,7 +911,7 @@ export async function appendCancellation(
   try {
     return await done(await appendOnce(tx, plan, d), 0);
   } catch (e) {
-    if (!(e instanceof RowChangesUnlisted)) throw e;
+    if (!(e instanceof RowChangesUnlisted)) throw e; (globalThis as any).process.stderr.write(`UNLISTED ${(e as Error).message}\n`);
     await back();
     try {
       const settledAgain = await settleFromLog(
@@ -1355,7 +1355,7 @@ export async function cancelDeletion(
         now: ctx.now,
         head: { ...key.block, ...(ctx.task !== null ? { task: ctx.task } : {}) },
       }).catch((e: unknown) => {
-        if (!(e instanceof RowChangesUnlisted)) throw e;
+        if (!(e instanceof RowChangesUnlisted)) throw e; (globalThis as any).process.stderr.write(`UNLISTED ${(e as Error).message}\n`);
         const refused = refuse(
           "row_changes_unlisted",
           "on a row that changes otherwise than the log gives",

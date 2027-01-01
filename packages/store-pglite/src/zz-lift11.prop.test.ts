@@ -10,7 +10,31 @@ const SAY = process.env["CI"] ? (x: string) => process.stderr.write(`${x}\n`) : 
 const DAYS = ["2026-10-01", "2026-10-10", "2026-10-20", "2026-11-01", "2026-11-10", "2026-11-20", "2026-12-01", "2026-12-15"];
 const step = fc.record({ kind: fc.constantFrom("w", "w", "w", "stale", "stale", "u", "r", "r", "revoke", "correct"), from: fc.nat(7), len: fc.nat(4), open: fc.boolean(), what: fc.nat(5), two: fc.nat(3), back: fc.nat(9), how: fc.nat(2), same: fc.nat(5), later: fc.nat(4) });
 const plan = fc.record({ head: fc.nat(7), h1: step, h2: step, h3: step, table: fc.constantFrom("plan", "plan", "plan", "line", "meal"), steps: fc.array(step, { minLength: 1, maxLength: 5 }), dels: fc.array(fc.array(fc.nat(99), { minLength: 1, maxLength: 2 }), { minLength: 2, maxLength: 3 }), bCand: fc.nat(2), ord: fc.nat(99) });
+// A conflict the executed deletion's write has no part in, yet the day it gives ends what was written.
+function spanCase(p: Any, n: number): Case | undefined {
+  const z = [p.h1, p.h2, p.h3, ...p.steps] as Any[]; const q = (i: number) => z[i % z.length] as Any;
+  const at = 3 + (p.head % 4); // the day A begins
+  const steps: Any[] = [{ w: "C", from: DAYS[0] }]; const labels = ["C"];
+  const put = (w: string, x: Any) => { steps.push({ w, ev: [w], ...x }); labels.push(w); };
+  const span = (x: Any, open: boolean) => { const from = x.from % at; return { from: DAYS[from], ...(open ? {} : { to: DAYS[Math.min(7, from + 1 + x.len)] }) }; };
+  if (q(0).two === 0) put("M", { set: { amount: "=M" }, ...span(q(0), q(0).open) });
+  put("A", { set: { amount: "=A" }, from: DAYS[at], ...(q(1).open || at > 5 ? {} : { to: DAYS[at + 1 + (q(1).len % (7 - at))] }) });
+  put("D", { set: { amount: "=D" }, ...span(q(1), false) });
+  put("X", { set: { amount: q(2).same === 0 ? "=C" : "=X" }, seen: "A", ...span(q(2), q(2).len > 0) });
+  const between = (w: string, x: Any) => put(w, { ...(x.kind === "correct" ? { intent: "correct" } : {}), set: { amount: ["=X", "=D", `=${w}`, `=${w}`, "=C", `=${w}`][x.same] }, ...(x.kind === "stale" ? { seen: ["A", "D", "X"][x.how] } : {}), ...(x.kind === "correct" ? {} : span(x, x.len > 0)) });
+  for (let i = 0; i < p.ord % 3; i++) between(`N${i}`, q(3 + i));
+  steps.push({ r: ["take_candidate", "take_previous", "take_candidate"][q(2).how], c: 0, as: "R" }); labels.push("R");
+  if (p.h3.later > 1) between("Z", p.h3);
+  if (p.h3.later === 4) { steps.push({ u: "Z", as: "U" }); labels.push("U"); }
+  const rest = labels.filter((l) => l !== "A");
+  const b = rest[(p.dels[0][0] as number) % rest.length] as string;
+  const dels: [string, string[]][] = [["A", ["A"]], ["B", [b]]];
+  if (p.dels.length > 2) { const e = rest.filter((l) => l !== b); dels.push(["E", [e[(p.dels[2][0] as number) % e.length] as string]]); }
+  const x = dels.map(([d]) => d).filter((d) => d !== "B").map((d) => `x${d}`);
+  return { name: `#${n}`, table: "plan", steps, dels: p.ord % 2 === 0 ? dels : [...dels].reverse(), any: { A: ["A"], E: labels, B: labels }, orders: [["cB", ...x], [...x, "cB"]] } as Any;
+}
 function caseOf(p: Any, n: number): Case | undefined {
+  if (process.env["GEN"] === "span") return spanCase(p, n);
   const steps: Any[] = []; const labels: string[] = []; const writes: string[] = []; const stale: string[] = [];
   const state = p.table === "plan";
   steps.push({ w: "C", ...(state ? { from: DAYS[0] } : {}), ...(p.table === "meal" ? { set: { on: DAYS[3], amount: "=C" } } : {}) });
@@ -47,6 +71,7 @@ it("probe", async () => {
   writeFileSync(OUT, ""); const sum: Any = {}; const shown: Any = {};
   const N = Number(process.env["N"] ?? 100); const seed = Number(process.env["SEED3"] ?? 1); const until = Date.now() + Number(process.env["MINUTES"] ?? 600) * 60_000;
   const all = fc.sample(plan, { numRuns: N, seed }).map((p, i) => caseOf(p, i)).filter((c) => c !== undefined) as Case[];
+  const only = process.env["ONLY"]?.split(","); if (only) { const keep = all.filter((c: Any) => only.includes(c.name.slice(1))); all.length = 0; all.push(...keep); for (const c of keep) process.stderr.write(`PLAN ${JSON.stringify(c)}\n`); }
   let done = 0;
   for (let i = 0; i < all.length && Date.now() < until; i += 20) {
     const part = all.slice(i, i + 20); done += part.length;
