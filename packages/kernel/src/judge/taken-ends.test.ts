@@ -140,8 +140,7 @@ describe.each([
     expect(landed(state.items)).toEqual([{ from: "2026-10-01", to: null }]);
   });
 
-  // Known: the evaluator takes every write before the undo for a giver. Remove `fails` with its fix.
-  it.fails("the reference evaluator has the same", () => {
+  it("the reference evaluator has the same", () => {
     const { final } = evaluateLog(STATE, [
       ...ops,
       { kind: "deletion", op: 120, id: "d", sources: ["S20"] },
