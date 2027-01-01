@@ -1,0 +1,8 @@
+{
+  "overlap": ["14 key"],
+  "rule-changed": ["10 key"],
+  "dropped": ["10 key"],
+  "decision": ["18 confirmation"],
+  "waiting": ["18 confirmation"],
+  "none": []
+}

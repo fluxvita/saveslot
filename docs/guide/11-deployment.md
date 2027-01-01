@@ -189,6 +189,7 @@ What can be done with the command line:
 | See who read what | `saveslot reads` |
 | Verify, replay comparison (the replay comparison is not provided yet in this version) | `saveslot verify`, `saveslot verify --replay` |
 | Values an earlier version left other than what the log gives: seen, and put right once confirmed | `saveslot verify --repair` |
+| Content that deletions of an earlier version left in the log (group keys of derived tables, hashes of decisions): how many and where, and cleared once confirmed, which cannot be undone | `saveslot verify --repair` |
 | Periods where a deletion let a choice made in a conflict cover another write: seen, to check | `saveslot verify --covered` |
 | Export (optionally encrypted with a passphrase), import into an empty account | `saveslot export`, `saveslot import` |
 

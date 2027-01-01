@@ -36,6 +36,7 @@ import { appendOperation, forgetRestores, readTail, recordedAt } from "../log/in
 import { loadRsql } from "../rules/index.ts";
 import type { AnchorStore, RestoreId } from "../store/anchor.ts";
 import type { TenantStore } from "../store/ports.ts";
+import { leftInTenant } from "./clear-left.ts";
 import {
   ConnectionStateError,
   catchUpConnectionState,
@@ -49,6 +50,7 @@ import { OpsError, RestoreRefusal } from "./errors.ts";
 import { restoredHighWater } from "./high-water.ts";
 import { newNodeId, randomCrockford } from "./ids.ts";
 import {
+  clearingsAmong,
   type DeletionsReapplied,
   heldBeforehand,
   type LeftOutListener,
@@ -167,6 +169,18 @@ export interface RestoreResult {
   readonly reapplied: ReappliedState;
   /** What this call made up of the deletion registry (step 4); nothing on a done restore. */
   readonly deletions: DeletionsReapplied;
+  /**
+   * How many blocks deletions of earlier versions left are in the restored log, which a clearing
+   * after the backup may have cleared before (03-deletion «Clearing what earlier versions left»);
+   * `failed`: could not be worked out. The restore stands either way.
+   */
+  readonly leftBlocks: number | "failed";
+  /**
+   * How many clearings of what earlier versions left (`clearingsAmong`) have nothing in the restored
+   * log yet: the backup is from before what they cleared. A later backup restored is cleared again.
+   * `failed`: the register could not be read. The restore stands either way.
+   */
+  readonly clearingsAbsent: number | "failed";
 }
 
 const NOTHING_REAPPLIED: DeletionsReapplied = {
@@ -206,7 +220,22 @@ export async function restoreTenant(o: RestoreInput): Promise<RestoreResult> {
   // Not known until the marker is read.
   const progress = { beforeWriting: false };
   try {
-    return await runFlow(o, progress);
+    const r = await runFlow(o, progress);
+    const left = await leftInTenant(o.store).catch(() => undefined);
+    // The restore is done by now: what only tells of it does not make it a failed one.
+    const entries = await o.anchor.read(o.tenant).then(
+      (a) => a.deletions,
+      () => undefined,
+    );
+    const clearings = clearingsAmong(entries ?? []);
+    const absent = entries?.filter(
+      (e) => clearings.has(e.deletion) && e.absentAtRestore === r.restoreCount,
+    );
+    return {
+      ...r,
+      leftBlocks: left?.length ?? "failed",
+      clearingsAbsent: absent?.length ?? "failed",
+    };
   } catch (e) {
     if (e instanceof RestoreRefusal) e.beforeWriting = progress.beforeWriting;
     throw e;
@@ -217,7 +246,7 @@ export async function restoreTenant(o: RestoreInput): Promise<RestoreResult> {
 async function runFlow(
   o: RestoreInput,
   progress: { beforeWriting: boolean },
-): Promise<RestoreResult> {
+): Promise<Omit<RestoreResult, "leftBlocks" | "clearingsAbsent">> {
   // Carrying out a deletion again, or replaying, refreshes derived tables: their rules are
   // evaluated, and a host calls this without having opened the tenant to serve.
   await loadRsql();

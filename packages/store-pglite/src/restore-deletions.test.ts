@@ -40,6 +40,7 @@ import { queryInTx } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { sourceIdsOf } from "../../kernel/src/ops/deleted-sources.ts";
 import { placesWith } from "../../kernel/src/ops/listed-events.ts";
+import { clearingsAmong } from "../../kernel/src/ops/restore-deletions.ts";
 import { STORAGE_FORMAT_VERSION } from "../../kernel/src/store/format-v1.ts";
 import { rowVer, versionOps } from "../../kernel/src/store/version-ops.ts";
 import { TEST_BACKEND } from "../../test-backend/src/index.fixture.ts";
@@ -3620,5 +3621,92 @@ describe("the groups by which an order is searched, where the register's lists a
       await replaysTheSame(store);
     },
     LONG,
+  );
+});
+
+it(
+  "the register not to be read once the restore is done: it stands, and what would be told of it is not known",
+  async () => {
+    await said("breakfast was 1");
+    const at = await backup();
+    const failing = (from: number) => {
+      let reads = 0;
+      const on = new Proxy(anchor, {
+        get(target, p) {
+          const fn = Reflect.get(target, p);
+          if (typeof fn !== "function") return fn;
+          return async (...args: unknown[]) => {
+            if (p === "read" && ++reads >= from) throw new Error("the register cannot be read");
+            return fn.apply(target, args);
+          };
+        },
+      });
+      return { on, reads: () => reads };
+    };
+    const counted = failing(Number.POSITIVE_INFINITY);
+    expect((await restore(await putBack(at), counted.on)).clearingsAbsent).toBe(0);
+    // The last read is of a restore that is done.
+    const store = await putBack(at);
+    const r = await restore(store, failing(counted.reads()).on);
+    expect(r).toMatchObject({ clearingsAbsent: "failed", leftBlocks: 0 });
+    expect((await anchor.read(TENANT)).restoreInProgress).toBeUndefined();
+    await quietOpen(store);
+  },
+  T,
+);
+
+describe("no deletion a person made is taken for a clearing of what earlier versions left", () => {
+  const taken = async () => [...clearingsAmong((await anchor.read(TENANT)).deletions)];
+  const carriedOut = async (entry: DeletionEntry, on: TenantStore = live.store) => {
+    await executeDeletion(on, anchor, { tenant: TENANT, id: entry.deletion, now: LATER });
+  };
+
+  it(
+    "one source, several in one deletion, one withdrawn and deleted again: carried out, and made again by restores of every backup",
+    async () => {
+      const taker: number[] = [await backup()];
+      const a = await said("lunch was 45");
+      const b = await said("lunch was 50");
+      const c = await said("lunch was 55");
+      const d = await said("lunch was 60");
+      taker.push(await backup());
+      await carriedOut(await confirmed([a]));
+      taker.push(await backup());
+      await carriedOut(await confirmed([b, c]));
+      await withdrawn(await confirmed([d]));
+      taker.push(await backup());
+      await carriedOut(await confirmed([d]));
+      taker.push(await backup());
+      expect((await anchor.read(TENANT)).deletions).toHaveLength(4);
+      expect(await taken()).toEqual([]);
+      for (const upto of [...taker, ...taker.toReversed()]) {
+        const r = await restore(await putBack(upto));
+        expect(r.clearingsAbsent).toBe(0);
+        expect(await taken()).toEqual([]);
+      }
+    },
+    T,
+  );
+
+  it(
+    "two entries of one source, the register lost between them: neither is a clearing, and the combination is refused as before",
+    async () => {
+      const lunch = await said("lunch was 45");
+      const before = await backup();
+      const first = await confirmed([lunch]);
+      await carriedOut(first);
+      const after = await backup();
+      // The register lost, the backup of before put back, and the same source deleted once more.
+      anchor = openFileAnchorStore(join(dir, "anchor-new.json"));
+      const store = await putBack(before);
+      const second = await confirmed([lunch], store);
+      await carriedOut(second, store);
+      // The first log again: it has the first deletion, the register the second.
+      const again = await putBack(after);
+      await expect(restore(again)).rejects.toMatchObject({ code: "registry_log_impossible" });
+      await reconcileDeletionRegistry({ store: again, anchor, tenant: TENANT });
+      expect(await taken()).toEqual([]);
+    },
+    T,
   );
 });

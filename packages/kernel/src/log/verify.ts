@@ -93,6 +93,20 @@ export interface LogVerifyResult {
     | { readonly failed: true }
     | { readonly left: readonly LeftValue[]; readonly untold: readonly LeftValue[] };
   /**
+   * Blocks carried-out deletions of earlier versions had to clear and did not; not problems. Worked
+   * out by `log.verify` (../delete/left-blocks.ts `blocksLeftBehind`), `failed` as above.
+   */
+  readonly left_blocks:
+    | { readonly failed: true }
+    | {
+        readonly left: readonly {
+          readonly seq: Seq;
+          readonly path: string;
+          readonly kind: "group_key" | "decision";
+          readonly deletion: string;
+        }[];
+      };
+  /**
    * Values that read as something other than what the log gives; not problems of the log. Worked out
    * by `log.verify` (../ops/wrong-values.ts). `failed`: as for `left_in_entries`. `unchecked`: the
    * derived tables whose rule could not be evaluated on the data as it is.
@@ -149,7 +163,7 @@ export interface CoveredPeriodEntry {
 /** What the pure verifier gives: the result without the parts that need the store. */
 export type LogCheckResult = Omit<
   LogVerifyResult,
-  "left_in_entries" | "left_values" | "values" | "covered"
+  "left_in_entries" | "left_values" | "left_blocks" | "values" | "covered"
 >;
 
 /** One row of `log_events`, with the `target` block's stored text (null when absent or removed). */

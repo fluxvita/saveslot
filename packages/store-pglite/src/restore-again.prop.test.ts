@@ -35,6 +35,7 @@ import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
 import { propRuns } from "@fluxvita/saveslot-reference/testing";
 import fc from "fast-check";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
+import { clearingsAmong } from "../../kernel/src/ops/restore-deletions.ts";
 import { insertRows } from "./testing/copy-log.fixture.ts";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
 
@@ -245,6 +246,8 @@ async function run(todo: readonly Step[]): Promise<Reached> {
             .map((e) => e.deletion as string),
         );
         await restoreTenant({ store: live.store, anchor, tenant: TENANT, now: now() as never });
+        // No deletion here is a clearing of what an earlier version left.
+        expect([...clearingsAmong((await anchor.read(TENANT)).deletions)]).toEqual([]);
         await runDueDeletions(live.store, anchor, { tenant: TENANT, now: now() });
         const log = await sentences(live.store);
         const shown = new Set(await read(live.store));

@@ -56,6 +56,7 @@ export * from "./invitation-access.ts";
 export type { InvitationKind } from "./invitation-tables.ts";
 export * from "./invitations.ts";
 export { label } from "./label.ts";
+export * from "./left-check.ts";
 export * from "./linked-http.ts";
 export * from "./local-accounts.ts";
 export * from "./local-backup.ts";
