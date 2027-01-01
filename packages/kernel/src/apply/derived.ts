@@ -211,7 +211,9 @@ export function planDerived(
 
   // No group key to recompute with (09 §5.7, apply): the event carries none, and the block that
   // would give it was removed, or the mapping was cleared. Its group then has no content left in
-  // the state the log gives (a `key` block is listed only where a deletion emptied the group), so
+  // the state the log gives (the block that holds the mapping of a stored derived table is listed
+  // only where a deletion leaves the group without rows; one of a table dropped since is listed
+  // without asking, and no current version has its rows), so
   // the partition recomputes to no rows (readDerived), and what the event's content says of its
   // rows (`emptied`, the row it gave, `checksum`) rests on removed content and is not checked. The
   // deletion's own derived writes bring the partition to the result online (09 §4.5).
