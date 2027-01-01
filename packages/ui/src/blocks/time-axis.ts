@@ -47,6 +47,8 @@ export interface TimedRows {
   readonly smallestGap: number;
   /** Every step is as long as another: real distances and even spacing give the same picture. */
   readonly regular: boolean;
+  /** Dates of which each is the first of a month, and more than one: a row stands for its month. */
+  readonly monthly: boolean;
 }
 
 export function inOrderOfTime(
@@ -69,6 +71,8 @@ export function inOrderOfTime(
     sameTime: apart.length < gaps.length,
     smallestGap,
     regular: gaps.every((g) => g === smallestGap),
+    monthly:
+      kind === "date" && smallestGap > 0 && places.every((at) => new Date(at).getUTCDate() === 1),
   };
 }
 

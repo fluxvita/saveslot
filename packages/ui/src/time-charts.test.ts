@@ -33,6 +33,7 @@ function draw(
     readonly even?: boolean;
     readonly snug?: boolean;
     readonly width?: number;
+    readonly locale?: "en" | "zh-CN";
   } = {},
 ) {
   const block = {
@@ -55,7 +56,7 @@ function draw(
     plot,
     colMap,
     mode: "light",
-    locale: "en",
+    locale: o.locale ?? "en",
     width,
     narrow: false,
     even: o.even ?? false,
@@ -107,6 +108,52 @@ describe("a chart over dates", () => {
       expect(x("2026-12-05") - x("2026-12-02")).toBeCloseTo(3 * day, 3);
     },
   );
+
+  describe("of which each is the first of a month (12-artifacts/02-blocks «Months»)", () => {
+    const [nov, dec, jan] = [
+      ["2025-11-01", 1],
+      ["2025-12-01", 2],
+      ["2026-01-01", 3],
+    ] as const;
+    const feb = ["2026-02-01", 4] as const;
+
+    it.each(["line", "area", "scatter", "bar", "stacked_bar"] as const)(
+      "%s: the axis names the months, with the year where it crosses years",
+      (kind) => {
+        const named = (locale: "en" | "zh-CN", ...given: (readonly [string, number])[]) =>
+          draw(kind, rows(...given.map(([d, v]): [string, number] => [d, v])), { locale }).texts;
+        expect(named("en", jan, feb)).toEqual(expect.arrayContaining(["Jan", "Feb"]));
+        expect(named("zh-CN", jan, feb)).toEqual(expect.arrayContaining(["1月", "2月"]));
+        expect(named("en", nov, dec, jan)).toEqual(
+          expect.arrayContaining(["Nov 2025", "Dec 2025", "Jan 2026"]),
+        );
+        expect(named("zh-CN", nov, dec, jan)).toEqual(
+          expect.arrayContaining(["2025年11月", "2025年12月", "2026年1月"]),
+        );
+      },
+    );
+
+    it("evenly spaced bars are named the same, and hover gives the date", () => {
+      const { texts, tip } = draw("bar", rows(["2026-02-01", 4], ["2026-01-01", 3]), {
+        even: true,
+      });
+      expect(texts).toEqual(expect.arrayContaining(["Jan", "Feb"]));
+      expect(tip([0])).toBe("Jan 1\nv: 3");
+    });
+
+    it("a single date, one within a month, and instants are written as days", () => {
+      expect(draw("bar", rows(["2026-01-01", 3])).texts).toContain("01-01");
+      expect(draw("bar", rows(["2026-01-01", 3], ["2026-01-01", 4])).texts).toContain("01-01");
+      const mixed = rows(["2026-01-01", 3], ["2026-02-01", 4], ["2026-03-02", 5]);
+      expect(draw("line", mixed).texts).toEqual(
+        expect.arrayContaining(["01-01", "02-01", "03-02"]),
+      );
+      const instants = rows(["2026-01-01T00:00:00+08:00", 3], ["2026-02-01T00:00:00+08:00", 4]);
+      const { texts } = draw("line", instants, { type: "zoned_datetime" });
+      expect(texts).not.toContain("Jan");
+      expect(texts).not.toContain("Feb");
+    });
+  });
 
   it("is drawn from the earliest date on; hover, highlight and band stay with their rows", () => {
     const { series, tip, plot } = draw(

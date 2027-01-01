@@ -605,6 +605,19 @@ export function formatAxisDate(
   return str;
 }
 
+/** Names the month of a date (`YYYY-MM-DD`) on an axis of months, with its year where the axis crosses years. */
+export function formatAxisMonth(
+  dateKey: string,
+  locale: ViewerLocale,
+  includeYear: boolean,
+): string {
+  return new Intl.DateTimeFormat(locale === "en" ? "en-US" : "zh-CN", {
+    ...(includeYear ? { year: "numeric" } : {}),
+    month: "short",
+    timeZone: "UTC",
+  }).format(new Date(`${dateKey}T00:00:00Z`));
+}
+
 /** Formats an epoch-ms tick on a time axis (e.g. scatter with date/datetime X). */
 export function formatAxisTimestamp(
   ms: number,
