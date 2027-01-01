@@ -421,8 +421,8 @@ class Reference {
     // A mark can be since a write of the other field: the first version that differs from what was
     // seen, a constant filled in before it. It gives the word nothing (the decision record §3, the
     // second case of moving a mark to the deletion), nor the row's existence, which would count: the
-    // row is there on every day before it. One that does give it is a case in
-    // premises-pending-deletion.test.ts.
+    // word is required once the constant is filled in, so one giving the existence gives the word
+    // too (premises-pending-deletion.test.ts).
     if (w.word === null) return true;
     const [from, to] = this.#range(d, v);
     for (let n = Math.max(from, w.from); n < Math.min(to, w.to); n++) {

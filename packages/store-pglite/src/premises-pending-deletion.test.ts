@@ -519,6 +519,72 @@ describe("a field declared was dropped since: the mark stays", () => {
 
 describe("marks after cancellations", () => {
   it(
+    "a mark is never since a write that gave the row's existence and not the field declared: once a constant is filled in, such a write is refused",
+    async () => {
+      const t = await insert("things", {}, { valid_from: "2026-10-01", valid_to: NOVEMBER[0] });
+      const days = ["2026-10-10", "2026-10-20"] as const;
+      const alter = (set: Any, valid: readonly [string, string], ver: string) =>
+        send({
+          table: "things",
+          ...t.on,
+          ver,
+          intent: "update",
+          set,
+          valid_from: valid[0],
+          valid_to: valid[1],
+        });
+      // A change of the row before the switch: the constant is then a change of what was seen.
+      const m = await alter({ note: "n" }, days, t.ver);
+      const r: Any = await schemaDraft(s.store, ctx(), {
+        document: {
+          slot: "home",
+          base_version: 1,
+          timezone: "UTC",
+          tables: tables().map((x) =>
+            x.name === "things"
+              ? {
+                  ...x,
+                  fields: x.fields.map((y) =>
+                    y.name === "word" ? { ...y, required: true, backfill: { const: "k" } } : y,
+                  ),
+                }
+              : x,
+          ),
+        },
+      } as never);
+      if (r.outcome === "pending")
+        await resolve(s.store, ctx(), {
+          id: r.item.id,
+          decision: "confirm",
+          item_ver: r.item.item_ver,
+        } as never);
+      // A mark can be since a write of another field only where a constant was filled in before it
+      // (premises-under-deletion.prop.test.ts, "since a write of the other field"); the field is
+      // required by then, so a write on days the row was not there has to give it.
+      await expect(alter({ title: "u" }, NOVEMBER, m.ver)).rejects.toMatchObject({
+        code: "validation_failed",
+      });
+      const x = await alter({ title: "u", word: "b" }, NOVEMBER, m.ver);
+      const p = await insert(
+        "plans",
+        {},
+        on("things", t, t.ver, {
+          fields: ["word"],
+          valid_during: ["2026-10-15", NOVEMBER[1]],
+        }),
+      );
+      const was = await mark(p);
+      expect(was).toMatchObject({ state: "changed", since: x.op });
+      const d = await remove(p);
+      expect(await mark(p)).toEqual(was);
+      await cancel(d);
+      expect(await mark(p)).toEqual(was);
+      await same();
+    },
+    T,
+  );
+
+  it(
     "declared since a deletion was cancelled: its mark is since what still counts, and comes back",
     async () => {
       const t = await insert("items");
