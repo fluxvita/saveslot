@@ -287,11 +287,6 @@ class Reference {
     if (at === undefined || at <= d.seen || at > v) return d.seen;
     return this.#rowChanged(d.seen, at, this.#reaching ?? this.#live) ? d.seen : at;
   }
-  /** Whether a part of what `d` saw on its range at `v` had no word. */
-  sawEmpty(d: Declaration, v: number): boolean {
-    const seen = this.view(this.#seenBy(d, v), this.#live);
-    return this.#on(d, v, seen).some((x) => x.word === null);
-  }
   /** Whether `d` sees at `v` what it saw, and that can still be told. */
   #asSeen(d: Declaration, v: number, world: World): boolean {
     return this.#sameAsSeen(d, v, world) && this.#comparable(d, v);
@@ -848,12 +843,7 @@ const did = {
   switched: 0,
   deletedAfterFill: 0,
   cancelledAfterFill: 0,
-  /** Left where the kernel keeps a mark on a premise that saw an empty field (#2136). */
-  leftTo2136: 0,
 };
-
-/** A history left at the one difference that is #2136: counted, and printed. */
-class Known extends Error {}
 
 /** None for what this version refuses; anything else is thrown, and a refusal over a premise. */
 async function unlessRefused<X>(f: () => Promise<X>): Promise<X | undefined> {
@@ -1014,24 +1004,6 @@ async function history(
       reason: d.mark?.reason ?? null,
       since: d.mark?.since ?? null,
     }));
-    // https://github.com/fluxvita/saveslot/issues/2136: a premise that saw an empty field, as it was
-    // seen again, is left marked `deleted`. Only this, every other mark being as it has to be; the
-    // history ends here, for what would follow from the mark.
-    const known = ref.declarations.map((d, i) => {
-      const [is, be] = [marks[i], expected[i]];
-      return (
-        is?.op === d.op &&
-        is.state === "changed" &&
-        is.reason === "deleted" &&
-        be?.state === "current" &&
-        ref.sawEmpty(d, v)
-      );
-    });
-    if (known.includes(true)) {
-      const others = <X>(xs: readonly X[]) => xs.filter((_, i) => known[i] !== true);
-      expect(others(marks), what).toEqual(others(expected));
-      throw new Known(`${what}: ${JSON.stringify(marks)}, not ${JSON.stringify(expected)}`);
-    }
     expect(marks, what).toEqual(expected);
     expect(ref.currentHold(v), `${what}: a current one holds what was seen`).toBe(true);
     did.marked += marks.filter((x) => x.state === "changed").length;
@@ -1227,16 +1199,7 @@ it.each([
       await fc.assert(
         fc.asyncProperty(histories, async (steps) => {
           made++;
-          try {
-            await run(state, steps);
-          } catch (e) {
-            if (!(e instanceof Known)) throw e;
-            did.leftTo2136++;
-            // Not `console.log`, which shows nothing of a test that passes.
-            process.stderr.write(
-              `left to #2136 (${did.leftTo2136} of this test), ${e.message}: ${JSON.stringify(steps)}\n`,
-            );
-          }
+          await run(state, steps);
         }),
         {
           numRuns: runs,
@@ -1571,6 +1534,30 @@ it(
       ...[wrote("c"), wrote("b"), deletes(1), deletes(0), cancels(1), deletes(0)],
       ...[declares(2), cancels(0)],
     ]).then((marks) => expect(marks.at(-1)).toMatchObject({ state: "changed", reason: "deleted" })),
+  T,
+);
+
+// Found by the histories (seed 404513844). What the last declaration saw empty rests on no write that
+// left a word there.
+it(
+  "seen empty after deletions made again and cancelled",
+  () =>
+    run(false, [
+      { do: "write", word: "c", span: [0, 1], points: false },
+      { do: "write", word: "a", span: [0, 1], points: false },
+      { do: "delete", pick: [0], undo: false },
+      { do: "delete", pick: [0], undo: false },
+      { do: "cancel", pick: 0 },
+      { do: "delete", pick: [0], undo: false },
+      { do: "declare", span: [0, 1], given: true, back: 0 },
+      { do: "delete", pick: [0], undo: false },
+      { do: "cancel", pick: 0 },
+      { do: "delete", pick: [0], undo: false },
+      { do: "delete", pick: [0], undo: false },
+      { do: "cancel", pick: 0 },
+      { do: "wait", hours: 1 },
+      { do: "declare", span: [0, 1], given: false, back: 0 },
+    ]).then((marks) => expect(marks.at(-1)).toMatchObject({ state: "current" })),
   T,
 );
 

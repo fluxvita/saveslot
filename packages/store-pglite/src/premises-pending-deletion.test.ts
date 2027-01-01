@@ -89,7 +89,8 @@ const tables = (fields = ["word", "note", "memo"], without?: string) => {
       fields: [text("title", true), ...x.fields.map((y) => text(y))],
     }));
 };
-beforeEach(async () => {
+/** An empty store with the tables. */
+const fresh = async () => {
   await s.reset();
   clock = Date.UTC(2026, 10, 5, 8);
   dir = mkdtempSync(join(tmpdir(), "saveslot-premises-pending-"));
@@ -98,7 +99,8 @@ beforeEach(async () => {
   await schemaDraft(s.store, ctx(), {
     document: { slot: "home", base_version: null, timezone: "UTC", tables: tables() },
   } as never);
-}, T);
+};
+beforeEach(fresh, T);
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
 interface Written {
@@ -1057,4 +1059,81 @@ describe("marks after cancellations", () => {
       T,
     );
   });
+});
+
+// Three deletions of one row pending, the one in the middle cancelled: a write an undo went back on,
+// whose write-back another of them lists. The marks are those of the same history without it.
+describe.each(["items", "things"])("on %s", (table) => {
+  it.each([0, 1, 2, 3, 4, 5])(
+    "three deletions, in order %i, the second cancelled",
+    async (order) => {
+      const told = async (it: boolean) => {
+        const since = table === "things" ? { valid_from: "2026-10-01" } : {};
+        const t = await insert(table, { word: "quince" }, since);
+        const word = (w: string) =>
+          change(
+            table,
+            t,
+            { word: w },
+            table === "things" ? ["2026-10-01", "2026-12-01"] : undefined,
+          );
+        const plans: [string, Written][] = [];
+        const declare = async (name: string, ver: string) => {
+          plans.push([
+            name,
+            await insert(
+              "plans",
+              {},
+              on(table, t, ver, {
+                fields: ["word"],
+                ...(table === "things" ? { valid_during: NOVEMBER } : {}),
+              }),
+            ),
+          ]);
+        };
+        const first = await word("a");
+        await declare("saw a", first.ver);
+        const between = await word("b");
+        await declare("saw b", between.ver);
+        const undone = await word("c");
+        await declare("saw c", undone.ver);
+        const undo = await send({ table, ...t.on, ver: undone.ver, revert: { undo: undone.op } });
+        await declare("saw the undo", undo.ver);
+        const ops: Record<number, string> = {};
+        for (const [w, x] of Object.entries({ t, first, between, undone, undo })) ops[x.op] = w;
+        const all = { first, between, undone } as Record<string, Written>;
+        const names = [
+          ["first", "undone", "between"],
+          ["between", "undone", "first"],
+          ["undone", "first", "between"],
+          ["first", "between", "undone"],
+          ["between", "first", "undone"],
+          ["undone", "between", "first"],
+        ][order] as string[];
+        let gone: Any;
+        for (const [i, name] of names.entries()) {
+          if (i === 1 && !it) continue;
+          const d = await remove(all[name] as Written);
+          ops[d.seq] = `deletion of ${name}`;
+          if (i === 1) gone = d;
+        }
+        if (it) ops[await cancel(gone)] = "the cancellation";
+        await same();
+        const now: Any = await query(s.store, ctx(), { table, ...t.on } as never);
+        const out: Any = { word: now.rows[0].values.word };
+        for (const [name, p] of plans) {
+          const m = await mark(p);
+          out[name] =
+            `${m.state} ${m.reason} ${m.since === null ? null : (ops[m.since] ?? m.since)}`;
+        }
+        return out;
+      };
+      const withIt = await told(true);
+      rmSync(dir, { recursive: true, force: true });
+      await fresh();
+      const without = await told(false);
+      expect(withIt).toEqual(without);
+    },
+    T,
+  );
 });
