@@ -174,8 +174,8 @@ describe("rule 4's first exception at a cancellation (09 §5.9)", () => {
 // [11-01, 11-03); D_B (seq 30) deletes the write's contribution on f2; D_C, pending, lists D_A's
 // block without giving the item again. Cancelling D_B brings the item back, and its block last
 // given in the log is D_A's, which D_C lists: the cancellation restates it whatever its judgement,
-// whenever D_C was confirmed. Not when its block last given is one no pending deletion lists, nor
-// when the item does not come back (D_B does not take it away, or D_C takes it away too).
+// whenever D_C was confirmed, and whether D_B deletes the item or only drops it. Not when its block
+// last given is one no pending deletion lists, nor when D_C takes the item away too.
 function returningLog(opts: {
   dcSeq?: number;
   dbDeletes?: boolean;
@@ -271,8 +271,12 @@ describe("an item a cancellation brings back, its block last given listed by a p
     expect(returningWhenCancellingDB({ dcRestates: true })).toEqual([]);
   });
 
-  it("the deletion cancelled does not take the item away: it does not come back, not forced", () => {
-    expect(returningWhenCancellingDB({ dbDeletes: false })).toEqual([]);
+  it("the deletion cancelled does not delete the item itself: still one to restate, if it is there after it", () => {
+    // A write-back is taken away so: the deletion of the write it undoes drops it, and deletes no
+    // contribution of it. An item that was there when D_C was confirmed, D_C has given again itself
+    // (rule 2), so that its block last given is not the one listed; one not there after the
+    // cancellation is not restated (judge/restate.ts `restatements`, rule 3).
+    expect(returningWhenCancellingDB({ dbDeletes: false })).toEqual(["11/f2/0"]);
   });
 
   it("another pending deletion takes the item away too: it does not come back, not forced", () => {
