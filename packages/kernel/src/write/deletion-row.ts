@@ -134,7 +134,24 @@ export async function priorDeletions(tx: ReadTx, slot: string, before?: Seq): Pr
         ? (d.state as PriorDeletion["state"])
         : (ended.get(d.id) ?? ("pending" as const));
     const deleted: ReadonlySet<string> =
-      state === "pending" ? await takenBy(tx, slot, by.get(seq)) : new Set();
+      state === "pending"
+        ? await takenBy(tx, slot, by.get(seq))
+        : state === "executed" && (globalThis as any).__lift === 1
+          ? new Set(
+              ((by.get(seq)?.["positions"] ?? []) as { seq: number; path: string }[]).flatMap((x) => {
+                const m = /^sources\/([^/]+)\/\d+$/.exec(x.path);
+                return m === null ? [] : [`${x.seq}/${m[1]}`];
+              }),
+            )
+          : state === "executed" && (globalThis as any).__lift === 4
+            ? new Set([
+                ...(await takenBy(tx, slot, by.get(seq))),
+                ...((by.get(seq)?.["positions"] ?? []) as { seq: number; path: string }[]).flatMap((x) => {
+                  const m = /^(?:fields|sources)\/([^/]+)\/\d+$/.exec(x.path);
+                  return m === null ? [] : [`${x.seq}/${m[1]}`];
+                }),
+              ])
+            : new Set();
     deletions.push({ id: d.id, seq, state, deleted });
   }
   return { deletions, events };
@@ -300,7 +317,7 @@ export function rowInputs(
   // A deletion carried out on the row: refused before anything is decoded, as a block its
   // tombstone cleared can no longer be read.
   const executed = executedOn(events, prior);
-  if (executed !== undefined) {
+  if (executed !== undefined && (globalThis as any).__lift === undefined) {
     const t = executed.blocks["target"] as { deletion?: string } | undefined;
     return { kind: "executed_deletion_on_row", deletion: t?.deletion ?? "" };
   }
@@ -318,7 +335,48 @@ export function rowInputs(
     const later = new Set([...taken(true), ...(ctx.deleting ?? [])]);
     return { ...x, spared: new Set(taken(false).filter((k) => !later.has(k))) };
   });
-  const records = acrossSwitches(crossings, decodeRecords(ctx, own));
+  let read = own;
+  const only = (globalThis as any).__lift === 3;
+  const unread = (globalThis as any).__lift === 2 || only ? new Set<string>() : undefined;
+  if (unread !== undefined) {
+    // The contributions a carried-out deletion cleared, with no readable restatement since: gone.
+    const stateOfId = new Map(prior.deletions.map((d) => [d.id, d.state]));
+    const again = new Set<string>();
+    const cleared = new Set<string>();
+    for (const e of prior.events) {
+      const id = (e.blocks["target"] as { deletion?: string } | undefined)?.deletion ?? "";
+      // Its own revokes: their blocks that name what they rest on are metadata, and stay.
+      if (only && e.header.type === "deletion.confirmed" && stateOfId.get(id) === "executed") {
+        const src = new Set((e.blocks["target"] as { sources?: number[] }).sources ?? []);
+        for (const w of own)
+          if (w.header.type === "write.base" && [...((w.blocks["valid_sources"] ?? []) as number[]), ...((w.blocks["op_sources"] ?? []) as number[])].some((y) => src.has(y)))
+            cleared.add(`${w.header.seq}/existence`);
+      }
+      if (e.header.type === "deletion.confirmed" && stateOfId.get(id) === "executed")
+        for (const q of (e.blocks["positions"] ?? []) as { seq: number; path: string }[]) {
+          const m = (only ? /^(?:fields|sources)\/([^/]+)\/\d+$/ : /^(?:fields|sources|span)\/([^/]+)\/\d+$/).exec(q.path);
+          if (m !== null) cleared.add(`${q.seq}/${m[1]}`);
+        }
+      if (e.header.type === "deletion.executed") continue;
+      if (e.header.type === "deletion.confirmed" && (stateOfId.get(id) === "cancelled" || id === cancelling)) continue;
+      for (const { restatement: x } of restatementBlocks(ctx, e.blocks)) again.add(`${x.item.event}/${x.item.target}`);
+    }
+    read = own.map((e) =>
+      e.header.type !== "write.base"
+        ? e
+        : {
+            ...e,
+            blocks: Object.fromEntries(
+              Object.entries(e.blocks).filter(([path]) => {
+                const m = /^(?:(?:fields|sources|span|literal)\/([^/]+)|(existence))\/\d+$/.exec(path);
+                const et = `${e.header.seq}/${m?.[1] ?? m?.[2]}`;
+                return m === null || !cleared.has(et) || again.has(et);
+              }),
+            ),
+          },
+    );
+  }
+  const records = acrossSwitches(crossings, decodeRecords(ctx, read, (globalThis as any).__lift === 4 ? new Set<string>() : unread));
   const eventAt = new Map(prior.events.map((e) => [e.header.seq as number, e]));
   // A value an event gave, as the tables have it: converted by every switch after that event. Where
   // a release that did not convert gave it (`givenIn`), it so differs from what the replay works
@@ -367,7 +425,7 @@ export function rowInputs(
   const pending = prior.deletions.filter((d) => stateOf(d) === "pending");
   // Of this row only: with none, the row needs no replay for deletions pending on other rows.
   const ofRow = (et: string) => rowSeqs.has(Number(et.slice(0, et.indexOf("/"))));
-  const pendingBefore = new Set(pending.flatMap((d) => [...d.deleted].filter(ofRow)));
+  const pendingBefore = new Set([...pending, ...prior.deletions.filter((d) => d.state === "executed")].flatMap((d) => [...d.deleted].filter(ofRow)));
   const idOf = (r: DeletionRecord) => r.id;
   // With a deletion being cancelled, the restatements the other pending deletions list do not
   // become readable again (09 §5.9 `deletion.cancelled`): they are cleared when those are carried
