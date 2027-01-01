@@ -57,7 +57,7 @@ export async function settlesFromLog(live: PgliteTenantStore): Promise<void> {
               await tx.query(`DELETE FROM ${x} WHERE row_id = $1`, [row.rowId]);
             await tx.query("DELETE FROM entity_keys WHERE entity_id = $1", [row.rowId]);
           }
-        await settleFromLog(tx, slot, rows, true);
+        await settleFromLog(tx, slot, rows, "all");
         const after = await held(tx, tables);
         await tx.query("ROLLBACK TO SAVEPOINT from_log");
         await tx.query("RELEASE SAVEPOINT from_log");

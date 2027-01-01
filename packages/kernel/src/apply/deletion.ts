@@ -1124,14 +1124,15 @@ const speaks = (c: Cell | OpenCell) =>
  * `by`: the definition it was settled by last, at operation `op` of intent `intent`. `damaged`: its
  * open cells are not what the log gives, by that definition or another they may be settled by
  * (`before`): empty cells no item gives aside. The row count is left as it is: what was lost of the
- * row was not taken off it.
+ * row was not taken off it. `short`: its business table has another number of rows of it than the
+ * log gives.
  */
 export function planRowFromLog(
   seq: Seq,
   row: DeletionRow,
   listed: ReadonlySet<string>,
   last: { readonly by: CompiledBaseTable; readonly op: Seq; readonly intent: string },
-): { readonly damaged: boolean; readonly changes: readonly Change[] } {
+): { readonly damaged: boolean; readonly short: boolean; readonly changes: readonly Change[] } {
   const after = itemsAfter(seq, row, new Map(), listed);
   const items = registered(row, after.items);
   const by = (t: CompiledBaseTable) =>
@@ -1162,7 +1163,13 @@ export function planRowFromLog(
       (c) => c.kind !== "counts_add",
     ),
   ];
-  return { damaged: !may.some(isOpen), changes };
+  const settledBy = may.filter(isOpen);
+  const miscounts = (t: CompiledBaseTable) => by(t).changes.some((c) => c.kind === "counts_add");
+  return {
+    damaged: settledBy.length === 0,
+    short: (settledBy.length === 0 ? [last.by] : settledBy).every(miscounts),
+    changes,
+  };
 }
 
 /**

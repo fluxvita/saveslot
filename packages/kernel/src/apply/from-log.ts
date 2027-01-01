@@ -53,6 +53,11 @@ interface Settler {
 export interface RowFromLog extends RowOf {
   /** Its open cells are not what the log gives. */
   readonly damaged: boolean;
+  /**
+   * Its rows of the business table or its first creation are not: some are lost. An event that
+   * settles the row puts the rows back and counts them as new ones, and nothing stops it.
+   */
+  readonly lost: boolean;
   readonly seq: Seq;
   readonly row: DeletionRow;
   readonly listed: ReadonlySet<string>;
@@ -105,11 +110,13 @@ export async function rowsFromLog(
   for (const given of read.rows) {
     const settlers = await settlersOf(tx, slot, versions, given, seq);
     const row = asLeft(given, settlers);
-    const { damaged } = planRowFromLog(seq, row, read.listed, lastOf({ settlers }));
+    const { damaged, short } = planRowFromLog(seq, row, read.listed, lastOf({ settlers }));
+    const lost = short || (row.origin === null && (await originOf(tx, slot, row)) !== undefined);
     out.push({
       table: row.table.id,
       id: row.rowId,
       damaged,
+      lost,
       seq,
       row,
       listed: read.listed,
@@ -203,14 +210,55 @@ const INTENT: Readonly<Record<string, string>> = {
   "values.resettled": "values_repair",
 };
 
-/** Puts the damaged rows of `rows` back to what the log gives; how many there were. `all`: tests only. */
+/**
+ * Those of `rows` that may have lost rows of the business table or their first creation, told from
+ * the tables alone, so that a store that is whole is not read from its log. Every row of the
+ * business table starts where an open cell with a value does (./settle.ts), so a lost one leaves
+ * such a cell without a row over its start. A row with no open cell has neither to lose.
+ */
+export async function maybeLost(
+  tx: ReadTx,
+  rows: readonly (RowOf & { readonly of: CompiledBaseTable })[],
+): Promise<RowOf[]> {
+  const byTable = new Map<string, (typeof rows)[number][]>();
+  for (const r of rows) byTable.set(r.table, [...(byTable.get(r.table) ?? []), r]);
+  const out: RowOf[] = [];
+  for (const [table, own] of byTable) {
+    const of = (own[0] as (typeof rows)[number]).of;
+    const { business, versions } = physical(of);
+    const over =
+      of.time.type === "state"
+        ? `b.entity_id = v.row_id
+           AND (b.valid_from IS NULL OR b.valid_from <= v.valid_from)
+           AND (b.valid_to IS NULL OR v.valid_from IS NULL OR v.valid_from < b.valid_to)`
+        : "b.row_id = v.row_id";
+    const found = await tx.query<{ id: string }>(
+      `SELECT DISTINCT v.row_id AS id FROM ${versions} v
+       WHERE v.row_id = ANY($1) AND v.rec_to IS NULL
+         AND (NOT EXISTS (SELECT 1 FROM row_origins o WHERE o.row_id = v.row_id)
+           OR (v.no_value IS NOT TRUE AND v.revoked IS NOT TRUE
+             AND NOT EXISTS (SELECT 1 FROM ${business} b WHERE ${over})))
+       ORDER BY 1`,
+      [own.map((r) => r.id)] as never,
+    );
+    out.push(...found.rows.map((x) => ({ table, id: x.id })));
+  }
+  return out;
+}
+
+/**
+ * Puts the rows of `rows` that are `which` (`either`: damaged or lost) back to what the log gives;
+ * how many there were. `all`: tests only.
+ */
 export async function settleFromLog(
   tx: Tx,
   slot: string,
   rows: readonly RowOf[],
-  all = false,
+  which: "lost" | "either" | "all",
 ): Promise<number> {
-  const damaged = (await rowsFromLog(tx, slot, rows)).filter((d) => all || d.damaged);
+  const damaged = (await rowsFromLog(tx, slot, rows)).filter(
+    (d) => which === "all" || d.lost || (which === "either" && d.damaged),
+  );
   for (const d of damaged) {
     const last = lastOf(d);
     const history = await historyOf(tx, slot, d);
@@ -219,7 +267,14 @@ export async function settleFromLog(
     const { changes } = planRowFromLog(d.seq, { ...d.row, ...held }, d.listed, last);
     for (const c of changes)
       await write(tx, d.seq, c.kind === "cells" ? await asOpened(tx, d, history, c) : c);
-    if (d.row.origin === null) await putOriginBack(tx, slot, d);
+    const origin = d.row.origin === null ? await originOf(tx, slot, d.row) : undefined;
+    if (origin !== undefined)
+      await write(tx, d.seq, {
+        kind: "row_origin",
+        row_id: d.id,
+        table_id: d.table,
+        seq: origin,
+      });
     if (keyedTable(d.row.table))
       await write(tx, d.seq, { kind: "entity_key", table: d.row.table, entity: d.id });
   }
@@ -429,9 +484,9 @@ async function asOpened(tx: Tx, d: RowFromLog, history: History, c: Cells): Prom
   return { ...c, rows };
 }
 
-/** The register's first creation of a row it has lost, as the log's events left it, in order. */
-async function putOriginBack(tx: Tx, slot: string, d: RowFromLog): Promise<void> {
-  const own = d.row.events.map((e) => e.seq);
+/** The register's first creation of `row`, as the log's events left it, in order; none where it has none. */
+async function originOf(tx: ReadTx, slot: string, row: DeletionRow): Promise<Seq | undefined> {
+  const own = row.events.map((e) => e.seq);
   const again = await tx.query<{ seq: unknown; body: string }>(
     `SELECT e.seq, c.body FROM log_events e JOIN log_content c ON c.seq = e.seq
      WHERE e.slot = $1 AND e.type IN ('deletion.confirmed', 'deletion.cancelled')
@@ -441,7 +496,7 @@ async function putOriginBack(tx: Tx, slot: string, d: RowFromLog): Promise<void>
     [slot, own] as never,
   );
   const said = [
-    ...d.row.events.flatMap((e) =>
+    ...row.events.flatMap((e) =>
       (e.blocks["target"] as { created?: boolean } | undefined)?.created === true
         ? [{ at: e.seq as number, event: e.seq, created: true }]
         : [],
@@ -458,11 +513,5 @@ async function putOriginBack(tx: Tx, slot: string, d: RowFromLog): Promise<void>
     if (here.some((x) => !x.created && x.event === origin)) origin = undefined;
     origin = here.find((x) => x.created)?.event ?? origin;
   }
-  if (origin === undefined) return;
-  await write(tx, d.seq, {
-    kind: "row_origin",
-    row_id: d.id,
-    table_id: d.table,
-    seq: origin,
-  });
+  return origin;
 }

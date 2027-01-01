@@ -96,6 +96,13 @@ const DAMAGES: Record<string, readonly string[]> = {
      WHERE rec_to IS NULL`,
   ],
   "its row lost": ["DELETE FROM t_t1_v1"],
+  "its first creation lost": ["DELETE FROM row_origins"],
+  "its row and first creation lost": ["DELETE FROM t_t1_v1", "DELETE FROM row_origins"],
+  "its row lost, and the open cells of the note": [
+    "DELETE FROM t_t1_v1",
+    `DELETE FROM ${V} v WHERE rec_to IS NULL AND field_id = (SELECT max(field_id) FROM ${V})`,
+  ],
+  "one of its rows lost": ["DELETE FROM t_t1_v1 WHERE ctid = (SELECT max(ctid) FROM t_t1_v1)"],
   "its sources lost": ["DELETE FROM base_sources"],
   "everything the tables hold of it lost": [
     `DELETE FROM ${V}`,
@@ -171,17 +178,9 @@ describe.each(["state", "event", "none"] as const)("on a table of kind %s", (kin
       expect(await states()).toEqual(["cancelled"]);
       expect(await held()).toEqual(await replayed());
       // The cells closed before are not put back: a comparison with a replay still tells that.
-      // Where only the business row was lost nothing stops: the row is written anew, and counted
-      // once more than it was taken off.
-      const own =
-        damage === "its row lost"
-          ? ["counts"]
-          : damage === "its sources lost"
-            ? []
-            : damage === "everything the tables hold of it lost"
-              ? ["t_t1_v1__ver"]
-              : [];
-      expect(await differing()).toEqual(own);
+      expect(await differing()).toEqual(
+        damage === "everything the tables hold of it lost" ? ["t_t1_v1__ver"] : [],
+      );
     },
     T,
   );

@@ -39,8 +39,8 @@ import type {
   TableId,
 } from "@fluxvita/saveslot-contract-core";
 import { deletionMetadata, deletionVersion, rowsTouched } from "../apply/deletion-version.ts";
-import { settleFromLog } from "../apply/from-log.ts";
-import { applyEvents, eventsOf, RowChangesUnlisted } from "../apply/index.ts";
+import { maybeLost, settleFromLog } from "../apply/from-log.ts";
+import { ApplyError, applyEvents, eventsOf, RowChangesUnlisted } from "../apply/index.ts";
 import { lastTable, slotVersions, tableNaming } from "../apply/shapes.ts";
 import { encodeCancellation } from "../delete/index.ts";
 import type { DerivedWrite } from "../derive/index.ts";
@@ -907,18 +907,35 @@ export async function appendCancellation(
     await tx.query("RELEASE SAVEPOINT cancellation");
     return { ...x, settledAgain };
   };
+  const touched = plan.rows.map((r) => ({ table: r.table.id, id: r.id }));
   await tx.query("SAVEPOINT cancellation");
   try {
-    return await done(await appendOnce(tx, plan, d), 0);
+    // Nothing stops it at a row whose rows of the business table or first creation were lost: it
+    // would write the row anew and count it once more.
+    const now = new Map(
+      plan.schema.tables.filter((t) => t.kind === "base").map((t) => [t.id as string, t]),
+    );
+    const suspect = await maybeLost(
+      tx,
+      touched.flatMap((r) => {
+        const of = now.get(r.table);
+        return of === undefined ? [] : [{ ...r, of }];
+      }),
+    );
+    let lost = 0;
+    try {
+      if (suspect.length > 0) lost = await settleFromLog(tx, plan.slot, suspect, "lost");
+    } catch (e) {
+      // One that cannot be put right must not keep the deletion from being cancelled.
+      if (!(e instanceof ApplyError)) throw e;
+      await back();
+    }
+    return await done(await appendOnce(tx, plan, d), lost);
   } catch (e) {
     if (!(e instanceof RowChangesUnlisted)) throw e;
     await back();
     try {
-      const settledAgain = await settleFromLog(
-        tx,
-        plan.slot,
-        plan.rows.map((r) => ({ table: r.table.id, id: r.id })),
-      );
+      const settledAgain = await settleFromLog(tx, plan.slot, touched, "either");
       if (settledAgain > 0) return await done(await appendOnce(tx, plan, d), settledAgain);
     } catch (again) {
       // The first error says what stopped it; why putting right did not help is its cause.
