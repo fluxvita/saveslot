@@ -491,8 +491,8 @@ export async function readPositionIndex(
       sources as never,
     ])
   ).rows.map((r) => Number(r.op));
-  const decisions = await readDecisionsCiting(tx, input.slot, srcSet);
-  const unused = await readHeadsCiting(tx, input.slot, srcSet);
+  const decisions = (await readDecisionsCiting(tx, input.slot, srcSet)).map((x) => x.at);
+  const unused = (await readHeadsCiting(tx, input.slot, srcSet)).map((x) => x.at);
   // The writes that took a premise's day from a row one of whose contributions goes or is restated.
   const changed = new Set([...deletedEvents, ...input.restated.map((r) => r.item.event)]);
   const changedRows = new Set(input.bases.filter((b) => changed.has(b.event)).map((b) => b.row));
@@ -681,6 +681,30 @@ export async function readPositionIndex(
   };
 }
 
+/** An operation whose metadata cites sources, by its head, and which of those asked for. */
+export interface Citing {
+  readonly at: Seq;
+  readonly sources: readonly Seq[];
+}
+
+const citing = (at: Seq, body: string, of: ReadonlySet<Seq>): Citing[] => {
+  const sources = (JSON.parse(body) as Seq[]).filter((s) => of.has(s));
+  return sources.length === 0 ? [] : [{ at, sources }];
+};
+
+/**
+ * The slot's operations that cite one of `sources` with no base write to say so: its decisions, and
+ * its writes with an op that changed nothing.
+ */
+export const readOperationsCiting = async (
+  tx: ReadTx,
+  slot: string,
+  sources: ReadonlySet<Seq>,
+): Promise<Citing[]> => [
+  ...(await readDecisionsCiting(tx, slot, sources)),
+  ...(await readHeadsCiting(tx, slot, sources)),
+];
+
 /**
  * The operations of the slot's decisions that cite one of `sources` (`op_sources` of
  * `item.resolved`, metadata). A decision after the source only: one cites what is there.
@@ -689,7 +713,7 @@ async function readDecisionsCiting(
   tx: ReadTx,
   slot: string,
   sources: ReadonlySet<Seq>,
-): Promise<Seq[]> {
+): Promise<Citing[]> {
   if (sources.size === 0) return [];
   const r = await tx.query<{ op: unknown; body: string }>(
     `SELECT e.op, c.body FROM log_events e JOIN log_content c ON c.seq = e.seq AND c.path = 'op_sources'
@@ -697,9 +721,7 @@ async function readDecisionsCiting(
      ORDER BY e.seq`,
     [slot, Math.min(...sources)],
   );
-  return r.rows
-    .filter((x) => (JSON.parse(x.body) as Seq[]).some((s) => sources.has(s)))
-    .map((x) => Number(x.op) as Seq);
+  return r.rows.flatMap((x) => citing(Number(x.op) as Seq, x.body, sources));
 }
 
 /**
@@ -711,7 +733,7 @@ async function readHeadsCiting(
   tx: ReadTx,
   slot: string,
   sources: ReadonlySet<Seq>,
-): Promise<Seq[]> {
+): Promise<Citing[]> {
   if (sources.size === 0) return [];
   const r = await tx.query<{ seq: unknown; body: string }>(
     `WITH heads AS MATERIALIZED (
@@ -724,9 +746,7 @@ async function readHeadsCiting(
      ORDER BY e.seq`,
     [slot, Math.min(...sources)],
   );
-  return r.rows
-    .filter((x) => (JSON.parse(x.body) as Seq[]).some((s) => sources.has(s)))
-    .map((x) => Number(x.seq) as Seq);
+  return r.rows.flatMap((x) => citing(Number(x.seq) as Seq, x.body, sources));
 }
 
 /**

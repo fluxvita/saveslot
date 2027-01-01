@@ -44,6 +44,7 @@
 import type { Instant, Seq } from "@fluxvita/saveslot-contract-core";
 import { decisionsDue } from "../apply/confirmation.ts";
 import { applyEvents, eventsOf } from "../apply/index.ts";
+import { readOperationsCiting } from "../delete/index.ts";
 import { appendOperation, readMetaBlocks, readTail } from "../log/log.ts";
 import { isMetaBlock } from "../log/verify.ts";
 import { loadRsql } from "../rules/index.ts";
@@ -1680,9 +1681,10 @@ export async function trialDeletions(o: {
 }
 
 /**
- * For each of `entries`, the `seq` of the writes of this log that cite a source it deletes. A write
- * may cite a sentence given long before: made after the entry's last confirmation, or on a timeline
- * none of its lists was made on, no list names it, and the confirmation made again touches its row.
+ * For each of `entries`, the `seq` of the writes of this log that cite a source it deletes, and the
+ * heads of the decisions and of the writes changing nothing that do. One may cite a sentence given
+ * long before: made after the entry's last confirmation, or on a timeline none of its lists was made
+ * on, no list names it, and the confirmation made again has positions in it.
  */
 async function citingSeqs(
   tx: ReadTx,
@@ -1696,8 +1698,22 @@ async function citingSeqs(
     "SELECT DISTINCT source_seq AS source, event_seq AS event FROM base_sources WHERE source_seq = ANY($1)",
     [seqs] as never,
   );
-  const by = Map.groupBy(r.rows, (x) => Number(x.source));
-  return of.map((xs) => xs.flatMap((x) => (by.get(x) ?? []).map((y) => Number(y.event))));
+  const by = new Map<number, number[]>();
+  const add = (source: number, at: number) => {
+    const has = by.get(source);
+    if (has === undefined) by.set(source, [at]);
+    else has.push(at);
+  };
+  for (const x of r.rows) add(Number(x.source), Number(x.event));
+  const ofSlot = Map.groupBy([...inLog.values()].flat(), (x) => x.slot);
+  for (const [slot, xs] of ofSlot)
+    for (const { at, sources } of await readOperationsCiting(
+      tx,
+      slot,
+      new Set(xs.map((x) => x.seq)),
+    ))
+      for (const source of sources) add(source, at);
+  return of.map((xs) => xs.flatMap((x) => by.get(x) ?? []));
 }
 
 /** The `tenant.restored` the restore will append, for the trial alone (rolled back with it). */

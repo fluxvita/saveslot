@@ -3497,18 +3497,20 @@ describe("the groups by which an order is searched, where the register's lists a
           )
         ).rows[0]?.source_id as string,
     );
-  /** The lunch `from` corrected on the live tenant; its sentence's source. */
-  const corrected = async (from: string, to: string) => {
+  /** The lunch of `amount`, as an op names it. */
+  const rowAt = async (amount: string) => {
     const r = (await query(live.store, ctx(), { table: "lunches" })) as unknown as {
       rows: { row: string; ver: string; values: { amount: string } }[];
     };
-    const row = r.rows.find((x) => x.values.amount === from);
+    const row = r.rows.find((x) => x.values.amount === amount);
+    return { table: "lunches", row: row?.row, ver: row?.ver };
+  };
+  /** The lunch `from` corrected on the live tenant; its sentence's source. */
+  const corrected = async (from: string, to: string) => {
     await write(live.store, ctx(), {
       sv: 1,
       evidence: [{ kind: "user_message", text: to }],
-      ops: [
-        { table: "lunches", intent: "correct", row: row?.row, ver: row?.ver, set: { amount: to } },
-      ],
+      ops: [{ ...(await rowAt(from)), intent: "correct", set: { amount: to } }],
     } as never);
     return sourceOf(live.store, to);
   };
@@ -3664,6 +3666,49 @@ describe("the groups by which an order is searched, where the register's lists a
         const store = await putBack(at);
         await restore(store);
         expect(await lunches(store)).toEqual([]);
+        await quietOpen(store);
+        await replaysTheSame(store);
+      },
+      LONG,
+    );
+
+    it(
+      "cited by an op that changes nothing, in one request with a write of another row: ordered with the one that meets that row",
+      async () => {
+        const before = await said("breakfast was 1");
+        await said("tea was 2");
+        const other = await said("lunch was 1");
+        const older = await backup();
+        // The first op has no base write: what it cites is in the head alone.
+        await write(live.store, ctx(), {
+          sv: 1,
+          ops: [
+            {
+              ...(await rowAt("tea was 2")),
+              intent: "update",
+              set: { amount: "tea was 2" },
+              evidence: [{ kind: "source_ref", id: before }],
+            },
+            {
+              ...(await rowAt("lunch was 1")),
+              intent: "correct",
+              set: { amount: "rather 50" },
+              evidence: [{ kind: "user_message", text: "rather fifty" }],
+            },
+          ],
+        } as never);
+        const at = await backup();
+        const on = await putBack(older);
+        await restore(on, anchor, NOW as never);
+        for (const d of [await confirmed([before], on), await confirmed([other], on)])
+          await executeDeletion(on, anchor, { tenant: TENANT, id: d.deletion, now: LATER });
+        await upTo(on);
+        const store = await putBack(at);
+        await restore(store);
+        expect((await lunches(store)).map((x) => JSON.stringify(x)).join()).not.toContain(
+          "lunch was 1",
+        );
+        expect((await states()).map((x) => x.state)).toEqual(["executed", "executed"]);
         await quietOpen(store);
         await replaysTheSame(store);
       },
