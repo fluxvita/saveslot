@@ -13,7 +13,7 @@ import {
   repairValues,
   restoreTenant,
 } from "@fluxvita/saveslot-kernel";
-import { filledRowsForTests, fillsNotFollowedForTests } from "@fluxvita/saveslot-kernel/testing";
+import { fillsNotFollowedForTests } from "@fluxvita/saveslot-kernel/testing";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { insertRows } from "./testing/copy-log.fixture.ts";
 import {
@@ -41,7 +41,7 @@ import {
   w,
 } from "./testing/filled-constants.fixture.ts";
 
-useFilledConstants(false);
+useFilledConstants();
 beforeAll(async () => {
   await loadRsql();
 }, T);
@@ -284,13 +284,14 @@ describe.each(["none", "event"] as const)("a table of kind %s", (kind: Kind) => 
   );
 
   it(
-    "the switch made between the preview and the confirmation: outdated where it filled a row to be deleted, the same deletion where not",
+    "the switch made between the preview and the confirmation: outdated, whether or not it filled a row to be deleted, and carried out once previewed again",
     async () => {
       await written(BY_OWNER);
       const [gone, both] = [await preview("goneword"), await preview("goneword", "keepword")];
       await filled(BY_OWNER);
-      await expect(confirm(both)).rejects.toMatchObject({ code: "preview_outdated" });
-      const d = await confirm(gone);
+      for (const before of [both, gone])
+        await expect(confirm(before)).rejects.toMatchObject({ code: "preview_outdated" });
+      const d = await confirm(await preview("goneword"));
       await end("executed", d.deletion.id);
       expect(await read()).toEqual([{ owner: "unset", n: "1" }]);
       await right();
@@ -308,12 +309,7 @@ describe.each(["none", "event"] as const)("a table of kind %s", (kind: Kind) => 
       await put("keepword", { amount: "a1", owner: "ann" });
       await asBefore(() => filled(TOP));
       expect(await read()).toContainEqual({ owner: null, n: "secret2" });
-      filledRowsForTests(true);
-      try {
-        await deleted();
-      } finally {
-        filledRowsForTests(false);
-      }
+      await deleted();
       expect(await read()).toEqual([{ owner: "ann", n: "a1" }]);
     },
     T,
@@ -574,17 +570,12 @@ describe.each(["none", "event"] as const)("a table of kind %s", (kind: Kind) => 
           ]),
         );
         expect(await read()).toContainEqual({ owner: null, n: "1", top: "secret2" });
-        filledRowsForTests(true);
-        try {
-          const { told } = await restoredAfter(async () => {
-            await corrected("a1");
-            const d = await confirm(await preview("goneword"));
-            await end("executed", d.deletion.id);
-          });
-          expect(told).toHaveLength(1);
-        } finally {
-          filledRowsForTests(false);
-        }
+        const { told } = await restoredAfter(async () => {
+          await corrected("a1");
+          const d = await confirm(await preview("goneword"));
+          await end("executed", d.deletion.id);
+        });
+        expect(told).toHaveLength(1);
         expect(await holding(["secret2", "goneword"])).toEqual([]);
         expect(await read()).toEqual([]);
         await same();

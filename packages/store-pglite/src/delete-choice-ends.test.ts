@@ -29,9 +29,7 @@ import {
   USER,
   useStores,
 } from "./testing/carried-value.fixture.ts";
-import { takeFilledRows } from "./testing/filled-rows-taken.fixture.ts";
 
-takeFilledRows();
 useStores();
 
 const day = (d: string) => `2026-${d}`;

@@ -13,7 +13,7 @@ import {
   repairValues,
   writeExport,
 } from "@fluxvita/saveslot-kernel";
-import { filledRowsForTests, fillsNotFollowedForTests } from "@fluxvita/saveslot-kernel/testing";
+import { fillsNotFollowedForTests } from "@fluxvita/saveslot-kernel/testing";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { bodyOf } from "./testing/export-file.fixture.ts";
 import {
@@ -48,13 +48,12 @@ vi.mock("../../kernel/src/pending/switch-block.ts", async (original) => {
   };
 });
 
-useFilledConstants(false);
+useFilledConstants();
 beforeAll(async () => {
   await loadRsql();
 }, T);
 afterEach(() => {
   fillsNotFollowedForTests(false);
-  filledRowsForTests(false);
   goesAhead.on = false;
 });
 
@@ -365,7 +364,6 @@ describe.each(["none", "event"] as const)("a table of kind %s", (kind) => {
       await one("goneword", { amount: "c", note: "x" });
       await draft([budget(REQUIRED, kind), rule]);
       fillsNotFollowedForTests(false);
-      filledRowsForTests(true);
       await gone();
       expect(await imported()).toEqual([]);
       expect(await reconciled()).toEqual({ passed: [], different: 0 });

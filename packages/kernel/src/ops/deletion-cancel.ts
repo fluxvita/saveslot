@@ -337,7 +337,7 @@ export async function planCancellation(
         reason: "inconsistent",
       });
     }
-    await refuseRowShapes(tx, table, id);
+    refuseRowShapes(table);
     const shape = replayShape(table, slotShapes);
     const isState = shape.kind === "state";
     const read: RowContext = {

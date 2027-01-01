@@ -885,7 +885,7 @@ For the shape of the error object, the fields each error code carries, and which
 | `confirmation_mismatch` | The bound content does not match when resolving an item; an `item_ver` obtained before a backup restore or an import; a pending `policy.set` or `connections.update` is carried out when the policy or the range is no longer the one recorded ([`13-web-viewer/08-reverification.md`](13-web-viewer/08-reverification.md) §3.1) |
 | `partially_shown` | A write replaces a `text` value longer than the limit up to which the surface shows values, with a value from the call, and the op does not carry `acknowledge: ["discard_unseen"]` (5.1) |
 | `item_closed` | The item has been resolved with a different decision, has been superseded, the grace period of a `deletion` has passed, or a whole-slot deletion is cancelled already and the log does not have the cancellation (resending the same decision is a replay and does not report an error); an operation that no longer waits for confirmation ([`13-web-viewer/08-reverification.md`](13-web-viewer/08-reverification.md) §4) |
-| `preview_outdated` | There is a write within the scope bound by the `dc_` later than the preview |
+| `preview_outdated` | There is a write within the scope bound by the `dc_` later than the preview, or the slot's schema has switched since |
 | `referenced`, `lease_expired` (later) | An evidence deletion is blocked by a reference; the extraction lease is invalid |
 
 ---

@@ -25,8 +25,6 @@
 //   candidate after (its new conflict item's candidate entry is not made yet)
 //   (./deletion-items.ts);
 // - `external_key`: the table has an external key (keys with deletion);
-// - `schema_const`: a schema switch filled a constant `backfill` into an affected row (the whole of it
-//   is written, and is reached by the tests alone: `filledRowsForTests`);
 // - `item_numbered_anew`: a restatement gives an (event, target) an item index it did not have
 //   (apply does not number items anew);
 // - `day_without_source`: on a row a switch filled a constant into, a day would stay in a block that
@@ -122,7 +120,6 @@ import { crossingsOf, withFills } from "../write/switched.ts";
 import { type NowOverridden, nowOverridden } from "./choice-covers.ts";
 import { type DaysInput, leftAt, type OtherDeletion, unsaidAt } from "./deletion-days.ts";
 import { type ItemEventsOut, itemEventsOf, itemsFromLog, type LogItem } from "./deletion-items.ts";
-import { refusedForConstant } from "./filled-rows.ts";
 import { gapsClosed, type RevertedTo, revertedTo } from "./reverted-to.ts";
 import { misreadFields, storedThere } from "./wrong-rows.ts";
 
@@ -132,7 +129,6 @@ export type RefusedKind =
   | "executed_deletion_on_row"
   | "referenced_revoke_awaiting"
   | "external_key"
-  | "schema_const"
   | "item_numbered_anew"
   | "pending_items_touched"
   | "items_restored"
@@ -210,6 +206,11 @@ export interface RemovesOthersNow {
 
 /** The affected set, canonical: what the impact summary's hash is of. */
 export interface AffectedSet {
+  /**
+   * The slot's schema version: a switch may fill a constant into a row, or change what the plan does
+   * to a field, without an event of the row's own, so each voids a preview of before it.
+   */
+  readonly sv: number;
   readonly rows: readonly { readonly table: string; readonly id: string; readonly last: Seq }[];
   readonly sources: readonly { readonly seq: Seq; readonly state: string }[];
   /** The pending items on the affected rows, with their versions and how they stand. */
@@ -279,18 +280,19 @@ export interface DeletionPlan {
 }
 
 /** The impact summary's hash: SHA-256 over the JCS of the affected set. */
-export const affectedHash = (a: AffectedSet): string =>
+export const affectedHash = (a: Partial<AffectedSet>): string =>
   createHash("sha256")
     .update(canonicalize(a as unknown as JsonValue))
     .digest("hex");
 
 /**
  * The hash the log keeps of the impact summary (09 §5.9 `summary`): of the affected set without the
- * derived groups, whose keys and checksums come from content. The block stays when the deletion is
+ * derived groups, whose keys and checksums come from content, and the schema version, which only
+ * tells whether a preview still holds. The block stays when the deletion is
  * cancelled, and content deleted later could be guessed from a hash that covers them. What is left
  * is IDs, event numbers, versions and states.
  */
-export const recordedHash = ({ derived: _, ...a }: AffectedSet): string => affectedHash(a);
+export const recordedHash = ({ derived: _, sv: _sv, ...a }: AffectedSet): string => affectedHash(a);
 
 /**
  * The sources by their external IDs: one slot, none deleted or pending deletion, all in a slot the
@@ -1090,19 +1092,12 @@ async function writeBacksResting(
 }
 
 /**
- * The shapes of an affected row this version refuses before replaying it (see the file's head):
- * `external_key`, `schema_const`. A cancellation refuses the same.
+ * The shape of an affected row this version refuses before replaying it (see the file's head):
+ * `external_key`. A cancellation refuses the same.
  */
-export async function refuseRowShapes(
-  tx: ReadTx,
-  table: CompiledBaseTable,
-  id: string,
-): Promise<void> {
+export function refuseRowShapes(table: CompiledBaseTable): void {
   if (table.external_key !== undefined) {
     throw refuse("external_key", "on a table with an external key", { table: table.id });
-  }
-  if (await refusedForConstant(tx, id)) {
-    throw refuse("schema_const", "on a row holding a schema constant", { row: id });
   }
 }
 
@@ -1201,7 +1196,7 @@ export async function planDeletionOf(
         reason: "inconsistent",
       });
     }
-    await refuseRowShapes(tx, table, id);
+    refuseRowShapes(table);
     // From when on the table may be referred to, by every version the slot has had: the replay
     // refuses a revoke a candidate or a no-op when written since then that takes effect
     // (`revoke_conflict_cleared`, `revoke_noop_now_effective`).
@@ -1677,6 +1672,7 @@ export async function planDeletionOf(
   const items = itemEvents(() => `pi_${String(++n).padStart(16, "0")}`);
 
   const affected: AffectedSet = {
+    sv: compiled.sv,
     rows: rows.map((r) => ({ table: r.table.id, id: r.id, last: r.last })),
     sources: seqs.map((seq) => ({ seq, state: states.get(seq) ?? "present" })),
     items: rows

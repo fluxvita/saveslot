@@ -22,7 +22,6 @@ import {
 import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
 import { constantsNamedForTests, registerActors } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, afterEach, beforeAll, beforeEach, expect } from "vitest";
-import { takeFilledRows } from "./filled-rows-taken.fixture.ts";
 import { listedOfOtherRows } from "./listed-rows.fixture.ts";
 import { replaysAsLive } from "./replays-as-live.fixture.ts";
 import { openReusable, type ReusableStore } from "./reusable-store.fixture.ts";
@@ -93,9 +92,9 @@ export const budget = (fields: readonly Op[], kind: Kind = "state") => ({
   ],
 });
 
-/** Submits a draft and confirms it where it waits. */
-export async function draft(tables: readonly Op[], drop: readonly string[] = []) {
-  const d: Any = await schemaDraft(s.store, ctx(), {
+/** Submits a draft, which may wait. */
+export const submit = (tables: readonly Op[], drop: readonly string[] = []): Promise<Any> =>
+  schemaDraft(s.store, ctx(), {
     document: {
       slot: "home",
       timezone: "UTC",
@@ -104,6 +103,9 @@ export async function draft(tables: readonly Op[], drop: readonly string[] = [])
       ...(drop.length > 0 ? { drop_tables: drop } : {}),
     },
   } as never);
+/** Submits a draft and confirms it where it waits. */
+export async function draft(tables: readonly Op[], drop: readonly string[] = []) {
+  const d = await submit(tables, drop);
   if (d.outcome === "pending")
     await resolve(s.store, ctx(), {
       id: d.item.id,
@@ -166,6 +168,7 @@ export const end = (how: "executed" | "cancelled", id: string): Promise<Any> =>
           request: { content: "cancel" },
         } as never,
       );
+
 /** An empty tenant in the store: before every test, and before every history of a property. */
 export const startOver = async (): Promise<void> => {
   await s.reset();
@@ -179,12 +182,9 @@ export const startOver = async (): Promise<void> => {
   await createTenant(s.store, ctx());
   await registerActors(s.store, [A, B]);
 };
-/**
- * The stores and the tenant, for a file of these tests: call it once, at the top. Deleting from the
- * rows a switch filled is let through, unless the file is about its refusal.
- */
-export function useFilledConstants(taken = true): void {
-  if (taken) takeFilledRows();
+
+/** The stores and the tenant, for a file of these tests: call it once, at the top. */
+export function useFilledConstants(): void {
   beforeAll(async () => {
     s = await openReusable("saveslot-delete-filled-");
     ra = await openReusable("saveslot-delete-filled-a-");
