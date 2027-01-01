@@ -155,7 +155,7 @@ describe.each(CASES)(
     );
 
     it(
-      "refused where a deletion carried out has touched the row: the values of then are not told",
+      "a deletion carried out has touched the row, the values of then are not told: the mark it has stays",
       async () => {
         await draft([budget([TITLE, field]), PLAN]);
         await start("we said one", "2026-10-01", { title: "t", ...was });
@@ -166,11 +166,67 @@ describe.each(CASES)(
         const d = await drop("planword");
         await say("we said two", { ...NOV, set: is }, await seenNow());
         await change();
-        await expect(end("cancelled", d.id)).rejects.toMatchObject({
-          detail: { reason: "not_implemented", kind: "premise", row: entity },
-        });
+        const held = await mark();
+        expect(held).toMatchObject({ state: "changed" });
+        await end("cancelled", d.id);
+        expect(await mark()).toEqual(held);
+        await same();
       },
       T,
     );
   },
+);
+
+it(
+  "not changed, but what it saw erased, its days listed by a deletion carried out before: since the cancellation",
+  async () => {
+    const fields = (scale: number) => [budget([TITLE, load(scale), text("memo")]), PLAN];
+    await draft(fields(2));
+    await start("we said one", "2026-10-01", { title: "t", load: "1.24" });
+    const over = { ...NOV, acknowledge: ["overwrite"] };
+    await say("we said two", { ...over, set: { load: "1.21" } });
+    await say("we said three", { ...over, set: { load: "1.24" } });
+    // Its days rest on two sources, each deleted by itself.
+    await w(
+      "",
+      [
+        {
+          table: "plan",
+          intent: "insert",
+          valid_from: "2026-01-01",
+          set: { goal: "g" },
+          premises: [
+            {
+              table: "budget",
+              entity,
+              ver,
+              fields: ["load"],
+              valid_during: ["2026-11-01", "2026-12-01"],
+            },
+          ],
+        },
+      ],
+      undefined,
+      ["planone", "plantwo"].map((x) => ({ kind: "user_message", text: x })),
+    );
+    const days = await drop("planone");
+    // The value is what the first write gave: none is moved, and what was seen is being deleted.
+    const seen = await drop("we said two", "we said three");
+    // About the whole time line already, it is not compared again.
+    const rest = await drop("plantwo");
+    const held = { state: "current", reason: null, since: null };
+    expect(await mark()).toEqual(held);
+    await end("executed", days.id);
+    await end("executed", seen.id);
+    await say("we said four", { ...NOV, set: { memo: "m" } }, await seenNow());
+    await draft(fields(1));
+    expect(await mark()).toEqual(held);
+    await end("cancelled", rest.id);
+    const [c] = await rows(
+      "SELECT max(op)::int AS op FROM log_events WHERE type = 'deletion.cancelled'",
+    );
+    expect(await mark()).toEqual({ state: "changed", reason: "deleted", since: c.op });
+    await same();
+  },
+  T,
 );
