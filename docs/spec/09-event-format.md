@@ -1560,7 +1560,7 @@ A head event. A privacy deletion is confirmed and enters the grace period. It ca
 |---|---|---|---|
 | `target` | metadata | see below | — |
 | `positions` | metadata | the content blocks to be emptied at expiry: `[{"seq": 26, "path": "text"}, {"seq": 27, "path": "fields/f3/0"}, {"seq": 42, "path": "summary"}]` (42 is this event itself: `summary` is listed in its own position list). An empty array for a whole-slot deletion | — |
-| `summary` | data | `{"hash": <hash>}`: the hash of the impact summary (the one the confirmation handle is bound to) | the content being deleted; it is listed in its own `positions`, and in those of every later per-source deletion of the slot |
+| `summary` | data | `{"hash": <hash>}`: the hash of the impact summary. The hash the confirmation handle is bound to also covers the derived groups this deletion writes (their keys and checksums); this one does not: the block stays when the deletion is cancelled, and content deleted later could otherwise be guessed by comparing candidate values with it | the content being deleted; it lists itself in `positions` |
 | `results/<k>/target` | metadata | one affected row or entity: `{"table": …, "row": …, "outcome": <enum>}` (a state table writes `entity`) | — |
 | `results/<k>/fields/<field ID>/<j>` | data | one segment of that field after the deletion, see below | the contribution that `carried` in the block refers to, plus the `deps` of the block |
 | `results/<k>/existence` | data | state table: all intervals without a value after the deletion, `{"gaps": [{"from": …, "to": …}], "deps": […]}`; `gaps` is an empty array when there is no interval without a value. When it must be given, see "Which to list" below | `deps`: the revokes that left these gaps, and the contributions that cut them short |
@@ -1673,12 +1673,9 @@ A state table also carries `valid` and `deps`:
 | backfill segments whose `deps` contain a deleted contribution (a restatement does not count, the exception to rule 1 of §3.5) | `backfill/*/*/*` of `schema.switched` |
 | items whose `carried` points to a contribution that is deleted or restated, whatever the result | `fields/*/*`, `sources/*/*` of a carried item (a carried item has no `literal` block; its `span` is in the row above) |
 | those that become invalid as a consequence | `confirmation` of `item.resolved`; `key`, `checksum` of a derived write; `tables/*` of `schema.switched` |
-| those of the earlier deletion confirmations of this slot, whether that deletion is pending, cancelled or executed | `summary`, where it is still there |
 | this event's own | `summary` |
 
 The `tables/<table ID>` listed are those of every switch whose rebuild of the table may come out otherwise once this deletion's blocks are emptied: a switch after a write the deletion takes a contribution of, or after one whose `fields/*/*` or `span/*/*` it lists because the contribution is only given again; a switch that filled a segment it lists, and those after it; a switch after a deletion event whose `restated/*` it lists. These are listed without working out whether the rebuild does change (what is deleted may have been written over before the switch); the checksum of any other switch still holds and is not listed. One left out would stop every replay at that switch; one listed needlessly only leaves that rebuild unchecked.
-
-Earlier `summary` blocks are listed because the hash of the impact summary covers the derived groups that deletion wrote, with their keys and checksums: once that deletion is cancelled, its own list clears nothing any more, and content deleted later could be guessed by comparing candidate values with this hash. Nothing reads a `summary` once it is written, so all of them are listed, without working out which groups they concern.
 
 The `ver` of an affected row or entity is replaced with this operation number.
 
