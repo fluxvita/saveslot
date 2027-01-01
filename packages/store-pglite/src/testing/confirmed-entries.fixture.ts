@@ -60,7 +60,16 @@ export async function confirmationsOver(
        WHERE e.type IN ('item.created', 'item.merged', 'item.refreshed') AND e.seq < $2
          AND t.body::jsonb ->> 'item' = $1
          AND c.path ~ '^((candidates|current|previous|proposed|impact|matched)/|scope_valid$)'
-       ORDER BY c.seq, c.path`,
+       UNION ALL
+       -- A change of the tables has no entries: what is confirmed is its draft as compiled.
+       SELECT c.seq, c.path, COALESCE(c.checksum_text, encode(c.checksum, 'hex'))
+       FROM log_events e JOIN log_content t ON t.seq = e.seq AND t.path = 'target'
+         JOIN log_events f ON f.type = 'schema.compiled' AND f.seq < $2
+         JOIN log_content ft ON ft.seq = f.seq AND ft.path = 'target'
+           AND ft.body::jsonb ->> 'draft_id' = t.body::jsonb ->> 'draft'
+         JOIN log_content c ON c.seq = f.seq AND c.path = 'compiled'
+       WHERE e.type = 'item.created' AND t.body::jsonb ->> 'item' = $1
+       ORDER BY seq, path`,
       [d.item, Number(d.seq)] as never,
     );
     const groups = new Map<string, Entry[]>();
