@@ -1,4 +1,5 @@
-// A deletion's or a cancellation's receipt sent again against the first one (04-contract «14. Idempotency and resending»):
+// A deletion's or a cancellation's receipt sent again against the first one (04-contract
+// «A deletion's or a cancellation's receipt sent again»):
 // each part is as the first receipt gave it, or is not given and `omitted` says so. What is given
 // and differs, and what is missing with nothing said, are the defects looked for.
 

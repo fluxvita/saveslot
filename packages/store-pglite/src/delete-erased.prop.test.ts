@@ -11,7 +11,8 @@
 //   permuted) gives the same version tables and `erased_stretches`.
 //
 // Each confirmation and cancellation is sent again after every later one and every execution: its
-// receipt gives what the first gave, or says what it leaves out (04-contract «14. Idempotency and resending»).
+// receipt gives what the first gave, or says what it leaves out (04-contract
+// «A deletion's or a cancellation's receipt sent again»).
 //
 // A deletion or a write this version refuses is skipped, and counted. Fictional names.
 
