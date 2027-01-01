@@ -33,7 +33,32 @@ function spanCase(p: Any, n: number): Case | undefined {
   const x = dels.map(([d]) => d).filter((d) => d !== "B").map((d) => `x${d}`);
   return { name: `#${n}`, table: "plan", steps, dels: p.ord % 2 === 0 ? dels : [...dels].reverse(), any: { A: ["A"], E: labels, B: labels }, orders: [["cB", ...x], [...x, "cB"]] } as Any;
 }
+// The candidate repeats, on a part of its days, a value there is already; a write since speaks there,
+// and ends where the deleted write begins. The decision then takes the candidate, or what was before.
+function spokenCase(p: Any, n: number): Case | undefined {
+  const z = [p.h1, p.h2, p.h3, ...p.steps] as Any[]; const q = (i: number) => z[i % z.length] as Any;
+  const steps: Any[] = [{ w: "C", from: DAYS[0] }]; const labels = ["C"];
+  const put = (w: string, x: Any) => { steps.push({ w, ev: [w], ...x }); labels.push(w); };
+  const order = p.ord % 2 === 0;
+  const A = { set: { amount: "=A" }, from: DAYS[6], ...(q(0).open ? {} : { to: DAYS[7] }) };
+  const mFrom = 2 + (q(0).from % 2), dFrom = q(1).from % mFrom;
+  if (order) put("A", A);
+  put("M", { set: { amount: "=X" }, from: DAYS[mFrom], to: DAYS[mFrom + 1 + (q(0).len % (6 - mFrom))] });
+  if (!order) put("A", A);
+  put("D", { set: { amount: "=D" }, from: DAYS[dFrom], to: DAYS[dFrom + 1 + (q(1).len % (mFrom - dFrom))] });
+  put("X", { set: { amount: "=X" }, seen: order ? "M" : "A", from: DAYS[q(2).from % (dFrom + 1)], to: DAYS[mFrom + 1 + (q(2).len % (5 - mFrom))] });
+  const parts = 1 + (p.ord % 3 === 0 ? 1 : 0);
+  for (let i = 0; i < parts; i++) { const y = q(3 + i); const from = DAYS[Math.min(5, (y.what < 4 ? mFrom : dFrom) + (y.from % 3))];
+    put(`Y${i}`, { set: { amount: y.same === 0 ? "=X" : y.same === 1 ? "=C" : `=Y${i}` }, from, ...(y.len === 0 ? { to: DAYS[6] } : {}), ...(y.kind === "stale" ? { seen: "X" } : {}) }); }
+  if (p.h3.two > 1) put("Q", { set: { note: "=Q" }, from: DAYS[q(4).from % 6] });
+  steps.push({ r: ["take_candidate", "take_previous", "take_candidate"][q(2).how], c: 0, as: "R" }); labels.push("R");
+  if (p.h3.later > 2) put("Z", { set: { amount: "=Z" }, from: DAYS[p.h3.from % 6], to: DAYS[6] });
+  const rest = labels.filter((l) => l !== "A" && l !== "R");
+  const dels: [string, string[]][] = [["A", ["A"]], ["B", [rest[(p.dels[0][0] as number) % rest.length] as string]]];
+  return { name: `#${n}`, table: "plan", steps, dels: p.h1.later % 2 === 0 ? dels : [...dels].reverse(), any: { A: ["A"], B: labels }, orders: [["cB", "xA"], ["xA", "cB"]] } as Any;
+}
 function caseOf(p: Any, n: number): Case | undefined {
+  if (process.env["GEN"] === "spoken") return spokenCase(p, n);
   if (process.env["GEN"] === "span") return spanCase(p, n);
   const steps: Any[] = []; const labels: string[] = []; const writes: string[] = []; const stale: string[] = [];
   const state = p.table === "plan";

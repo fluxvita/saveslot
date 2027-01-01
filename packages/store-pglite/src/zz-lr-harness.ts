@@ -225,7 +225,7 @@ export async function compare(cases: Case[], file: string, verbose = true) {
       // Whether the design's line refuses it: a staying write's own content listed by an executed one.
       const gone = (c.orders[o] ?? []).filter((x) => x[0] === "x").map((x) => b.line[x.slice(1)] ?? {});
       const kinds = new Set(gone.flatMap((x: Any) => (x.cands ?? []).map((y: string) => y.split(" ")[0] as string)));
-      const cls = [gone.some((x: Any) => (x.own ?? []).length > 0) ? "own" : "", ...[...kinds].sort(), gone.some((x: Any) => (x.span ?? []).some((y: string) => !y.includes("(request)"))) ? "back-span" : ""].filter((y) => y !== "").join("+") || "none";
+      const cls = [gone.some((x: Any) => (x.own ?? []).length > 0) ? "own" : "", ...[...kinds].sort(), gone.some((x: Any) => (x.span ?? []).some((y: string) => !y.includes("(request)"))) ? "back-span" : "", gone.some((x: Any) => (x.span ?? []).some((y: string) => y.includes("(request)"))) && (c.steps as Any[]).some((z) => z.r !== undefined && z.r !== "keep_effective") && !b.notes.some((x: string) => x.startsWith("no item") || x.startsWith('{"r"')) ? "kept-span&taken" : ""].filter((y) => y !== "").join("+") || "none";
       const beyond = cls;
       const bare = (x: string[]) => JSON.stringify(x.map((y) => y.replace(/"src_k":(\d+|null)/g, "")).sort());
       if (k.startsWith("DIFF") && diff.every((d) => bare(a[d]) === bare(b[d]))) k = "ONLY src_k";
