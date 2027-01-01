@@ -281,6 +281,27 @@ export async function misreadFields(
   return new Set(values.map((v) => v.field));
 }
 
+/**
+ * Whether the row or entity is there as its table has it. Not what its items say by the definition
+ * of now: one a deletion took stays gone when a required field is made optional, until a later
+ * deletion settles it anew (03-deletion «Definition of the result of a deletion»). Undefined for a
+ * table the slot no longer has.
+ */
+export async function storedThere(
+  tx: ReadTx,
+  versions: readonly SlotVersion[],
+  t: CompiledBaseTable,
+  id: string,
+): Promise<boolean | undefined> {
+  if (versions.at(-1)?.compiled.tables.some((x) => x.id === t.id) !== true) return undefined;
+  const state = t.time.type === "state";
+  const { rows } = await tx.query(
+    `SELECT 1 FROM ${physical(t).business} WHERE ${state ? "entity_id" : "row_id"} = $1 LIMIT 1`,
+    [id],
+  );
+  return rows.length > 0;
+}
+
 const settledRows = (
   t: CompiledBaseTable,
   settled: ReturnType<typeof settleRowChanges>["settled"],

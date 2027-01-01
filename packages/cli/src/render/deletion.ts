@@ -86,7 +86,7 @@ const RESULT_WORDS: ReadonlyMap<string, Part[]> = new Map([
 ]);
 
 /** A row there only after the deletion (`absent_before`): not kept, as it was not there. */
-const BACK = t`comes back: it did not exist before the deletion, and does after it (what revoked it no longer applies, for example)`;
+const BACK = t`comes back: it did not exist before the deletion, and does after it (what revoked it no longer applies, or a field it lacks was made optional since, for example)`;
 /** Where the rows' details are left out, whether the row was there before is not said either. */
 const REVERTED = t`some fields go back to an earlier value`;
 
@@ -567,6 +567,11 @@ export function cancelReceipt(r: ResolveResult): Line[] {
         ? t`${targetOf(w["target"])} · ver ${idOf(w["ver"])}`
         : t`${targetOf(w["target"])} does not exist after the cancellation`,
     );
+    const again = arr(obj(w["came_back"])["fields"]);
+    if (w["came_back"] !== undefined)
+      out.push(
+        t`  comes back: another deletion had taken it, and a field it lacks was made optional since${again.length > 0 ? t`; shows again: ${join(again.map(fieldOf), t`, `)}` : []}`,
+      );
   }
   const reverted = arr(c["reverted"]);
   if (reverted.length > 0) {

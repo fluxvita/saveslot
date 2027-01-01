@@ -3118,7 +3118,7 @@ describe("a deletion as text (05 §6 deletion_preview, deletion_apply)", () => {
   it("a row there only after the deletion (absent_before): it comes back, not kept; details left out, neither said", () => {
     const reverted = { target: { table: "expenses", row: ROW("9") }, result: "fields_reverted" };
     const back = { ...reverted, absent_before: true, after: { values: { amount: "45" } } };
-    const says = `expenses ${ROW("9")} comes back: it did not exist before the deletion, and does after it (what revoked it no longer applies, for example)`;
+    const says = `expenses ${ROW("9")} comes back: it did not exist before the deletion, and does after it (what revoked it no longer applies, or a field it lacks was made optional since, for example)`;
     const text = renderStrict("deletion_preview", { ...preview, rows: [back] });
     expect(text).toContain(says);
     expect(text).toContain("after:");

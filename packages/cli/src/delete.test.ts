@@ -239,7 +239,7 @@ describe("a row there only after the deletion (04-contract-types `DeletionRowRes
     basis: { date: [21] },
   };
   const back = { ...reverted, absent_before: true };
-  const says = `health.runs ${ROW} comes back: it did not exist before the deletion, and does after it (what revoked it no longer applies, for example)`;
+  const says = `health.runs ${ROW} comes back: it did not exist before the deletion, and does after it (what revoked it no longer applies, or a field it lacks was made optional since, for example)`;
   it("the preview and the receipt say it comes back, not that it is kept, and what it is after", () => {
     const lines = render(
       deletionPreview(preview(1, { rows: [back] }) as never, { handle: false }),
@@ -566,6 +566,18 @@ const LATER = [
 ];
 
 describe("the cancellation's text (06 §4.6, §5.3)", () => {
+  it("a row another deletion had taken: that it comes back, and the fields that show again", () => {
+    const x = cancelled() as { cancelled: { rows: object[] } };
+    const rows = [{ ...x.cancelled.rows[0], came_back: { fields: ["note", "more"] } }];
+    const lines = render(
+      cancelReceipt({ ...x, cancelled: { ...x.cancelled, rows } } as never),
+      terminal,
+    ).split("\n");
+    expect(lines.slice(1, 3)).toEqual([
+      `health.runs ${ROW} · ver v50.0`,
+      "  comes back: another deletion had taken it, and a field it lacks was made optional since; shows again: note, more",
+    ]);
+  });
   it("the deletion cancelled, each row's new ver or that it is gone, the writes pending again, the items put back, the derived values", () => {
     expect(render(cancelReceipt(cancelled() as never), terminal).split("\n")).toEqual([
       `Cancelled: ${DELETION} · version iv_4KWKRM296X61WJ8V.50.0`,

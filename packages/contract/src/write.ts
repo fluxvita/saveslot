@@ -475,7 +475,16 @@ export interface ResolveResultBase extends CommonResult {
   /** deletion `cancel`. */
   cancelled?: {
     /** `ver`: the row's new version; absent when it does not exist after the cancellation. */
-    rows: Array<{ target: TargetRef; ver?: Ver }>;
+    rows: Array<{
+      target: TargetRef;
+      ver?: Ver;
+      /**
+       * The row was not there before the cancellation and is after it, and it was another deletion
+       * that took it: a required field was made optional since. `fields`: those with a value again.
+       * Absent otherwise, and in a replayed receipt.
+       */
+      came_back?: { fields: FieldName[] };
+    }>;
     reverted: Array<{ seq: Seq; target: TargetRef }>;
     restored: ItemId[];
     kept_superseded: Array<{ item: ItemId; by: Seq }>;

@@ -46,7 +46,7 @@ import type { DerivedWrite } from "../derive/index.ts";
 import { JudgeError } from "../judge/errors.ts";
 import { noItems } from "../judge/fates.ts";
 import type { Restatement } from "../judge/index.ts";
-import { type RowState, stateFromRecord } from "../judge/index.ts";
+import { type RowState, stateFromRecord, view } from "../judge/index.ts";
 import {
   type CancellationResult,
   cancellationSteps,
@@ -97,6 +97,7 @@ import {
 } from "./deletion-registry.ts";
 import { advanceToEnd } from "./high-water.ts";
 import { randomCrockford } from "./ids.ts";
+import { storedThere } from "./wrong-rows.ts";
 
 /** The receipt's `cancelled` (04-contract-types `ResolveReceipt.cancelled`). */
 export interface CancelledOut {
@@ -104,6 +105,8 @@ export interface CancelledOut {
   readonly rows: readonly {
     readonly target: { readonly table: string; readonly row?: string; readonly entity?: string };
     readonly ver?: string;
+    /** It was not there before, and not this deletion took it: see `cameBack`. */
+    readonly came_back?: { readonly fields: readonly string[] };
   }[];
   /** The writes going back to how they stood before the deletion: no longer in effect. */
   readonly reverted: readonly {
@@ -312,7 +315,18 @@ export async function planCancellation(tx: ReadTx, d: DeletionRow): Promise<Canc
   let held: WriteError | undefined;
   for (const [id, tableId] of [...byRow].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
     const { table, isState, ctx, events } = await cancelledRow(tableId, id);
-    const worked = await rowCancellation(tx, ctx, id, events, prior, d, mine.deleted, everOthers);
+    const there = await storedThere(tx, slotShapes, table, id);
+    const worked = await rowCancellation(
+      tx,
+      ctx,
+      id,
+      events,
+      prior,
+      d,
+      mine.deleted,
+      everOthers,
+      there,
+    );
     if (worked === undefined) continue;
     const { withIt, records, replayOthers, logItems, result } = worked;
     // A deletion of the row confirmed after this one, whose cancellation left a write awaiting in
@@ -678,6 +692,8 @@ async function rowCancellation(
   d: { readonly id: string; readonly confirmed: Seq },
   deleted: ReadonlySet<string>,
   everOthers: boolean,
+  /** Whether the row is there as its table has it (`storedThere`), for a cancellation made now. */
+  there?: boolean,
 ) {
   const shape = ctx.shape;
   // With the deletion still pending (the state before), and without it (the cancellation's).
@@ -746,7 +762,10 @@ async function rowCancellation(
         },
         replayOthers,
         storedOtherwise(ctx, id, events, prior, before),
-        { origin: creationInLog(events, prior.events) },
+        {
+          origin: creationInLog(events, prior.events),
+          ...(there === undefined ? {} : { there }),
+        },
       ),
     );
   } catch (e) {
@@ -1168,6 +1187,44 @@ async function replayedReceipt(
   };
 }
 
+/**
+ * The rows that were not there and are after the cancellation, though another deletion took them, by
+ * ID with the names of the fields that show again: a required field was made optional since, and the
+ * cancellation settles the row anew (03-deletion «Cancelling a deletion and the grace period»). Told
+ * by the definition of now having it there before already: not so where the cancellation itself gives
+ * back a value it lacked. A row the deletion cancelled took itself is what is cancelled, and not
+ * among them.
+ */
+async function cameBack(
+  tx: ReadTx,
+  plan: CancellationPlan,
+): Promise<ReadonlyMap<string, readonly string[]>> {
+  const back = plan.rows.filter(
+    ({ result: { result: x } }) => x.listed && x.goneAsStored && x.existsAfter,
+  );
+  if (back.length === 0) return new Map();
+  const own = new Set(
+    Object.entries(await deletionMetadata(tx, plan.deletion.confirmed)).flatMap(([path, b]) => {
+      const x = b as unknown as { outcome?: string; row?: string; entity?: string };
+      return path.startsWith("results/") && x.outcome === "deleted" ? [x.entity ?? x.row] : [];
+    }),
+  );
+  return new Map(
+    back
+      .filter((r) => !own.has(r.id))
+      .map((r) => {
+        const { fields } = view(r.result.replay.state);
+        const t = plan.schema.tables.find((x) => x.id === r.table.id);
+        return [
+          r.id,
+          (t?.kind === "base" ? t.fields : [])
+            .filter((f) => (fields[f.id] ?? []).some((x) => x.value !== null))
+            .map((f) => f.name),
+        ];
+      }),
+  );
+}
+
 /** The keys the entities a cancellation brought back share with one written since, table by table. */
 async function sameKeysAfter(tx: ReadTx, plan: CancellationPlan): Promise<SameKey[]> {
   const byTable = new Map<string, string[]>();
@@ -1269,7 +1326,11 @@ export async function cancelDeletion(
       const head = Object.fromEntries(
         [...(own?.blocks ?? [])].flatMap(([p, b]) => (b.state === "present" ? [[p, b.value]] : [])),
       );
-      const rows = await rowsOf(tx, plan.slot, seq, head, rc);
+      const back = await cameBack(tx, plan);
+      const rows = (await rowsOf(tx, plan.slot, seq, head, rc)).map((x) => {
+        const fields = back.get((x.target.entity ?? x.target.row) as string);
+        return fields === undefined ? x : { ...x, came_back: { fields } };
+      });
       const slotName = (await readSlots(tx)).find((x) => x.slot === plan.slot)?.name ?? plan.slot;
       const sameKey = await sameKeysAfter(tx, plan);
       const left = await stillPending(tx, { ...d, now: ctx.now });
