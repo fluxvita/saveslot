@@ -2128,7 +2128,7 @@ interface ResolveResultBase extends CommonResult {
     still_pending?: Array<{ deletion: ItemId; expires_at: Instant }>;
     premise_affected?: PremiseAffected;   // the undo changed or restored the value of a premise: the dependent rows newly flagged and whose flag was removed
   };
-  /** The parts omitted from the receipt, with values from the same set as WriteResult.omitted: it refers to the receipt of the triggered write (write); a deletion's cancel triggers no write, and it refers to cancelled (on a replay, lists is reverted and same_key, and derived_values is derived).
+  /** The parts omitted from the receipt, with values from the same set as WriteResult.omitted: it refers to the receipt of the triggered write (write); a deletion's cancel triggers no write, and it refers to cancelled (on a replay, lists is reverted and same_key, derived_values is derived, and deleted_content is the ver of rows[]).
    *  What cannot be rebuilt from the log on a replay, or the parts truncated when the receipt exceeds the result budget of the surface. The operation number, the target, the new ver and the generated item IDs are not truncated. */
   omitted?: WriteResult["omitted"];
 }

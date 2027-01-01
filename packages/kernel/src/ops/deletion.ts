@@ -52,7 +52,7 @@ import { lastTable, type NamedTable, slotVersions, tableNaming } from "../apply/
 import { encodeDeletion } from "../delete/index.ts";
 import type { DerivedWrite } from "../derive/index.ts";
 import type { NewEvent } from "../log/build.ts";
-import { type CallEffect, noteEffect } from "../log/effect.ts";
+import { type CallEffect, noteEffect, restoresAt } from "../log/effect.ts";
 import { appendOperation, continueOperation, readEvents, readTail } from "../log/log.ts";
 import { type CancelLimit, cancelLimit, limitByOthers } from "../pending/cancellable-until.ts";
 import {
@@ -987,49 +987,49 @@ async function otherStoodOn(tx: ReadTx, seq: Seq): Promise<boolean> {
 
 /**
  * How many writes the deletion confirmed at `seq` put in effect (04-contract-types §4.7
- * `now_effective`, one per write and item), counted from its event for a replayed receipt:
+ * `now_effective`, one per write and item), counted from its event for a replayed receipt, as
+ * judge/fates.ts has it for the first one, by (event, target):
  *
- * - a member of an item it superseded or refreshed (`touched`) that the event restates in effect;
+ * - a member of an item it superseded or refreshed (`touched`), pending before and not after, a part
+ *   of it in effect after. The item can have been refreshed for another write of it, and the write
+ *   restated for another of its targets: neither counts;
  * - a member of an item closed before for another reason than a deletion's or a cancellation's (a
  *   later write that read it, `overwritten`; `nothing_to_revert`; an item a cancellation superseded
  *   is on the deletion's side, 03-deletion «Cancelling a deletion and the grace period», as fates.ts
- *   has it), as the first receipt lists it (judge/fates.ts `closedAlready`). Matched by (event,
- *   target): the event restates it in effect, and its latest earlier restatement did not (or there
- *   is none: its own record had it a candidate or awaiting).
+ *   has it), in effect after and not before (`closedAlready`).
  *
- * The members of an item are read from its events' `target` (`origin_event`, `unit`), metadata no
- * deletion clears; its candidate blocks may be listed by this deletion or another. Blocks another
- * deletion lists are counted while they are there, and nothing of them is given. `total` undefined:
- * a restatement the count rests on is cleared, and a count without it would be wrong.
+ * Before is each item as its write recorded it, and as the latest restatement since gives it; after
+ * is that with this event's restatements. The members of an item are read from its events' `target`
+ * (`origin_event`, `unit`), metadata no deletion clears; its candidate blocks may be listed by this
+ * deletion or another. Blocks another deletion lists are counted while they are there, and nothing of
+ * them is given. `total` undefined: a block the count rests on is cleared, and a count without it
+ * would be wrong.
  */
 async function putInEffect(
   tx: ReadTx,
   seq: Seq,
   touched: ReadonlySet<string>,
 ): Promise<{ readonly total: number | undefined; readonly closedAlready: boolean }> {
+  const unknown = { total: undefined, closedAlready: false };
   const restated = await tx.query<{ body: string | null }>(
     "SELECT body FROM log_content WHERE seq = $1 AND path LIKE 'restated/%'",
     [seq],
   );
-  if (restated.rows.some((x) => x.body === null)) return { total: undefined, closedAlready: false };
-  type Restated = { event: number; field?: string; status?: string };
-  const inEffect = (b: Restated) => b.status === "applied" || b.status === "corroborated";
-  const now = restated.rows.map((x) => JSON.parse(x.body as string) as Restated).filter(inEffect);
-  if (now.length === 0) return { total: 0, closedAlready: false };
-  const targetOfKey = (b: Restated) => b.field ?? "existence";
-  /** The targets the event restates in effect, by write. */
-  const nowOf = new Map<number, Set<string>>();
-  for (const b of now) nowOf.set(b.event, (nowOf.get(b.event) ?? new Set()).add(targetOfKey(b)));
+  if (restated.rows.some((x) => x.body === null)) return unknown;
+  type Restated = { event: number; field?: string; k: number; status?: string };
+  const now = restated.rows.map((x) => JSON.parse(x.body as string) as Restated);
+  const events = [...new Set(now.map((b) => b.event))];
+  if (events.length === 0) return { total: 0, closedAlready: false };
 
-  const given = await tx.query<{ type: string; body: string }>(
-    `SELECT e.type, t.body FROM log_events e
-     JOIN log_content t ON t.seq = e.seq AND t.path = 'target' AND t.body IS NOT NULL
-     WHERE e.type IN ('item.created', 'item.merged') AND e.op < $1
-       AND (t.body::jsonb ->> 'origin_event')::bigint = ANY($2)`,
-    [seq, [...nowOf.keys()]] as never,
-  );
   type Target = { item: string; type?: string; unit?: string[]; origin_event: number };
+  const given = await tx.query<{ body: string }>(
+    `SELECT t.body FROM log_events e
+     JOIN log_content t ON t.seq = e.seq AND t.path = 'target' AND t.body IS NOT NULL
+     WHERE e.type IN ('item.created', 'item.merged') AND e.op < $1 AND e.target_event = ANY($2)`,
+    [seq, events] as never,
+  );
   const members = given.rows.map((x) => JSON.parse(x.body) as Target);
+  if (members.length === 0) return { total: 0, closedAlready: false };
   const creation = await tx.query<{ body: string }>(
     `SELECT t.body FROM log_events e
      JOIN log_content t ON t.seq = e.seq AND t.path = 'target' AND t.body IS NOT NULL
@@ -1042,19 +1042,88 @@ async function putInEffect(
       return [t.item, t] as const;
     }),
   );
+  const origins = [...new Set(members.map((m) => m.origin_event))];
+
+  /** By (event, target), the status of each of its items, by index. */
+  type Statuses = Map<string, Map<number, string>>;
+  const before: Statuses = new Map();
+  const set = (to: Statuses, event: number, target: string, k: number, status: string) => {
+    const key = `${event}/${target}`;
+    to.set(key, (to.get(key) ?? new Map<number, string>()).set(k, status));
+  };
+  const written = await tx.query<{ seq: unknown; path: string; status: string | null }>(
+    `SELECT seq, path, body::jsonb ->> 'status' AS status FROM log_content
+     WHERE seq = ANY($1) AND path ~ '^(fields/[^/]+|existence)/[0-9]+$' ORDER BY seq`,
+    [origins] as never,
+  );
+  // A write's own content cleared: a deletion since took it, or what it carried.
+  if (written.rows.some((x) => x.status === null)) return unknown;
+  for (const x of written.rows) {
+    const [, target, k] = /^(?:fields\/)?([^/]+)\/(\d+)$/.exec(x.path) as RegExpExecArray;
+    set(before, Number(x.seq), target as string, Number(k), x.status as string);
+  }
+  const earlier = await tx.query<{ body: string }>(
+    `SELECT c.body FROM log_content c JOIN log_events e ON e.seq = c.seq
+     WHERE e.type IN ('deletion.confirmed', 'deletion.cancelled', 'values.resettled')
+       AND c.path LIKE 'restated/%' AND c.seq < $1 AND c.body IS NOT NULL
+       AND (c.body::jsonb ->> 'event')::bigint = ANY($2) ORDER BY c.seq`,
+    [seq, origins] as never,
+  );
+  // An earlier restatement on a row this deletion lists, cleared: which item it gave is not known.
+  const cleared = await tx.query<{ type: string }>(
+    `SELECT DISTINCT e.type FROM log_content c JOIN log_events e ON e.seq = c.seq
+     WHERE e.type IN ('deletion.confirmed', 'deletion.cancelled', 'values.resettled')
+       AND c.path LIKE 'restated/%' AND c.seq < $1 AND c.body IS NULL AND EXISTS (
+       SELECT 1 FROM log_content x JOIN log_content y
+         ON y.seq = $1 AND y.path LIKE 'results/%/target' AND y.body IS NOT NULL
+        AND COALESCE(y.body::jsonb ->> 'row', y.body::jsonb ->> 'entity')
+          = COALESCE(x.body::jsonb ->> 'row', x.body::jsonb ->> 'entity')
+       WHERE x.seq = c.seq AND (x.path LIKE 'results/%/target' OR x.path LIKE 'rows/%')
+         AND x.body IS NOT NULL)`,
+    [seq],
+  );
+  // Unless no other deletion stood on the rows then: what earlier ones had changed, their
+  // cancellations took back, so the writes were as recorded. It is so of a deletion made again after
+  // its cancellation, whose own carrying out clears what the first time restated.
+  if (cleared.rows.length > 0) {
+    if (cleared.rows.some((x) => x.type === "values.resettled") || (await otherStoodOn(tx, seq)))
+      return { total: undefined, closedAlready: true };
+  } else
+    for (const x of earlier.rows) {
+      const b = JSON.parse(x.body) as Restated;
+      set(before, b.event, b.field ?? "existence", b.k, b.status ?? "");
+    }
+  const after: Statuses = new Map([...before].map(([key, x]) => [key, new Map(x)]));
+  for (const b of now) set(after, b.event, b.field ?? "existence", b.k, b.status ?? "");
+
+  const some = (of: Statuses, event: number, target: string, statuses: readonly string[]) =>
+    [...(of.get(`${event}/${target}`)?.values() ?? [])].some((x) => statuses.includes(x));
+  const PENDING = ["candidate", "awaiting"];
+  const IN_EFFECT = ["applied", "corroborated"];
+  /** Whether an item of (event, target) pending before is so no more, where the event gives one in effect. */
+  const cameIn = (event: number, target: string) => {
+    const then = after.get(`${event}/${target}`);
+    return (
+      now.some(
+        (b) =>
+          b.event === event &&
+          (b.field ?? "existence") === target &&
+          IN_EFFECT.includes(b.status ?? ""),
+      ) &&
+      [...(before.get(`${event}/${target}`) ?? [])].some(
+        ([k, status]) => PENDING.includes(status) && !PENDING.includes(then?.get(k) ?? ""),
+      )
+    );
+  };
   let total = 0;
-  /** By item closed before, if it is: its members' (event, target)s the event restates in effect. */
-  const others = new Map<string, Map<number, string[]>>();
+  /** By item not touched, its members' (event, target)s that come into effect. */
+  const others = new Map<string, Set<number>>();
   const seen = new Set<string>();
   for (const m of members) {
     const item = itemOf.get(m.item);
     if (item?.type !== "conflict" && item?.type !== "awaiting_confirmation") continue;
     if (seen.has(`${m.item} ${m.origin_event}`)) continue;
     seen.add(`${m.item} ${m.origin_event}`);
-    if (touched.has(m.item)) {
-      total++;
-      continue;
-    }
     // An awaiting write awaits on every target it gives; a candidate is one on its item's unit, and
     // in an item on existence on the targets no other item of its write names.
     const named = (x: Target | undefined) => (x?.type === "conflict" ? (x.unit ?? []) : []);
@@ -1063,17 +1132,27 @@ async function putInEffect(
         .filter((y) => y.origin_event === m.origin_event && y.item !== m.item)
         .flatMap((y) => named(itemOf.get(y.item))),
     );
-    const mine = [...(nowOf.get(m.origin_event) ?? [])].filter((t) =>
-      item.type === "awaiting_confirmation"
-        ? true
-        : named(item).includes("existence")
-          ? !elsewhere.has(t) || t === "existence"
-          : named(item).includes(t),
+    const mine = [
+      ...new Set(now.filter((b) => b.event === m.origin_event).map((b) => b.field ?? "existence")),
+    ].filter(
+      (t) =>
+        some(after, m.origin_event, t, IN_EFFECT) &&
+        (item.type === "awaiting_confirmation"
+          ? true
+          : named(item).includes("existence")
+            ? !elsewhere.has(t) || t === "existence"
+            : named(item).includes(t)),
     );
-    if (mine.length === 0) continue;
-    const of = others.get(m.item) ?? new Map<number, string[]>();
-    of.set(m.origin_event, mine);
-    others.set(m.item, of);
+    if (touched.has(m.item)) {
+      if (
+        mine.some(
+          (t) =>
+            some(before, m.origin_event, t, PENDING) && !some(after, m.origin_event, t, PENDING),
+        )
+      )
+        total++;
+    } else if (mine.some((t) => cameIn(m.origin_event, t)))
+      others.set(m.item, (others.get(m.item) ?? new Set<number>()).add(m.origin_event));
   }
   if (others.size === 0) return { total, closedAlready: false };
   const closed = await tx.query<{ item: string }>(
@@ -1084,46 +1163,8 @@ async function putInEffect(
        AND coalesce(t.body::jsonb ->> 'reason', '') NOT IN ('deleted', 'deletion_cancelled')`,
     [seq, [...others.keys()]] as never,
   );
-  if (closed.rows.length === 0) return { total, closedAlready: false };
-  // The earlier restatements of the events that list one of the rows this deletion lists: with one
-  // cleared, the latest of a target is not known.
-  const before = await tx.query<{ seq: unknown; type: string; body: string | null }>(
-    `SELECT c.seq, e.type, c.body FROM log_content c JOIN log_events e ON e.seq = c.seq
-     WHERE c.path LIKE 'restated/%' AND c.seq < $1 AND (c.body IS NOT NULL OR EXISTS (
-       SELECT 1 FROM log_content x JOIN log_content y
-         ON y.seq = $1 AND y.path LIKE 'results/%/target' AND y.body IS NOT NULL
-        AND COALESCE(y.body::jsonb ->> 'row', y.body::jsonb ->> 'entity')
-          = COALESCE(x.body::jsonb ->> 'row', x.body::jsonb ->> 'entity')
-       WHERE x.seq = c.seq AND (x.path LIKE 'results/%/target' OR x.path LIKE 'rows/%')
-         AND x.body IS NOT NULL))`,
-    [seq],
-  );
-  const cleared = before.rows.filter((x) => x.body === null);
-  // Unless no other deletion stood on the rows then: what earlier ones had put in effect, their
-  // cancellations took back, so none of these writes was in effect. It is so of a deletion made
-  // again after its cancellation, whose own carrying out clears what the first time restated.
-  if (
-    cleared.length > 0 &&
-    (cleared.some((x) => x.type === "values.resettled") || (await otherStoodOn(tx, seq)))
-  )
-    return { total: undefined, closedAlready: true };
-  const latest = new Map<string, { seq: number; effective: boolean }>();
-  for (const x of cleared.length > 0 ? [] : before.rows) {
-    const b = JSON.parse(x.body as string) as Restated;
-    const key = `${b.event}/${targetOfKey(b)}`;
-    const at = Number(x.seq);
-    const was = latest.get(key);
-    if (was === undefined || at > was.seq) latest.set(key, { seq: at, effective: inEffect(b) });
-    else if (at === was.seq && inEffect(b)) was.effective = true;
-  }
-  let closedAlready = false;
-  for (const { item } of closed.rows)
-    for (const [event, targets] of others.get(item) ?? [])
-      if (targets.some((t) => latest.get(`${event}/${t}`)?.effective !== true)) {
-        total++;
-        closedAlready = true;
-      }
-  return { total, closedAlready };
+  for (const { item } of closed.rows) total += others.get(item)?.size ?? 0;
+  return { total, closedAlready: closed.rows.length > 0 };
 }
 
 /** How a deletion's lists name an awaiting item's impact: as the pending details do. */
@@ -1227,8 +1268,8 @@ export interface ListedRow {
  * sent again (04-contract «A deletion's or a cancellation's receipt sent again»), by row ID: its operation, or `"unknown"`. A
  * row not in the map did not exist.
  *
- * - An outcome the operation gave the row a version for (any but `sources_changed` and, of a row,
- *   `fields_reverted`) says it by itself: the operation. No later deletion changes that.
+ * - An outcome the operation gave the row a version for (any but `sources_changed`) says it by
+ *   itself: the operation (01-objects «The version mark ver»). No later deletion changes that.
  * - Otherwise the version table says it, unless a deletion carried out since, this one included, has
  *   erased the row's cells of then, or moved the version to its own confirmation (`erasedFor`). The
  *   cells are then gone or another's: neither the version nor whether the row was there is known.
@@ -1243,8 +1284,7 @@ export async function versionsAgain(
   const read: ListedRow[] = [];
   for (const r of rows) {
     if (r.outcome === "deleted") continue;
-    if (r.outcome === "sources_changed" || (r.outcome === "fields_reverted" && !r.isState))
-      read.push(r);
+    if (r.outcome === "sources_changed") read.push(r);
     else out.set(r.id, seq);
   }
   if (read.length === 0) return out;
@@ -1347,6 +1387,8 @@ export async function confirmDeletion(
       // details are not: `omitted`).
       const was = await confirmedAs(tx, input.binding.deletion);
       if (was !== undefined) {
+        // Its versions as the first receipt wrote them, whatever was restored or imported since.
+        const rc = await restoresAt(tx, was.seq);
         const named = await tableNaming(tx, input.binding.slot, was.seq);
         const rows = was.rows.map((r) => ({
           target: { ...named(r.table), ...(r.isState ? { entity: r.id } : { row: r.id }) },

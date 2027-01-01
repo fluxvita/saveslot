@@ -60,6 +60,8 @@ export function notToldAlike(first: Any, again: Any): string[] {
       continue;
     say(path, a, b);
   }
+  /** The version a row has by the operation itself: a cancellation's rows come without `result`. */
+  const own = `v${/(\d+\.\d+)$/.exec(first.item_ver ?? first.deletion?.item_ver ?? "")?.[1]}`;
   const rowsOf = (r: Any): Any[] => r.cancelled?.rows ?? r.rows ?? [];
   rowsOf(first).forEach((a, i) => {
     const b = rowsOf(again)[i] ?? {};
@@ -68,12 +70,9 @@ export function notToldAlike(first: Any, again: Any): string[] {
       return;
     }
     if (b.ver !== undefined || !omitted.has("deleted_content")) say("rows[].ver_unknown", a, b);
-    // The operation gave these rows their version, which stays known.
-    const given =
-      b.result !== undefined &&
-      b.result !== "sources_changed" &&
-      (b.result !== "fields_reverted" || b.target.entity !== undefined);
-    if (given) say("a version the operation gave, said not to be known", a, b);
+    // A version the operation gave the row stays known.
+    if (b.result !== undefined ? b.result !== "sources_changed" : a.ver === own)
+      say("a version the operation gave, said not to be known", a, b);
   });
   return out;
 }
