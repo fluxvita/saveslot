@@ -1581,8 +1581,8 @@ class Replay {
         }),
       );
       // Inside the interval it was resolved to at the version it saw, only what cut it gives the
-      // day: a write in effect since that version (09 §5.7 `deps`). One it saw that ends there, with
-      // the value the others gave, cut nothing.
+      // day: a write in effect since that version, on the field itself or on existence (09 §5.7
+      // `deps`). One it saw that ends there, with the value the others gave, cut nothing.
       const inside = seen !== cur && !endpoints([res.valid]).includes(p);
       const by = this.items.filter(
         (x) =>
@@ -1600,6 +1600,7 @@ class Replay {
             x.target === f ||
             x.target === "existence" ||
             (edge &&
+              (x.constant === true || x.op <= seen) &&
               (required.length === 0 ||
                 x.constant === true ||
                 [...required, ...constant].includes(x.target as FieldId)))),
