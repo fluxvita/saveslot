@@ -50,6 +50,7 @@ import { OpsError, RestoreRefusal } from "./errors.ts";
 import { restoredHighWater } from "./high-water.ts";
 import { newNodeId, randomCrockford } from "./ids.ts";
 import {
+  clearingsAmong,
   type DeletionsReapplied,
   heldBeforehand,
   type LeftOutListener,
@@ -174,6 +175,11 @@ export interface RestoreResult {
    * `failed`: could not be worked out. The restore stands either way.
    */
   readonly leftBlocks: number | "failed";
+  /**
+   * How many clearings of what earlier versions left (`clearingsAmong`) have nothing in the restored
+   * log yet: the backup is from before what they cleared. A later backup restored is cleared again.
+   */
+  readonly clearingsAbsent: number;
 }
 
 const NOTHING_REAPPLIED: DeletionsReapplied = {
@@ -215,7 +221,12 @@ export async function restoreTenant(o: RestoreInput): Promise<RestoreResult> {
   try {
     const r = await runFlow(o, progress);
     const left = await leftInTenant(o.store).catch(() => undefined);
-    return { ...r, leftBlocks: left?.length ?? "failed" };
+    const entries = (await o.anchor.read(o.tenant)).deletions;
+    const clearings = clearingsAmong(entries);
+    const clearingsAbsent = entries.filter(
+      (e) => clearings.has(e.deletion) && e.absentAtRestore === r.restoreCount,
+    ).length;
+    return { ...r, leftBlocks: left?.length ?? "failed", clearingsAbsent };
   } catch (e) {
     if (e instanceof RestoreRefusal) e.beforeWriting = progress.beforeWriting;
     throw e;
@@ -226,7 +237,7 @@ export async function restoreTenant(o: RestoreInput): Promise<RestoreResult> {
 async function runFlow(
   o: RestoreInput,
   progress: { beforeWriting: boolean },
-): Promise<Omit<RestoreResult, "leftBlocks">> {
+): Promise<Omit<RestoreResult, "leftBlocks" | "clearingsAbsent">> {
   // Carrying out a deletion again, or replaying, refreshes derived tables: their rules are
   // evaluated, and a host calls this without having opened the tenant to serve.
   await loadRsql();

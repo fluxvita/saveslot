@@ -91,6 +91,10 @@ export async function serverClearLeft(
         return 0;
       }
       if (r.kind === "declined") return 8;
+      if (r.kind === "not_served") {
+        io.err(TEXTS.server.leftNotServed(r.why));
+        return 5;
+      }
       io.err(TEXTS.server.leftRefused(r.kind));
       return r.kind === "not_found" ? 4 : r.kind === "changed" ? 3 : 5;
     } catch (e) {

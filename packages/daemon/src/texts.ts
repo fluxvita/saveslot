@@ -758,12 +758,14 @@ export const TEXTS = {
                 ...of.map((b) => `    #${b.seq} ${b.path}`),
               ];
         }),
-        "Clearing it cannot be undone. Backups and export files made before still have it, and such a backup can then only be restored with this version or a later one.",
+        "Clearing it cannot be undone. Backups and export files made before still have it, and such a backup can then only be restored with this version or a later one; in rare histories it cannot be restored at all. Make a new backup right after clearing.",
       ].join("\n"),
     leftAsk: "Clear it? [y/N] ",
     leftNeedsYes: "error: there is no terminal to ask on; give --yes to clear it. Nothing was done",
     leftNone: "No content deletions of earlier versions left. Nothing was done",
     leftCleared: (n: number) => `Cleared: ${n}`,
+    leftNotServed: (why: string) =>
+      `error: the server would not open this tenant now (${why}), so nothing may be written to it; what stands in the way comes first, such as a restore to finish. Nothing was done`,
     leftRefused: (why: "not_found" | "older_format" | "changed") =>
       why === "not_found"
         ? "error: no such tenant in use here; nothing was done"
@@ -1124,6 +1126,8 @@ export const TEXTS = {
         };
         /** The blocks deletions of earlier versions left in the restored log. */
         readonly leftBlocks: number | "failed";
+        /** The clearings of such blocks the restored log has nothing of yet. */
+        readonly clearingsAbsent: number;
         /** The Artifacts that came back, by ID and revision; absent before the restore knew any. */
         readonly artifacts?: {
           readonly cameBack: readonly { readonly id: string; readonly rev: number }[];
@@ -1191,7 +1195,8 @@ export const TEXTS = {
               ...r.deletions.corrected.map((d) => `  ${d}`),
             ]),
         // Numbers and kinds only: the blocks hold what was deleted, or what it can be guessed from.
-        ...(r.deletions.left === undefined
+        // Where the whole log was looked over and has some, the line on that below counts these too.
+        ...(r.deletions.left === undefined || (r.leftBlocks !== "failed" && r.leftBlocks > 0)
           ? []
           : [
               "Left in the restored database by deletions an earlier version carried out, which did not clear everything they had to:",
@@ -1232,6 +1237,11 @@ export const TEXTS = {
             : [
                 `Content deletions of earlier versions left is in the restored database: ${r.leftBlocks}. To see where and clear it: saveslot server tenant clear-left --tenant ${tenant}`,
               ]),
+        ...(r.clearingsAbsent === 0
+          ? []
+          : [
+              `Deletions whose left content was cleared, which this backup has nothing of yet: ${r.clearingsAbsent}. When a later backup that has it is restored, it is cleared again.`,
+            ]),
         `Its restore count is ${r.restoreCount}; its log ends at seq ${r.logEnd}. The server can be started`,
       ].join("\n"),
   },

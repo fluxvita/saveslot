@@ -4,17 +4,15 @@
 // `values.repair` clears them once asked and confirmed, a second run finds nothing, and the log
 // cleared replays and imports to the same state.
 
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
 import {
   appendImportEvent,
-  confirmDeletion,
   createOpsContext,
   importIntoStaging,
   logVerify,
-  previewDeletion,
   query,
   type ReadTx,
   reconcileLog,
@@ -83,11 +81,14 @@ const ctx = () =>
 const rows = async (sql: string, params: readonly unknown[] = []): Promise<Any[]> =>
   (await s.store.read((tx: ReadTx) => tx.query(sql, params as never))).rows as Any[];
 
-async function load(name: string): Promise<void> {
-  const lines = gunzipSync(readFileSync(join(SAMPLES, `${name}.ndjson.gz`)))
+/** The export `name`: a history's, or one of before a step of it, `<history>.before-<step>`. */
+const sample = (name: string): string[] =>
+  gunzipSync(readFileSync(join(SAMPLES, `${name}.ndjson.gz`)))
     .toString("utf8")
     .split("\n")
     .filter((l) => l !== "");
+const load = (name: string) => loadLines(sample(name));
+async function loadLines(lines: readonly string[]): Promise<void> {
   const { manifest } = await importIntoStaging({ staging: s.store, body: bodyOf(lines) });
   await appendImportEvent(s.store, {
     user: USER as never,
@@ -224,6 +225,143 @@ describe("a backup from before the clearing", () => {
       );
     },
     T,
+  );
+
+  /** Restored with nothing left, the same as its replay, and no deleted word in an export. */
+  async function clean(r: Awaited<ReturnType<typeof restore>>, name: string): Promise<void> {
+    expect(r.leftBlocks).toBe(0);
+    expect(await listed()).toEqual([]);
+    if (name !== "decision")
+      expect((await exported()).filter((l) => l.includes("marmalade"))).toEqual([]);
+    await scratch.reset();
+    expect((await reconcileLog({ live: s.store, scratch: scratch.store })).mismatches).toEqual([]);
+  }
+  const clear = async (register = true) => {
+    const { confirm } = await repair({ left: true }, register);
+    await repair({ left: true, confirm: confirm as string }, register);
+  };
+
+  /**
+   * The registry as far as it is of the backup's events, which end at `end`. Left out: the restore's
+   * count an entry was marked at, and what is of events the restores wrote, each after the highest
+   * `seq` there was: the confirmations made again, and the derived writes of one that the next lists.
+   */
+  const registry = async (end: number) =>
+    (await anchor.read(TENANT as never)).deletions.map(
+      ({ absentAtRestore: _, confirmedSeq: __, positions, places, ...e }) => ({
+        ...e,
+        positions: positions.filter((p) => p.seq <= end),
+        places: places?.filter((x) => x.seq <= end),
+      }),
+    );
+  /** The rows, without their `ver`, which has the restore's count. */
+  const values = async () => (await budget()).map(({ ver: _, ...row }) => row);
+
+  it.each(Object.keys(LEFT).filter((name) => (LEFT[name] as string[]).length > 0))(
+    "%s, a backup of before each step restored three times, in one order and the other: the same every time",
+    async (name) => {
+      await load(name);
+      await reconcileAnchor();
+      await clear();
+      const backups = [
+        ...readdirSync(SAMPLES)
+          .filter((f) => f.startsWith(`${name}.before-`))
+          .map((f) => f.replace(".ndjson.gz", ""))
+          .sort(),
+        name,
+      ];
+      expect(backups.length).toBeGreaterThan(3);
+      const put = async (lines: readonly string[], upto?: number) => {
+        await s.reset();
+        await loadLines(lines);
+        const end = upto ?? Number((await rows("SELECT max(seq) AS seq FROM log_events"))[0].seq);
+        await clean(await restore(), name);
+        return { end, registry: await registry(end), rows: await values() };
+      };
+      for (const backup of backups) {
+        const first = await put(sample(backup));
+        expect(await put(sample(backup)), backup).toEqual(first);
+        expect(await put(sample(backup)), backup).toEqual(first);
+        // What was restored, as a backup of its own.
+        expect((await put(await exported(), first.end)).registry, backup).toEqual(first.registry);
+      }
+      for (const backup of backups.toReversed()) await put(sample(backup));
+    },
+    2 * T,
+  );
+
+  it.each(Object.keys(LEFT).filter((name) => (LEFT[name] as string[]).length > 0))(
+    "%s: cleared again between two restores",
+    async (name) => {
+      await load(name);
+      await reconcileAnchor();
+      // The registry has nothing of the first clearing, so the restore leaves them.
+      await clear(false);
+      await s.reset();
+      await load(name);
+      expect((await restore()).leftBlocks).toBe((LEFT[name] as string[]).length);
+      const between = await exported();
+      await clear();
+      for (const lines of [between, sample(name), await exported(), between]) {
+        await s.reset();
+        await loadLines(lines);
+        await clean(await restore(), name);
+      }
+    },
+    T,
+  );
+
+  it.each(Object.keys(LEFT).filter((name) => (LEFT[name] as string[]).length > 0))(
+    "%s: a restore stopped after any entry of the registry is written is finished by the next",
+    async (name) => {
+      await load(name);
+      await reconcileAnchor();
+      await clear();
+      const file = join(root, `${anchors}.json`);
+      const cleared = readFileSync(file);
+      const backups = readdirSync(SAMPLES)
+        .filter((f) => f.startsWith(`${name}.before-`))
+        .map((f) => f.replace(".ndjson.gz", ""));
+      let stops = 0;
+      for (const backup of [...backups, name])
+        for (let k = 1; ; k++) {
+          await s.reset();
+          await load(backup);
+          const at = join(root, `${++anchors}.json`);
+          writeFileSync(at, cleared);
+          const real = openFileAnchorStore(at);
+          anchor = real;
+          let puts = 0;
+          const stopping = new Proxy(real, {
+            get: (target, p) => {
+              const fn = Reflect.get(target, p);
+              if (typeof fn !== "function") return fn;
+              return async (...args: unknown[]) => {
+                const r = await fn.apply(target, args);
+                if (p === "putDeletion" && ++puts === k) throw new Error("stopped here");
+                return r;
+              };
+            },
+          });
+          const stopped = await restoreTenant({
+            store: s.store,
+            anchor: stopping,
+            tenant: TENANT as never,
+            now: now() as never,
+          }).then(
+            () => false,
+            (e: unknown) => {
+              if (puts < k) throw e;
+              return true;
+            },
+          );
+          if (!stopped) break;
+          stops++;
+          await clean(await restore(), name);
+        }
+      expect(stops).toBeGreaterThan(backups.length);
+    },
+    2 * T,
   );
 
   it(

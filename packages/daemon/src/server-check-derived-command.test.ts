@@ -343,4 +343,86 @@ describe("what it counts", () => {
     },
     T,
   );
+
+  it(
+    "clear-left writes nothing to a tenant the server would not serve",
+    async () => {
+      const d = await deployment(["ana"]);
+      await d.written(0);
+      await d.leaving(0);
+      const t = d.tenants[0] as (typeof d.tenants)[number];
+      const sql = (q: string, p: unknown[] = []) =>
+        d.control.write((tx) => tx.query(q, p as never));
+      const log = () =>
+        d.inTenant(0, (store) =>
+          store.read((tx) => tx.query("SELECT max(seq)::int AS seq FROM log_events")),
+        );
+      const before = (await log()).rows;
+      const clear = (over: Partial<ServerRestoreIO> = {}) =>
+        d.run(["tenant", "clear-left", "--tenant", t.id, "--yes"], over);
+      const refused = async (why: string, over?: Partial<ServerRestoreIO>) => {
+        const r = await clear(over);
+        expect({ why, code: r.code }).toEqual({ why, code: 5 });
+        expect(r.err).toContain(`(${why})`);
+        expect((await log()).rows).toEqual(before);
+      };
+      // Shown without a terminal, nothing agreed to: its deletion is in the register from here on.
+      expect((await d.run(["tenant", "clear-left", "--tenant", t.id])).code).toBe(8);
+      const anchor = async (set: string, unset: string, why: string) => {
+        await sql(`UPDATE anchors SET ${set} WHERE tenant = $1`, [t.id]);
+        await refused(why);
+        await sql(`UPDATE anchors SET ${unset} WHERE tenant = $1`, [t.id]);
+      };
+      const ahead = "high_water = high_water + 1000";
+      const back = "high_water = high_water - 1000";
+      await anchor(ahead, back, "log_behind_high_water");
+      await anchor(`restore_id = 'x1'`, "restore_id = NULL", "restore_in_progress");
+      await anchor(`import_id = 'x1'`, "import_id = NULL", "import_in_progress");
+
+      // An import that holds it, its marker not written yet.
+      await sql("UPDATE tenants SET import_holder = 'another' WHERE id = $1", [t.id]);
+      await refused("import_in_progress");
+      await sql("UPDATE tenants SET import_holder = NULL WHERE id = $1", [t.id]);
+
+      // A deletion carried out that the log has nothing of.
+      await sql(
+        `INSERT INTO anchor_deletions (tenant, position, entry)
+           SELECT tenant, 99, (entry::jsonb || $2::jsonb)::text FROM anchor_deletions
+           WHERE tenant = $1 AND position = 0`,
+        [t.id, JSON.stringify({ deletion: `pi_${"8".repeat(26)}` })],
+      );
+      await refused("log_behind_deletion_registry");
+      await sql("DELETE FROM anchor_deletions WHERE tenant = $1 AND position = 99", [t.id]);
+
+      // The log goes back while the question is asked.
+      const yes = {
+        terminal: () => ({
+          readHidden: async () => {
+            await sql(`UPDATE anchors SET ${ahead} WHERE tenant = $1`, [t.id]);
+            return "y";
+          },
+          close: () => {},
+        }),
+      };
+      const asked = await d.run(["tenant", "clear-left", "--tenant", t.id], yes);
+      expect(asked.code).toBe(5);
+      expect(asked.err).toContain("(log_behind_high_water)");
+      expect((await log()).rows).toEqual(before);
+      await sql(`UPDATE anchors SET ${back} WHERE tenant = $1`, [t.id]);
+
+      // Being deleted.
+      const deleting = ["tenant", "delete", "--tenant", t.id, "--yes", "--grace", "3600"];
+      expect((await d.run(deleting)).code).toBe(0);
+      await refused("tenant_deleting");
+      const { rows } = await sql("SELECT deletion FROM tenants WHERE id = $1", [t.id]);
+      const keep = ["tenant", "delete", "--cancel", (rows[0] as { deletion: string }).deletion];
+      expect((await d.run(keep)).code).toBe(0);
+
+      // With none of it, it is cleared.
+      expect((await clear()).code).toBe(0);
+      expect((await log()).rows).not.toEqual(before);
+      await d.control.close();
+    },
+    T,
+  );
 });

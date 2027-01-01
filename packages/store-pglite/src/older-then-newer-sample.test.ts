@@ -10,6 +10,7 @@ import { gunzipSync } from "node:zlib";
 import {
   appendImportEvent,
   importIntoStaging,
+  leftInTenant,
   type ReadTx,
   reconcileDeletionRegistry,
   reconcileLog,
@@ -147,21 +148,24 @@ describe("two rows of a group, deleted one after the other", () => {
   );
 });
 
-describe("the hash of a decision left by the deletion", () => {
+describe.each(["key", "confirmation"])("a %s the deletion left", (path) => {
+  /** What is left in the log, as `<seq> <path>`. */
+  const left = async () => (await leftInTenant(s.store)).map((b) => `${b.seq} ${b.path}`);
+
   it(
     "the older first, then the newer, each twice",
     async () => {
-      await registered("confirmation");
-      const left = await there("confirmation");
-      expect(left.length).toBe(1);
+      await registered(path);
+      const was = await left();
+      expect(was).toEqual([expect.stringMatching(new RegExp(` ${path}$`))]);
       for (let turn = 0; turn < 2; turn++) {
-        await load("confirmation-before");
+        await load(`${path}-before`);
         expect(await restore()).toBeUndefined();
-        expect(await there("confirmation")).toEqual([]);
-        await load("confirmation-after");
+        expect(await left()).toEqual([]);
+        await load(`${path}-after`);
         // Left there, and said so.
-        expect(await restore()).toEqual(ONE["confirmation"]);
-        expect(await there("confirmation")).toEqual(left);
+        expect(await restore()).toEqual(ONE[path]);
+        expect(await left()).toEqual(was);
       }
     },
     T,
@@ -170,11 +174,11 @@ describe("the hash of a decision left by the deletion", () => {
   it(
     "the newer first, then the older, each twice",
     async () => {
-      await registered("confirmation");
+      await registered(path);
       for (const at of ["after", "after", "before", "before", "after"]) {
-        await load(`confirmation-${at}`);
+        await load(`${path}-${at}`);
         await restore();
-        expect((await there("confirmation")).length).toBe(at === "after" ? 1 : 0);
+        expect(await left()).toHaveLength(at === "after" ? 1 : 0);
       }
     },
     T,

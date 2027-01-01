@@ -70,7 +70,7 @@ describe("verify --repair", () => {
     ];
     expect(lines(valuesToRepair({ wrong: [], left }))).toEqual([
       "no value differs from what the log gives",
-      "content deletions of earlier versions left: 2; clearing it cannot be undone, and a backup made before can then only be restored with this version or a later one",
+      "content deletions of earlier versions left: 2; clearing it cannot be undone, and a backup made before can then only be restored with this version or a later one, in rare histories not at all: make a new backup right after",
       "    hashes of decisions, from which something short can be found by trying:",
       "      #12 at 「confirmation」 (deletion 「pi_1」)",
       "    group keys of derived tables, the deleted text itself:",

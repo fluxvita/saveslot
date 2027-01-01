@@ -12,6 +12,10 @@
 // whole. Then clearing it costs the mapping of a group with no rows, never a value. This version's
 // own deletions list all of these, and nothing is found of them.
 //
+// Taken for granted: the confirmation's own derived writes said rightly whether the group had rows.
+// One that left a row by mistake, emptied only later by values.repair, would hide its key. No way to
+// such a log of an earlier version is known.
+//
 // Left out: a block a pending deletion lists, which that one clears; and the block that holds the
 // mapping of a group that has rows now.
 //

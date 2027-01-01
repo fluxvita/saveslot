@@ -11,7 +11,7 @@
 // whose deletion as a whole is pending, which clears them all.
 
 import type { Seq } from "@fluxvita/saveslot-contract-core";
-import { decisionsOver } from "../apply/confirmation.ts";
+import { decisionsWithConfirmed } from "../apply/confirmation.ts";
 import type { ReadTx } from "../store/ports.ts";
 import { keysLeftBehind } from "./left-keys.ts";
 
@@ -61,9 +61,23 @@ export async function blocksLeftBehind(tx: ReadTx): Promise<LeftBlock[]> {
   };
   for (const { seq, path, slot, deletion } of await keysLeftBehind(tx))
     add({ seq, path, kind: "group_key", slot, deletion });
-  for (const d of deletions)
-    for (const { seq, path } of await decisionsOver(tx, d.slot, d.positions))
-      add({ seq: seq as Seq, path, kind: "decision", slot: d.slot, deletion: d.id });
+  // One pass over a slot's decisions, for all its deletions together.
+  for (const [slot, ofSlot] of Map.groupBy(deletions, (d) => d.slot)) {
+    /** By block: the first of the deletions that listed it, as its place among them. */
+    const first = new Map<string, number>();
+    ofSlot.forEach((d, i) => {
+      for (const p of d.positions)
+        if (!first.has(`${p.seq} ${p.path}`)) first.set(`${p.seq} ${p.path}`, i);
+    });
+    const listed = ofSlot.flatMap((d) => d.positions);
+    for (const { seq, path, confirmed } of await decisionsWithConfirmed(tx, slot, listed)) {
+      const by = Math.min(
+        ...confirmed.map((c) => first.get(`${c.seq} ${c.path}`) ?? Number.POSITIVE_INFINITY),
+      );
+      const { id } = ofSlot[by] as Executed;
+      add({ seq: seq as Seq, path, kind: "decision", slot, deletion: id });
+    }
+  }
   if (left.size === 0) return [];
   const pending = await tx.query<{ seq: unknown; path: string }>(
     "SELECT seq, path FROM pending_blocks WHERE seq = ANY($1)",

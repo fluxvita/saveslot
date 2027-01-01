@@ -405,7 +405,7 @@ export function valuesToRepair(r: ValuesRepairResult): Line[] {
     left.length === 0
       ? []
       : [
-          t`content deletions of earlier versions left: ${num(left.length)}; clearing it cannot be undone, and a backup made before can then only be restored with this version or a later one`,
+          t`content deletions of earlier versions left: ${num(left.length)}; clearing it cannot be undone, and a backup made before can then only be restored with this version or a later one, in rare histories not at all: make a new backup right after`,
           ...leftLines(left as unknown as Record<string, unknown>[]),
         ];
   if (r.wrong.length === 0)

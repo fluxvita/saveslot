@@ -214,7 +214,27 @@ it.runIf(OUT !== undefined)(
           const r: Any = await query(store, ctx(), { table: "budget", row: row[said] } as never);
           return r.rows[0].ver;
         };
-        await h.go({
+        const backup = async (file: string): Promise<void> => {
+          const lines: string[] = [];
+          await store.read((tx: ReadTx) =>
+            writeExport(
+              tx,
+              { exportedAt: now() as never, includePendingDeletion: true },
+              async (l) => {
+                lines.push(l);
+              },
+            ),
+          );
+          writeFileSync(join(out, file), gzipSync(lines.join("")));
+        };
+        // As a copy of the storage has it: what a pending deletion lists is there.
+        // A backup before each step after the first, for the histories that leave something.
+        let step = 0;
+        const before = async (): Promise<void> => {
+          if (step > 0 && h.name !== "none") await backup(`${h.name}.before-${step}.ndjson.gz`);
+          step += 1;
+        };
+        const steps: Steps = {
           add: async (said, note) => {
             await say(said, { intent: "insert", set: { amount: 500, note } });
           },
@@ -258,7 +278,18 @@ it.runIf(OUT !== undefined)(
           },
           rule: () => draft([tally("max(amount)")]),
           drop: () => draft([], { drop_tables: ["tally"] }),
-        });
+        };
+        await h.go(
+          Object.fromEntries(
+            Object.entries(steps).map(([name, f]) => [
+              name,
+              async (...args: never[]) => {
+                await before();
+                return (f as (...a: never[]) => Promise<unknown>)(...args);
+              },
+            ]),
+          ) as unknown as Steps,
+        );
         const there = await rowsOf(
           `SELECT c.seq::text || ' ' || c.path AS at, c.path, c.body FROM log_content c
            WHERE c.path IN ('key', 'confirmation') AND c.body IS NOT NULL ORDER BY c.seq, c.path`,
@@ -270,13 +301,7 @@ it.runIf(OUT !== undefined)(
               : (h.hashes as readonly string[]).includes(b.path),
           )
           .map((b) => b.at);
-        const lines: string[] = [];
-        await store.read((tx: ReadTx) =>
-          writeExport(tx, { exportedAt: now() as never }, async (l) => {
-            lines.push(l);
-          }),
-        );
-        writeFileSync(join(out, `${h.name}.ndjson.gz`), gzipSync(lines.join("")));
+        await backup(`${h.name}.ndjson.gz`);
         await store.close();
       }
       writeFileSync(join(out, "left.json"), `${JSON.stringify(left, null, 2)}\n`);
