@@ -1556,3 +1556,16 @@ it.each([false, true])(
     ),
   T,
 );
+
+// The declaration saw both words deleted. One deletion is cancelled and made again before it is
+// declared, and then the other is cancelled: without that one the second word was there all along,
+// over the first, and taking the first away again changed nothing.
+it(
+  "written after a deletion that changes the row only while another counts, that one cancelled: since the cancellation",
+  () =>
+    run(false, [
+      ...[wrote("c"), wrote("b"), deletes(1), deletes(0), cancels(1), deletes(0)],
+      ...[declares(2), cancels(0)],
+    ]).then((marks) => expect(marks.at(-1)).toMatchObject({ state: "changed", reason: "deleted" })),
+  T,
+);

@@ -621,7 +621,13 @@ async function targetWalk(
       if (!(await differs(after, scope, step.op))) return null;
       if (mark !== null) return mark;
       const moved = premiseDelta(before, after, scope).length > 0;
-      if (!moved && !(await ownVersions()).has(step.op)) return null;
+      // A deletion or a cancellation goes by what it changes of the row in `world`: a version it gave
+      // while another deletion counted, left out here, need not be one.
+      const own =
+        step.kind === "values"
+          ? (await ownVersions()).has(step.op)
+          : premiseDelta(before, after, {}).length > 0;
+      if (!moved && !own) return null;
       const reason = await reasonOf(tx, t, id, step.op as OpNumber, before, after, scope);
       return { reason, since: step.op };
     };
