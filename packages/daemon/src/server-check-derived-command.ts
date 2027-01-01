@@ -163,7 +163,8 @@ async function run(
         if (standing === "some") warn("left_found", { tenant: t.id });
       } else {
         found.notChecked++;
-        warn(target.what === "left" ? "left_not_checked" : "derived_not_checked", {
+        const left = target.what === "left";
+        warn(left ? "left_not_checked" : "derived_not_checked", {
           tenant: t.id,
           why: standing,
         });
