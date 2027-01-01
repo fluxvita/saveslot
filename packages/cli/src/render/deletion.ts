@@ -104,7 +104,12 @@ const REVERTED = t`some fields go back to an earlier value`;
  */
 function rowLines(row: R, detailsOmitted = false): Line[] {
   const head = targetOf(row["target"]);
-  const ver = str(row["ver"]) !== undefined ? t` · ver ${idOf(row["ver"])}` : [];
+  const ver =
+    str(row["ver"]) !== undefined
+      ? t` · ver ${idOf(row["ver"])}`
+      : row["ver_unknown"] === true
+        ? t` · the repeated receipt cannot tell its version after the deletion, or whether it was there: read it again before using it`
+        : [];
   const basis = Object.entries(obj(row["basis"]));
   const result = row["result"];
   const out: Line[] = [];
@@ -257,12 +262,22 @@ const RETAINED_WORDS: ReadonlyMap<string, Part[]> = new Map([
 function sections(r: R, receipt: boolean): Line[] {
   const out: Line[] = [];
   const effective = arr(r["now_effective"]);
-  out.push(
-    receipt
-      ? t`These writes were not in effect and took effect${moreOf(r, "now_effective")}:`
-      : t`These writes were not in effect and will take effect${moreOf(r, "now_effective")}:`,
-  );
-  if (effective.length === 0) out.push(t`  (none)`);
+  const effectiveTotal = int(r["now_effective_total"]);
+  if (r["replayed"] === true && effective.length === 0 && effectiveTotal !== 0) {
+    // Rebuilt from the log, which does not keep the list: not none (04-contract section 14).
+    out.push(
+      effectiveTotal !== undefined
+        ? t`${writes(effectiveTotal)} that ${effectiveTotal === 1 ? t`was` : t`were`} not in effect took effect; a repeated receipt does not list ${effectiveTotal === 1 ? t`it` : t`them`}`
+        : t`Which writes that were not in effect took effect is not given in this repeated receipt`,
+    );
+  } else {
+    out.push(
+      receipt
+        ? t`These writes were not in effect and took effect${moreOf(r, "now_effective")}:`
+        : t`These writes were not in effect and will take effect${moreOf(r, "now_effective")}:`,
+    );
+    if (effective.length === 0) out.push(t`  (none)`);
+  }
   for (const e of effective) {
     const x = obj(e);
     const period = isObj(x["valid"]) ? t` · ${periodOf(x["valid"])}` : [];
@@ -294,7 +309,11 @@ function sections(r: R, receipt: boolean): Line[] {
           t`  ${op(x["seq"])} ${targetOf(x["target"])}: ${namedValues(x["fields"])}${period} · now in item ${idOf(x["from_item"])}`,
         );
       }
-      out.push(...impactOf(x["impact"], false));
+      if (r["replayed"] === true && x["impact"] === undefined) {
+        out.push(
+          t`    what confirming it would change is not given in this repeated receipt: saveslot pending show ${idOf(obj(x["item"])["id"])}`,
+        );
+      } else out.push(...impactOf(x["impact"], false));
     }
   }
   // The undos, revokes and resolutions a connection made under `undo_revoke_others:
@@ -578,7 +597,9 @@ export function cancelReceipt(r: ResolveResult): Line[] {
     out.push(
       str(w["ver"]) !== undefined
         ? t`${targetOf(w["target"])} · ver ${idOf(w["ver"])}`
-        : t`${targetOf(w["target"])} does not exist after the cancellation`,
+        : w["ver_unknown"] === true
+          ? t`${targetOf(w["target"])} · the repeated receipt cannot tell its version after the cancellation, or whether it was there: read it again before using it`
+          : t`${targetOf(w["target"])} does not exist after the cancellation`,
     );
     const again = arr(obj(w["came_back"])["fields"]);
     if (w["came_back"] !== undefined)

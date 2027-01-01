@@ -1048,6 +1048,30 @@ describe("a deletion over the budget", () => {
     expect(sizeOfText(text)).toBeLessThanOrEqual(6_000);
     expect(text).toContain(`${REPEATED}; ${ALSO}.`);
   });
+
+  it("a repeated receipt cut by the budget keeps that a row's version is not known, and how many writes took effect", () => {
+    const rows = many(RECEIPT["rows"] as R[], 200).map((r) => ({
+      target: r["target"],
+      result: "sources_changed",
+      ver_unknown: true,
+    }));
+    const small = budgetFor("deletion_apply", 6_000).finish({
+      ...RECEIPT,
+      rows,
+      rows_total: 200,
+      now_effective: [],
+      now_effective_total: 2,
+      replayed: true,
+      omitted: ["rows", "lists", "deleted_content"],
+    });
+    const text = renderResult("deletion_apply", small);
+    expect(sizeOfText(text)).toBeLessThanOrEqual(6_000);
+    expect((small["rows"] as R[]).length).toBeGreaterThan(0);
+    for (const r of small["rows"] as R[]) expect(r["ver_unknown"]).toBe(true);
+    expect(text).toContain("cannot tell its version after the deletion");
+    expect(text).toContain("2 writes that were not in effect took effect");
+    expect(text).toContain("it was also shortened to fit");
+  });
 });
 
 describe("a refusal within the budget, as the text sent (05 §3 «Result budget»)", () => {

@@ -10,6 +10,9 @@
 // - the same plan carried out in another order (the confirmations as they were, the executions
 //   permuted) gives the same version tables and `erased_stretches`.
 //
+// Each confirmation and cancellation is sent again after every later one and every execution: its
+// receipt gives what the first gave, or says what it leaves out (04-contract «14. Idempotency and resending»).
+//
 // A deletion or a write this version refuses is skipped, and counted. Fictional names.
 
 import { mkdtempSync, rmSync } from "node:fs";
@@ -34,6 +37,7 @@ import fc from "fast-check";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { asGivenSeen, expectAsGiven, expectNoGuard } from "./testing/as-given.fixture.ts";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
+import { notToldAlike, unknownRows } from "./testing/sent-again.fixture.ts";
 
 vi.setConfig({ testTimeout: 1_800_000 });
 
@@ -263,6 +267,9 @@ const seen = {
   twoStretches: 0,
   undone: 0,
   cancelled: 0,
+  sentAgain: 0,
+  listedAgain: 0,
+  unknownAgain: 0,
 };
 
 /**
@@ -348,6 +355,19 @@ async function play(plan: readonly Step[], order: readonly number[]): Promise<un
     budget: [],
   };
   const pending: string[] = [];
+  /** The receipts given, each with its request. */
+  const receipts: { readonly first: Any; readonly again: () => Promise<Any> }[] = [];
+  const sendAgain = async () => {
+    for (const x of receipts) {
+      const again = await x.again();
+      expect(again.replayed).toBe(true);
+      expect(notToldAlike(x.first, again)).toEqual([]);
+      const [listed, unknown] = unknownRows(again);
+      seen.sentAgain++;
+      seen.listedAgain += listed;
+      seen.unknownAgain += unknown;
+    }
+  };
   /** The words a confirmed deletion took. */
   const gone = new Set<string>();
   const say = (two: boolean) => {
@@ -480,9 +500,17 @@ async function play(plan: readonly Step[], order: readonly number[]): Promise<un
       const id = pickOf(pending, st.pick);
       if (id === undefined) continue;
       try {
-        await resolve(s.store, ctx(), { id, decision: "cancel" } as never, { anchor } as never);
+        const again = () =>
+          resolve(
+            s.store,
+            ctx(),
+            { id, decision: "cancel" } as never,
+            { anchor } as never,
+          ) as Promise<Any>;
+        receipts.push({ first: await again(), again });
         pending.splice(pending.indexOf(id), 1);
         seen.cancelled++;
+        await sendAgain();
       } catch (e) {
         if (refused(e)) {
           seen.refused++;
@@ -511,13 +539,15 @@ async function play(plan: readonly Step[], order: readonly number[]): Promise<un
           ),
         );
         const { binding } = await previewDeletion(s.store, { sources: ids });
-        const r = (await confirmDeletion(s.store, anchor, ctx(), {
-          binding,
-          handle: `dc_${n}_${pending.length}`,
-        })) as Any;
+        const handle = `dc_${n}_${pending.length}`;
+        const again = () =>
+          confirmDeletion(s.store, anchor, ctx(), { binding, handle }) as Promise<Any>;
+        const r = await again();
+        receipts.push({ first: r, again });
         pending.push(r.deletion.id);
         for (const t of texts) gone.add(t);
         seen.confirmed++;
+        await sendAgain();
       } catch (e) {
         if (refused(e)) {
           seen.refused++;
@@ -537,6 +567,7 @@ async function play(plan: readonly Step[], order: readonly number[]): Promise<un
     });
     await expectAsGiven(s.store, "after an execution");
     seen.executed++;
+    await sendAgain();
   }
   // K12: the log replayed from an empty storage gives the same tables, in one batch and one
   // operation per batch (a replay in batches meets an event before a later batch's tombstone).
@@ -691,6 +722,9 @@ describe("deletions carried out: K12 and the order of execution", () => {
     expect(seen.twoStretches).toBe(RUNS);
     expect(seen.undone).toBeGreaterThanOrEqual(RUNS);
     expect(seen.cancelled).toBeGreaterThanOrEqual(RUNS);
+    // Receipts are sent again, and most of what they list is still told.
+    expect(seen.sentAgain).toBeGreaterThan(RUNS * 4);
+    expect(seen.unknownAgain).toBeLessThan(seen.listedAgain / 2);
   });
 });
 

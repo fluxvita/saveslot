@@ -3610,7 +3610,9 @@ function cancelledLines(r: R): Line[] {
     out.push(
       row["ver"] !== undefined
         ? t`${targetOf(row["target"])} back (ver=${idOf(row["ver"])})`
-        : t`${targetOf(row["target"])} does not exist after the cancellation`,
+        : row["ver_unknown"] === true
+          ? t`${targetOf(row["target"])}: the repeated receipt cannot tell its version after the cancellation, or whether it was there: read it again before using it.`
+          : t`${targetOf(row["target"])} does not exist after the cancellation`,
     );
     const again = arr(obj(row["came_back"])["fields"]);
     if (row["came_back"] !== undefined)
@@ -4181,7 +4183,13 @@ const opsOf = (xs: readonly unknown[]): Part[] =>
  */
 function deletionRowLines(row: R, withVer: boolean, detailsOmitted = false): Line[] {
   const basis = Object.entries(obj(row["basis"]));
-  const ver = withVer && row["ver"] !== undefined ? t` (ver=${idOf(row["ver"])})` : [];
+  const ver = !withVer
+    ? []
+    : row["ver"] !== undefined
+      ? t` (ver=${idOf(row["ver"])})`
+      : row["ver_unknown"] === true
+        ? t` (the repeated receipt cannot tell its version after the deletion, or whether it was there: read it again before using it)`
+        : [];
   const head = targetOf(row["target"]);
   const out: Line[] = [];
   const result = row["result"];
@@ -4347,6 +4355,15 @@ function moreOf(r: R, list: string): Part[] {
 function deletionSections(r: R, receipt: boolean): Line[] {
   const out: Line[] = [];
   const effective = arr(r["now_effective"]);
+  const effectiveTotal = int(r["now_effective_total"]);
+  if (r["replayed"] === true && effective.length === 0 && effectiveTotal !== 0) {
+    // Rebuilt from the log, which does not keep the list: not none (04-contract section 14).
+    out.push(
+      effectiveTotal !== undefined
+        ? t`${num(effectiveTotal)} ${one(effectiveTotal, t`write`, t`writes`)} that ${one(effectiveTotal, t`was`, t`were`)} not in effect took effect; a repeated receipt does not list ${one(effectiveTotal, t`it`, t`them`)}.`
+        : t`Which writes that were not in effect took effect is not given in this repeated receipt.`,
+    );
+  }
   if (effective.length > 0) {
     out.push(
       receipt
@@ -4386,7 +4403,11 @@ function deletionSections(r: R, receipt: boolean): Line[] {
         );
       }
       // What confirming it would change (04-contract-types `now_awaiting[].impact`).
-      out.push(...impactLines(x["impact"], "    "));
+      if (r["replayed"] === true && x["impact"] === undefined) {
+        out.push(
+          t`    what confirming it would change is not given in this repeated receipt: pending_show with ${idOf(obj(x["item"])["id"])}`,
+        );
+      } else out.push(...impactLines(x["impact"], "    "));
     }
   }
   out.push(...removesOthersLines(r, receipt));

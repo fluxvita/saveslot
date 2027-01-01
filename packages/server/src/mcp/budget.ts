@@ -429,6 +429,7 @@ function shortenDelete(r: R, budget: number): R {
       target: x["target"],
       ...(x["result"] !== undefined ? { result: x["result"] } : {}),
       ...(x["absent_before"] === true ? { absent_before: true } : {}),
+      ...(x["ver_unknown"] === true ? { ver_unknown: true } : {}),
       ...(x["ver"] !== undefined ? { ver: x["ver"] } : {}),
     })),
   };
