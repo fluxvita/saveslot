@@ -100,6 +100,14 @@ export async function inForce(
   return out;
 }
 
+/**
+ * Whether a switch has dropped a field the declaration names: what it saw can no longer be read
+ * whole, so no write or deletion since takes its mark off or moves it (02-integrity «Detection»).
+ */
+export const fieldDropped = (d: StoredDecl, t: CompiledBaseTable): boolean =>
+  d.fields !== null &&
+  (JSON.parse(d.fields) as readonly string[]).some((f) => !t.fields.some((x) => x.id === f));
+
 /** The scope a stored declaration declared: its fields and, on a state table, its business time. */
 export async function scopeOf(
   tx: ReadTx,
@@ -197,6 +205,7 @@ export async function detectPremises(
     const changed: { op: number; i: number; j: number; reason: string }[] = [];
     const matched: { op: number; i: number; j: number }[] = [];
     for (const d of decls) {
+      if (d.state === "changed" && fieldDropped(d, t)) continue;
       const scope = await scopeOf(tx, d, t);
       const ref = { op: d.op, i: d.op_index, j: d.decl_index };
       // Only a change on its range bears on it (02-integrity «Detection», step 1).

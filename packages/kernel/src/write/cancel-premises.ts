@@ -20,10 +20,14 @@
 // that does not count was in effect: there it holds what that one left, and the replay without it
 // gives them (./replayed-state.ts). Where a switch since has rounded or otherwise changed what was
 // declared, a step is judged by the values as they were then, which the replay gives too: rounded,
-// two values that differed can be the same. What cannot be told for certain is refused whole (`premise`)
-// and never guessed: a target the replay does not read, a step that needs values a deletion carried
-// out erased, and a declaration whose field or table a switch dropped, once anything else happened
-// to its target between.
+// two values that differed can be the same.
+//
+// What cannot be told so is never guessed, nor does it stop the cancellation, which gives content
+// back: a target the replay does not read, a step that needs values a deletion carried out erased,
+// and a declaration whose field or table a switch dropped, once anything else happened to its target
+// between (`Untold`). Such a declaration keeps the mark it has where that one is still true to the
+// log, and is otherwise changed since this cancellation (`untold`): marked for nothing at worst,
+// never unmarked though changed.
 //
 // A declaration is written with a mark by the same walk (`markWhenDeclared`), so that it is never
 // since a deletion cancelled by then.
@@ -49,7 +53,6 @@ import { comparable, holds, meets } from "./comparable-premise.ts";
 import { sinceGone } from "./confirm-premises.ts";
 import { inForce, type StoredDecl, scopeOf } from "./detect-premises.ts";
 import { stretchesOf } from "./erased-versions.ts";
-import { WriteError } from "./errors.ts";
 import { changedSince, reasonOf } from "./premises.ts";
 import { rowVersions, rowVersionsEver } from "./reads.ts";
 import { replayedReader, targetStateOf } from "./replayed-state.ts";
@@ -78,16 +81,8 @@ interface Cancelled extends Deletion {
 const keyOf = (d: { op: number; op_index: number; decl_index: number }) =>
   `${d.op}/${d.op_index}/${d.decl_index}`;
 
-const refused = (row: string, why = "erased") =>
-  new WriteError(
-    "internal",
-    `cancelling a deletion where what a premise would be without it cannot be told is not implemented in this version: ${
-      why === "dropped"
-        ? "a schema switch dropped what the premise is about, and its target was written or deleted from before that"
-        : "the values it goes by are erased, or are not replayed"
-    }`,
-    { reason: "not_implemented", kind: "premise", row },
-  );
+/** What a premise would be cannot be told: the values it goes by are erased, dropped or not replayed. */
+class Untold extends Error {}
 
 /** Every deletion by source confirmed so far, in order. */
 async function deletionsOf(tx: ReadTx): Promise<Deletion[]> {
@@ -185,6 +180,16 @@ export async function premisesOfCancellation(
   const others = deletions.filter((d) => d.cancelled === undefined);
   const restores = await restoreHistory(tx);
   const versions = await slotVersions(tx, slot);
+  /**
+   * Whether a mark can be since operation `op`, as the log is read (09-event-format §5.10): of a
+   * cancellation, only where it touched the target. One that gave back a premise's days alone did
+   * not, and a mark left since it (`untold`) is given back as since this one.
+   */
+  const touchedAt = async (op: number, id: string): Promise<boolean> => {
+    const x = skipped.find((y) => y.cancelled === op);
+    if (x === undefined || x.rows.has(id)) return true;
+    return (await rowsTouched(tx, [await deletionMetadata(tx, op as Seq)])).has(id);
+  };
   const blocks: Record<string, unknown>[] = [];
   for (const [id, table] of [...targets].sort(([a], [b]) => (a < b ? -1 : 1))) {
     const t = tableOf(table as TableId);
@@ -192,7 +197,7 @@ export async function premisesOfCancellation(
     const decls = (declared.get(id) ?? []).filter((d) => mine.has(id) || self.times.has(keyOf(d)));
     if (decls.length === 0) continue;
     const onRow = skipped.filter((d) => d.rows.has(id));
-    const { walk } = await targetWalk(tx, {
+    const { walk, untold } = await targetWalk(tx, {
       seq,
       slot,
       id,
@@ -218,19 +223,19 @@ export async function premisesOfCancellation(
         if (earlier === undefined) break;
         start = earlier;
       }
-      const mark = await walk(d, start);
+      const mark = await walk(d, start).catch((e: unknown) => {
+        if (e instanceof Untold) return untold(d, skipped);
+        throw e;
+      });
       if (mark === null) {
         if (d.state === "changed") matched.push(ref);
         continue;
       }
-      const given = mark.since === seq ? {} : { since: mark.since };
+      if (d.state === "changed" && d.since === mark.since && d.reason === mark.reason) continue;
+      const here = mark.since === seq || !(await touchedAt(mark.since, id));
+      const given = here ? {} : { since: mark.since };
       if (d.state === "current") changed.push({ ...ref, ...given, reason: mark.reason });
-      else if (d.since !== mark.since || d.reason !== mark.reason)
-        repointed.push({
-          ...ref,
-          ...given,
-          ...(mark.since === seq ? {} : { reason: mark.reason }),
-        });
+      else repointed.push({ ...ref, ...given, ...(here ? {} : { reason: mark.reason }) });
     }
     if (changed.length + matched.length + repointed.length === 0) continue;
     const isState = versions.some((v) =>
@@ -286,10 +291,11 @@ export async function markWhenDeclared(
   const onRow = deletions.filter((x) => x.cancelled !== undefined) as Cancelled[];
   const left = onRow.filter((x) => x.confirmed > seen);
   if (left.length === 0) return mark;
-  if (deletions.some((x) => x.executed)) {
+  const asCancelled = () => {
     const its = left.find((x) => x.confirmed === mark.since);
     return its === undefined ? mark : { reason: "deleted", since: its.cancelled as OpNumber };
-  }
+  };
+  if (deletions.some((x) => x.executed)) return asCancelled();
   const { written } = await targetWalk(tx, {
     seq: op as unknown as Seq,
     slot,
@@ -323,6 +329,9 @@ export async function markWhenDeclared(
     state: "current",
     reason: null,
     since: null,
+  }).catch((e: unknown) => {
+    if (e instanceof Untold) return asCancelled();
+    throw e;
   });
   return found === null ? undefined : { reason: found.reason, since: found.since as OpNumber };
 }
@@ -343,7 +352,8 @@ interface Step {
 
 /**
  * Walks the declarations on target `id`: `walk` (the steps 1 to 3 above), given one and where to
- * start, gives its mark after the cancellation at `seq`; `written`, the one it is written with.
+ * start, gives its mark after the cancellation at `seq`; `written`, the one it is written with. Both
+ * throw `Untold` where it cannot be told, and `untold` gives the mark it has after the cancellation then.
  */
 async function targetWalk(
   tx: ReadTx,
@@ -363,6 +373,7 @@ async function targetWalk(
 ): Promise<{
   readonly walk: (d: StoredDecl, start: number) => Promise<Mark>;
   readonly written: (d: StoredDecl) => Promise<Mark>;
+  readonly untold: (d: StoredDecl, cancelled: readonly Cancelled[]) => Promise<Mark>;
 }> {
   const { seq, slot, id, table, versions, restores, others, onRow } = o;
   const t = o.t as CompiledBaseTable;
@@ -381,7 +392,7 @@ async function targetWalk(
     return Number(r.rows[0]?.seq);
   };
   const stored = kept((v: number) => {
-    if (inErasedStretch(stretches, v)) throw refused(id);
+    if (inErasedStretch(stretches, v)) throw new Untold();
     return stateAt(tx, t, id, v, { decode: decodeColumns });
   });
   const readers = new Map<number, ReturnType<typeof replayedReader>>();
@@ -399,11 +410,11 @@ async function targetWalk(
         const then = versions.slice(0, n);
         const def =
           n === versions.length ? t : then.at(-1)?.compiled.tables.find((x) => x.id === table);
-        if (def?.kind !== "base") throw refused(id);
+        if (def?.kind !== "base") throw new Untold();
         const reader = readers.get(n) ?? replayedReader(tx, slot, def, id, then, restores);
         readers.set(n, reader);
         const state = await (await reader)(v, new Set(counted));
-        if (state === undefined) throw refused(id);
+        if (state === undefined) throw new Untold();
         return state;
       })();
     replays.set(key, known);
@@ -439,7 +450,7 @@ async function targetWalk(
    * first `n` versions have its values when given.
    */
   const read = async (v: number, world: World, n?: number): Promise<TargetState> => {
-    if (inErasedStretch(stretches, v)) throw refused(id);
+    if (inErasedStretch(stretches, v)) throw new Untold();
     const counted = inEffect(v, world);
     if (n !== undefined) return targetStateOf(await replayed(v, counted, n));
     return counted.length === inEffect(v).length
@@ -636,7 +647,7 @@ async function targetWalk(
         if (inErasedStretch(stretches, seen)) {
           // Once erased, not comparable; before that it was, and what it held is gone.
           if ((await erasedAt(seen)) <= step.op) return false;
-          throw refused(id);
+          throw new Untold();
         }
         return !(await differs(after, scope, step.op)) && canCompare(scope, step.op);
       };
@@ -669,7 +680,7 @@ async function targetWalk(
 
     /** What the operations that stand make of what it saw, up to `to`. */
     const standing = async (to: number, world: World): Promise<Mark> => {
-      if (inErasedStretch(stretches, seen)) throw refused(id);
+      if (inErasedStretch(stretches, seen)) throw new Untold();
       let mark: Mark = null;
       for (const step of stepsIn(world, seen, to)) {
         if (step.kind === "cancellation") continue;
@@ -683,13 +694,13 @@ async function targetWalk(
 
     /** The mark it would have been written with, in `world`, its own request's changes included. */
     const rewritten = async (world: World, first: number): Promise<Mark> => {
-      if (inErasedStretch(stretches, seen)) throw refused(id);
+      if (inErasedStretch(stretches, seen)) throw new Untold();
       let mark: Mark = null;
       let from = seen;
       // By the values of now, which are those of the declaration only when no switch has changed them.
       if (world.size === 0 && asOf(d.op) === undefined) {
         // Up to the first of those left out, the row was as it is without them.
-        if (inErasedStretch(stretches, first - 1)) throw refused(id);
+        if (inErasedStretch(stretches, first - 1)) throw new Untold();
         const ever = await rowVersionsEver(tx, t.id, id);
         mark = (await changedSince(tx, t, id, seen, ever, await scopeAt(first - 1), first)) ?? null;
         from = first - 1;
@@ -739,24 +750,27 @@ async function targetWalk(
     // Written while one of those now cancelled was pending, it may be by what that one left.
     const under = !logged && between.some((x) => x.cancelled > d.op);
     const world: World = logged && !stale ? new Set() : saw;
-    let from = logged && !stale ? start - 1 : d.op;
+    const from = logged && !stale ? start - 1 : d.op;
     const dropped = switches.find((x) => x.op > d.op && x.op < seq && drops(x.to as number));
     if (dropped !== undefined && dropped.op > from) {
       // What it was about can no longer be read. The mark stands when nothing between bears on it;
       // else what it would be is not told by the log.
       if (mark?.reason === "schema_switched") return mark;
-      if (stale || under || (await happened(from, dropped.op, world, lists)))
-        throw refused(id, "dropped");
-      mark ??= { reason: "schema_switched", since: dropped.op };
-      from = dropped.op;
-    } else if ((stale || under) && between.length > 0) mark = await written();
+      if (stale || under || (await happened(from, dropped.op, world, lists))) throw new Untold();
+      return mark ?? { reason: "schema_switched", since: dropped.op };
+    }
+    // Dropped before that: nothing since moves a mark, nor does this. A declaration not changed, as
+    // 0.7.2 and earlier leave one they compared by the fields still there, is judged on until it is.
+    if (dropped !== undefined && mark !== null) return mark;
+    if ((stale || under) && between.length > 0) mark = await written();
     else if (stale && logged) mark = await markBefore(tx, d, d.op + 1);
     let last = from;
     for (const step of stepsIn(world, from, seq)) {
       mark = await judged(mark, step, world);
+      if (dropped !== undefined && mark !== null) return mark;
       last = step.op;
     }
-    if (gone || mark?.reason === "schema_switched") return mark;
+    if (gone) return mark;
     const scope = await scopeAt(seq);
     const now = await stored(seq);
     if (premiseDelta(await read(last, world), now, scope).length === 0) return mark;
@@ -766,7 +780,24 @@ async function targetWalk(
       (await canCompare(scope, seq));
     return asSeen ? null : { reason: "deleted", since: seq };
   };
-  return { walk, written: (d) => about(d).written() };
+  const untold = async (d: StoredDecl, cancelled: readonly Cancelled[]): Promise<Mark> => {
+    const here = { reason: "deleted", since: seq };
+    // Still true to the log, but where it is since a deletion that no longer counts.
+    if (d.state === "changed")
+      return cancelled.some((x) => x.confirmed === d.since)
+        ? here
+        : { reason: d.reason as string, since: d.since as number };
+    // Not changed until now: so still, where the values are as they were and what it saw can be
+    // read to compare.
+    if (gone) return here;
+    const { scopeAt, canCompare, seen } = about(d);
+    const scope = await scopeAt(seq);
+    const moved = premiseDelta(await stored(seq - 1), await stored(seq), scope).length > 0;
+    return moved || inErasedStretch(stretches, seen) || !(await canCompare(scope, seq))
+      ? here
+      : null;
+  };
+  return { walk, written: (d) => about(d).written(), untold };
 }
 
 const revoked = (x: TargetState): boolean => x.kind === "row" && x.presence === "revoked";

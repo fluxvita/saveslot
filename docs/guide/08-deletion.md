@@ -8,7 +8,7 @@ Write numbers follow chapter 2 (write #21 records the lunch, #25 corrects the lu
 
 > This chapter describes the complete design and marks on the spot what the first version does not do.
 >
-> **Privacy deletion in this version**: the preview, the confirmation, cancelling in the grace period and physical erasure at expiry are provided over HTTP, MCP and the command line; re-applying deletions after a backup restore is provided in server mode, and local mode has no restore flow yet. The cases this version refuses as a whole, and what it does not give yet, are in [`../spec/07-scope-v1.md`](../spec/07-scope-v1.md) section 7. The one met most easily: **a deletion that touches the premises of a write is refused as a whole in this version**. That is so when a row the content is on is named as a premise by another write, when that row declared a premise itself, or when the date of a premise came from a source to be deleted; the refusal says which sources to leave out so that the rest can be deleted. Where this chapter speaks of deletion and premises, it describes the design, which this version does not reach yet. **Deleting a whole slot** (section 12) is provided too.
+> **Privacy deletion in this version**: the preview, the confirmation, cancelling in the grace period and physical erasure at expiry are provided over HTTP, MCP and the command line; re-applying deletions after a backup restore is provided in server mode, and local mode has no restore flow yet. The cases this version refuses as a whole, and what it does not give yet, are in [`../spec/07-scope-v1.md`](../spec/07-scope-v1.md) section 7. **Deleting a whole slot** (section 12) is provided too.
 
 ## 1. First, tell them apart: three kinds of "deletion", and deletion is not correction
 
