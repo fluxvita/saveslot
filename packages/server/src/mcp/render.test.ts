@@ -2741,6 +2741,26 @@ describe("a deletion item's detail over MCP (05 §6 `pending_show`, #1136 D1)", 
     }
   });
 
+  it("a source whose deletion is overdue: its grace period ended, never until when it can be cancelled", () => {
+    const { "sources-get": get } = JSON.parse(
+      readFileSync(new URL("./reads.samples.json", import.meta.url), "utf8"),
+    ) as { "sources-get": { result: R } };
+    const { text: _, produced: __, produced_total: ___, ...rest } = get.result;
+    const deletion = {
+      state: "pending",
+      item: `pi_${"B".repeat(16)}`,
+      expires_at: "2026-11-11T08:00:00.000Z",
+    };
+    const text = renderStrict("source_get", { ...rest, deletion: { ...deletion, overdue: true } });
+    expect(text).toContain(
+      `pending deletion (${deletion.item}, overdue: its grace period ended 2026-11-11T08:00:00.000Z, not carried out yet; it will be tried again)`,
+    );
+    expect(text).not.toContain("can be cancelled");
+    expect(renderStrict("source_get", { ...rest, deletion })).toContain(
+      "can be cancelled until 2026-11-11T08:00:00.000Z",
+    );
+  });
+
   it("the deletions to cancel before it: which, when each is due, and what may happen otherwise; nothing without them", () => {
     const more = {
       decisions: ["cancel"],

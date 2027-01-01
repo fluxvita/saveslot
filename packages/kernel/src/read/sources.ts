@@ -102,6 +102,7 @@ export type SourceDeletion =
       readonly state: "pending";
       readonly item: ItemId;
       readonly expires_at: string;
+      readonly overdue?: true;
     } & CancelLimit)
   | {
       readonly state: "removed";
@@ -280,6 +281,7 @@ const deletionOf = (
   limits: ReadonlyMap<string, CancelLimit>,
   removedBy: ReadonlyMap<number, { at: string; reason: string }>,
   seq: number,
+  now: string,
 ): { deletion?: SourceDeletion } => {
   const gone = removedBy.get(seq);
   if (gone !== undefined)
@@ -292,6 +294,7 @@ const deletionOf = (
           state: "pending",
           item: d.item as ItemId,
           expires_at: d.expiresAt,
+          ...(Date.parse(now) < Date.parse(d.expiresAt) ? {} : { overdue: true as const }),
           ...limits.get(d.item),
         },
       };
@@ -658,7 +661,7 @@ export async function sourcesInTx(
       ...(f !== undefined
         ? { file: { name: String(f["name"]), mime: String(f["mime"]), size: Number(f["size"]) } }
         : {}),
-      ...deletionOf(pendingBy, limits, removedBy, row.seq),
+      ...deletionOf(pendingBy, limits, removedBy, row.seq, input.now),
     };
   });
   // The next page starts after the last given; a search cut by its scan, after the last looked at.
@@ -822,7 +825,7 @@ async function getOne(
     ...(groups.size > 0 && row.state === "present"
       ? { produced: [...groups.values()].slice(0, PRODUCED_LIMIT), produced_total: groups.size }
       : {}),
-    ...deletionOf(pendingBy, limits, removedBy, row.seq),
+    ...deletionOf(pendingBy, limits, removedBy, row.seq, now),
   };
   return { result, entry: entryOf({ pos: latest, slot: slot.slot, source: row.id as SourceId }) };
 }

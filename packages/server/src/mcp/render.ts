@@ -1510,7 +1510,9 @@ function cancelSooner(x: R, indent: Part[] = []): Line[] {
 function deletionOf(d: unknown): Part[] | undefined {
   if (!isObj(d)) return undefined;
   if (d["state"] === "pending")
-    return t`pending deletion (${idOf(d["item"])}, ${cancelWhen(d, d["expires_at"])})`;
+    return d["overdue"] === true
+      ? t`pending deletion (${idOf(d["item"])}, overdue: its grace period ended ${timeOf(d["expires_at"])}, not carried out yet; it will be tried again)`
+      : t`pending deletion (${idOf(d["item"])}, ${cancelWhen(d, d["expires_at"])})`;
   const why = said(REMOVED_WHY, d["reason"]);
   return t`deleted (${timeOf(d["at"])}${why !== undefined ? t`, ${why}` : d["reason"] !== undefined ? t`, ${untrusted(String(d["reason"]))}` : []})`;
 }

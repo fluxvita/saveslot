@@ -938,9 +938,9 @@ interface SourcesGetResult extends CommonResult {
   deletion?: SourceDeletion;          // when it is given, text / file / produced are not given
 }
 
-/** pending: within the grace period, the content cannot be read and the deletion can be cancelled. removed: physically erased. */
+/** pending: within the grace period, the content cannot be read and the deletion can be cancelled; with overdue, past its expiry but not yet physically erased, and it can no longer be cancelled (as in DeletionDetail). removed: physically erased. */
 type SourceDeletion =
-  | ({ state: "pending"; item: ItemId; expires_at: Instant } & CancelLimit)   // CancelLimit: section 4.8
+  | ({ state: "pending"; item: ItemId; expires_at: Instant; overdue?: true } & CancelLimit)   // CancelLimit: section 4.8
   | { state: "removed"; at: Instant; reason: TombstoneReason };
 
 /** expiry: the grace period expired. restore_backfill: re-applied from the deletion register after restoring a backup. import_placeholder: a tombstone added at import for an item that was a pending-deletion placeholder in the export. */

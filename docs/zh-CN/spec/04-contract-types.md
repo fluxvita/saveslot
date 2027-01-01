@@ -939,9 +939,9 @@ interface SourcesGetResult extends CommonResult {
   deletion?: SourceDeletion;          // 有它时不给 text / file / produced
 }
 
-/** pending：宽限期内，内容读不到，可撤回。removed：已物理删除。 */
+/** pending：宽限期内，内容读不到，可撤回；带 overdue 的已到期但尚未物理删除，不能再撤回（同 DeletionDetail）。removed：已物理删除。 */
 type SourceDeletion =
-  | ({ state: "pending"; item: ItemId; expires_at: Instant } & CancelLimit)   // CancelLimit: 见 4.8
+  | ({ state: "pending"; item: ItemId; expires_at: Instant; overdue?: true } & CancelLimit)   // CancelLimit: 见 4.8
   | { state: "removed"; at: Instant; reason: TombstoneReason };
 
 /** expiry：宽限期到期。restore_backfill：恢复备份后按删除登记补做。import_placeholder：导入时为导出里占位的待删除项补的墓碑。 */

@@ -126,7 +126,12 @@ describe.each(KINDS)("a table of kind %s", (kind) => {
       const all: Any = await sources(store(), ctx(), { mode: "list" } as never);
       const listed = all.sources.find((x: Any) => x.deletion?.item === two);
       for (const x of [(got.source ?? got).deletion, listed.deletion])
-        expect(x).toEqual({ state: "pending", item: two, expires_at: await dueOf(two) });
+        expect(x).toEqual({
+          state: "pending",
+          item: two,
+          expires_at: await dueOf(two),
+          overdue: true,
+        });
     },
     T,
   );
