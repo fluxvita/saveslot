@@ -386,6 +386,59 @@ describe("now_removes_others (05 §6, 06 §5.3)", () => {
   });
 });
 
+describe("now_shorter (05 §6, 06 §5.3)", () => {
+  const shorter = {
+    now_shorter: [
+      {
+        from_seq: 29,
+        target: { table: "health.weight", entity: ENTITY },
+        fields: { note: "n", owner: "Alex" },
+        before: [{ valid_from: "2026-04-01", valid_to: null }],
+        after: [],
+        lost: [
+          {
+            valid: { valid_from: "2026-04-01", valid_to: "2026-05-01" },
+            reason: "no_required_value",
+          },
+          { valid: { valid_from: "2026-05-01", valid_to: null }, reason: "end_recomputed" },
+        ],
+      },
+      {
+        schema_const: { sv: 2 },
+        target: { table: "health.weight", entity: ENTITY },
+        fields: { unit: "kg" },
+        before: [{ valid_from: "2026-04-01", valid_to: "2026-06-01" }],
+        after: [{ valid_from: "2026-04-01", valid_to: "2026-05-01" }],
+        lost: [{ valid: { valid_from: "2026-05-01", valid_to: "2026-06-01" }, reason: "covered" }],
+      },
+    ],
+    now_shorter_total: 70,
+  };
+  it("the preview and the receipt give the total first, and each in words, its fields on one line", () => {
+    const text = render(deletionPreview(preview(1, shorter) as never, { handle: false }), terminal);
+    expect(text).toContain(
+      "70 cases of values not deleted that will be read on fewer days (the first 2 listed):",
+    );
+    const line = text.split("\n").find((l) => l.startsWith(`  #29 health.weight ${ENTITY}: `));
+    expect(line).toMatch(
+      /note.*owner.*Alex.* · not read .*2026-04-01.* until .*2026-05-01.* \(a field the row needs has no value there any more\); from .*2026-05-01.* \(their write gave no end, and now ends earlier\) · read on no day any more$/,
+    );
+    expect(text).toMatch(
+      /^ {2}the schema's constant .*unit.* \(another write now reaches there\) · still read .*2026-04-01.*2026-05-01/m,
+    );
+    for (const code of ["end_recomputed", "no_required_value", "covered"])
+      expect(text).not.toContain(code);
+    expect(render(deleteReceipt(receipt(shorter) as never), terminal)).toContain(
+      "70 cases of values not deleted that are now read on fewer days (the first 2 listed):",
+    );
+  });
+  it("the confirmation prompt repeats their count", () => {
+    expect(render([deletionScale(preview(1, shorter) as never, 3)], terminal)).toBe(
+      "70 cases of values not deleted that will be read on fewer days",
+    );
+  });
+});
+
 describe("now_overridden (05 §6, 06 §5.3)", () => {
   const covers = {
     now_overridden: [

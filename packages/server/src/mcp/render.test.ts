@@ -230,6 +230,23 @@ const DEL = (() => {
       },
     ],
     now_removes_others_total: 3,
+    now_shorter: [
+      {
+        from_seq: 31,
+        target: { table: "budgets", entity: ENT },
+        fields: { note: "n", owner: "Alex" },
+        before: [{ valid_from: "2026-04-01", valid_to: null }],
+        after: [],
+        lost: [
+          {
+            valid: { valid_from: "2026-04-01", valid_to: "2026-05-01" },
+            reason: "no_required_value",
+          },
+          { valid: { valid_from: "2026-05-01", valid_to: null }, reason: "end_recomputed" },
+        ],
+      },
+    ],
+    now_shorter_total: 1,
     now_overridden: [
       {
         by: 30,
@@ -283,6 +300,8 @@ const DEL = (() => {
     now_awaiting_total: 1,
     now_removes_others: preview.now_removes_others,
     now_removes_others_total: 3,
+    now_shorter: preview.now_shorter,
+    now_shorter_total: 1,
     now_overridden: preview.now_overridden,
     superseded: preview.superseded,
     superseded_total: 1,
@@ -3332,6 +3351,21 @@ describe("a deletion as text (05 §6 deletion_preview, deletion_apply)", () => {
     });
     expect(text.split("\n")).toContain(
       "  residue: retained since 2026-11-11T09:12:30Z · cannot be wholly cleaned up in place, missing pg_checkpoint · cleaned up in the tenant's own database files, not yet in the database server's write-ahead log, which the server overwrites itself in time (its log archives, standbys and backups may keep it longer)",
+    );
+  });
+
+  it("now_shorter: each value not deleted, the days it is not read on and why, before confirming", () => {
+    const text = renderStrict("source_find", preview);
+    expect(text).toContain(
+      "After the deletion, 1 case of values not deleted that will be read on fewer days; tell the user before they confirm:",
+    );
+    const line = text.split("\n").find((l) => l.startsWith(`  #31 budgets ${ENT}: `)) ?? "";
+    expect(line).toMatch(
+      /note.*owner.*not read .*2026-04-01.*2026-05-01.*read on no day any more$/,
+    );
+    expect(line).not.toMatch(/end_recomputed|no_required_value/);
+    expect(renderStrict("deletion_apply", DEL.receipt)).toContain(
+      "With the deletion, 1 case of values not deleted that are now read on fewer days:",
     );
   });
 

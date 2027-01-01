@@ -4411,6 +4411,7 @@ function deletionSections(r: R, receipt: boolean): Line[] {
     }
   }
   out.push(...removesOthersLines(r, receipt));
+  out.push(...shorterLines(r, receipt));
   out.push(...overriddenLines(r, receipt));
   out.push(...historyErasedLines(r));
   for (const s of arr(r["superseded"])) {
@@ -4498,6 +4499,51 @@ function removesOthersLines(r: R, receipt: boolean): Line[] {
     out.push(
       t`  ${op(x["seq"])}${by} ${targetOf(x["target"])}: removes what ${join(arr(x["writers"]).map(actorOf), t`, `)} wrote`,
     );
+  }
+  return out;
+}
+
+/** Why values are no longer read on a stretch (04-contract-types `now_shorter[].lost[].reason`). */
+const SHORTER_WORDS: ReadonlyMap<string, Part[]> = new Map([
+  ["end_recomputed", t`their write gave no end, and now ends earlier`],
+  ["no_required_value", t`a field the row needs has no value there any more`],
+  ["revoked", t`a revoke now reaches there`],
+  ["covered", t`another write now reaches there`],
+  ["undecided", t`their write waits for a decision again`],
+  ["judged_again", t`their write no longer applies there`],
+]);
+
+/**
+ * The values of writes the deletion does not take away that are read on fewer days after it, or on
+ * none (05 §6; 04-contract-types `now_shorter`): the values, the days lost and why, the days left.
+ */
+function shorterLines(r: R, receipt: boolean): Line[] {
+  const out: Line[] = [];
+  const shorter = arr(r["now_shorter"]);
+  if (shorter.length > 0) {
+    const total = int(r["now_shorter_total"]) ?? shorter.length;
+    const listed = total > shorter.length ? t` (the first ${num(shorter.length)} listed)` : [];
+    out.push(
+      receipt
+        ? t`With the deletion, ${num(total)} ${total === 1 ? t`case` : t`cases`} of values not deleted that are now read on fewer days${listed}:`
+        : t`After the deletion, ${num(total)} ${total === 1 ? t`case` : t`cases`} of values not deleted that will be read on fewer days; tell the user before they confirm${listed}:`,
+    );
+    for (const e of shorter) {
+      const x = obj(e);
+      const by = isObj(x["schema_const"]) ? t`the schema's constant` : t`${op(x["from_seq"])}`;
+      const lost = arr(x["lost"]).map((l) => {
+        const reason = SHORTER_WORDS.get(String(obj(l)["reason"] ?? ""));
+        return t`${periodOf(obj(l)["valid"])}${reason === undefined ? [] : t` (${reason})`}`;
+      });
+      const after = arr(x["after"]);
+      const left =
+        after.length === 0
+          ? t`read on no day any more`
+          : t`still read ${join(after.map(periodOf), t`, `)}`;
+      out.push(
+        t`  ${by} ${targetOf(x["target"])}: ${namedValues(x["fields"])} · not read ${join(lost, t`; `)} · ${left}`,
+      );
+    }
   }
   return out;
 }

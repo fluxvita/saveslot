@@ -1007,6 +1007,12 @@ interface DeletionPreviewResult extends CommonResult, PageResult {   // paging a
    *  writers: the writers of the segments removed other than that connection, that is, the other principals the undo_revoke_others check speaks of (the writer in data-model "Undoing a write (`undo`)"); segments that connection wrote itself are not counted. They take effect as recorded; listed only so that the side confirming the deletion sees them first; computed, not in the deletion event. Not given when there are none; at most 50, with the total. */
   now_removes_others?: Array<{ seq: Seq; target: TargetRef; item?: ItemId; decision?: Decision; writers: Actor[] }>;
   now_removes_others_total?: number;
+  /** State tables only: values that are not deleted and are read on fewer days after the deletion. The fields of one write on one entity whose before and after are the same make one entry. Exactly one of from_seq and schema_const, with the meaning they have in reverted_to.
+   *  after empty: read on no day any more. lost: the stretches where they are no longer read, and why ("What the preview and the receipt must state" in the data model). An entity deleted whole is not listed.
+   *  Computed, not in the deletion event. Not given when there are none; at most 50 entries, with the total given separately. */
+  now_shorter?: Array<{ from_seq?: Seq; schema_const?: { sv: Sv }; target: TargetRef; fields: Values; before: Interval[]; after: Interval[];
+    lost: Array<{ valid: Interval; reason: "end_recomputed" | "no_required_value" | "revoked" | "covered" | "undecided" | "judged_again" }> }>;
+  now_shorter_total?: number;
   /** Values that stand (before, given by the write seq) and that a choice made in a conflict (by: the resolve) covers only after the deletion: one entry for each stretch of a field, with the value it gets (after; null: no value).
    *  Computed, not in the deletion event. Not given when there are none; no cap, so there is no total. */
   now_overridden?: Array<{ by: Seq; decision: "take_candidate" | "take_previous"; seq: Seq; target: TargetRef; field: FieldName; valid?: Interval; before: Value | null; after: Value | null }>;
@@ -2375,6 +2381,8 @@ interface DeleteResult extends CommonResult {
   now_awaiting_total: number;
   now_removes_others?: DeletionPreviewResult["now_removes_others"];
   now_removes_others_total?: number;
+  now_shorter?: DeletionPreviewResult["now_shorter"];
+  now_shorter_total?: number;
   now_overridden?: DeletionPreviewResult["now_overridden"];
   /** As in the preview, with the end of each stretch too: to is the confirmation, the seq of this receipt. Read as of an operation from `from` up to, not including, `to`, the row is not listed once the deletion is carried out. */
   history_erased?: Array<{ target: TargetRef; from: Seq; to: Seq; values_unchanged?: true }>;
@@ -2401,7 +2409,7 @@ interface DeleteResult extends CommonResult {
   replayed?: true;
   /** The receipt exceeds the surface's result budget: the deletion has taken effect, no error is raised, and the receipt is truncated with the truncation listed: rows (the per-row result details), derived (the last entries of the derived values),
    *  lists (the last entries of the other lists), premise_affected (premise_affected.rows). When rows is truncated, each row keeps only its target, its result, absent_before and its new ver (a replayed receipt has absent_before for entities only): the deletion ID, the operation number, the target, the new ver and the generated item ID are not truncated.
-   *  replayed: what cannot be rebuilt from the log, derived_values (the derived values before and after; see derived_total); reverted_to and gaps_closed of the per-row results (as rows); now_effective (only its total is given), now_removes_others, now_overridden, group_keys_cleared, and history_erased with its total and tables (as lists);
+   *  replayed: what cannot be rebuilt from the log, derived_values (the derived values before and after; see derived_total); reverted_to and gaps_closed of the per-row results (as rows); now_effective (only its total is given), now_removes_others, now_shorter with its total, now_overridden, group_keys_cleared, and history_erased with its total and tables (as lists);
    *    what a deletion has taken since (deleted_content: the impact of now_awaiting[], now_effective_total, the ver of rows[]; 04-contract section 14). */
   omitted?: Array<"rows" | "derived" | "derived_values" | "lists" | "premise_affected" | "deleted_content">;
   reextract?: Array<{ target: TargetRef; fields: FieldName[]; job: JobId }>;   // @later

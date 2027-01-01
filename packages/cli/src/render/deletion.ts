@@ -75,6 +75,8 @@ const DECISION: ReadonlySet<string> = new Set<string>(DECISIONS);
 const sources = (n: number): Part[] => (n === 1 ? t`1 source` : t`${num(n)} sources`);
 const derived = (n: number): Part[] => (n === 1 ? t`1 derived value` : t`${num(n)} derived values`);
 const writes = (n: number): Part[] => (n === 1 ? t`1 write` : t`${num(n)} writes`);
+const casesOfValues = (n: number): Part[] =>
+  t`${num(n)} ${n === 1 ? t`case` : t`cases`} of values not deleted`;
 const totalOf = (r: R, k: string): number => int(obj(r["totals"])[k]) ?? 0;
 
 /** A list's count beyond the entries it gives (each list gives at most 50, with its total). */
@@ -252,6 +254,16 @@ const RETAINED_WORDS: ReadonlyMap<string, Part[]> = new Map([
   ["actors_and_intents", t`who did what with which intent`],
 ]);
 
+/** Why values are no longer read on a stretch (04-contract-types `now_shorter[].lost[].reason`). */
+const SHORTER_WORDS: ReadonlyMap<string, Part[]> = new Map([
+  ["end_recomputed", t`their write gave no end, and now ends earlier`],
+  ["no_required_value", t`a field the row needs has no value there any more`],
+  ["revoked", t`a revoke now reaches there`],
+  ["covered", t`another write now reaches there`],
+  ["undecided", t`their write waits for a decision again`],
+  ["judged_again", t`their write no longer applies there`],
+]);
+
 /**
  * The sections a preview and a receipt both give, after the rows (06 §5.3): the writes that will
  * take effect on a line of their own, "(none)" when there are none, so that the person knows it was
@@ -334,6 +346,33 @@ function sections(r: R, receipt: boolean): Line[] {
           : [];
       out.push(
         t`  ${op(x["seq"])}${by} ${targetOf(x["target"])}: removes what ${join(arr(x["writers"]).map(actorOf), t`, `)} wrote`,
+      );
+    }
+  }
+  // The values of writes not deleted that are read on fewer days (04-contract-types `now_shorter`).
+  const shorter = arr(r["now_shorter"]);
+  if (shorter.length > 0) {
+    const total = int(r["now_shorter_total"]) ?? shorter.length;
+    const listed = total > shorter.length ? t` (the first ${num(shorter.length)} listed)` : [];
+    out.push(
+      receipt
+        ? t`${casesOfValues(total)} that are now read on fewer days${listed}:`
+        : t`${casesOfValues(total)} that will be read on fewer days${listed}:`,
+    );
+    for (const e of shorter) {
+      const x = obj(e);
+      const by = isObj(x["schema_const"]) ? t`the schema's constant` : t`${op(x["from_seq"])}`;
+      const lost = arr(x["lost"]).map((l) => {
+        const reason = SHORTER_WORDS.get(String(obj(l)["reason"] ?? ""));
+        return t`${periodOf(obj(l)["valid"])}${reason === undefined ? [] : t` (${reason})`}`;
+      });
+      const after = arr(x["after"]);
+      const left =
+        after.length === 0
+          ? t`read on no day any more`
+          : t`still read ${join(after.map(periodOf), t`, `)}`;
+      out.push(
+        t`  ${by} ${targetOf(x["target"])}: ${namedValues(x["fields"])} · not read ${join(lost, t`; `)} · ${left}`,
       );
     }
   }
@@ -490,8 +529,9 @@ const LONG = 20;
 /**
  * What the confirmation prompt repeats of a preview (06 §5.3): the totals when the preview is
  * long, and the counts of the writes that will take effect, that will become awaiting
- * confirmation, of the undos, revokes and resolutions that will remove other writers' values, and
- * of the stretches a choice will cover, when there are any. Empty when it repeats nothing.
+ * confirmation, of the undos, revokes and resolutions that will remove other writers' values, of
+ * the writes not deleted whose values will be read on fewer days, and of the stretches a choice
+ * will cover, when there are any. Empty when it repeats nothing.
  */
 export function deletionScale(p: DeletionPreviewResult, shown: number): Part[] {
   const r = p as unknown as R;
@@ -510,6 +550,10 @@ export function deletionScale(p: DeletionPreviewResult, shown: number): Part[] {
     parts.push(
       t`${num(removes)} ${removes === 1 ? t`undo, revoke or resolution` : t`undos, revokes or resolutions`} will remove other writers' values`,
     );
+  }
+  const shorter = int(r["now_shorter_total"]) ?? arr(r["now_shorter"]).length;
+  if (shorter > 0) {
+    parts.push(t`${casesOfValues(shorter)} that will be read on fewer days`);
   }
   const overridden = arr(r["now_overridden"]).length;
   if (overridden > 0) {

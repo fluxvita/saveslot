@@ -4,6 +4,8 @@
 // another write in effect before (`reverted_to`), one that takes effect now (`now_effective`), one
 // a choice covers (`now_overridden`), the entity left without a value (`gaps_opened`), the field
 // left empty (`after`); and a day listed is a day that differs. A row deleted whole says it all.
+// And where a value is no longer read that the deletion does not take away, it is named, with its
+// write (`now_shorter`), or a choice covers it (`now_overridden`); the days named are those alone.
 
 import type { planDeletionOf } from "@fluxvita/saveslot-kernel";
 import { previewRows, view } from "@fluxvita/saveslot-kernel/testing";
@@ -32,6 +34,9 @@ export interface Said {
   opened: number;
   closed: number;
   emptied: number;
+  shorter: number;
+  /** Of `shorter`, by reason. */
+  why: Record<string, number>;
 }
 export const noneSaid = (): Said => ({
   reverted: 0,
@@ -43,6 +48,8 @@ export const noneSaid = (): Said => ({
   opened: 0,
   closed: 0,
   emptied: 0,
+  shorter: 0,
+  why: {},
 });
 
 /** Checks the plan's rows, and counts in `seen` the days each list accounts for. */
@@ -85,6 +92,17 @@ export function saysWhatChanges(plan: Plan, seen: Said): void {
       );
       return x === undefined || x.value === null ? undefined : x;
     };
+    // The write that said a value, or the constant it is; undefined where a deleted one is on the way.
+    const was0 = r.result.before.items as readonly Any[];
+    const standing = (by: Any): string | undefined => {
+      if (plan.deleted.has(`${by.event}/${by.target}`)) return undefined;
+      const x = was0.find((i) => i.event === by.event && i.target === by.target && i.k === by.k);
+      const from = x?.carried?.[0];
+      if (from !== undefined) return standing(from);
+      return x?.schemaConst !== undefined ? `sv ${x.schemaConst.sv}` : `${by.event}`;
+    };
+    for (const e of r.shorter as readonly Any[])
+      expect({ row: r.id, lost: e.lost.length > 0 }).toEqual({ row: r.id, lost: true });
     const gap = (v: Any, day: string | null) => v.gaps.some((g: Span) => covers(g, day));
     for (const day of days) {
       const opened = (said?.gaps_opened ?? []).some((g: Any) => covers(out(g.valid), day));
@@ -117,6 +135,61 @@ export function saysWhatChanges(plan: Plan, seen: Said): void {
           ...(differs && opened ? ["gaps_opened"] : []),
           ...(differs && now === undefined && !opened && !over ? ["emptied"] : []),
         ];
+        const giver = then === undefined ? undefined : standing(then.by);
+        // Where the one that gave it goes, the writes left that said the same after it.
+        const whose =
+          then === undefined
+            ? []
+            : giver !== undefined
+              ? [giver]
+              : was0
+                  .filter(
+                    (i) =>
+                      i.status === "corroborated" &&
+                      i.target === f &&
+                      i.event > then.by.event &&
+                      JSON.stringify(i.content.value) === JSON.stringify(then.value) &&
+                      i.valid.some((g: Span) => covers(g, day)) &&
+                      !r.result.before
+                        .registeredSet(i, Number.POSITIVE_INFINITY)
+                        .some((g: Span) => covers(g, day)) &&
+                      !plan.deleted.has(`${i.event}/${i.target}`),
+                  )
+                  .map((i) => `${i.event}`);
+        const lost = (r.shorter as readonly Any[]).filter(
+          (e) => e.fields.has(f) && e.lost.some((l: Any) => covers(l.valid, day)),
+        );
+        const byWriter = (a: { by: string }, b: { by: string }) => a.by.localeCompare(b.by);
+        const reads = (v: readonly Span[]) => v.some((g) => covers(g, day));
+        expect({
+          row: r.id,
+          field: f,
+          day,
+          lost: lost
+            .map((e) => ({
+              by: "sv" in e.from ? `sv ${e.from.sv}` : `${e.from.seq}`,
+              value: e.fields.get(f),
+              before: reads(e.before),
+              after: reads(e.after),
+            }))
+            .sort(byWriter),
+        }).toEqual({
+          row: r.id,
+          field: f,
+          day,
+          lost:
+            r.isState && differs && !over
+              ? whose
+                  .map((by) => ({ by, value: then?.value, before: true, after: false }))
+                  .sort(byWriter)
+              : [],
+        });
+        seen.shorter += lost.length;
+        for (const e of lost)
+          for (const l of e.lost as readonly Any[])
+            if (covers(l.valid, day)) {
+              seen.why[l.reason] = (seen.why[l.reason] ?? 0) + 1;
+            }
         const what = {
           row: r.id,
           field: f,

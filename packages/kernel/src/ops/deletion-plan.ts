@@ -120,6 +120,7 @@ import { crossingsOf, withFills } from "../write/switched.ts";
 import { type NowOverridden, nowOverridden } from "./choice-covers.ts";
 import { type DaysInput, leftAt, type OtherDeletion, unsaidAt } from "./deletion-days.ts";
 import { type ItemEventsOut, itemEventsOf, itemsFromLog, type LogItem } from "./deletion-items.ts";
+import { type NowShorter, nowShorter } from "./now-shorter.ts";
 import { gapsClosed, type RevertedTo, revertedTo } from "./reverted-to.ts";
 import { misreadFields, storedThere } from "./wrong-rows.ts";
 
@@ -187,6 +188,8 @@ export interface RowPlan {
   readonly overridden: readonly NowOverridden[];
   /** The stretches of its fields that go back to an earlier value. */
   readonly reverted: readonly RevertedTo[];
+  /** The values of writes not deleted that are read on fewer days after it. */
+  readonly shorter: readonly NowShorter[];
 }
 
 /**
@@ -1592,6 +1595,16 @@ export async function planDeletionOf(
         ),
         overridden,
       ),
+      shorter:
+        result.outcome === "deleted"
+          ? []
+          : nowShorter(
+              table.fields.map((f) => f.id),
+              result.before,
+              result.replay.state,
+              deleted,
+              overridden,
+            ),
     });
   }
 

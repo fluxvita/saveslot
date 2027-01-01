@@ -1009,6 +1009,12 @@ interface DeletionPreviewResult extends CommonResult, PageResult {   // 分页�
    *  writers：被去掉的段的写入者里不是那个连接实例的，也就是 undo_revoke_others 的判定里所说的别的主体（data-model「撤回某次写入（`undo`）」的写入者）；那个连接实例自己写下的段不计。照记录生效，单列只供确认删除的一方在确认之前看到；现算，不进删除事件。没有时不给，最多 50 条，另给总数。 */
   now_removes_others?: Array<{ seq: Seq; target: TargetRef; item?: ItemId; decision?: Decision; writers: Actor[] }>;
   now_removes_others_total?: number;
+  /** 只看状态类表：本身没被删、删除之后读得到的日子变少的值。同一次写入在同一个实体上、before 与 after 各段都相同的字段合为一条。from_seq 与 schema_const 二者必有其一，意思同 reverted_to。
+   *  after 为空：之后哪天都读不到。lost：读不到了的各段与原因（data-model「预览与回执要写明的内容」）。整个实体被删的不列。
+   *  现算，不进删除事件。没有时不给；最多 50 条，另给总数。 */
+  now_shorter?: Array<{ from_seq?: Seq; schema_const?: { sv: Sv }; target: TargetRef; fields: Values; before: Interval[]; after: Interval[];
+    lost: Array<{ valid: Interval; reason: "end_recomputed" | "no_required_value" | "revoked" | "covered" | "undecided" | "judged_again" }> }>;
+  now_shorter_total?: number;
   /** 本身没被删的值（before，由写入 seq 给出），删除之后才被某次冲突处理（by：那次 resolve）选定的值盖住：每个字段的每一段一条，after 是删后的值（null：无值）。
    *  现算，不进删除事件。没有时不给；没有上限，所以不另给总数。 */
   now_overridden?: Array<{ by: Seq; decision: "take_candidate" | "take_previous"; seq: Seq; target: TargetRef; field: FieldName; valid?: Interval; before: Value | null; after: Value | null }>;
@@ -2378,6 +2384,8 @@ interface DeleteResult extends CommonResult {
   now_awaiting_total: number;
   now_removes_others?: DeletionPreviewResult["now_removes_others"];
   now_removes_others_total?: number;
+  now_shorter?: DeletionPreviewResult["now_shorter"];
+  now_shorter_total?: number;
   now_overridden?: DeletionPreviewResult["now_overridden"];
   /** 同预览，另给每一段的终点：to 是这次确认，即本回执的 seq。删除执行之后，按 from（含）到 to（不含）之间的操作读，这一行不列出。 */
   history_erased?: Array<{ target: TargetRef; from: Seq; to: Seq; values_unchanged?: true }>;
@@ -2404,7 +2412,7 @@ interface DeleteResult extends CommonResult {
   replayed?: true;
   /** 回执超出外化面的结果预算：删除已生效，不报错，截短并列明——rows（逐行结果的明细）、derived（派生值的后几条）、
    *  lists（其余各列表的后几条）、premise_affected（premise_affected.rows）。rows 截短时每行只留目标、result、absent_before 与新 ver（重发得到的回执只对实体有 absent_before）：删除 ID、操作号、目标、新 ver、生成的事项 ID 不截。
-   *  replayed：按日志重建不出的——derived_values（派生值的改前改后值，见 derived_total）；逐行结果里的 reverted_to、gaps_closed（记作 rows）；now_effective（只给总数）、now_removes_others、now_overridden、group_keys_cleared，与 history_erased 连同它的总数与逐表行数（记作 lists）；
+   *  replayed：按日志重建不出的——derived_values（派生值的改前改后值，见 derived_total）；逐行结果里的 reverted_to、gaps_closed（记作 rows）；now_effective（只给总数）、now_removes_others、now_shorter 连同它的总数、now_overridden、group_keys_cleared，与 history_erased 连同它的总数与逐表行数（记作 lists）；
    *    此后的删除拿走的内容（deleted_content：now_awaiting[] 的 impact、now_effective_total、rows[] 的 ver，见 04-contract 第 14 节）。 */
   omitted?: Array<"rows" | "derived" | "derived_values" | "lists" | "premise_affected" | "deleted_content">;
   reextract?: Array<{ target: TargetRef; fields: FieldName[]; job: JobId }>;   // @later

@@ -175,6 +175,38 @@ export interface NowOverridden {
   after: Value | null;
 }
 
+/**
+ * 04-contract-types §4.7 `now_shorter[].lost[].reason`. This version gives no `undecided`: it
+ * refuses a deletion that would put a write back to waiting (07-scope-v1 «Deletions refused whole
+ * in this version»); kept so that a client knows it when such a deletion is taken.
+ */
+export const SHORTER_REASONS = [
+  "end_recomputed",
+  "no_required_value",
+  "revoked",
+  "covered",
+  "undecided",
+  "judged_again",
+] as const;
+
+/**
+ * 04-contract-types §4.7 one entry of `now_shorter`, state tables only: values of one write that the
+ * deletion does not take away and that are read on fewer days after it. Exactly one of `from_seq`
+ * and `schema_const`, as in `reverted_to`.
+ */
+export interface NowShorter {
+  from_seq?: Seq;
+  schema_const?: { sv: Sv };
+  target: TargetRef;
+  /** Its fields that are read on the same stretches. */
+  fields: Values;
+  before: Interval[];
+  /** Empty: read on no day. */
+  after: Interval[];
+  /** The stretches where they are no longer read. */
+  lost: Array<{ valid: Interval; reason: (typeof SHORTER_REASONS)[number] }>;
+}
+
 /** 04-contract-types §4.7 `DeletionPreviewResult`. */
 export interface DeletionPreviewResult extends CommonResult, PageResult {
   confirm: DeleteConfirm;
@@ -208,6 +240,9 @@ export interface DeletionPreviewResult extends CommonResult, PageResult {
   now_removes_others_total?: number;
   /** Absent when none; never cut short. */
   now_overridden?: NowOverridden[];
+  /** Absent when none; at most 50, with the total. */
+  now_shorter?: NowShorter[];
+  now_shorter_total?: number;
   /** Absent when none; at most 50, with the total and, by table, the number of all of them. */
   history_erased?: HistoryErased[];
   history_erased_total?: number;
@@ -314,6 +349,8 @@ export interface DeleteResult extends CommonResult {
   now_removes_others?: DeletionPreviewResult["now_removes_others"];
   now_removes_others_total?: number;
   now_overridden?: DeletionPreviewResult["now_overridden"];
+  now_shorter?: DeletionPreviewResult["now_shorter"];
+  now_shorter_total?: number;
   history_erased?: Array<HistoryErased & { to: Seq }>;
   history_erased_total?: number;
   history_erased_tables?: DeletionPreviewResult["history_erased_tables"];

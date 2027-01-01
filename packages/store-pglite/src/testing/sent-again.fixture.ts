@@ -20,7 +20,7 @@ const OF_NOW = new Set([
 const LEFT_OUT: Readonly<Record<string, RegExp>> = {
   rows: /^rows\[\]\.(?!ver$|ver_unknown$|target|result$)/,
   lists:
-    /^(?:now_effective|now_removes_others(?:_total)?|now_overridden|group_keys_cleared|history_erased(?:_total|_tables)?|cancelled\.(?:reverted|same_key|rows\[\]\.came_back))$/,
+    /^(?:now_effective|now_removes_others(?:_total)?|now_shorter(?:_total)?|now_overridden|group_keys_cleared|history_erased(?:_total|_tables)?|cancelled\.(?:reverted|same_key|rows\[\]\.came_back))$/,
   derived_values: /^(?:derived|derived_total|totals\.derived|cancelled\.derived)$/,
   deleted_content: /^(?:now_effective_total|now_awaiting\[\]\.impact)$/,
 };

@@ -3,7 +3,7 @@
 // Never sends `limit` or `cursor` on `POST /web/deletions/preview` (this version does not page
 // previews; rendered rows are capped client-side instead).
 // Shows full `deletion_preview` impact in plain language (sources, affected rows, Artifacts,
-// `now_removes_others`, `now_overridden`, `now_effective`, `now_awaiting`, `group_keys_cleared`, live 1-second
+// `now_removes_others`, `now_shorter`, `now_overridden`, `now_effective`, `now_awaiting`, `group_keys_cleared`, live 1-second
 // informational countdown from `grace_until`), confirms via `POST /web/deletions`, guards against
 // accidental double-click after `409 preview_outdated` (and handles `preview_refused` and `501`
 // unsupported deletions), and keeps grace-period cancellation authoritative on the server.
@@ -12,6 +12,7 @@ import type {
   DeleteResult,
   DeletionDetail,
   DeletionPreviewResult,
+  Interval,
   SourceId,
 } from "@fluxvita/saveslot-contract";
 import { type MouseEvent, useCallback, useEffect, useRef, useState } from "react";
@@ -93,7 +94,14 @@ export function PrivacyDeletionPreviewBody({
 
   const removesOthers = preview.now_removes_others ?? [];
   const removesOthersTotal = preview.now_removes_others_total ?? removesOthers.length;
+  const shorter = preview.now_shorter ?? [];
+  const shorterTotal = preview.now_shorter_total ?? shorter.length;
   const overridden = preview.now_overridden ?? [];
+  const periodOf = (x: Interval) =>
+    s.rowSegmentHeading(
+      x.valid_from ?? "—",
+      x.valid_to === null ? s.spansOngoing : (x.valid_to_inclusive ?? x.valid_to),
+    );
   const historyErased = preview.history_erased ?? [];
   const nowEffective = preview.now_effective ?? [];
   const nowEffectiveTotal = preview.now_effective_total;
@@ -217,6 +225,56 @@ export function PrivacyDeletionPreviewBody({
                 {entry.values_unchanged === true && (
                   <div className="wv-rev-meta">{s.privacyDeleteHistoryValuesStay}</div>
                 )}
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+      {shorter.length > 0 && (
+        <section className="wv-impact-warn-card" aria-label={s.privacyDeleteShorterHeading}>
+          <div className="wv-section-head">
+            <h3>{s.privacyDeleteShorterHeading}</h3>
+            <span className="wv-section-count num">{shorterTotal}</span>
+          </div>
+          {shorterTotal > shorter.length && (
+            <p className="wv-hint-text num">
+              {s.privacyDeleteShorterFirst(shorter.length, shorterTotal)}
+            </p>
+          )}
+          <p className="wv-hint-text">{s.privacyDeleteShorterNote}</p>
+          <div className="wv-produced-list">
+            {shorter.map((entry) => (
+              <div
+                key={`${entry.from_seq ?? `sv-${entry.schema_const?.sv}`}-${formatTargetLabel(entry.target, locale)}-${Object.keys(entry.fields).join(",")}-${entry.before[0]?.valid_from ?? "open"}`}
+                className="wv-rev-item"
+              >
+                <div className="wv-rev-top">
+                  <span className="wv-mono-text num">
+                    {formatTargetTable(entry.target, locale)} ·{" "}
+                    {formatTargetLabel(entry.target, locale)}
+                  </span>
+                  {entry.from_seq !== undefined && (
+                    <span className="wv-mark-chip is-warn num">#{entry.from_seq}</span>
+                  )}
+                </div>
+                <div className="wv-rev-meta num">
+                  {Object.entries(entry.fields)
+                    .map(([field, value]) => `${field}: ${formatRecordValue(value, locale)}`)
+                    .join(" · ")}
+                </div>
+                {entry.lost.map((x) => (
+                  <div key={x.valid.valid_from ?? "open"} className="wv-rev-meta num">
+                    {s.privacyDeleteShorterLost(
+                      periodOf(x.valid),
+                      s.privacyDeleteShorterReasons[x.reason],
+                    )}
+                  </div>
+                ))}
+                <div className="wv-rev-meta num">
+                  {entry.after.length === 0
+                    ? s.privacyDeleteShorterNoneLeft
+                    : s.privacyDeleteShorterLeft(entry.after.map(periodOf).join(", "))}
+                </div>
               </div>
             ))}
           </div>
