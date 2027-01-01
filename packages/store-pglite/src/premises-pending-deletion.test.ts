@@ -604,6 +604,64 @@ it(
   T,
 );
 
+// The word was given again after the revoke, twice, the second time beside another field: with both
+// words deleted it is the revoke that leaves it empty, whatever the other field says.
+it.each([
+  ["the revoke deleted since: not compared", true, "changed"],
+  ["the revoke still there: as it was seen", false, "current"],
+])(
+  "seen empty by a revoke, the words given after it deleted, one given beside another field; %s",
+  async (_, taken, state) => {
+    const t = await insert("things", { word: "a" }, { valid_from: "2026-10-01" });
+    let ver = t.ver;
+    const november = async (...ops: Any[]): Promise<Written[]> => {
+      const r: Any = await write(s.store, ctx(), {
+        sv: 1,
+        ops: ops.map((x) => ({
+          table: "things",
+          ...t.on,
+          ver,
+          intent: "update",
+          valid_from: NOVEMBER[0],
+          valid_to: NOVEMBER[1],
+          acknowledge: ["overwrite"],
+          evidence: [{ kind: "user_message", text: `said ${++n}` }],
+          ...x,
+        })),
+      } as never);
+      expect(r.pending ?? []).toEqual([]);
+      ver = r.ops.at(-1).ver;
+      const said = await rows(
+        `SELECT s.source_id AS id FROM sources s JOIN log_events e ON e.seq = s.seq
+         WHERE e.op = $1 ORDER BY s.seq`,
+        [r.seq],
+      );
+      return said.map((x) => ({ ...t, op: r.seq, source: x.id }));
+    };
+    const [revoke] = await november({ intent: "revoke" });
+    await november({ set: { title: "t" } });
+    const [b] = await november({ set: { word: "b" } });
+    const [c] = await november({ set: { word: "c" } }, { set: { title: "u" } });
+    const first = await remove(c as Written);
+    const second = await remove(b as Written);
+    const now: Any = await query(s.store, ctx(), { table: "things", ...t.on } as never);
+    expect(now.rows[0].values).toMatchObject({ title: "u", word: null });
+    const p = await insert(
+      "plans",
+      {},
+      on("things", t, now.rows[0].ver, { fields: ["word"], valid_during: NOVEMBER }),
+    );
+    await cancel(second);
+    await cancel(first);
+    expect(await mark(p)).toMatchObject({ state: "changed" });
+    if (taken) await remove(revoke as Written);
+    await change("things", t, { word: null }, NOVEMBER);
+    expect(await mark(p)).toMatchObject({ state });
+    await same();
+  },
+  T,
+);
+
 // A deletion of an undo's source takes only its text: what it undid stays undone.
 it(
   "seen empty by an undo whose value was deleted: with the undo's source deleted, as it was seen",

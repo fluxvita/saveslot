@@ -93,13 +93,14 @@ const covers = (c: Cell, from: string | null, to: string | null): boolean =>
   (c.vt === null || (to !== null && to <= c.vt));
 
 /**
- * The writes in effect at `ver` that left the cells `empty` without a value: what is seen there
- * rests on a revoke or a clear as a value does on the write giving it. By piece of a stretch, the
- * write that ended the last value it had; past one a deletion had taken by then, past a deletion,
- * and past one that emptied nothing there, the one before. A write emptied nothing where it gave a
- * value itself (by event: one of the same request that cleared the field did), or where the value
- * went on after it, cut elsewhere. A piece `all`, the row's cells at `ver`, has a value on (a
- * constant's beside the cell it was filled into) is not empty.
+ * The writes in effect at `ver` that can have left the cells `empty` without a value: what is seen
+ * there rests on a revoke as a value does on the write giving it. By piece of a stretch, each write
+ * that ended a value it had, and not the last alone: one whose request only gave another field as
+ * well cannot be told from one that revoked the days, and must not hide an earlier revoke. Not one a
+ * deletion had taken by then, and not one that emptied nothing there: where it gave a value itself
+ * (by event: a revoke of the same request did empty it), or where the value went on after it, cut
+ * elsewhere. A piece `all`, the row's cells at `ver`, has a value on (a constant's beside the cell it
+ * was filled into) is not empty.
  */
 async function emptiedBy(
   tx: ReadTx,
@@ -138,12 +139,12 @@ async function emptiedBy(
       if (all.some((x) => x.giver != null && x.field_id === c.field_id && covers(x, from, to)))
         continue;
       const had = was.filter((x) => x.field_id === c.field_id && covers(x, from, to));
-      const by = had.find(
-        (x) =>
+      for (const x of had)
+        if (
           (standing.get(x.ended) ?? []).some((e) => !had.some((y) => y.event === e)) &&
-          !had.some((y) => y.began === x.ended && y.src === x.src),
-      );
-      if (by !== undefined) out.add(by.ended);
+          !had.some((y) => y.began === x.ended && y.src === x.src)
+        )
+          out.add(x.ended);
     }
   }
   return [...out];
