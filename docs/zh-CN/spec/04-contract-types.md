@@ -2130,7 +2130,7 @@ interface ResolveResultBase extends CommonResult {
     still_pending?: Array<{ deletion: ItemId; expires_at: Instant }>;
     premise_affected?: PremiseAffected;   // 撤回让前提的值变了或恢复了：新带上与撤掉标记的依赖行
   };
-  /** 回执里省略的部分，取值与 WriteResult.omitted 同一集合：指的是触发的写入（write）的回执；deletion 的 cancel 没有触发的写入，指的是 cancelled（重放时 lists 指 reverted 与 same_key，derived_values 指 derived）。
+  /** 回执里省略的部分，取值与 WriteResult.omitted 同一集合：指的是触发的写入（write）的回执；deletion 的 cancel 没有触发的写入，指的是 cancelled（重放时 lists 指 reverted 与 same_key，derived_values 指 derived，deleted_content 指 rows[] 的 ver）。
    *  重放时按日志重建不出的部分，或回执超出外化面的结果预算时截短的部分。操作号、目标、新 ver、生成的事项 ID 不截。 */
   omitted?: WriteResult["omitted"];
 }

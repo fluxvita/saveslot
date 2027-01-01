@@ -10,12 +10,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   type AnchorStore,
+  appendImportEvent,
   confirmDeletion,
   createOpsContext,
   createTenant,
   executeDeletion,
   previewDeletion,
   type ReadTx,
+  readTail,
   resolve,
   schemaDraft,
   write,
@@ -115,6 +117,29 @@ async function sentAgain(d: Sent): Promise<Any> {
   expect(again.replayed).toBe(true);
   expect(notToldAlike(d.first, again)).toEqual([]);
   return again;
+}
+
+/** The event an import of the tenant's own export appends: one restore more. */
+async function imported(): Promise<void> {
+  const tail = await s.store.read(readTail);
+  const now = ctx().now;
+  await appendImportEvent(s.store, {
+    user: USER as never,
+    tenant: `tn_${"9".repeat(26)}` as never,
+    now,
+    node: `n_${"5".repeat(26)}` as never,
+    manifest: {
+      saveslot_export: 1,
+      tenant_id: TENANT,
+      event_format: 1,
+      restore_count: 0,
+      upto: tail?.seq,
+      upto_hash: tail?.hash,
+      events: tail?.seq,
+      exported_at: now,
+      pending_deletions: "placeholder",
+    } as never,
+  });
 }
 
 const plan = (from: string, to: string, set: object, entity?: string, ver?: string) => ({
@@ -218,7 +243,105 @@ describe("the version of a row", () => {
   );
 });
 
+describe("the version of a row whose field goes back", () => {
+  it(
+    "its correction deleted: still given once it is carried out",
+    async () => {
+      const r = await w([{ intent: "insert", table: "lunches", set: { amount: "12" } }], "lunch");
+      const row = r.ops[0].target.row;
+      await w([{ intent: "correct", table: "lunches", row, set: { amount: "13" } }], "thirteen");
+      const d = await remove("thirteen");
+      expect(d.first.rows).toMatchObject([{ result: "fields_reverted", ver: expect.any(String) }]);
+      await carryOut(d);
+      expect((await sentAgain(d)).rows).toMatchObject([{ ver: d.first.rows[0].ver }]);
+    },
+    T,
+  );
+
+  it(
+    "its correction deleted, the row revoked since: not among the rows",
+    async () => {
+      const r = await w([{ intent: "insert", table: "lunches", set: { amount: "12" } }], "lunch");
+      const row = r.ops[0].target.row;
+      await w([{ intent: "correct", table: "lunches", row, set: { amount: "13" } }], "thirteen");
+      await w([{ intent: "revoke", table: "lunches", row }], "never mind");
+      const d = await remove("thirteen");
+      expect(d.first.rows).toEqual([]);
+      await carryOut(d);
+      await sentAgain(d);
+    },
+    T,
+  );
+
+  it(
+    "after an import: the version of then, in the deletion's receipt and the cancellation's",
+    async () => {
+      const r = await w([{ intent: "insert", table: "lunches", set: { amount: "12" } }], "lunch");
+      const row = r.ops[0].target.row;
+      await w([{ intent: "correct", table: "lunches", row, set: { place: "park" } }], "place");
+      const c = await remove("place");
+      const back = await cancel(c);
+      const d = await remove("place");
+      await imported();
+      expect((await sentAgain(d)).rows).toMatchObject([{ ver: d.first.rows[0].ver }]);
+      expect((await sentAgain(back)).cancelled.rows).toEqual(back.first.cancelled.rows);
+    },
+    T,
+  );
+});
+
 describe("the writes put in effect", () => {
+  // One write is a candidate in an item for each of its two fields; the deletion clears the conflict
+  // of one. The other item is refreshed or not, and the write is counted once, for the first.
+  it(
+    "a write of two fields, one in effect and the other still a candidate: one",
+    async () => {
+      const r = await w(
+        [{ intent: "insert", table: "lunches", set: { amount: "3", place: "p0" } }],
+        "first",
+      );
+      const { row } = r.ops[0].target;
+      const on = (set: object, more: object = {}) => ({
+        intent: "update",
+        table: "lunches",
+        row,
+        set,
+        ...more,
+      });
+      const ver = r.ops[0].ver;
+      await w([on({ amount: "5" })], "five");
+      await w([on({ place: "park" })], "park");
+      await w([on({ place: "bar" }, { ver })], "bar");
+      await w([on({ amount: "9", place: "home" }, { ver })], "nine");
+      const d = await remove("five", "bar");
+      expect(d.first.now_effective_total).toBe(1);
+      const again = await sentAgain(d);
+      expect(again.now_effective_total).toBe(1);
+      await carryOut(d);
+      await sentAgain(d);
+    },
+    T,
+  );
+
+  it(
+    "the same over time, where the item of the other field is refreshed for its days: one",
+    async () => {
+      const r = await w([plan("2026-11-05", "2026-11-11", { note: "3", place: "p0" })], "first");
+      const entity = r.ops[0].target.entity as string;
+      const ver = r.ops[0].ver as string;
+      await w([plan("2026-11-05", "2026-11-09", { note: "5" }, entity)], "five");
+      await w([plan("2026-11-05", "2026-11-11", { place: "park" }, entity)], "park");
+      await w(
+        [plan("2026-11-05", "2026-11-11", { note: "9", place: "home" }, entity, ver)],
+        "nine",
+      );
+      const d = await remove("five");
+      expect(d.first.now_effective_total).toBe(1);
+      expect((await sentAgain(d)).now_effective_total).toBe(1);
+    },
+    T,
+  );
+
   /** 3; then 5 on part of it; then a write of 9 there that saw only the 3: a candidate. */
   async function conflict() {
     const first = await w([plan("2026-11-05", "2026-11-11", { note: "3" })], "three");

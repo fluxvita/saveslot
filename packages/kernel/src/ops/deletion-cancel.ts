@@ -56,7 +56,7 @@ import {
 } from "../judge/replay-deletion.ts";
 import { onlyCancelledGave } from "../judge/restate.ts";
 import type { NewEvent } from "../log/build.ts";
-import { type CallEffect, noteEffect } from "../log/effect.ts";
+import { type CallEffect, noteEffect, restoresAt } from "../log/effect.ts";
 import { appendOperation, continueOperation, readEvents, readTail } from "../log/log.ts";
 import { othersFirstUntil } from "../pending/cancellable-until.ts";
 import { type PendingDeletionRef, stillPending } from "../read/deletion-order.ts";
@@ -1130,9 +1130,8 @@ async function rowsOf(
 async function replayedReceipt(
   tx: ReadTx,
   d: DeletionRow,
-  rc: number,
   now: Instant,
-): Promise<{ receipt: CancelReceipt; seq: Seq }> {
+): Promise<{ receipt: CancelReceipt; effect: CallEffect }> {
   const heads = await tx.query<{ seq: unknown }>(
     "SELECT seq FROM log_events WHERE type = 'deletion.cancelled' AND slot = $1 AND seq > $2 ORDER BY seq",
     [d.slot, d.confirmed],
@@ -1163,6 +1162,8 @@ async function replayedReceipt(
     ) as Record<string, unknown>,
   }));
   const head = events.find((e) => e.seq === seq)?.blocks ?? {};
+  // Its versions as the first receipt wrote them, whatever was restored or imported since.
+  const rc = await restoresAt(tx, seq);
   const rows = await rowsOf(tx, d.slot, seq, head, rc, true);
   const restored = [
     ...new Set([
@@ -1177,7 +1178,7 @@ async function replayedReceipt(
   const left = await stillPending(tx, { ...d, now });
   const premises = await premisesAffectedBy(tx, d.slot, seq, true);
   return {
-    seq,
+    effect: { effect: "replayed", seq, restores: rc },
     receipt: {
       id: d.id as never,
       type: "deletion" as never,
@@ -1302,8 +1303,7 @@ export async function cancelDeletion(
       const rc = await restoreCount(tx);
       // 2. Cancelled already: the same decision, its receipt again.
       if (d.state === "cancelled") {
-        const r = await replayedReceipt(tx, d, rc, ctx.now);
-        return { receipt: r.receipt, effect: { effect: "replayed", seq: r.seq, restores: rc } };
+        return await replayedReceipt(tx, d, ctx.now);
       }
       // Past its grace period: executed, or due and not yet executed.
       if (d.state === "executed") {
