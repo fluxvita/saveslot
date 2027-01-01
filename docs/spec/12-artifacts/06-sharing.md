@@ -217,3 +217,19 @@ Adding, removing and resuming start from the dialog in the viewer and run direct
 | `POST /v1/shared/{share}/evaluate` | `shared.evaluate` | A user session of the account the share is for |
 
 The first two and `shared.list` have the same on `/web`, called by a web session. In the viewer, what others share is evaluated by the sandboxed page with a view credential ([`07-public-links.md`](07-public-links.md) §8); `/web` has no `shared.evaluate`. `POST /v1/artifacts/{id}/shares` is still known, and always answers `insufficient_scope` (`web_session`); `artifact.share_preview` and `shared.open` have no endpoint under `/v1`. The response of an evaluation has `Cache-Control: no-store`.
+
+## 10. A picture to share
+
+The owner can make a picture of an Artifact and save it. It is drawn in the browser from the results the page shows, and nothing of it goes to the service. A picture that has been sent cannot be taken back, neither by unpublishing nor by removing a person.
+
+- **What is on it**: the title, numbers and charts of the page, and at the foot the instant the results are of ("Data as of"). Numbers and charts are those the page has, from the same evaluation. Hidden blocks, results that are cut off, and results that failed are left out.
+- **The code**: a picture of an Artifact that has a public link ([`07-public-links.md`](07-public-links.md)) has a QR code of that link. One of an Artifact that is not public has none, and nothing on it says where the page is. Once the link is reset or withdrawn, the code on a picture made before opens nothing.
+- **Layouts**, each upright (1080 × 1440) and wide (1600 × 1000), light and dark:
+  - **Number**: one number large, with one chart; where the page has no chart, with up to three more numbers.
+  - **Overview**: three numbers and two charts; where the page has no number, one or two charts.
+  - **Against last year**: one bar chart added up from its first day in this year on, beside the same days of the year before.
+- **Which layouts are offered**: those the page has enough for. A page with a number or a chart that can be drawn has at least one; a page with neither has no picture. A picture begins with the overview, else with the number; never with "against last year", which a person has to choose.
+- **Which charts**: `line`, `area`, `bar`, `stacked_bar`, `scatter`, `hbar` and `donut` ([`02-blocks.md`](02-blocks.md)). A chart whose series' names need more than two lines cannot be chosen, nor can `hbar` or `donut` with several series.
+- **Against last year** is offered for `bar` with one series over `date`, when the year before has data from the same day on. The words say what was added up ("total Jan – Nov"). Bars by month leave out the month that is not over. No percentage is given where a value is below zero or the sum of the year before is zero.
+- **What stands out**: nobody can point at a picture, so in a chart with one series the largest bar, or the last point of a line, has another color and its value written beside it. The value is left out where it would be on the line.
+- **What has no room**: a title that is too long ends in an ellipsis; an `hbar` chart says how many rows are left out, and does not add them up.

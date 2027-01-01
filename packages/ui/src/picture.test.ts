@@ -1,0 +1,146 @@
+// What a picture of an Artifact can show, and which layouts there are (12-artifacts/06-sharing «A picture
+// to share»).
+
+import { describe, expect, it } from "vitest";
+import type { ShownEvaluation } from "./blocks/outcome.ts";
+import { firstLayout, layoutsFor, pictureContent } from "./picture/content.ts";
+
+type Cell = string | number | null;
+const result = (types: Record<string, string>, rows: Cell[][], more: object = {}) => ({
+  status: "ok",
+  columns: Object.entries(types).map(([name, type]) => ({ name, type })),
+  rows,
+  truncated: false,
+  ...more,
+});
+const of = (
+  blocks: readonly object[],
+  queries: Record<string, unknown>,
+  at = "2026-12-30T21:40:00Z",
+) => pictureContent(blocks, { queries, timezone: "UTC", at } as unknown as ShownEvaluation, "en");
+const chart = (more: object = {}) => ({
+  id: "c",
+  type: "chart",
+  kind: "bar",
+  title: "Distance",
+  query: "q",
+  x: "d",
+  y: ["v"],
+  ...more,
+});
+const stats = {
+  id: "s",
+  type: "stats",
+  query: "n",
+  items: [{ column: "a" }, { column: "b" }, { column: "c" }],
+};
+const numbers = result({ a: "integer", b: "integer", c: "integer" }, [[1, 2, 3]]);
+const dated = (...rows: [string, number | null][]) => result({ d: "date", v: "decimal" }, rows);
+const months = (year: number, n: number, v = 10): [string, number][] =>
+  Array.from({ length: n }, (_, m) => [`${year}-${String(m + 1).padStart(2, "0")}-01`, v]);
+const against = (rows: [string, number | null][], more: object = {}, at?: string) =>
+  of([chart(more)], { q: dated(...rows) }, at).charts[0]?.lastYear;
+
+describe("which layouts a page has", () => {
+  const two = [chart(), chart({ id: "c2" })];
+  const q = dated(["2026-12-01", 1], ["2026-12-02", 2]);
+  const given = (blocks: readonly object[]) => {
+    const { numbers: n, charts } = of(blocks, { q, n: numbers });
+    return [layoutsFor(n, charts), firstLayout(n, charts)];
+  };
+  it("depend on its numbers and charts; one with neither has none", () => {
+    expect(given([stats, ...two])).toEqual([["number", "overview"], "overview"]);
+    expect(given([stats, chart()])).toEqual([["number"], "number"]);
+    expect(given([stats])).toEqual([["number"], "number"]);
+    expect(given(two)).toEqual([["overview"], "overview"]);
+    expect(given([chart()])).toEqual([["overview"], "overview"]);
+    expect(given([{ id: "t", type: "text", text: "Hello" }])).toEqual([[], undefined]);
+  });
+  it("do not begin with against last year", () => {
+    const { numbers: n, charts } = of([stats, chart()], {
+      n: numbers,
+      q: dated(...months(2025, 12), ...months(2026, 12)),
+    });
+    expect(layoutsFor(n, charts)).toEqual(["number", "compare"]);
+    expect(firstLayout(n, charts)).toBe("number");
+  });
+});
+
+describe("what is left out", () => {
+  const q = dated(["2026-12-01", 1], ["2026-12-02", 2]);
+  it("hidden blocks, and results that are cut off or failed", () => {
+    expect(of([chart({ hidden: true })], { q }).charts).toEqual([]);
+    expect(of([chart()], { q: { ...q, truncated: true } }).charts).toEqual([]);
+    expect(of([chart()], { q: { status: "error", code: "query_failed" } }).charts).toEqual([]);
+    expect(of([stats], { n: { ...numbers, truncated: true } }).numbers).toEqual([]);
+    expect(of([chart()], { q }).charts).toHaveLength(1);
+  });
+  it("series whose names need more than two lines, and rows or a ring of several series", () => {
+    const names = (n: number, label: string) => ({
+      kind: "line",
+      y: Array.from({ length: n }, (_, i) => ({ column: "v", label: `${label} ${i}` })),
+    });
+    expect(of([chart(names(3, "Food"))], { q }).charts).toHaveLength(1);
+    expect(of([chart(names(8, "A rather long name of a series"))], { q }).charts).toEqual([]);
+    const texts = result({ d: "text", v: "decimal" }, [
+      ["a", 1],
+      ["b", 2],
+    ]);
+    for (const kind of ["hbar", "donut"]) {
+      expect(of([chart({ kind })], { q: texts }).charts).toHaveLength(1);
+      expect(of([chart({ kind, y: ["v", "v"] })], { q: texts }).charts).toEqual([]);
+    }
+  });
+});
+
+describe("against last year", () => {
+  it("adds up the same months of both years, without the one that is not over", () => {
+    const rows = [...months(2025, 12), ...months(2026, 12, 12)];
+    expect(against(rows)).toMatchObject({
+      year: 2026,
+      from: "01-01",
+      to: "11-01",
+      monthly: true,
+      percent: 20,
+    });
+    expect(against(rows)?.now.at(-1)?.[1]).toBe(132);
+    expect(against(rows)?.before.at(-1)?.[1]).toBe(110);
+    // Once the month is over it counts.
+    expect(against(rows, {}, "2027-01-02T00:00:00Z")?.to).toBe("12-01");
+  });
+  it("by day it goes up to the same day, and 29 February is a day of its own", () => {
+    const got = against(
+      [
+        ["2027-01-01", 5],
+        ["2027-02-28", 5],
+        ["2027-03-01", 5],
+        ["2027-12-31", 100],
+        ["2028-01-01", 6],
+        ["2028-02-29", 6],
+        ["2028-03-01", 6],
+      ],
+      {},
+      "2028-03-01T12:00:00Z",
+    );
+    expect(got).toMatchObject({ from: "01-01", to: "03-01", monthly: false, percent: 20 });
+    expect(got?.before.at(-1)?.[1]).toBe(15);
+  });
+  it("is only for bars of one series over dates, with the year before from the same day on", () => {
+    const rows = [...months(2025, 12), ...months(2026, 12)];
+    expect(against(rows)).toBeDefined();
+    expect(against(rows, { kind: "line" })).toBeUndefined();
+    expect(against(rows, { y: ["v", { column: "v", label: "w" }] })).toBeUndefined();
+    expect(against(months(2026, 12))).toBeUndefined();
+    expect(against([...months(2025, 12).slice(3), ...months(2026, 12)])).toBeUndefined();
+  });
+  it("has no percentage with a value below zero or nothing in the year before", () => {
+    const negative = [...months(2025, 12), ...months(2026, 12)].map(
+      ([d, v], i): [string, number] => [d, i === 14 ? -v : v],
+    );
+    expect(against(negative)).toBeDefined();
+    expect(against(negative)).not.toHaveProperty("percent");
+    const none = against([...months(2025, 12, 0), ...months(2026, 12)]);
+    expect(none).toBeDefined();
+    expect(none).not.toHaveProperty("percent");
+  });
+});
