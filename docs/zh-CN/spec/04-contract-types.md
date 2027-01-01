@@ -1363,7 +1363,7 @@ interface SchemaChangeDetail extends ItemBase {
   migration?: MigrationStatus;   // 确认之后、迁移进行中或失败时。已解决的事项按 ID 一直可查
 }
 
-/** 除自己的宽限期之外，还有什么限制撤回这项删除，按给出时的情形（data-model 03-deletion「撤回与宽限期」）。已不是待执行的，各键都不给。 */
+/** 除自己的宽限期之外，还有什么限制撤回这项删除，按给出时的情形（data-model 03-deletion「撤回与宽限期」）。已不是待执行的，或自己的宽限期已过而还没执行的，各键都不给。 */
 interface CancelLimit {
   /** 只在早于自己的到期时刻时给：它影响的某一行上的另一项删除（cancellable_until_by）那时执行，之后这一项不能再撤回。 */
   cancellable_until?: Instant;

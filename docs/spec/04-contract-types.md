@@ -1361,7 +1361,7 @@ interface SchemaChangeDetail extends ItemBase {
   migration?: MigrationStatus;   // after confirmation, while the migration is in progress or when it fails. A resolved item can always be looked up by ID
 }
 
-/** What limits cancelling a deletion besides its own grace period, as things stand when it is given (data-model 03-deletion "Cancelling a deletion and the grace period"). Empty for one not pending. */
+/** What limits cancelling a deletion besides its own grace period, as things stand when it is given (data-model 03-deletion "Cancelling a deletion and the grace period"). Empty for one not pending, or past its own grace period and not carried out yet. */
 interface CancelLimit {
   /** Given only when sooner than its own expiry: another deletion of one of its rows (cancellable_until_by) is carried out then, and this one can no longer be cancelled after it. */
   cancellable_until?: Instant;

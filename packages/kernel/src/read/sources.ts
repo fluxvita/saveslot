@@ -405,7 +405,7 @@ export async function sourcesInTx(
     lastRead: [],
   });
 
-  if (mode === "get") return getOne(tx, params, bySlot, latest, entryOf);
+  if (mode === "get") return getOne(tx, params, bySlot, latest, entryOf, input.now);
 
   // --- list and search ---
   const text = (k: string) => {
@@ -632,6 +632,7 @@ export async function sourcesInTx(
   const limits = await cancelLimits(
     tx,
     [...pendingBy.values()].map((x) => x.item),
+    input.now,
   );
   const fixes = await corrections(
     tx,
@@ -695,6 +696,7 @@ async function getOne(
   bySlot: ReadonlyMap<string, VisibleSlot>,
   latest: number,
   entryOf: (o: { pos: number; slot?: SlotId; source?: SourceId }) => ReadEntry,
+  now: string,
 ): Promise<{ readonly result: SourcesGetResult; readonly entry: ReadEntry }> {
   if (!has(params, "id")) throw invalid("missing", "id");
   const id = get(params, "id");
@@ -729,6 +731,7 @@ async function getOne(
   const limits = await cancelLimits(
     tx,
     [...pendingBy.values()].map((x) => x.item),
+    now,
   );
   // A source not present gives none of its own blocks, whatever they say.
   const blocks =
