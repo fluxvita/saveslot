@@ -1433,7 +1433,7 @@ interface AnchorStore {
   | `control_upgrade_step` | 控制面库一组表升级的一步做完（带这一步的计数） |
   | `control_upgraded` | 控制面库一组表升级做完 |
   | `control_upgrade_failed` | 控制面库一组表升级的一步失败（步骤与 SQLSTATE） |
-  | `deletion_overdue` | 一项已到期的删除没有执行成（租户、删除 ID、原因码；整个 slot 的立即删除因出错而推迟时，另给记下这个错误的 `internal` 那一行的事故编号）；它仍待执行，下次扫描或打开时再试（§7「物理删除按时执行」） |
+  | `deletion_overdue` | 一项已到期的删除没有执行成（租户、删除 ID、原因码；原因是 `error` 时另给错误码，不给原文；整个 slot 的立即删除因出错而推迟时，另给记下这个错误的 `internal` 那一行的事故编号）；它仍待执行，下次扫描或打开时再试（§7「物理删除按时执行」） |
   | `deletion_registry_mismatch` | 一次删除的确认或撤回被拒（`internal`），因为删除登记里有日志不可能到过的状态：租户存储被换成了旧的而没走恢复流程，要走的就是恢复流程。写着 `executed/cancelled` 的，撤回没有被拒：提交之前读不到登记；先放回一份撤回之前的备份，再走恢复流程（`tenant`、`deletions`：每次删除的 ID、登记的状态与日志的状态、种类，整个 slot 的另给 slot 的 ID；03-deletion「删除登记：恢复备份不让删除复活」） |
   | `row_not_repaired` | 打开租户时，有一行的来源表与日志给出的不同而没有修好，或旧版本留在退役表里的已删内容没有去掉（租户、行或实体 ID，查找本身失败时为空，以及错误码或 `differs`）；租户照常服务，下次打开再试（§4 `openTenant`） |
   | `rows_settled_again` | 撤回一次删除时，有几行与日志给出的不同（版本单元格、业务表里的行或首次创建），已修好（`tenant`、`slot`、`rows`：几行；03-deletion「撤回与宽限期」）。这几行不需要再做什么；是什么弄坏的并不知道：请查一查存储。`server restore` 写到它自己的标准错误 |

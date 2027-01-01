@@ -2764,6 +2764,14 @@ interface LogVerifyResult {
   left_blocks?:         // given from 0.7.4; earlier services do not have it
     | { failed: true }    // could not be worked out; the rest of the result stands
     | { left: Array<{ seq: number; path: string; kind: "group_key" | "decision"; deletion: ItemId }> };
+  /** Cells of the version tables that still hold a value a deletion carried out removed, the tables having been damaged before it (03-data-model/03-deletion "The version table when a deletion is executed").
+   *  Not a problem of the log, but the content is still in the store. seq: the event whose block gave the value. A schema constant's cells are not covered. IDs only, never content. In server mode, per tenant. */
+  left_cells?:          // given from 0.7.4; earlier services do not have it
+    | { failed: true }    // could not be worked out; the rest of the result stands
+    | {
+        left: Array<{ table: TableId; row: RowId | EntityId; field: FieldId; seq: number; deletion: ItemId }>;   // at most 100
+        total: number;
+      };
   /** Values that read as something other than what the log gives, left by an older version; not a problem of the log. IDs and names only, never a value. values.repair (8.12) shows the values and puts them right.
    *  Base rows: those a cancelled deletion touched whose table a schema switch rebuilt while that deletion was pending. Derived groups: those of every stored derived table, against its rule on the current base data; a group worked out from a wrong base row agrees with it and is not listed. */
   values?:              // given from 0.7.0; earlier services do not have it

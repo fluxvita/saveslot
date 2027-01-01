@@ -107,6 +107,13 @@ export interface LogVerifyResult {
         }[];
       };
   /**
+   * Version cells that still hold what a deletion carried out removed; not problems of the log.
+   * Worked out by `log.verify` (../delete/left-cells.ts `cellsLeftBehind`), `failed` as above.
+   */
+  readonly left_cells:
+    | { readonly failed: true }
+    | { readonly left: readonly LeftCellEntry[]; readonly total: number };
+  /**
    * Values that read as something other than what the log gives; not problems of the log. Worked out
    * by `log.verify` (../ops/wrong-values.ts). `failed`: as for `left_in_entries`. `unchecked`: the
    * derived tables whose rule could not be evaluated on the data as it is.
@@ -139,6 +146,17 @@ export interface LeftValue {
   readonly copy: "carried" | "results" | "restated" | "entries";
 }
 
+/** A version cell whose value a deletion carried out removed, by IDs only. */
+export interface LeftCellEntry {
+  readonly table: string;
+  /** Row or entity ID. */
+  readonly row: string;
+  readonly field: string;
+  /** The event whose block gave the value, and the deletion that cleared it. */
+  readonly seq: Seq;
+  readonly deletion: string;
+}
+
 /** A period where a deletion let a choice made in a conflict stand over another write. */
 export interface CoveredPeriodEntry {
   readonly slot: string;
@@ -163,7 +181,7 @@ export interface CoveredPeriodEntry {
 /** What the pure verifier gives: the result without the parts that need the store. */
 export type LogCheckResult = Omit<
   LogVerifyResult,
-  "left_in_entries" | "left_values" | "left_blocks" | "values" | "covered"
+  "left_in_entries" | "left_values" | "left_blocks" | "left_cells" | "values" | "covered"
 >;
 
 /** One row of `log_events`, with the `target` block's stored text (null when absent or removed). */

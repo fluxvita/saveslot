@@ -78,6 +78,7 @@ import {
   closeLocalTenant,
   controlDir,
   DEFAULT_APP_ROLE,
+  deferredCode,
   deletionDeferredLines,
   flushLocalReads,
   importLocalTenant,
@@ -402,8 +403,9 @@ export async function runService(o: RunServiceOptions): Promise<RunningService> 
     }
   };
   /** A deletion due not carried out: `deletion_overdue`, and `tenant_drop_waited` for a drop. */
-  const deferred = (deletion: string, reason: string) => {
-    for (const line of deletionDeferredLines({ deletion, reason })) say(line.event, line.fields);
+  const deferred = (deletion: string, reason: string, code?: string) => {
+    for (const line of deletionDeferredLines({ deletion, reason, code }))
+      say(line.event, line.fields);
   };
 
   const since = new Date().toISOString();
@@ -1028,7 +1030,7 @@ export async function runService(o: RunServiceOptions): Promise<RunningService> 
         onStrayFiles,
         onLeftover: leftover,
         now,
-        onDeletionDeferred: (deletion, reason) => deferred(deletion, reason),
+        onDeletionDeferred: deferred,
         onRowNotRepaired: (row, code) => say("row_not_repaired", { row, code }),
         onHighWaterError: (e) => say("high_water_not_advanced", { code: codeOf(e) }),
         onRequestsCleanupFailed: requestsCleanupFailed,
@@ -1065,7 +1067,7 @@ export async function runService(o: RunServiceOptions): Promise<RunningService> 
         onStrayFiles,
         onLeftover: leftover,
         now,
-        onDeletionDeferred: (deletion, reason) => deferred(deletion, reason),
+        onDeletionDeferred: deferred,
         onRowNotRepaired: (row, code) => say("row_not_repaired", { row, code }),
         onHighWaterError: (e) => say("high_water_not_advanced", { code: codeOf(e) }),
         onRequestsCleanupFailed: requestsCleanupFailed,
@@ -1264,7 +1266,7 @@ export async function runService(o: RunServiceOptions): Promise<RunningService> 
         .then(
           (r) => {
             executing = false;
-            for (const f of r.failed) deferred(f.id, f.reason);
+            for (const f of r.failed) deferred(f.id, f.reason, deferredCode(f.error));
             if ("highWaterError" in r)
               say("high_water_not_advanced", { code: codeOf(r.highWaterError) });
             void residue.afterDue(t.tenant, r);

@@ -48,6 +48,7 @@ import { artifactRegisterFile, FileArtifactRegister } from "./artifact-register-
 import { cleanUpArtifactRequests } from "./artifact-requests.ts";
 import { settleArtifactRegister } from "./artifact-settle.ts";
 import type { TenantId, UserId } from "./control-plane.ts";
+import { deferredCode } from "./deletion-deferred.ts";
 import {
   type LocalBackupOptions,
   type LocalStorageBackend,
@@ -157,8 +158,10 @@ const reportRegistryToStderr = (code: string): void => {
   console.error(`saveslot: deletion_registry_deferred: ${code}`);
 };
 
-const reportDeletionToStderr = (deletion: string, reason: string): void => {
-  console.error(`saveslot: deletion_overdue: ${deletion} ${reason}`);
+const reportDeletionToStderr = (deletion: string, reason: string, code?: string): void => {
+  console.error(
+    `saveslot: deletion_overdue: ${deletion} ${reason}${code === undefined ? "" : ` (${code})`}`,
+  );
 };
 
 const reportRowToStderr = (row: string, code: string): void => {
@@ -229,7 +232,7 @@ export async function openLocalTenant(o: {
    * pending, overdue, and is tried again): its ID and why (`registry_mismatch`, `error`). The
    * tenant serves all the same. Standard error otherwise.
    */
-  readonly onDeletionDeferred?: (deletion: string, reason: string) => void;
+  readonly onDeletionDeferred?: (deletion: string, reason: string, code?: string) => void;
   /**
    * Told when what a cancellation of an earlier release left on a row could not be put right on
    * opening (03-deletion «Cancelling a deletion and the grace period»): the row's or entity's ID (empty: the
@@ -363,7 +366,8 @@ export async function openLocalTenant(o: {
         executed: [],
         failed: [{ id: "", reason: "error" as const, error: e }],
       }));
-      for (const f of due.failed) (o.onDeletionDeferred ?? reportDeletionToStderr)(f.id, f.reason);
+      for (const f of due.failed)
+        (o.onDeletionDeferred ?? reportDeletionToStderr)(f.id, f.reason, deferredCode(f.error));
       if ("highWaterError" in due) o.onHighWaterError?.(due.highWaterError);
       executed = due.executed;
     }

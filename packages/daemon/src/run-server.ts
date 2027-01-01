@@ -1125,8 +1125,8 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
           ...(detail !== undefined ? { detail } : {}),
         }),
       // A deletion due that was not carried out: it stays pending (overdue), tried at the next scan.
-      onDeletionDeferred: (tenant, deletion, reason) => {
-        for (const line of deletionDeferredLines({ tenant, deletion, reason }))
+      onDeletionDeferred: (tenant, deletion, reason, code) => {
+        for (const line of deletionDeferredLines({ tenant, deletion, reason, code }))
           warn(line.event, line.fields);
       },
       // What an earlier release's cancellation left on a row, not put right on opening: IDs only.

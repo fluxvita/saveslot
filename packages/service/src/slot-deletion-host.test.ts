@@ -163,6 +163,14 @@ describe("the service log's lines for a deletion deferred", () => {
     expect(deletionDeferredLines({ tenant: TENANT, deletion: "pi_A", reason: "error" })).toEqual([
       { event: "deletion_overdue", fields: { tenant: TENANT, deletion: "pi_A", reason: "error" } },
     ]);
+    expect(
+      deletionDeferredLines({ deletion: "pi_A", reason: "error", code: "query_failed" }),
+    ).toEqual([
+      {
+        event: "deletion_overdue",
+        fields: { deletion: "pi_A", reason: "error", code: "query_failed" },
+      },
+    ]);
     expect(deletionDeferredLines({ deletion: "pi_A", reason: "error", incident: "inc_1" })).toEqual(
       [
         {

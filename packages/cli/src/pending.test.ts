@@ -808,6 +808,29 @@ describe("verify (06 §4.8)", () => {
     ]);
     expect(verifyFound(left)).toBe(false);
   });
+  it("deleted values left in the version tables: listed by IDs, not problems of the log", () => {
+    const left: LogVerifyResult = {
+      ...VERIFY,
+      left_cells: {
+        left: [{ table: "t1", row: "r_1", field: "f2", seq: 26, deletion: "pi_1" }],
+        total: 3,
+      },
+    };
+    expect(render(logVerified(left), terminal).split("\n")).toEqual([
+      "120 events · chain intact",
+      "  content removed by deletions: 2",
+      "  deleted values left in the version tables: 3; the content is still in the store",
+      "    table 「t1」, 「r_1」, field 「f2」: from #26, deletion 「pi_1」",
+      "no problems found",
+    ]);
+    expect(verifyFound(left)).toBe(false);
+    const none = { ...VERIFY, left_cells: { left: [], total: 0 } };
+    expect(render(logVerified(none), terminal)).toBe(render(logVerified(VERIFY), terminal));
+    const failed = { ...VERIFY, left_cells: { failed: true as const } };
+    expect(render(logVerified(failed), terminal)).toContain(
+      "  deleted values left in the version tables: could not be worked out",
+    );
+  });
   it("copies of a deleted value left behind: listed by position and kind, not problems", () => {
     const left: LogVerifyResult = {
       ...VERIFY,

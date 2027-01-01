@@ -279,6 +279,13 @@ export interface LogVerifyResult {
    */
   left_blocks?: { failed: true } | { left: LeftBlock[] };
   /**
+   * Cells of the version tables that still hold a value a deletion carried out removed, where the
+   * tables had been damaged before it: not problems of the log, but the content is still in the
+   * store. At most 100, `total` counts all. IDs only, never content. Given from 0.7.4; earlier
+   * services do not have it.
+   */
+  left_cells?: { failed: true } | { left: LeftCell[]; total: number };
+  /**
    * Values that read as something other than what the log gives (decision record
    * put-wrong-values-right.md), not problems of the log: at most 100, `wrong_total` counts all. One
    * of `row`, `entity` and `partition`; none for a derived group never registered. `fields` is
@@ -396,6 +403,15 @@ export interface LeftBlock {
   seq: number;
   path: string;
   kind: "group_key" | "decision";
+  deletion: string;
+}
+
+/** A cell of `LogVerifyResult.left_cells`: what it is of, the event that gave it, the deletion. */
+export interface LeftCell {
+  table: string;
+  row: string;
+  field: string;
+  seq: number;
   deletion: string;
 }
 

@@ -3,6 +3,7 @@
 // transaction. `log.end` (§8.5): the newest event's seq and recorded time. For user sessions only.
 
 import { blocksLeftBehind } from "../delete/left-blocks.ts";
+import { cellsLeftBehind } from "../delete/left-cells.ts";
 import { entriesLeftBehind } from "../delete/left-in-entries.ts";
 import { valuesLeftBehind } from "../delete/left-values.ts";
 import {
@@ -45,6 +46,7 @@ export async function logVerify(
           deletion,
         })),
       })),
+      left_cells: await orFailed(tx, cellsLeftBehind),
       values: await orFailed(tx, async (t) => wrongEntries(await wrongValues(t))),
       covered: await orFailed(tx, async (t) => {
         const { certain, total, periods } = await coveredPeriods(t);

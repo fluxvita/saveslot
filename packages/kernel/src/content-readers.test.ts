@@ -237,7 +237,7 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
     },
     "apply/from-log.ts": {
       why: "a damaged row put back to what the log gives: which deletions, cancellations and `values.resettled` touched or list it (`target`, `positions`, `results/<k>/target`, `rows/<k>`: addresses), and the first creations they moved (`recreated/<n>`, metadata); the row's items themselves are read as a cancellation reads them (apply/apply.ts `readDeletion`)",
-      readers: { settlersOf: 4, readRowAsOf: 2, originOf: 1 },
+      readers: { settlingOf: 3, readRowAsOf: 2, originOf: 1 },
     },
     "apply/resettle.ts": {
       why: "apply: the block that gave an item a `values.resettled` restates, a block a pending deletion lists included: whether the event is accepted goes by the log, not by what is visible now, and only its `sources` and `deps` are compared",
@@ -322,6 +322,10 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
     "ops/clear-left.ts": {
       why: "the sources of the deletion made up for (clearLeft): its confirmation's `target` (metadata)",
       readers: { clearLeft: 1 },
+    },
+    "delete/left-cells.ts": {
+      why: "the version cells that still hold what a deletion carried out removed (leftCellsIn, 03-deletion «The version table when a deletion is executed»): whether the block that gave a cell its value is cleared (`removed_by`), and whether an existence item was given again; cellsLeftBehind, the tombstones' `target`; it returns IDs only",
+      readers: { leftCellsIn: 3, cellsLeftBehind: 1 },
     },
     "delete/left-values.ts": {
       why: "the copies of a value carried-out deletions left behind (valuesLeftBehind, 04-contract-types §8.4 `left_values`): a write a pending deletion lists still states its value, so it reads `log_content` itself, and leaves the copies such a deletion lists out by `pending_blocks`; the tombstones' `positions`, the value blocks of the writes on the rows they cleared, and the value blocks deletion and cancellation operations and `values.resettled` events gave (compared, never returned); it returns positions and kinds only",

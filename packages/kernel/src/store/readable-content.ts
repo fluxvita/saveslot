@@ -121,7 +121,7 @@ export const cancelledBy = (e: string, at: string): string =>
  * its value (its "giver", as `cellWithheld` says): the latest restatement of the cell's item up to
  * the cell that counts (`cancelledBy`), else the item's own `fields/<f>/<k>`. Only for a cell with `src_event` and `src_field`.
  */
-const giverOf = (v: string): string => `(
+export const giverOf = (v: string): string => `(
        SELECT COALESCE(r.seq, ${v}.src_event) AS gseq,
          COALESCE(r.path, 'fields/' || ${v}.src_field || '/' || ${v}.src_k) AS gpath
        FROM (SELECT 1) AS one LEFT JOIN LATERAL (

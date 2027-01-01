@@ -347,6 +347,7 @@ describe("connections.list and log.verify (04-contract §17)", () => {
       left_in_entries: { owed: [], inconsistent: [] },
       left_values: { left: [], untold: [] },
       left_blocks: { left: [] },
+      left_cells: { left: [], total: 0 },
       values: { wrong: [], wrong_total: 0 },
       covered: { certain: 0 },
     });

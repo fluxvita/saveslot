@@ -192,6 +192,20 @@ export function logVerified(r: LogVerifyResult): Line[] {
       t`  content deletions of earlier versions left: ${num(leftBlocks.length)}; it still goes into exports and backups; to clear it: saveslot verify --repair`,
       ...leftLines(leftBlocks),
     );
+  // Cells of the version tables that still hold what a deletion carried out removed: by ID only.
+  const cells = obj(x["left_cells"]);
+  if (cells["failed"] === true)
+    out.push(t`  deleted values left in the version tables: could not be worked out`);
+  const held = arr(cells["left"]).map(obj);
+  if (held.length > 0) {
+    out.push(
+      t`  deleted values left in the version tables: ${num(int(cells["total"]) ?? held.length)}; the content is still in the store`,
+    );
+    for (const c of held)
+      out.push(
+        t`    table ${untrusted(String(c["table"] ?? ""))}, ${untrusted(String(c["row"] ?? ""))}, field ${untrusted(String(c["field"] ?? ""))}: from ${op(c["seq"])}, deletion ${untrusted(String(c["deletion"] ?? ""))}`,
+      );
+  }
   // Values that are not what the log gives: not problems of the log (06 §4.8), by ID and name only.
   const differing = obj(x["values"]);
   if (differing["failed"] === true)

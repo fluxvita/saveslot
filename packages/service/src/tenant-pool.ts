@@ -136,6 +136,7 @@ import {
   type TenantId,
   type UserId,
 } from "./control-plane.ts";
+import { deferredCode } from "./deletion-deferred.ts";
 import { type ImportHold, type ImportHolders, ImportHoldLost } from "./import-holders.ts";
 import { closeLocalTenant } from "./local-tenant.ts";
 import type { ResidueRunner } from "./residue-runner.ts";
@@ -304,7 +305,12 @@ export interface TenantPoolOptions {
    * Told when a deletion due on opening was not carried out (02-architecture «Physical erasure on time»: it stays
    * pending, overdue, and is tried again): its ID and why. Standard error otherwise.
    */
-  readonly onDeletionDeferred?: (tenant: TenantId, deletion: string, reason: string) => void;
+  readonly onDeletionDeferred?: (
+    tenant: TenantId,
+    deletion: string,
+    reason: string,
+    code?: string,
+  ) => void;
   /**
    * Told when what a cancellation of an earlier release left on a row could not be put right on
    * opening (03-deletion «Cancelling a deletion and the grace period»): the row's or entity's ID (empty: the
@@ -511,8 +517,15 @@ const reportRegistryToStderr = (tenant: TenantId, error: unknown): void => {
   console.error(`saveslot tenant pool: deletion_registry_deferred for ${tenant}: ${codeOf(error)}`);
 };
 
-const reportDeletionToStderr = (tenant: TenantId, deletion: string, reason: string): void => {
-  console.error(`saveslot tenant pool: deletion_overdue for ${tenant}: ${deletion} ${reason}`);
+const reportDeletionToStderr = (
+  tenant: TenantId,
+  deletion: string,
+  reason: string,
+  code?: string,
+): void => {
+  console.error(
+    `saveslot tenant pool: deletion_overdue for ${tenant}: ${deletion} ${reason}${code === undefined ? "" : ` (${code})`}`,
+  );
 };
 
 const reportRowToStderr = (tenant: TenantId, row: string, code: string): void => {
@@ -1047,9 +1060,14 @@ export class TenantPool {
    * the pool closing (the process stopping) ends the run, unreported.
    */
   async runDue(tenants: readonly TenantId[], now: string): Promise<void> {
-    const report = (tenant: TenantId, deletion: string, reason: string) => {
+    const report = (tenant: TenantId, deletion: string, reason: string, error?: unknown) => {
       try {
-        (this.options.onDeletionDeferred ?? reportDeletionToStderr)(tenant, deletion, reason);
+        (this.options.onDeletionDeferred ?? reportDeletionToStderr)(
+          tenant,
+          deletion,
+          reason,
+          deferredCode(error),
+        );
       } catch {
         // A report that fails is not the pool's failure.
       }
@@ -1063,7 +1081,7 @@ export class TenantPool {
           (t) => runDueDeletions(t.store, t.anchor, { tenant, now }),
           { internal: true },
         );
-        for (const f of r.failed) report(tenant, f.id, f.reason);
+        for (const f of r.failed) report(tenant, f.id, f.reason, f.error);
         if ("highWaterError" in r)
           this.#report(tenant, "high_water_not_advanced", r.highWaterError);
         if (r.executed.length > 0) void this.options.residue?.afterDue(tenant, r);
@@ -1596,7 +1614,12 @@ export class TenantPool {
         }));
         for (const f of due.failed) {
           try {
-            (this.options.onDeletionDeferred ?? reportDeletionToStderr)(tenant, f.id, f.reason);
+            (this.options.onDeletionDeferred ?? reportDeletionToStderr)(
+              tenant,
+              f.id,
+              f.reason,
+              deferredCode(f.error),
+            );
           } catch {
             // A report that fails is not the pool's failure.
           }

@@ -2764,6 +2764,14 @@ interface LogVerifyResult {
   left_blocks?:         // 0.7.4 起给；更早的服务没有这一节
     | { failed: true }    // 算不出来；结果的其余部分照常
     | { left: Array<{ seq: number; path: string; kind: "group_key" | "decision"; deletion: ItemId }> };
+  /** 版本表里仍带着已执行的删除去掉的值的格：那次执行之前表已损坏（03-data-model/03-deletion「删除执行时的版本表」）。
+   *  不算日志有问题，但内容还在存储里。seq：给出这个值的块所在的事件。schema 常量的格不在内。只给 ID，不含内容。服务器模式按租户给。 */
+  left_cells?:          // 0.7.4 起给；更早的服务没有这一节
+    | { failed: true }    // 算不出来；结果的其余部分照常
+    | {
+        left: Array<{ table: TableId; row: RowId | EntityId; field: FieldId; seq: number; deletion: ItemId }>;   // 至多 100 条
+        total: number;
+      };
   /** 旧版本留下的、读出来与日志给出的不一致的值；不算日志有问题。只给 ID 与名字，不给值。values.repair（8.12）给出值并修好它们。
    *  基础行：撤回过的删除碰过、而那次删除待执行期间有 schema 切换重建过它的表的行。派生分组：每张存下来的派生表按规则在当前基础数据上求值，逐组比；由错的基础行算出的分组与它一致，不列。 */
   values?:              // 0.7.0 起给；更早的服务没有这一节

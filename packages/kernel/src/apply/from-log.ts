@@ -21,10 +21,10 @@ import { CONTRIBUTION, erasedStretches } from "../store/erased.ts";
 import { physical } from "../store/layout.ts";
 import type { ReadTx, Tx } from "../store/ports.ts";
 import { rawContentOf } from "../store/readable-content.ts";
-import { readDeletion, write } from "./apply.ts";
+import { asText, readDeletion, write } from "./apply.ts";
 import { cellsFromLog, type DeletionRow, planRowFromLog } from "./deletion.ts";
 import { keyedTable } from "./key-fields.ts";
-import { ApplyError, type Change } from "./model.ts";
+import { ApplyError, type Change, type PhysicalTable } from "./model.ts";
 import { withValues } from "./resettle.ts";
 import { type SlotVersion, slotVersions, versionAt } from "./shapes.ts";
 import { cellKey, type OpenCell } from "./write-base.ts";
@@ -107,8 +107,9 @@ export async function rowsFromLog(
   const read = await readRows(tx, slot, rows, seq);
   const versions = await slotVersions(tx, slot);
   const out: RowFromLog[] = [];
+  const settling = await settlingOf(tx, slot, versions, read.rows, seq);
   for (const given of read.rows) {
-    const settlers = await settlersOf(tx, slot, versions, given, seq);
+    const settlers = settlersOf(versions, given, settling);
     const row = asLeft(given, settlers);
     const { damaged, short } = planRowFromLog(seq, row, read.listed, lastOf({ settlers }));
     const lost = short || (row.origin === null && (await originOf(tx, slot, row)) !== undefined);
@@ -126,60 +127,110 @@ export async function rowsFromLog(
   return out;
 }
 
+/** What `settlersOf` reads of a set of rows, for all of them at once. */
+interface Settling {
+  /** The events that may have settled one of them, in order. */
+  readonly events: readonly {
+    readonly seq: number;
+    readonly type: string;
+    readonly op: unknown;
+    readonly v: unknown;
+  }[];
+  /** By deletion, cancellation or `values.resettled`: the rows' writes it lists a contribution of. */
+  readonly touched: ReadonlyMap<number, ReadonlySet<number>>;
+  /** By event and row it names, as `<seq> <id>`: the fields listed, null where none are. */
+  readonly named: ReadonlyMap<string, string | null>;
+}
+
+const definitionOf = (v: SlotVersion | undefined, table: string) => {
+  const t = v?.compiled.tables.find((x) => x.id === table);
+  return t?.kind === "base" ? t : undefined;
+};
+
+/** The switches that rebuilt `table`. */
+const rebuiltAt = (versions: readonly SlotVersion[], table: string): Seq[] =>
+  versions.flatMap((v, i) => {
+    const t = definitionOf(v, table);
+    return t !== undefined &&
+      v.switchedSeq !== null &&
+      t.physical.table !== definitionOf(versions[i - 1], table)?.physical.table
+      ? [v.switchedSeq]
+      : [];
+  });
+
+/** Once for all the rows: a list of positions is as long as the deletion is large. */
+async function settlingOf(
+  tx: ReadTx,
+  slot: string,
+  versions: readonly SlotVersion[],
+  rows: readonly DeletionRow[],
+  before: Seq,
+): Promise<Settling> {
+  const own = rows.flatMap((r) => r.events.map((e) => e.seq));
+  const rebuilt = [...new Set(rows.map((r) => r.table.id))].flatMap((t) => rebuiltAt(versions, t));
+  const events = await tx.query<{ seq: unknown; type: string; op: unknown; v: unknown }>(
+    `SELECT e.seq, e.type, e.op, e.header::jsonb ->> 'v' AS v FROM log_events e
+     WHERE e.slot = $1 AND e.seq < $2 AND (e.seq = ANY($3)
+       OR e.type IN ('deletion.confirmed', 'deletion.cancelled', 'values.resettled'))
+     ORDER BY e.seq`,
+    [slot, before, [...new Set([...own, ...rebuilt])]] as never,
+  );
+  const named = await tx.query<{ seq: unknown; id: string; fields: string | null }>(
+    `SELECT c.seq, x.id, CASE e.type WHEN 'values.resettled' THEN c.body::jsonb ->> 'fields' END AS fields
+     FROM log_events e JOIN log_content c ON c.seq = e.seq AND c.body IS NOT NULL
+       AND c.path LIKE CASE e.type WHEN 'values.resettled' THEN 'rows/%' ELSE 'results/%/target' END
+     CROSS JOIN LATERAL
+       (SELECT COALESCE(c.body::jsonb ->> 'row', c.body::jsonb ->> 'entity') AS id) x
+     WHERE e.slot = $1 AND e.seq < $2 AND x.id = ANY($3)
+       AND e.type IN ('deletion.confirmed', 'deletion.cancelled', 'values.resettled')`,
+    [slot, before, rows.map((r) => r.rowId)] as never,
+  );
+  const listed = await tx.query<{ seq: unknown; at: unknown }>(
+    `SELECT DISTINCT e.seq, (pos ->> 'seq')::bigint AS at
+     FROM log_events e JOIN log_content q ON q.path = 'positions' AND q.body IS NOT NULL
+       AND q.seq = CASE WHEN e.type = 'deletion.confirmed' THEN e.seq ELSE
+         (SELECT d.confirmed_seq FROM log_content t JOIN deletions d
+            ON d.id = (t.body::jsonb ->> 'deletion')
+          WHERE t.seq = e.seq AND t.path = 'target') END
+     CROSS JOIN LATERAL jsonb_array_elements(q.body::jsonb) AS pos
+     WHERE e.slot = $1 AND e.seq < $2 AND e.type IN ('deletion.confirmed', 'deletion.cancelled')
+       AND (pos ->> 'path') ~ $3`,
+    [slot, before, CONTRIBUTION.source] as never,
+  );
+  const touched = new Map<number, Set<number>>();
+  for (const x of listed.rows) {
+    const at = Number(x.seq);
+    touched.set(at, (touched.get(at) ?? new Set()).add(Number(x.at)));
+  }
+  return {
+    events: events.rows.map((e) => ({ ...e, seq: Number(e.seq) })),
+    touched,
+    named: new Map(named.rows.map((x) => [`${Number(x.seq)} ${x.id}`, x.fields])),
+  };
+}
+
 /**
  * The events that settled a row, in order: its writes, the deletions and the cancellations that
  * touched it or list it, each `values.resettled` that lists it, and the switches that rebuilt its table.
  */
-async function settlersOf(
-  tx: ReadTx,
-  slot: string,
+function settlersOf(
   versions: readonly SlotVersion[],
   row: DeletionRow,
-  before: Seq,
-): Promise<Settler[]> {
-  const of = (v: SlotVersion | undefined) => {
-    const t = v?.compiled.tables.find((x) => x.id === row.table.id);
-    return t?.kind === "base" ? t : undefined;
-  };
-  const own = row.events.map((e) => e.seq);
-  const rebuilt = versions.flatMap((v, i) => {
-    const t = of(v);
-    return t !== undefined &&
-      v.switchedSeq !== null &&
-      t.physical.table !== of(versions[i - 1])?.physical.table
-      ? [v.switchedSeq]
-      : [];
+  settling: Settling,
+): Settler[] {
+  const own = row.events.map((e) => e.seq as number);
+  const always = new Set<number>([...own, ...rebuiltAt(versions, row.table.id)]);
+  const mine = settling.events.filter((e) => {
+    const touched = settling.touched.get(e.seq);
+    return (
+      always.has(e.seq) ||
+      settling.named.has(`${e.seq} ${row.rowId}`) ||
+      (touched !== undefined && own.some((x) => touched.has(x)))
+    );
   });
-  const r = await tx.query<{
-    seq: unknown;
-    type: string;
-    op: unknown;
-    fields: string | null;
-    v: unknown;
-  }>(
-    `SELECT e.seq, e.type, e.op, e.header::jsonb ->> 'v' AS v, (
-       SELECT c.body::jsonb ->> 'fields' FROM log_content c
-       WHERE e.type = 'values.resettled' AND c.seq = e.seq AND c.path LIKE 'rows/%'
-         AND COALESCE(c.body::jsonb ->> 'row', c.body::jsonb ->> 'entity') = $4) AS fields
-     FROM log_events e
-     WHERE e.slot = $1 AND e.seq < $5 AND (e.seq = ANY($2) OR e.seq = ANY($6)
-       OR (e.type IN ('deletion.confirmed', 'deletion.cancelled') AND EXISTS (
-         SELECT 1 FROM log_content q, jsonb_array_elements(q.body::jsonb) AS pos
-         WHERE q.path = 'positions' AND q.body IS NOT NULL
-           AND q.seq = CASE WHEN e.type = 'deletion.confirmed' THEN e.seq ELSE
-             (SELECT d.confirmed_seq FROM log_content t JOIN deletions d
-                ON d.id = (t.body::jsonb ->> 'deletion')
-              WHERE t.seq = e.seq AND t.path = 'target') END
-           AND (pos ->> 'seq')::bigint = ANY($2) AND (pos ->> 'path') ~ $3))
-       OR (e.type IN ('deletion.confirmed', 'deletion.cancelled', 'values.resettled') AND EXISTS (
-         SELECT 1 FROM log_content c WHERE c.seq = e.seq AND c.body IS NOT NULL
-           AND c.path LIKE CASE e.type WHEN 'values.resettled' THEN 'rows/%' ELSE 'results/%/target' END
-           AND COALESCE(c.body::jsonb ->> 'row', c.body::jsonb ->> 'entity') = $4)))
-     ORDER BY e.seq`,
-    [slot, own, CONTRIBUTION.source, row.rowId, before, rebuilt] as never,
-  );
-  return r.rows.flatMap((e) => {
-    const seq = Number(e.seq) as Seq;
+  return mine.flatMap((e) => {
+    const seq = e.seq as Seq;
+    const fields = settling.named.get(`${seq} ${row.rowId}`) ?? null;
     // A switch that rebuilt the table before the row was: nothing of it was settled.
     if (seq < (own[0] as Seq)) return [];
     const target = row.events.find((x) => x.seq === seq)?.blocks["target"] as
@@ -190,8 +241,12 @@ async function settlersOf(
         seq,
         op: Number(e.op ?? e.seq) as Seq,
         intent: target?.intent ?? INTENT[e.type] ?? SWITCH,
-        by: of(versions.find((v) => v.sv === versionAt(versions, seq))) ?? row.table,
-        ...(e.fields === null ? {} : { fields: JSON.parse(e.fields) as string[] }),
+        by:
+          definitionOf(
+            versions.find((v) => v.sv === versionAt(versions, seq)),
+            row.table.id,
+          ) ?? row.table,
+        ...(fields === null ? {} : { fields: JSON.parse(fields) as string[] }),
         ...(e.type.startsWith("deletion.") && Number(e.v) === 1
           ? { asInBlocks: true as const }
           : {}),
@@ -314,6 +369,104 @@ async function putBack(tx: Tx, slot: string, d: RowFromLog): Promise<void> {
     });
   if (keyedTable(d.row.table))
     await write(tx, d.seq, { kind: "entity_key", table: d.row.table, entity: d.id });
+}
+
+/**
+ * Ends the version cells of `rows` where the log ended them, for a tombstone about to erase what was
+ * recorded before `confirmed` (03-deletion «The version table when a deletion is executed»): of the
+ * cells in effect past the confirmation, those that share their place with another, and those whose value came
+ * from a block in `cleared`. Neither is there where the tables are what the log gives. One whose end
+ * the log does not tell is left: the erasure stops at it, or the check after it does. Run after
+ * `settleFromLog`, which puts the open cells of the table in use right. How many were moved.
+ */
+export async function endAsLogged(
+  tx: Tx,
+  slot: string,
+  rows: readonly (RowOf & { readonly physical: readonly PhysicalTable[] })[],
+  confirmed: Seq,
+  cleared: readonly { readonly seq: Seq; readonly path: string }[],
+): Promise<number> {
+  const addresses = cleared.map((p) => `${p.seq} ${p.path}`);
+  let moved = 0;
+  for (const r of rows) {
+    let history: History | undefined;
+    for (const p of r.physical) {
+      // Retired before the confirmation: nothing of it is carried past the stretch (./erase.ts).
+      if (p.retired !== undefined && p.retired <= confirmed) continue;
+      for (const c of await suspectCells(tx, p, r.id, confirmed, addresses)) {
+        if (history === undefined) {
+          const [d] = await rowsFromLog(tx, slot, [r]);
+          if (d === undefined) break;
+          history = await historyOf(tx, slot, d);
+        }
+        const end = await history.closing(cellKey(c), c.rec_from);
+        if (typeof end !== "number" || end === c.rec_to) continue;
+        if (p.retired !== undefined && end >= p.retired) continue;
+        await tx.query(
+          `UPDATE "${p.name}__ver" SET rec_to = $4 WHERE row_id = $1 AND field_id = $2 AND rec_from = $3${
+            p.state ? " AND valid_from IS NOT DISTINCT FROM $5" : ""
+          }`,
+          [r.id, c.field, c.rec_from, end, ...(p.state ? [c.valid_from] : [])],
+        );
+        moved++;
+      }
+    }
+  }
+  return moved;
+}
+
+/** The cells `endAsLogged` looks at: in effect at `at`, and at one place or from one of `cleared`. */
+async function suspectCells(
+  tx: ReadTx,
+  p: PhysicalTable,
+  row: string,
+  at: Seq,
+  cleared: readonly string[],
+): Promise<(OpenCell & { readonly rec_to: Seq | null })[]> {
+  const inEffect = (x: string) =>
+    `${x}.rec_from < $2 AND (${x}.rec_to IS NULL OR ${x}.rec_to > $2)`;
+  const instant =
+    p.state &&
+    (
+      await tx.query<{ t: string }>(
+        `SELECT format_type(a.atttypid, NULL) AS t FROM pg_catalog.pg_attribute a
+         JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
+         JOIN pg_catalog.pg_namespace s ON s.oid = c.relnamespace
+         WHERE s.nspname = 'public' AND c.relname = $1 AND a.attname = 'valid_from'`,
+        [`${p.name}__ver`],
+      )
+    ).rows[0]?.t !== "date";
+  const r = await tx.query<Record<string, unknown>>(
+    `SELECT x.field_id, ${p.state ? asText("x.valid_from", instant) : "NULL"} AS valid_from,
+       ${p.state ? asText("x.valid_to", instant) : "NULL"} AS valid_to,
+       x.src_event, x.src_field, x.src_k, x.revoked, x.no_value, x.rec_from, x.rec_to
+     FROM "${p.name}__ver" x WHERE x.row_id = $1 AND ${inEffect("x")} AND (
+       x.src_event || ' fields/' || x.src_field || '/' || x.src_k = ANY($3)
+       OR x.src_event || ' span/' || x.src_field || '/' || x.src_k = ANY($3)
+       OR EXISTS (SELECT 1 FROM "${p.name}__ver" y
+         WHERE y.row_id = x.row_id AND y.field_id = x.field_id AND y.rec_from <> x.rec_from
+           ${p.state ? "AND y.valid_from = x.valid_from" : ""} AND y.rec_from <= $2
+           AND (y.rec_to IS NULL OR y.rec_to > $2)))
+     ORDER BY x.field_id, x.rec_from`,
+    [row, at, [...cleared]] as never,
+  );
+  return r.rows.map((c) => ({
+    field: c["field_id"] as string,
+    valid_from: c["valid_from"] as string | null,
+    valid_to: c["valid_to"] as string | null,
+    src:
+      c["src_event"] === null
+        ? null
+        : {
+            event: Number(c["src_event"]) as Seq,
+            target: c["src_field"] as never,
+            k: c["src_k"] as number,
+          },
+    revoked: c["revoked"] === true,
+    no_value: c["no_value"] === true,
+    rec_from: Number(c["rec_from"]) as Seq,
+    rec_to: c["rec_to"] === null ? null : (Number(c["rec_to"]) as Seq),
+  }));
 }
 
 /**

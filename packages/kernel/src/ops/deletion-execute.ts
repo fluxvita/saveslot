@@ -14,10 +14,15 @@
 // is given.
 
 import type { JsonValue, Seq, TenantId } from "@fluxvita/saveslot-contract-core";
+import { physicalTablesOf } from "../apply/apply.ts";
+import { endAsLogged, settleFromLog } from "../apply/from-log.ts";
 import { applyEvents, eventsOf } from "../apply/index.ts";
+import type { PhysicalTable } from "../apply/model.ts";
+import { leftCellsIn } from "../delete/left-cells.ts";
 import type { NewEvent } from "../log/build.ts";
 import { appendOperation } from "../log/log.ts";
 import type { AnchorStore } from "../store/anchor.ts";
+import { touchedByDeletion } from "../store/erased.ts";
 import type { ReadTx, TenantStore, Tx } from "../store/ports.ts";
 import { rawContentOf } from "../store/readable-content.ts";
 import { releaseMarks } from "../write/affected-reads.ts";
@@ -62,7 +67,10 @@ export async function appendTombstone(
       reason: "inconsistent",
     });
   }
-  const positions = await positionsToClear(tx, Number(row.confirmed_seq) as Seq);
+  const confirmed = Number(row.confirmed_seq) as Seq;
+  const positions = await positionsToClear(tx, confirmed);
+  const touched = await touchedTables(tx, confirmed);
+  const unsettled = await settleTouched(tx, row.slot, touched, confirmed, positions);
   const op = await appendOperation(tx, {
     actor: "system" as never,
     now: input.now as never,
@@ -82,8 +90,74 @@ export async function appendTombstone(
   // compared (02-integrity «Querying the reads a correction affects»). The tombstone then drops the
   // stretches of the marks left on what it touched.
   await releaseMarks(tx, input.id);
-  await applyEvents(tx, eventsOf(op));
+  try {
+    await applyEvents(tx, eventsOf(op));
+    await refuseLeft(tx, input.id, touched);
+  } catch (e) {
+    // Why the rows could not be put right first is why it stopped.
+    if (unsettled !== undefined && e instanceof Error) e.cause ??= unsettled;
+    throw e;
+  }
   return op.events[0]?.seq as Seq;
+}
+
+type TouchedTables = readonly {
+  readonly table: string;
+  readonly id: string;
+  readonly physical: readonly PhysicalTable[];
+}[];
+
+/** The rows the deletion confirmed at `confirmed` touches, with the physical tables they are in. */
+async function touchedTables(tx: ReadTx, confirmed: Seq): Promise<TouchedTables> {
+  const { rows } = await touchedByDeletion(tx, confirmed);
+  const physical = await physicalTablesOf(tx, new Set(rows.map((x) => x.table)));
+  return rows.map((x) => ({ table: x.table, id: x.row, physical: physical.get(x.table) ?? [] }));
+}
+
+/**
+ * Puts the rows a tombstone is about to erase from right from the log, where their version cells are
+ * not what it gives (03-deletion «The version table when a deletion is executed»): the erasure goes
+ * by when a cell was in effect, and would pass by one that is open, or ends, where it should not.
+ * Every time, not once it stopped: passed by, a cell stops nothing. Rows that cannot be read are
+ * left as they are and the error is returned: the tables may be right all the same, and the check
+ * after the erasure tells.
+ */
+async function settleTouched(
+  tx: Tx,
+  slot: string,
+  touched: TouchedTables,
+  confirmed: Seq,
+  positions: readonly { readonly seq: Seq; readonly path: string }[],
+): Promise<unknown> {
+  await tx.query("SAVEPOINT settle_touched");
+  let failed: unknown;
+  try {
+    const inUse = touched.filter((x) => x.physical.some((p) => p.retired === undefined));
+    await settleFromLog(tx, slot, inUse);
+    await endAsLogged(tx, slot, inUse, confirmed, positions);
+  } catch (e) {
+    failed = e;
+    await tx.query("ROLLBACK TO SAVEPOINT settle_touched");
+  }
+  await tx.query("RELEASE SAVEPOINT settle_touched");
+  return failed;
+}
+
+/** Refuses, and so takes back, a deletion that left a cell of what it removed in the version tables. */
+async function refuseLeft(tx: ReadTx, id: string, touched: TouchedTables): Promise<void> {
+  const rows = new Map<string, string[]>();
+  for (const x of touched)
+    for (const p of x.physical) rows.set(p.name, [...(rows.get(p.name) ?? []), x.id]);
+  for (const [name, ids] of rows) {
+    const left = await leftCellsIn(tx, name, ids);
+    if (left.length > 0) {
+      throw new WriteError(
+        "internal",
+        `deletion ${id} would leave ${left.length} version cells of what it removes in ${name}`,
+        { reason: "inconsistent" },
+      );
+    }
+  }
 }
 
 /** The log's deletion `id`; a whole slot's is refused. */
