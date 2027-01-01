@@ -3345,7 +3345,10 @@ class Replay {
     return from.length > 0 && from.every((y) => y !== undefined && this.saidByNobody(y));
   }
 
-  /** Whether the row or entity would exist with no revoke counted, nor a "no value" given back. */
+  /**
+   * Whether the row or entity would exist with no revoke counted, nor a "no value" given back. On a
+   * state table a constant gives its stretch a value alone, as in `hasValue`.
+   */
   existsWithRevokesAside(): boolean {
     const values = this.items.filter((x) => x.target !== "existence" && x.content.kind === "value");
     if (!this.isState) {
@@ -3362,7 +3365,8 @@ class Replay {
         (x) => x.status === "applied" && covers(x.valid, seg) && !this.registeredOn(x, seg, INF),
       );
       return (
-        given.length > 0 && this.schema.required.every((f) => given.some((x) => x.target === f))
+        given.some((x) => x.constant === true) ||
+        (given.length > 0 && this.schema.required.every((f) => given.some((x) => x.target === f)))
       );
     });
   }
