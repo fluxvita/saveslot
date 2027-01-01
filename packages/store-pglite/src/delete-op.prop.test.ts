@@ -888,6 +888,7 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
     decisions: readonly Decision[],
     pick: number,
     then: "cancel" | "execute" = "cancel",
+    unmarked = false,
   ) => {
     const { steps } = judged(schema, ops.map(asWritten), decisions);
     const ctx = {
@@ -1044,6 +1045,17 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
           undefined,
           creationMarked,
         );
+        // The mark is the one the records give, or this would take a missing one for right: with
+        // nothing deleted, no first creation changes. `unmarked`: a history known to have none.
+        const nothing = deletionReplayForTests(
+          shape(schema),
+          records,
+          new Set(),
+          undefined,
+          undefined,
+          creationMarked,
+        );
+        expect(nothing.result.recreated.length > 0).toBe(unmarked);
         // Its own list clears blocks the event restates as they are (09 §5.9 rule 2): by a dep
         // or a carried item deleted or restated alone.
         const byRef = new Map(
@@ -1770,8 +1782,10 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
 
   it("the deletion the operation works out and appends is judge's replay, applied and replayed the same", async () => {
     if (!isState) {
-      for (const x of [CARRIED_DROPPED, CREATION_UNMARKED])
-        await checkSample(x.ops, x.decisions, x.pick);
+      const x = CARRIED_DROPPED;
+      await checkSample(x.ops, x.decisions, x.pick);
+      const y = CREATION_UNMARKED;
+      await checkSample(y.ops, y.decisions, y.pick, "cancel", true);
     }
     await fc.assert(
       fc.asyncProperty(scenario(isState), fc.nat(), ({ ops, decisions }, pick) =>

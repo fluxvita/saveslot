@@ -99,11 +99,13 @@ export function toOps(steps: Step[], state: boolean, head: readonly Op[] = []): 
   steps.forEach((s, i) => {
     const op = start + 10 * (i + 1);
     const event = op + 1;
-    // Not the first step: an undo before any write is left out, as there is nothing to undo.
+    const leading = i === 0 && head.length === 0;
+    // The write that makes the row, which gives the required field: not always the first step's, as
+    // one with nothing to work on yet (an undo) is left out. Such a write keeps its own interval.
     const first = ops.length === 0;
     const lag = s.t === "write" || s.t === "revoke" ? s.lag : 0;
     const seen = first ? 0 : Math.max(0, op - 10 * (1 + lag));
-    if (s.t === "write" || (first && s.t !== "undo")) {
+    if (s.t === "write" || (leading && s.t !== "undo")) {
       const w = s.t === "write" ? s : undefined;
       const from = DAYS[w?.from ?? 0] ?? DAYS[0];
       const end = w ? (typeof w.to === "number" ? Math.max(w.to, w.from + 1) : w.to) : "open";
@@ -121,15 +123,15 @@ export function toOps(steps: Step[], state: boolean, head: readonly Op[] = []): 
         ...(state
           ? {
               valid: {
-                from: { mode: "given", value: first ? "2026-10-01" : (from as BizPoint) },
-                to: first ? { mode: "open" } : to,
+                from: { mode: "given", value: leading ? "2026-10-01" : (from as BizPoint) },
+                to: leading ? { mode: "open" } : to,
               },
             }
           : {}),
-        fields: first
+        fields: leading
           ? { f2: { value: w?.v ?? "1", sources: w?.src ?? ["S1"] } }
           : {
-              [w?.f ?? "f2"]: {
+              [first ? "f2" : (w?.f ?? "f2")]: {
                 value: w?.v ?? "1",
                 sources: w?.src ?? ["S1"],
                 explicit: w?.explicit ?? false,
@@ -169,7 +171,7 @@ export function toOps(steps: Step[], state: boolean, head: readonly Op[] = []): 
       ops.push(write);
       writes.push(write);
     } else if (s.t === "revoke") {
-      if (!state) return;
+      if (!state || first) return;
       const from = DAYS[s.from] ?? DAYS[0];
       const to = DAYS[Math.max(s.to, s.from + 1)] ?? "2026-12-01";
       if (from === undefined) return;
