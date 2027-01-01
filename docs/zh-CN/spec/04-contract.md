@@ -871,7 +871,7 @@
 | `confirmation_mismatch` | 解决事项时绑定的内容对不上；恢复备份或导入之前拿到的 `item_ver`；执行待确认的 `policy.set` 或 `connections.update` 时，策略或范围已不是记下的（[`13-web-viewer/08-reverification.md`](13-web-viewer/08-reverification.md) §3.1） |
 | `partially_shown` | 写入用来自调用的值替换一个超过外化面显示上限的 `text` 值，而 op 没带 `acknowledge: ["discard_unseen"]`（5.1） |
 | `item_closed` | 事项已用不同处理方式解决、已被取代，`deletion` 的宽限期已过，或整个 slot 的删除已撤回而日志里没有这次撤回（同一处理方式重发是重放，不报错）；待确认的操作已不在等待（[`13-web-viewer/08-reverification.md`](13-web-viewer/08-reverification.md) §4） |
-| `preview_outdated` | `dc_` 绑定的影响范围内有晚于预览的写入 |
+| `preview_outdated` | `dc_` 绑定的影响范围内有晚于预览的写入，或预览之后 slot 的 schema 切换过 |
 | `referenced`、`lease_expired`（后续） | 删除证据被引用挡住；抽取租约失效 |
 
 ---

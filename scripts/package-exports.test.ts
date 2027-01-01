@@ -43,6 +43,6 @@ it("sees them where they are, in an entry with no built file", async () => {
   const testing = entries.find((x) => x.name === "@fluxvita/saveslot-kernel/testing");
   expect(testing?.built).toBeUndefined();
   expect(await forTests(testing?.source as string)).toEqual(
-    expect.arrayContaining(["filledRowsForTests", "writeChangeForTests"]),
+    expect.arrayContaining(["writeChangeForTests"]),
   );
 }, 120_000);

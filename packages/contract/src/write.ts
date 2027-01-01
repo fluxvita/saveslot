@@ -465,9 +465,8 @@ export interface ResolveResultBase extends CommonResult {
     sv?: Sv;
     slot?: SlotName;
     /**
-     * Switched: the tables it rebuilt with rows in them. A source that wrote in one of
-     * them before the switch can no longer be deleted (`SchemaImpact.source_deletion_lost`, as of
-     * the switch). Absent when there are none.
+     * As `SchemaImpact.source_deletion_lost`: an earlier server may still give some.
+     * @deprecated Not given any more; to be removed in a later minor version.
      */
     source_deletion_lost?: TableName[];
     migration?: MigrationStatus;

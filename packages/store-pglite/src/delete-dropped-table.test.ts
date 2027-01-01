@@ -1131,29 +1131,6 @@ describe.each(KINDS)("two people, a table of kind %s dropped", (kind) => {
   });
 });
 
-// This also keeps a day from being left behind: a constant's fill block does not name every write that
-// stated its days (#1764). What lifts `schema_const` turns the case red: that has to be right first.
-it(
-  "what no table takes yet, a dropped one does not either: a constant filled in",
-  async () => {
-    await draft([RUNS, notes("none")]);
-    await w("we said secretword", [added("none", "marmalade")]);
-    await draft([
-      RUNS,
-      base("notes", [
-        text("body"),
-        text("extra"),
-        text("z", { required: true, backfill: { const: "z" } }),
-      ]),
-    ]);
-    const refused = { detail: { reason: "not_implemented", kind: "schema_const" } };
-    await expect(preview("secretword")).rejects.toMatchObject(refused);
-    await draft([RUNS], ["notes"]);
-    await expect(preview("secretword")).rejects.toMatchObject(refused);
-  },
-  T,
-);
-
 it.each(["executed", "cancelled"] as const)(
   "a row of a dropped table a premise names: deleted, the mark still the switch's, %s",
   async (how) => {
@@ -1181,3 +1158,27 @@ it.each(["executed", "cancelled"] as const)(
   },
   T,
 );
+
+describe.each(KINDS)("a table of kind %s with a constant filled in, then dropped", (kind) => {
+  it.each(["executed", "cancelled"] as const)(
+    "a row deleted: nothing of it left, %s",
+    async (how) => {
+      await draft([RUNS, notes(kind)]);
+      await w("we said openword", [added(kind, "honey", "2026-01-02")]);
+      const a = await w("we said secretword", [added(kind, "marmalade")]);
+      await w("we said laterword", [changed(kind, a, "syrup")]);
+      const filled = text("z", { required: true, backfill: { const: "z" } });
+      await draft([RUNS, base("notes", [text("body"), text("extra"), filled], kind)]);
+      await draft([RUNS], ["notes"]);
+      const d = await confirm(await preview("secretword", "laterword"));
+      await same();
+      await end(how, d.deletion.id);
+      const words = ["marmalade", "syrup", ...(kind === "none" ? [] : [DAY])];
+      if (how === "executed") expect(await holding(words)).toEqual([]);
+      else expect((await holding(["marmalade"])).length).toBeGreaterThan(0);
+      expect((await holding(["honey"])).length).toBeGreaterThan(0);
+      await same();
+    },
+    T,
+  );
+});

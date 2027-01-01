@@ -818,7 +818,7 @@ interface TimelineField {
     before?: Value; after?: Value;
     valid?: Interval;            // state table: the interval this item resolved to (the latest one given prevails: at write time, or re-resolved later by a privacy deletion)
     removed?: true;              // the content has been removed by a deletion; result is then removed
-    /** schema_const: this value comes from the constant backfill at the schema switch to version sv (it has no source data and is not cleared by a privacy deletion). */
+    /** schema_const: this value comes from the constant backfill at the schema switch to version sv (the constant has no source data and no privacy deletion clears it from the schema; on a state table the stretch filled can go with one). */
     sources?: { value: SourceRef[]; operation: SourceRef[]; schema_const?: { sv: Sv } };
 }
 
@@ -2104,7 +2104,7 @@ interface ResolveResultBase extends CommonResult {
   dropped_fields?: FieldName[];   // take_previous, and confirm of an undo: the fields dropped by a schema switch since, which were not written back. Not given when there are none
   /** schema_change: on confirm, switched and the new sv (or the migration status); on reject, switched: false.
    *  slot: when this switch carries rename_slot, the name of the slot in the version switched to (taken from the compiled definition of that version, not from the current slot name: if it is renamed later, resending the same request gets the same receipt); not given when there is no rename. */
-  schema?: { switched: boolean; sv?: Sv; slot?: SlotName; source_deletion_lost?: TableName[]; migration?: MigrationStatus };   // source_deletion_lost: when switched, the member of the same name in SchemaImpact, as of the switch, so it can differ from what was seen before confirming; the same when sent again
+  schema?: { switched: boolean; sv?: Sv; slot?: SlotName; source_deletion_lost?: TableName[]; migration?: MigrationStatus };   // source_deletion_lost: @deprecated, not given, as in SchemaImpact
   /** The cancel of a deletion. */
   cancelled?: {
     /** came_back: the row or entity is not there before the cancellation and is after it, and another deletion took it (a required field it lacks was made optional since); fields: those with a value again. Not given otherwise, nor on a replay (omitted: lists). */
@@ -2274,7 +2274,7 @@ interface SchemaImpact {
   /** Derivation rules whose group key comes from a free-text field. */
   free_text_group_keys?: Array<{ table: TableName; field: FieldName }>;
   estimated_seconds?: number;   // when a written table is rebuilt: about how many seconds the tenant pauses during the migration, estimated on the data as of the draft's submission (by the confirmation there may be more)
-  source_deletion_lost?: TableName[];   // for a draft awaiting confirmation: of the tables this draft gives a constant backfill for, those already written now (a write revoked since counts); a source that wrote a row the switch fills the constant into can then no longer be deleted, with anything it wrote in other tables, and neither can one that writes such a row again later; any other row, and one added after the switch, can be deleted by its source. A dropped table is not given: what was written there can still be deleted. A renamed one by its new name; the schema_draft receipt works it out as of the submission, the item details as of the read, and a closed item does not give it; not given when there is no such table
+  source_deletion_lost?: TableName[];   // @deprecated: not given, as a source can be deleted also from a table this draft gives a constant backfill for. An earlier server may give it: the tables a source that wrote there can then no longer be deleted from; a client that receives it says so
   sources_to_reextract?: number; // @later
 }
 ```
