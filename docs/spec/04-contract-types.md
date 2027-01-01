@@ -2761,7 +2761,7 @@ interface LogVerifyResult {
       };
   /** Blocks that deletions carried out by earlier versions had to clear and did not (03-deletion "Clearing what earlier versions left"). Not problems of the log, but the content is still in it and goes into exports and backups; values.repair (8.12) clears them.
    *  kind: group_key, the group key of a derived table, the text itself; decision, the confirmation of a decided item, a hash, from which something short can be found by trying. deletion: the one that left it. Positions only, never content. In server mode, per tenant. */
-  left_blocks?:         // given from 0.7.3; earlier services do not have it
+  left_blocks?:         // given from 0.7.4; earlier services do not have it
     | { failed: true }    // could not be worked out; the rest of the result stands
     | { left: Array<{ seq: number; path: string; kind: "group_key" | "decision"; deletion: ItemId }> };
   /** Values that read as something other than what the log gives, left by an older version; not a problem of the log. IDs and names only, never a value. values.repair (8.12) shows the values and puts them right.
@@ -3110,7 +3110,7 @@ Given only to user sessions; not in MCP; a connection instance gets `insufficien
 
 ```ts
 interface ValuesRepairParams {
-  left?: boolean;               // the blocks deletions of earlier versions left are listed and cleared too; taken from 0.7.3
+  left?: boolean;               // the blocks deletions of earlier versions left are listed and cleared too; taken from 0.7.4
   confirm?: string;             // as the list came with it; not given: the list, nothing written
 }
 interface ValuesRepairResult {

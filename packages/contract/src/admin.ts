@@ -275,7 +275,7 @@ export interface LogVerifyResult {
   /**
    * Blocks deletions carried out by earlier versions had to clear and did not; not problems of the
    * log, but still in it. `deletion`: the one that left it. `values.repair` with `left` clears them.
-   * Given from 0.7.3.
+   * Given from 0.7.4.
    */
   left_blocks?: { failed: true } | { left: LeftBlock[] };
   /**
@@ -315,7 +315,7 @@ export interface LogVerifyResult {
  * right. A user session's.
  */
 export interface ValuesRepairParams {
-  /** The blocks deletions of earlier versions left are listed too, and cleared; from 0.7.3. */
+  /** The blocks deletions of earlier versions left are listed too, and cleared; from 0.7.4. */
   left?: boolean;
   confirm?: string;
 }

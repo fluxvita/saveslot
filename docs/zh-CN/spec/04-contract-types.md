@@ -2761,7 +2761,7 @@ interface LogVerifyResult {
       };
   /** 更早版本执行的删除该清而没清的块（03-deletion「清掉旧版本漏下的」）。不算日志有问题，但内容还在日志里，会进入导出和备份；values.repair（8.12）清掉它们。
    *  kind：group_key 是派生表的分组键，原文；decision 是已决事项的 confirmation，是哈希，内容短时能试出原文。deletion：漏下它的那项删除。只给位置，不含内容。服务器模式按租户给。 */
-  left_blocks?:         // 0.7.3 起给；更早的服务没有这一节
+  left_blocks?:         // 0.7.4 起给；更早的服务没有这一节
     | { failed: true }    // 算不出来；结果的其余部分照常
     | { left: Array<{ seq: number; path: string; kind: "group_key" | "decision"; deletion: ItemId }> };
   /** 旧版本留下的、读出来与日志给出的不一致的值；不算日志有问题。只给 ID 与名字，不给值。values.repair（8.12）给出值并修好它们。
@@ -3110,7 +3110,7 @@ interface DeletionsOverdueResult {
 
 ```ts
 interface ValuesRepairParams {
-  left?: boolean;               // 也列出并清掉更早版本的删除漏下的块；0.7.3 起收
+  left?: boolean;               // 也列出并清掉更早版本的删除漏下的块；0.7.4 起收
   confirm?: string;             // 随清单给出的那个；不给：只返回清单，什么都不写
 }
 interface ValuesRepairResult {
