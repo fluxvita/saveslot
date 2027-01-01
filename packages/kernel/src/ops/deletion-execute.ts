@@ -18,11 +18,11 @@ import { physicalTablesOf } from "../apply/apply.ts";
 import { endAsLogged, settleFromLog } from "../apply/from-log.ts";
 import { applyEvents, eventsOf } from "../apply/index.ts";
 import type { PhysicalTable } from "../apply/model.ts";
-import { leftCellsIn } from "../delete/left-cells.ts";
 import type { NewEvent } from "../log/build.ts";
 import { appendOperation } from "../log/log.ts";
 import type { AnchorStore } from "../store/anchor.ts";
 import { touchedByDeletion } from "../store/erased.ts";
+import { clearedCells, outlivingCells } from "../store/given-cells.ts";
 import type { ReadTx, TenantStore, Tx } from "../store/ports.ts";
 import { rawContentOf } from "../store/readable-content.ts";
 import { releaseMarks } from "../write/affected-reads.ts";
@@ -70,7 +70,8 @@ export async function appendTombstone(
   const confirmed = Number(row.confirmed_seq) as Seq;
   const positions = await positionsToClear(tx, confirmed);
   const touched = await touchedTables(tx, confirmed);
-  const unsettled = await settleTouched(tx, row.slot, touched, confirmed, positions);
+  const unsettled = await settleTouched(tx, row.slot, touched, confirmed);
+  await refuseOutliving(tx, input.id, touched, confirmed, unsettled);
   const op = await appendOperation(tx, {
     actor: "system" as never,
     now: input.now as never,
@@ -92,7 +93,7 @@ export async function appendTombstone(
   await releaseMarks(tx, input.id);
   try {
     await applyEvents(tx, eventsOf(op));
-    await refuseLeft(tx, input.id, touched);
+    await refuseLeft(tx, input.id, touched, op.events[0]?.seq as Seq);
   } catch (e) {
     // Why the rows could not be put right first is why it stopped.
     if (unsettled !== undefined && e instanceof Error) e.cause ??= unsettled;
@@ -114,27 +115,48 @@ async function touchedTables(tx: ReadTx, confirmed: Seq): Promise<TouchedTables>
   return rows.map((x) => ({ table: x.table, id: x.row, physical: physical.get(x.table) ?? [] }));
 }
 
+/** The rows touched, by the physical tables they are in. */
+function byTable(touched: TouchedTables): Map<string, { p: PhysicalTable; ids: string[] }> {
+  const out = new Map<string, { p: PhysicalTable; ids: string[] }>();
+  for (const x of touched)
+    for (const p of x.physical) {
+      const t = out.get(p.name) ?? { p, ids: [] };
+      t.ids.push(x.id);
+      out.set(p.name, t);
+    }
+  return out;
+}
+
 /**
  * Puts the rows a tombstone is about to erase from right from the log, where their version cells are
  * not what it gives (03-deletion «The version table when a deletion is executed»): the erasure goes
  * by when a cell was in effect, and would pass by one that is open, or ends, where it should not.
- * Every time, not once it stopped: passed by, a cell stops nothing. Rows that cannot be read are
- * left as they are and the error is returned: the tables may be right all the same, and the check
- * after the erasure tells.
+ * Every time, not once it stopped: passed by, a cell stops nothing. First the cells of what earlier
+ * deletions cleared go: the log gives none, and no tombstone would reach them again. Rows that
+ * cannot be read are left as they are, and the first error is returned: the tables may be right all
+ * the same, and the checks before and after the erasure tell.
  */
 async function settleTouched(
   tx: Tx,
   slot: string,
   touched: TouchedTables,
   confirmed: Seq,
-  positions: readonly { readonly seq: Seq; readonly path: string }[],
 ): Promise<unknown> {
+  for (const [name, { ids }] of byTable(touched)) {
+    const gone = (await clearedCells(tx, name, ids)).map((c) => c.at);
+    if (gone.length > 0) {
+      await tx.query(`DELETE FROM "${name}__ver" WHERE ctid = ANY($1::text[]::tid[])`, [
+        gone,
+      ] as never);
+    }
+  }
+  const inUse = touched.filter((x) => x.physical.some((p) => p.retired === undefined));
   await tx.query("SAVEPOINT settle_touched");
   let failed: unknown;
   try {
-    const inUse = touched.filter((x) => x.physical.some((p) => p.retired === undefined));
-    await settleFromLog(tx, slot, inUse);
-    await endAsLogged(tx, slot, inUse, confirmed, positions);
+    const open = await settleFromLog(tx, slot, inUse, "either");
+    const ended = await endAsLogged(tx, slot, inUse, confirmed);
+    failed = open.failed ?? ended.failed;
   } catch (e) {
     failed = e;
     await tx.query("ROLLBACK TO SAVEPOINT settle_touched");
@@ -143,20 +165,44 @@ async function settleTouched(
   return failed;
 }
 
-/** Refuses, and so takes back, a deletion that left a cell of what it removed in the version tables. */
-async function refuseLeft(tx: ReadTx, id: string, touched: TouchedTables): Promise<void> {
-  const rows = new Map<string, string[]>();
-  for (const x of touched)
-    for (const p of x.physical) rows.set(p.name, [...(rows.get(p.name) ?? []), x.id]);
-  for (const [name, ids] of rows) {
-    const left = await leftCellsIn(tx, name, ids);
-    if (left.length > 0) {
-      throw new WriteError(
-        "internal",
-        `deletion ${id} would leave ${left.length} version cells of what it removes in ${name}`,
-        { reason: "inconsistent" },
-      );
-    }
+const wouldLeave = (id: string, n: number, name: string, cause?: unknown) => {
+  const e = new WriteError(
+    "internal",
+    `deletion ${id} would leave ${n} version cells of what it removes in ${name}`,
+    { reason: "inconsistent" },
+  );
+  if (cause !== undefined) e.cause = cause;
+  return e;
+};
+
+/**
+ * Before the erasure, which takes the cells before the confirmation: refuses where one of what the
+ * deletion removes, and does not give again, is in effect past it. Asked while the restatements it clears still name their items.
+ */
+async function refuseOutliving(
+  tx: ReadTx,
+  id: string,
+  touched: TouchedTables,
+  confirmed: Seq,
+  unsettled: unknown,
+): Promise<void> {
+  for (const [name, { p, ids }] of byTable(touched)) {
+    if (p.retired !== undefined && p.retired <= confirmed) continue;
+    const left = (await outlivingCells(tx, name, ids)).filter((c) => c.by === confirmed && !c.kept);
+    if (left.length > 0) throw wouldLeave(id, left.length, name, unsettled);
+  }
+}
+
+/** After it: refuses, and so takes back, one that left a cell of what it cleared. */
+async function refuseLeft(
+  tx: ReadTx,
+  id: string,
+  touched: TouchedTables,
+  tombstone: Seq,
+): Promise<void> {
+  for (const [name, { ids }] of byTable(touched)) {
+    const left = (await clearedCells(tx, name, ids)).filter((c) => c.by === tombstone);
+    if (left.length > 0) throw wouldLeave(id, left.length, name);
   }
 }
 

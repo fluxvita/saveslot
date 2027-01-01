@@ -2765,7 +2765,7 @@ interface LogVerifyResult {
     | { failed: true }    // could not be worked out; the rest of the result stands
     | { left: Array<{ seq: number; path: string; kind: "group_key" | "decision"; deletion: ItemId }> };
   /** Cells of the version tables that still hold a value a deletion carried out removed, the tables having been damaged before it (03-data-model/03-deletion "The version table when a deletion is executed").
-   *  Not a problem of the log, but the content is still in the store. seq: the event whose block gave the value. A schema constant's cells are not covered. IDs only, never content. In server mode, per tenant. */
+   *  Not a problem of the log, but the content is still in the store. seq: the event whose block gave the value. Not covered: a schema constant's cells, and a cell whose value a restatement gave that has been cleared since. IDs only, never content. In server mode, per tenant. */
   left_cells?:          // given from 0.7.4; earlier services do not have it
     | { failed: true }    // could not be worked out; the rest of the result stands
     | {

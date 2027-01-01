@@ -324,8 +324,12 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
       readers: { clearLeft: 1 },
     },
     "delete/left-cells.ts": {
-      why: "the version cells that still hold what a deletion carried out removed (leftCellsIn, 03-deletion «The version table when a deletion is executed»): whether the block that gave a cell its value is cleared (`removed_by`), and whether an existence item was given again; cellsLeftBehind, the tombstones' `target`; it returns IDs only",
-      readers: { leftCellsIn: 3, cellsLeftBehind: 1 },
+      why: "the tombstones' `target` (cellsLeftBehind, 04-contract-types §8.4 `left_cells`): which deletion each is of",
+      readers: { cellsLeftBehind: 1 },
+    },
+    "store/given-cells.ts": {
+      why: "the version cells that hold what a deletion removed, or would (cellsGiven, 03-deletion «The version table when a deletion is executed»): the restatements' addresses and the items they name, and whether the block that gave a cell its value is cleared (`removed_by`); it returns IDs only",
+      readers: { cellsGiven: 1, clearedCells: 1 },
     },
     "delete/left-values.ts": {
       why: "the copies of a value carried-out deletions left behind (valuesLeftBehind, 04-contract-types §8.4 `left_values`): a write a pending deletion lists still states its value, so it reads `log_content` itself, and leaves the copies such a deletion lists out by `pending_blocks`; the tombstones' `positions`, the value blocks of the writes on the rows they cleared, and the value blocks deletion and cancellation operations and `values.resettled` events gave (compared, never returned); it returns positions and kinds only",

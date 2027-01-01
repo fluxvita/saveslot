@@ -24,7 +24,7 @@ export function deletionDeferredLines(o: {
 }): { readonly event: string; readonly fields: Readonly<Record<string, string>> }[] {
   const tenant = o.tenant !== undefined ? { tenant: o.tenant } : {};
   const incident = o.incident !== undefined ? { incident: o.incident } : {};
-  const code = o.code !== undefined ? { code: o.code } : {};
+  const code = o.reason === "error" && o.code !== undefined ? { code: o.code } : {};
   return [
     {
       event: "deletion_overdue",

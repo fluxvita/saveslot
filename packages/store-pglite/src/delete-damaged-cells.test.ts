@@ -3,7 +3,7 @@
 // told before it is recorded as carried out, and what an earlier version left is told by the check.
 
 import { logVerify } from "@fluxvita/saveslot-kernel";
-import { leftCellsIn } from "@fluxvita/saveslot-kernel/testing";
+import { clearedCells } from "@fluxvita/saveslot-kernel/testing";
 import { describe, expect, it } from "vitest";
 import {
   AMOUNT,
@@ -150,7 +150,7 @@ it(
       total: 1,
     });
     expect(JSON.stringify(found)).not.toContain("SECRET3");
-    expect(await s.store.read((tx) => leftCellsIn(tx, "t_t1_v1", ["another"]))).toEqual([]);
+    expect(await s.store.read((tx) => clearedCells(tx, "t_t1_v1", ["another"]))).toEqual([]);
   },
   T,
 );

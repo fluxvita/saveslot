@@ -18,6 +18,7 @@
 import type { CompiledBaseTable, Seq } from "@fluxvita/saveslot-contract-core";
 import { readTail } from "../log/log.ts";
 import { CONTRIBUTION, erasedStretches } from "../store/erased.ts";
+import { outlivingCells } from "../store/given-cells.ts";
 import { physical } from "../store/layout.ts";
 import type { ReadTx, Tx } from "../store/ports.ts";
 import { rawContentOf } from "../store/readable-content.ts";
@@ -193,9 +194,10 @@ async function settlingOf(
             ON d.id = (t.body::jsonb ->> 'deletion')
           WHERE t.seq = e.seq AND t.path = 'target') END
      CROSS JOIN LATERAL jsonb_array_elements(q.body::jsonb) AS pos
+     JOIN unnest($4::bigint[]) AS own(seq) ON own.seq = (pos ->> 'seq')::bigint
      WHERE e.slot = $1 AND e.seq < $2 AND e.type IN ('deletion.confirmed', 'deletion.cancelled')
        AND (pos ->> 'path') ~ $3`,
-    [slot, before, CONTRIBUTION.source] as never,
+    [slot, before, CONTRIBUTION.source, [...new Set(own)]] as never,
   );
   const touched = new Map<number, Set<number>>();
   for (const x of listed.rows) {
@@ -373,58 +375,79 @@ async function putBack(tx: Tx, slot: string, d: RowFromLog): Promise<void> {
 
 /**
  * Ends the version cells of `rows` where the log ended them, for a tombstone about to erase what was
- * recorded before `confirmed` (03-deletion «The version table when a deletion is executed»): of the
- * cells in effect past the confirmation, those that share their place with another, and those whose value came
- * from a block in `cleared`. Neither is there where the tables are what the log gives. One whose end
- * the log does not tell is left: the erasure stops at it, or the check after it does. Run after
- * `settleFromLog`, which puts the open cells of the table in use right. How many were moved.
+ * recorded before `confirmed` (03-deletion «The version table when a deletion is executed»): those
+ * that outlive a deletion pending on the rows (`outlivingCells`), this one or another, whose cells
+ * the erasure would move past its own confirmation; and, of the cells in effect past `confirmed`,
+ * those that share their place with another. Neither is there where the tables are what the log
+ * gives. One the log never gave goes. One whose end the log does not tell is left: the check before
+ * the erasure stops at it, or the erasure does. Run after `settleFromLog`, which puts the open cells
+ * of the table in use right; a row that cannot be read keeps none of the others from it, as there.
  */
 export async function endAsLogged(
   tx: Tx,
   slot: string,
   rows: readonly (RowOf & { readonly physical: readonly PhysicalTable[] })[],
   confirmed: Seq,
-  cleared: readonly { readonly seq: Seq; readonly path: string }[],
-): Promise<number> {
-  const addresses = cleared.map((p) => `${p.seq} ${p.path}`);
-  let moved = 0;
-  for (const r of rows) {
-    let history: History | undefined;
+): Promise<SettledFromLog> {
+  const tables = new Map<string, { readonly p: PhysicalTable; readonly of: Map<string, RowOf> }>();
+  for (const r of rows)
     for (const p of r.physical) {
-      // Retired before the confirmation: nothing of it is carried past the stretch (./erase.ts).
-      if (p.retired !== undefined && p.retired <= confirmed) continue;
-      for (const c of await suspectCells(tx, p, r.id, confirmed, addresses)) {
-        if (history === undefined) {
-          const [d] = await rowsFromLog(tx, slot, [r]);
-          if (d === undefined) break;
-          history = await historyOf(tx, slot, d);
-        }
-        const end = await history.closing(cellKey(c), c.rec_from);
-        if (typeof end !== "number" || end === c.rec_to) continue;
-        if (p.retired !== undefined && end >= p.retired) continue;
-        await tx.query(
-          `UPDATE "${p.name}__ver" SET rec_to = $4 WHERE row_id = $1 AND field_id = $2 AND rec_from = $3${
-            p.state ? " AND valid_from IS NOT DISTINCT FROM $5" : ""
-          }`,
-          [r.id, c.field, c.rec_from, end, ...(p.state ? [c.valid_from] : [])],
-        );
-        moved++;
-      }
+      const t = tables.get(p.name) ?? { p, of: new Map<string, RowOf>() };
+      t.of.set(r.id, r);
+      tables.set(p.name, t);
     }
-  }
-  return moved;
+  const histories = new Map<string, History | undefined>();
+  let put = 0;
+  let failed: ApplyError | undefined;
+  const historyOfRow = async (r: RowOf): Promise<History | undefined> => {
+    try {
+      const [d] = await rowsFromLog(tx, slot, [r]);
+      return d === undefined ? undefined : await historyOf(tx, slot, d);
+    } catch (e) {
+      if (!(e instanceof ApplyError)) throw e;
+      failed ??= e;
+      return undefined;
+    }
+  };
+  for (const { p, of } of tables.values())
+    for (const c of await suspectCells(tx, p, [...of.keys()], confirmed)) {
+      const r = of.get(c.row) as RowOf;
+      if (!c.late && !histories.has(r.id)) histories.set(r.id, await historyOfRow(r));
+      const end = c.late ? c.rec_from : await histories.get(r.id)?.closing(cellKey(c), c.rec_from);
+      if (typeof end !== "number" || end === c.rec_to) continue;
+      if (p.retired !== undefined && end >= p.retired) continue;
+      await tx.query(
+        end <= c.rec_from
+          ? `DELETE FROM "${p.name}__ver" WHERE ctid = $1::tid`
+          : `UPDATE "${p.name}__ver" SET rec_to = $2 WHERE ctid = $1::tid`,
+        end <= c.rec_from ? [c.at] : [c.at, end],
+      );
+      put++;
+    }
+  return failed === undefined ? { put } : { put, failed };
 }
 
-/** The cells `endAsLogged` looks at: in effect at `at`, and at one place or from one of `cleared`. */
+/**
+ * The cells of rows `ids` `endAsLogged` looks at. `late`: opened at or after the confirmation of the
+ * pending deletion that lists what gave it, where the log opens none.
+ */
 async function suspectCells(
   tx: ReadTx,
   p: PhysicalTable,
-  row: string,
-  at: Seq,
-  cleared: readonly string[],
-): Promise<(OpenCell & { readonly rec_to: Seq | null })[]> {
-  const inEffect = (x: string) =>
-    `${x}.rec_from < $2 AND (${x}.rec_to IS NULL OR ${x}.rec_to > $2)`;
+  ids: readonly string[],
+  confirmed: Seq,
+): Promise<
+  (OpenCell & {
+    readonly at: string;
+    readonly row: string;
+    readonly rec_to: Seq | null;
+    readonly late: boolean;
+  })[]
+> {
+  // Retired before the confirmation: nothing of it is carried past the stretch (./erase.ts).
+  const written = (at: Seq) => p.retired === undefined || p.retired > at;
+  const outliving = (await outlivingCells(tx, p.name, ids)).filter((c) => written(c.by));
+  const late = new Set(outliving.filter((c) => c.recFrom >= c.by).map((c) => c.at));
   const instant =
     p.state &&
     (
@@ -436,21 +459,27 @@ async function suspectCells(
         [`${p.name}__ver`],
       )
     ).rows[0]?.t !== "date";
+  // The empty cell a switch leaves open under its constant is no damage: the erasure ends it (./erase.ts).
+  const empty = (x: string) =>
+    `(${x}.src_event IS NULL AND ${x}.no_value IS NOT TRUE AND ${x}.revoked IS NOT TRUE)`;
   const r = await tx.query<Record<string, unknown>>(
-    `SELECT x.field_id, ${p.state ? asText("x.valid_from", instant) : "NULL"} AS valid_from,
+    `SELECT x.ctid::text AS at, x.row_id, x.field_id,
+       ${p.state ? asText("x.valid_from", instant) : "NULL"} AS valid_from,
        ${p.state ? asText("x.valid_to", instant) : "NULL"} AS valid_to,
        x.src_event, x.src_field, x.src_k, x.revoked, x.no_value, x.rec_from, x.rec_to
-     FROM "${p.name}__ver" x WHERE x.row_id = $1 AND ${inEffect("x")} AND (
-       x.src_event || ' fields/' || x.src_field || '/' || x.src_k = ANY($3)
-       OR x.src_event || ' span/' || x.src_field || '/' || x.src_k = ANY($3)
-       OR EXISTS (SELECT 1 FROM "${p.name}__ver" y
-         WHERE y.row_id = x.row_id AND y.field_id = x.field_id AND y.rec_from <> x.rec_from
-           ${p.state ? "AND y.valid_from = x.valid_from" : ""} AND y.rec_from <= $2
-           AND (y.rec_to IS NULL OR y.rec_to > $2)))
-     ORDER BY x.field_id, x.rec_from`,
-    [row, at, [...cleared]] as never,
+     FROM "${p.name}__ver" x WHERE x.row_id = ANY($1) AND (x.ctid = ANY($3::text[]::tid[])
+       OR ($4 AND x.rec_from < $2 AND (x.rec_to IS NULL OR x.rec_to > $2)
+         AND EXISTS (SELECT 1 FROM "${p.name}__ver" y
+           WHERE y.row_id = x.row_id AND y.field_id = x.field_id AND y.rec_from <> x.rec_from
+             ${p.state ? "AND y.valid_from = x.valid_from" : ""} AND y.rec_from <= $2
+             AND (y.rec_to IS NULL OR y.rec_to > $2) AND (NOT ${empty("x")} OR ${empty("y")}))))
+     ORDER BY x.row_id, x.field_id, x.rec_from`,
+    [[...ids], confirmed, outliving.map((c) => c.at), written(confirmed)] as never,
   );
   return r.rows.map((c) => ({
+    at: c["at"] as string,
+    row: c["row_id"] as string,
+    late: late.has(c["at"] as string),
     field: c["field_id"] as string,
     valid_from: c["valid_from"] as string | null,
     valid_to: c["valid_to"] as string | null,

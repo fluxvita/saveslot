@@ -1090,6 +1090,23 @@ export async function readDeletion(
     );
     for (const x of pend.rows) listed.add(`${Number(x.seq)} ${x.path}`);
   }
+  // The slot's restatements giving an item again, in order, by the item's event: read once for all rows.
+  const restated = await tx.query<{ seq: unknown; path: string; body: string }>(
+    `SELECT e.seq, c.path, c.body FROM log_events e JOIN log_content c ON c.seq = e.seq
+     WHERE ${givesItemsAgain("e")} AND e.slot = $1
+       AND c.path LIKE 'restated/%' AND c.body IS NOT NULL AND e.seq < $2
+       AND NOT (e.type = 'deletion.confirmed'
+         AND e.seq IN (SELECT confirmed_seq FROM deletions WHERE state = 'cancelled'))
+     ORDER BY e.seq, c.path`,
+    [ev.header["slot"] as string, ev.seq],
+  );
+  const givers = new Map<number, { g: { seq: unknown; path: string }; b: Obj }[]>();
+  for (const g of restated.rows) {
+    const b = JSON.parse(g.body) as Obj;
+    const of = givers.get(b["event"] as number) ?? [];
+    of.push({ g, b });
+    givers.set(b["event"] as number, of);
+  }
   for (const [rowId, tableId] of [...targets].sort((a, b) => (a[0] < b[0] ? -1 : 1))) {
     const table = lastTable(
       versions.map((v) => v.compiled),
@@ -1204,19 +1221,7 @@ export async function readDeletion(
     const lastRestated = new Map<string, { seq: Seq; path: string; block: Obj }>();
     const contentHeld = new Map<string, { seq: Seq; path: string; block: Obj }>();
     const restatedHeld = new Map<string, { seq: Seq; path: string; block: Obj }>();
-    const givers = await tx.query<{ seq: unknown; path: string; body: string }>(
-      `SELECT e.seq, c.path, c.body FROM log_events e JOIN log_content c ON c.seq = e.seq
-       WHERE ${givesItemsAgain("e")} AND e.slot = $1
-         AND c.path LIKE 'restated/%' AND c.body IS NOT NULL AND e.seq < $2
-         AND NOT (e.type = 'deletion.confirmed'
-           AND e.seq IN (SELECT confirmed_seq FROM deletions WHERE state = 'cancelled'))
-       ORDER BY e.seq, c.path`,
-      [ev.header["slot"] as string, ev.seq],
-    );
-    const mine = new Set(seqs);
-    for (const g of givers.rows) {
-      const b = JSON.parse(g.body) as Obj;
-      if (!mine.has(b["event"] as number)) continue;
+    for (const { g, b } of seqs.flatMap((x) => givers.get(x) ?? [])) {
       const k =
         "existence" in b
           ? `${b["event"] as number}/existence/${b["existence"] as number}`

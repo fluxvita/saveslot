@@ -38,7 +38,6 @@ export { clearedSinceSwitch } from "./apply/unchecked-rebuilds.ts";
 // The block model of a row's deletions: each one's list of positions by 09 §3.5 rule 1, apart from
 // the delete operation's code (store-pglite testing/delete-log-check.fixture.ts).
 export { type Block, BlockModel } from "./delete/blocks.fixture.ts";
-export { leftCellsIn } from "./delete/left-cells.ts";
 export { entriesLeftBehind } from "./delete/left-in-entries.ts";
 export { valuesLeftBehind } from "./delete/left-values.ts";
 export { oldPlanForTests } from "./delete/positions.ts";
@@ -115,6 +114,7 @@ export {
 export { keptRulesUncheckedForTests } from "./schema/compile-change.ts";
 export * from "./store/anchor-conformance.fixture.ts";
 export { scratchAnchorStore } from "./store/anchor-scratch.fixture.ts";
+export { clearedCells } from "./store/given-cells.ts";
 export { type KernelCatalog, kernelCatalog } from "./store/kernel-catalog.fixture.ts";
 // An operation's events and their blocks, as receipts read them (store-pglite receipt-blocks.test).
 export {
