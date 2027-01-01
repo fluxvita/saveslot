@@ -1004,6 +1004,11 @@ async function otherStoodOn(tx: ReadTx, seq: Seq): Promise<boolean> {
  * deletion or another. Blocks another deletion lists are counted while they are there, and nothing of
  * them is given. `total` undefined: a block the count rests on is cleared, and a count without it
  * would be wrong.
+ *
+ * One case is not looked at: a write that comes into effect and that an undo had taken back whole is
+ * `closed_by_revert` in fates.ts, not put in effect, and would be counted here. No deletion known to
+ * bring it about is accepted: the plan refuses it (`item_numbered_anew`, ./deletion-plan.ts). What
+ * lifts that refusal has to leave such a write out here.
  */
 async function putInEffect(
   tx: ReadTx,
