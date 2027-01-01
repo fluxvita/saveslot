@@ -1103,7 +1103,7 @@ export function* deletionSteps(
   /** The fields the tables read otherwise than the log gives (`rowResultSteps`). */
   misread?: ReadonlySet<FieldId>,
   /** The first creation the log last recorded (`rowResultSteps`). */
-  marked?: { readonly origin: Seq | undefined },
+  marked?: { readonly origin: Seq | undefined; readonly there?: boolean },
 ): Steps<DeletionResult> {
   // The state before it: the records as written, unless a pending deletion or a cancellation's
   // keeping in effect makes it otherwise.
@@ -1178,7 +1178,7 @@ function* resultOf(
   /** Items put back that no contribution put back gives and the event does not restate. */
   back: readonly ItemRef[] = [],
   misread?: ReadonlySet<FieldId>,
-  marked?: { readonly origin: Seq | undefined },
+  marked?: { readonly origin: Seq | undefined; readonly there?: boolean },
 ): Steps<DeletionResult> {
   // The intervals of existence items deleted, put back or restated, and of write-backs that only
   // register restated, before (as last given) and after.
@@ -1305,7 +1305,7 @@ export function* cancellationSteps(
   /** The row as stored, where that is not the replay with the deletion: what the results change. */
   stored?: RowState,
   /** The first creation the log last recorded (`rowResultSteps`). */
-  marked?: { readonly origin: Seq | undefined },
+  marked?: { readonly origin: Seq | undefined; readonly there?: boolean },
 ): Steps<CancellationResult> {
   const pendingBefore = new Set([...others, ...cancelled]);
   const kept0 = log.keptEffective;

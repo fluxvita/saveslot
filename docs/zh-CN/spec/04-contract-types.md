@@ -1047,7 +1047,7 @@ interface DeletionRowResult {
   /** sources_changed：取值没变，这一行因为给出者、判定结果或给出它们的块被重新给出而列出（例：被删的写入给出的值，另有一次佐证或
    *  后来的写入给出同一个值；给出空洞的撤销因删除被重新解析，空洞仍在原处；某一项只是被原样重述）。 */
   result: "deleted" | "kept_fields_cleared" | "fields_reverted" | "resegmented" | "sources_changed";
-  /** 这一行 / 实体删除前不存在、删除后存在：例如删除让去掉它的那次带区间的撤销不再生效。这时 result 是 fields_reverted，它的样子在 after 里。其他情形不给。在预览与回执里现算，不进事件：重发得到的回执对实体给出它（实体的 fields_reverted 只有这一个意思），对行不给（omitted：rows）。 */
+  /** 这一行 / 实体删除前不存在、删除后存在：例如删除让去掉它的那次带区间的撤销不再生效，或先前的删除带走了它、它缺的必填字段后来改成了可选。这时 result 是 fields_reverted，它的样子在 after 里。其他情形不给。在预览与回执里现算，不进事件：重发得到的回执对实体给出它（实体的 fields_reverted 只有这一个意思），对行不给（omitted：rows）。 */
   absent_before?: true;
   /** 删除后的样子。事件类表与无时间表给 values；状态类表给 spans。deleted 时不给；事件类表或无时间表的行删除后不存在、又不是被这次删除删掉的，也不给：它删除前也不存在（一直撤销着），结果是 sources_changed，被删来源给它的值从它的历史里去掉。删除后存在、字段全为空的行给空的 values，所以凭给不给 after 就能分清这两种。 */
   after?: { values?: Values; spans?: Span[] };
@@ -2095,7 +2095,8 @@ interface ResolveResultBase extends CommonResult {
   schema?: { switched: boolean; sv?: Sv; slot?: SlotName; source_deletion_lost?: TableName[]; migration?: MigrationStatus };   // source_deletion_lost：已切换时，同 SchemaImpact 的同名成员，按切换那一刻算，可以与确认之前看到的不同；重发时相同
   /** deletion 的 cancel。 */
   cancelled?: {
-    rows: Array<{ target: TargetRef; ver?: Ver }>;                      // 受影响行 / 实体的新 ver；撤回后不存在的不给
+    /** came_back：这一行 / 实体取消前不在、取消后在，而带走它的是另一次删除（它缺的必填字段后来改成了可选）；fields 是重新有值的字段。其他情形不给，重发得到的回执也不给（omitted：lists）。 */
+    rows: Array<{ target: TargetRef; ver?: Ver; came_back?: { fields: FieldName[] } }>;   // 受影响行 / 实体的新 ver；撤回后不存在的不给
     reverted: Array<{ seq: Seq; target: TargetRef }>;                   // 退回原状态的写入
     restored: ItemId[];                                                 // 恢复的事项
     kept_superseded: Array<{ item: ItemId; by: Seq }>;                  // 保持"已被取代"的事项及改过它的写入
