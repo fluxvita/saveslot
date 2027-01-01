@@ -352,6 +352,53 @@ const plain = (v: { exists: boolean; gaps: unknown; fields: object }) =>
   JSON.parse(JSON.stringify({ exists: v.exists, gaps: v.gaps, fields: v.fields })) as View;
 
 /**
+ * Event table: a row no event marks the first creation of. Its first write gives no required field,
+ * which no store takes; it is revoked, and exists once a candidate written over that is taken.
+ * Deleting what gives no value of it has the deletion record the first creation, and so list the row
+ * in full. Found by the property (seed 2020575273), which makes no such history any more.
+ */
+const CREATION_UNMARKED = {
+  ops: [
+    {
+      kind: "write",
+      op: 20,
+      event: 21,
+      seen: 10,
+      fields: { f3: { value: "1", sources: ["S5"], explicit: false } },
+      acknowledge: ["overwrite"],
+    },
+    {
+      kind: "write",
+      op: 30,
+      event: 31,
+      seen: 20,
+      fields: { f2: { value: "1", sources: ["S1"], explicit: false } },
+    },
+    {
+      kind: "write",
+      op: 40,
+      event: 41,
+      seen: 30,
+      fields: { f2: { value: "1", sources: ["S1"], explicit: false } },
+      acknowledge: ["overwrite"],
+    },
+    {
+      kind: "write",
+      op: 50,
+      event: 51,
+      seen: 40,
+      fields: { f2: { value: "1", sources: ["S3"], explicit: false } },
+      acknowledge: ["overwrite"],
+    },
+  ] as unknown as Op[],
+  decisions: [
+    { after: 0, pick: 0, kind: "revoke", flag: 0, focus: false },
+    { after: 1624997, pick: 0, kind: "take", flag: 0, focus: false },
+  ] as Decision[],
+  pick: 15088736,
+};
+
+/**
  * Event table: #30 a candidate against #20, taken (#50); #60 a candidate against that, taken too
  * (the generator's decision, op 63, carrying #60's value). Deleting #20's words makes #60 a no-op,
  * restated as dropped; the take's item stays in effect, carrying it, and its sources without an
@@ -841,6 +888,7 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
     decisions: readonly Decision[],
     pick: number,
     then: "cancel" | "execute" = "cancel",
+    unmarked = false,
   ) => {
     const { steps } = judged(schema, ops.map(asWritten), decisions);
     const ctx = {
@@ -911,6 +959,13 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
     // checked does not delete, confirmed as the operation makes it. The model of several deletions
     // (`DeletionSessionForTests`) replays it too.
     const records = steps.map((x) => x.judgement.record);
+    // The first creation the log marks, which the deletion tells a change from (03-deletion
+    // «First-creation mark (recomputed)»): none where a decision made the row exist.
+    const creationMarked = {
+      origin: perStep
+        .flat()
+        .findLast((e) => (e.blocks["target"] as { created?: boolean } | undefined)?.created)?.seq,
+    };
     const session = new DeletionSessionForTests(shape(schema));
     let earlier: readonly number[] = [];
     let afterEarlier: RowOfReplay | undefined;
@@ -982,7 +1037,25 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
       let replay: ReturnType<typeof deletionReplayForTests>;
       let alone: ReturnType<typeof deletionReplayForTests>;
       try {
-        alone = deletionReplayForTests(shape(schema), records, deleted);
+        alone = deletionReplayForTests(
+          shape(schema),
+          records,
+          deleted,
+          undefined,
+          undefined,
+          creationMarked,
+        );
+        // The mark is the one the records give, or this would take a missing one for right: with
+        // nothing deleted, no first creation changes. `unmarked`: a history known to have none.
+        const nothing = deletionReplayForTests(
+          shape(schema),
+          records,
+          new Set(),
+          undefined,
+          undefined,
+          creationMarked,
+        );
+        expect(nothing.result.recreated.length > 0).toBe(unmarked);
         // Its own list clears blocks the event restates as they are (09 §5.9 rule 2): by a dep
         // or a carried item deleted or restated alone.
         const byRef = new Map(
@@ -1711,6 +1784,8 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
     if (!isState) {
       const x = CARRIED_DROPPED;
       await checkSample(x.ops, x.decisions, x.pick);
+      const y = CREATION_UNMARKED;
+      await checkSample(y.ops, y.decisions, y.pick, "cancel", true);
     }
     await fc.assert(
       fc.asyncProperty(scenario(isState), fc.nat(), ({ ops, decisions }, pick) =>

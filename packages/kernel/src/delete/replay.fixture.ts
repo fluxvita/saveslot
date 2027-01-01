@@ -2,6 +2,7 @@
 // records as written, with the items as the records give them (no item events read). The kernel's
 // `delete` operation will pass what the log's item events say instead.
 
+import type { Seq } from "@fluxvita/saveslot-contract-core";
 import { itemsByRecords } from "../judge/fates.ts";
 import { overlay } from "../judge/given.fixture.ts";
 import type { OpRecord, Restatement, TableShape } from "../judge/model.ts";
@@ -28,7 +29,8 @@ const NO_GRACE: CancellationLog = {
 /**
  * The replay of the row with `deleted` taken away; `external`: the deletion and cancellation events
  * already in the log as L of the conflict criterion, for a replay's deleted set (none by default);
- * `pendingBefore`: what the deletions pending before it take away (none by default).
+ * `pendingBefore`: what the deletions pending before it take away (none by default); `marked`: the
+ * first creation the log marks, where it is not the one the records give.
  */
 export const deletionReplayForTests = (
   table: TableShape,
@@ -36,6 +38,7 @@ export const deletionReplayForTests = (
   deleted: ReadonlySet<string>,
   external: ExternalFor = NO_EXTERNAL,
   pendingBefore: ReadonlySet<string> = new Set(),
+  marked?: { readonly origin: Seq | undefined },
 ) =>
   deletionResult(
     table,
@@ -44,6 +47,13 @@ export const deletionReplayForTests = (
     pendingBefore,
     itemsByRecords(new RowState(table, records)),
     external,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    marked,
   );
 
 /**
