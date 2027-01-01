@@ -1127,7 +1127,7 @@ export const TEXTS = {
         /** The blocks deletions of earlier versions left in the restored log. */
         readonly leftBlocks: number | "failed";
         /** The clearings of such blocks the restored log has nothing of yet. */
-        readonly clearingsAbsent: number;
+        readonly clearingsAbsent: number | "failed";
         /** The Artifacts that came back, by ID and revision; absent before the restore knew any. */
         readonly artifacts?: {
           readonly cameBack: readonly { readonly id: string; readonly rev: number }[];
@@ -1239,9 +1239,13 @@ export const TEXTS = {
               ]),
         ...(r.clearingsAbsent === 0
           ? []
-          : [
-              `Deletions whose left content was cleared, which this backup has nothing of yet: ${r.clearingsAbsent}. When a later backup that has it is restored, it is cleared again.`,
-            ]),
+          : r.clearingsAbsent === "failed"
+            ? [
+                "Whether this backup is from before content that deletions of earlier versions left and a clearing took could not be checked. When a later backup that has it is restored, it is cleared again.",
+              ]
+            : [
+                `Deletions whose left content was cleared, which this backup has nothing of yet: ${r.clearingsAbsent}. When a later backup that has it is restored, it is cleared again.`,
+              ]),
         `Its restore count is ${r.restoreCount}; its log ends at seq ${r.logEnd}. The server can be started`,
       ].join("\n"),
   },

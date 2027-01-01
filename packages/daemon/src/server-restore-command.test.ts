@@ -513,7 +513,7 @@ describe("saveslot server restore", () => {
 
   it("content earlier versions left: how much is in the backup, and the clearings it has nothing of yet", () => {
     const tenant = "tn_00000000000000000000000001";
-    const told = (leftBlocks: number | "failed", clearingsAbsent: number) =>
+    const told = (leftBlocks: number | "failed", clearingsAbsent: number | "failed") =>
       TEXTS.server.restored(tenant, {
         restoreCount: 1,
         logEnd: 12,
@@ -528,6 +528,7 @@ describe("saveslot server restore", () => {
       `is in the restored database: 2. To see where and clear it: saveslot server tenant clear-left --tenant ${tenant}`,
     );
     expect(told("failed", 0)).toContain("could not be checked");
+    expect(told(0, "failed")).toContain("could not be checked");
     expect(told(0, 1)).toContain(
       "which this backup has nothing of yet: 1. When a later backup that has it is restored, it is cleared again.",
     );

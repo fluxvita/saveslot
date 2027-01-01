@@ -178,8 +178,9 @@ export interface RestoreResult {
   /**
    * How many clearings of what earlier versions left (`clearingsAmong`) have nothing in the restored
    * log yet: the backup is from before what they cleared. A later backup restored is cleared again.
+   * `failed`: the register could not be read. The restore stands either way.
    */
-  readonly clearingsAbsent: number;
+  readonly clearingsAbsent: number | "failed";
 }
 
 const NOTHING_REAPPLIED: DeletionsReapplied = {
@@ -221,12 +222,20 @@ export async function restoreTenant(o: RestoreInput): Promise<RestoreResult> {
   try {
     const r = await runFlow(o, progress);
     const left = await leftInTenant(o.store).catch(() => undefined);
-    const entries = (await o.anchor.read(o.tenant)).deletions;
-    const clearings = clearingsAmong(entries);
-    const clearingsAbsent = entries.filter(
+    // The restore is done by now: what only tells of it does not make it a failed one.
+    const entries = await o.anchor.read(o.tenant).then(
+      (a) => a.deletions,
+      () => undefined,
+    );
+    const clearings = clearingsAmong(entries ?? []);
+    const absent = entries?.filter(
       (e) => clearings.has(e.deletion) && e.absentAtRestore === r.restoreCount,
-    ).length;
-    return { ...r, leftBlocks: left?.length ?? "failed", clearingsAbsent };
+    );
+    return {
+      ...r,
+      leftBlocks: left?.length ?? "failed",
+      clearingsAbsent: absent?.length ?? "failed",
+    };
   } catch (e) {
     if (e instanceof RestoreRefusal) e.beforeWriting = progress.beforeWriting;
     throw e;

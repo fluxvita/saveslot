@@ -3624,6 +3624,37 @@ describe("the groups by which an order is searched, where the register's lists a
   );
 });
 
+it(
+  "the register not to be read once the restore is done: it stands, and what would be told of it is not known",
+  async () => {
+    await said("breakfast was 1");
+    const at = await backup();
+    const failing = (from: number) => {
+      let reads = 0;
+      const on = new Proxy(anchor, {
+        get(target, p) {
+          const fn = Reflect.get(target, p);
+          if (typeof fn !== "function") return fn;
+          return async (...args: unknown[]) => {
+            if (p === "read" && ++reads >= from) throw new Error("the register cannot be read");
+            return fn.apply(target, args);
+          };
+        },
+      });
+      return { on, reads: () => reads };
+    };
+    const counted = failing(Number.POSITIVE_INFINITY);
+    expect((await restore(await putBack(at), counted.on)).clearingsAbsent).toBe(0);
+    // The last read is of a restore that is done.
+    const store = await putBack(at);
+    const r = await restore(store, failing(counted.reads()).on);
+    expect(r).toMatchObject({ clearingsAbsent: "failed", leftBlocks: 0 });
+    expect((await anchor.read(TENANT)).restoreInProgress).toBeUndefined();
+    await quietOpen(store);
+  },
+  T,
+);
+
 describe("no deletion a person made is taken for a clearing of what earlier versions left", () => {
   const taken = async () => [...clearingsAmong((await anchor.read(TENANT)).deletions)];
   const carriedOut = async (entry: DeletionEntry, on: TenantStore = live.store) => {

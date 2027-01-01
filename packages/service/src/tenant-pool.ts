@@ -1888,7 +1888,6 @@ export async function takeUpImport(o: {
   return { decision };
 }
 
-/** The end of the tenant's log: the `seq` of its last event, 0 when it has none. */
 /** The `seq` of the last event of a tenant's log; 0 for an empty one. */
 export async function logEndOf(store: TenantStore): Promise<number> {
   return (await store.read((tx) => readTail(tx)))?.seq ?? 0;

@@ -2509,8 +2509,7 @@ async function checkCleared(o: {
   readonly anchor: AnchorStore;
   readonly tenant: TenantId;
 }): Promise<LeftInLog | undefined> {
-  const all = (await o.anchor.read(o.tenant)).deletions;
-  const executed = all.filter((e) => e.state === "executed");
+  const executed = (await o.anchor.read(o.tenant)).deletions.filter((e) => e.state === "executed");
   // By address: two deletions may have to list the same block.
   const left = new Map<string, BlockPosition>();
   const held = await positionsHeld(o.store, executed, (blocks) => {
