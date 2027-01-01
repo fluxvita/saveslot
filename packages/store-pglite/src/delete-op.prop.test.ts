@@ -39,7 +39,6 @@ import {
   executeDeletion,
   JudgeError,
   type NewEvent,
-  planCancellation,
   planDeletionOf,
   positionsOf,
   type ReadTx,
@@ -1567,8 +1566,7 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
       try {
         const d = await deletionRow(tx, which);
         if (d === undefined) throw new Error(`no deletion ${which}`);
-        const plan = await planCancellation(tx, d);
-        const { seq } = await appendCancellation(tx, plan, {
+        const { plan, seq } = await appendCancellation(tx, d, {
           actor: USER as never,
           now: CTX_DELETE.now as never,
         });

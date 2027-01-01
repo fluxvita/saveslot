@@ -12,7 +12,6 @@ import {
   createTenant,
   deletionRow,
   eventsOf,
-  planCancellation,
   planDeletionOf,
   planWithDerived,
   policySet,
@@ -284,8 +283,7 @@ const removeSources = (sources: readonly number[], id = D1): Promise<number> =>
 /** Cancels deletion `id` as the kernel does; the cancellation's operation. */
 const cancel = (id = D1): Promise<number> =>
   s.store.write(async (tx) => {
-    const plan = await planCancellation(tx, (await deletionRow(tx, id)) as never);
-    const { seq } = await appendCancellation(tx, plan, {
+    const { seq } = await appendCancellation(tx, (await deletionRow(tx, id)) as never, {
       actor: USER as never,
       now: now() as never,
     });

@@ -246,39 +246,74 @@ export async function maybeLost(
   return out;
 }
 
+/** What came of putting rows back. */
+export interface SettledFromLog {
+  /** How many were put back. */
+  readonly put: number;
+  /** Why the first of those that could not be was not: each is left as it was. */
+  readonly failed?: ApplyError;
+}
+
 /**
- * Puts the rows of `rows` that are `which` (`either`: damaged or lost) back to what the log gives;
- * how many there were. `all`: tests only.
+ * Puts the rows of `rows` that are `which` (`either`: damaged or lost) back to what the log gives,
+ * each on its own: one that cannot be keeps none of the others from it. `all`: tests only.
  */
 export async function settleFromLog(
   tx: Tx,
   slot: string,
   rows: readonly RowOf[],
   which: "lost" | "either" | "all",
-): Promise<number> {
-  const damaged = (await rowsFromLog(tx, slot, rows)).filter(
-    (d) => which === "all" || d.lost || (which === "either" && d.damaged),
-  );
-  for (const d of damaged) {
-    const last = lastOf(d);
-    const history = await historyOf(tx, slot, d);
-    const open = { openCells: await keepOpen(tx, d, history) };
-    const held = await withValues(tx, d.row.table, d.id, open);
-    const { changes } = planRowFromLog(d.seq, { ...d.row, ...held }, d.listed, last);
-    for (const c of changes)
-      await write(tx, d.seq, c.kind === "cells" ? await asOpened(tx, d, history, c) : c);
-    const origin = d.row.origin === null ? await originOf(tx, slot, d.row) : undefined;
-    if (origin !== undefined)
-      await write(tx, d.seq, {
-        kind: "row_origin",
-        row_id: d.id,
-        table_id: d.table,
-        seq: origin,
-      });
-    if (keyedTable(d.row.table))
-      await write(tx, d.seq, { kind: "entity_key", table: d.row.table, entity: d.id });
+): Promise<SettledFromLog> {
+  let put = 0;
+  let failed: ApplyError | undefined;
+  const orFailed = async <T>(f: () => Promise<T>): Promise<T | undefined> => {
+    try {
+      return await f();
+    } catch (e) {
+      if (!(e instanceof ApplyError)) throw e;
+      failed ??= e;
+      return undefined;
+    }
+  };
+  // Read together; one by one only where one of them cannot be read.
+  let found = await orFailed(() => rowsFromLog(tx, slot, rows));
+  if (found === undefined) {
+    found = [];
+    for (const r of rows) found.push(...((await orFailed(() => rowsFromLog(tx, slot, [r]))) ?? []));
   }
-  return damaged.length;
+  for (const d of found) {
+    if (which !== "all" && !d.lost && !(which === "either" && d.damaged)) continue;
+    await tx.query("SAVEPOINT row_from_log");
+    const done = await orFailed(async () => {
+      await putBack(tx, slot, d);
+      return true;
+    });
+    if (done === undefined) await tx.query("ROLLBACK TO SAVEPOINT row_from_log");
+    else put++;
+    await tx.query("RELEASE SAVEPOINT row_from_log");
+  }
+  return failed === undefined ? { put } : { put, failed };
+}
+
+/** Puts row `d` back to what the log gives. */
+async function putBack(tx: Tx, slot: string, d: RowFromLog): Promise<void> {
+  const last = lastOf(d);
+  const history = await historyOf(tx, slot, d);
+  const open = { openCells: await keepOpen(tx, d, history) };
+  const held = await withValues(tx, d.row.table, d.id, open);
+  const { changes } = planRowFromLog(d.seq, { ...d.row, ...held }, d.listed, last);
+  for (const c of changes)
+    await write(tx, d.seq, c.kind === "cells" ? await asOpened(tx, d, history, c) : c);
+  const origin = d.row.origin === null ? await originOf(tx, slot, d.row) : undefined;
+  if (origin !== undefined)
+    await write(tx, d.seq, {
+      kind: "row_origin",
+      row_id: d.id,
+      table_id: d.table,
+      seq: origin,
+    });
+  if (keyedTable(d.row.table))
+    await write(tx, d.seq, { kind: "entity_key", table: d.row.table, entity: d.id });
 }
 
 /**
