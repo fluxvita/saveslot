@@ -1124,6 +1124,10 @@ export function PendingDetailContent({
   );
 }
 
+/** An item is read again this long after the deletion that limits it is due, then each time after twice as long. */
+const LIMIT_REREAD_MS = 30_000;
+const LIMIT_REREAD_MAX_MS = 300_000;
+
 export function PendingDetailPage({
   client,
   itemId,
@@ -1241,8 +1245,29 @@ export function PendingDetailPage({
   const limitedUntil =
     detail?.type === "deletion" && detail.status === "open" ? detail.cancellable_until : undefined;
   const limitPast = limitedUntil !== undefined && nowMs > Date.parse(limitedUntil) + 2_000;
+  // It carries out what is due at intervals of its own: read again until it no longer names that time,
+  // less and less often, and not while the page is hidden.
   useEffect(() => {
-    if (limitPast) void loadDetail();
+    if (!limitPast) return;
+    let wait = LIMIT_REREAD_MS;
+    let timer: number | undefined;
+    const read = () => {
+      timer = undefined;
+      if (document.visibilityState === "hidden") return;
+      void loadDetail();
+      timer = window.setTimeout(read, wait);
+      wait = Math.min(wait * 2, LIMIT_REREAD_MAX_MS);
+    };
+    // Shown again, with a read left out meanwhile.
+    const shown = () => {
+      if (timer === undefined) read();
+    };
+    read();
+    document.addEventListener("visibilitychange", shown);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", shown);
+    };
   }, [limitPast, loadDetail]);
 
   // The table the item is about: the types of its values and the slot's time zone.

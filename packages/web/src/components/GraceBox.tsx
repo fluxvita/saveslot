@@ -76,6 +76,22 @@ export function GraceBox({
   const until = sooner ?? expiresAt;
   const countdown = computeGraceCountdown(until, nowMs);
   const past = overdue || countdown.expired;
+  const tryNote = !overdue && countdown.expired && tryAnyway && (
+    <div className="wv-rev-meta">{s.pendingDeletionGraceEndedNote}</div>
+  );
+  // The other one is due: being carried out, until the service says that it was.
+  if (sooner !== undefined && past)
+    return (
+      <div className="wv-grace-box is-expired">
+        <strong>{s.deletionLimitDue}</strong>
+        <div className="wv-rev-meta">
+          {s.deletionLimitDueOther} {by !== undefined && other(by)}
+        </div>
+        {erased}
+        {tryNote}
+        {children}
+      </div>
+    );
   return (
     <div className={`wv-grace-box ${past ? "is-expired" : ""}`}>
       <span className="wv-meta-k">{label}</span>
@@ -91,9 +107,7 @@ export function GraceBox({
           {erased}
         </>
       )}
-      {!overdue && countdown.expired && tryAnyway && (
-        <div className="wv-rev-meta">{s.pendingDeletionGraceEndedNote}</div>
-      )}
+      {tryNote}
       {!past && <div className="wv-rev-meta">{s.deletionCancelCondition}</div>}
       {children}
     </div>

@@ -437,6 +437,9 @@ export interface ViewerStrings extends UiStrings {
   deletionCancelCondition: string;
   /** Another deletion ends the way back sooner; its link follows. */
   deletionCancelSooner: string;
+  /** That other one is due, and the service has not said yet that it was carried out; its link follows the second. */
+  deletionLimitDue: string;
+  deletionLimitDueOther: string;
   deletionErasedAt: (at: string) => string;
   deletionUncancellable: string;
   /** Its link follows. */
@@ -1078,6 +1081,8 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     deletionCancelSooner:
       "到那时，同一条记录上的另一项删除会先执行，之后这一项就不能再撤回。想留下内容，请在那之前撤回这一项。先执行的是：",
     deletionErasedAt: (at) => `内容将在 ${at} 抹除`,
+    deletionLimitDue: "时间已到",
+    deletionLimitDueOther: "正在执行同一条记录上的另一项删除，执行之后这一项就不能再撤回：",
     deletionUncancellable: "已经不能撤回",
     deletionUncancellableErased: "同一条记录上的另一项删除已经执行：",
     deletionUncancellableWritten: "确认删除之后，它涉及的记录又有写入。",
@@ -1780,6 +1785,9 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     deletionCancelSooner:
       "Another deletion of the same row is carried out then, and this one can no longer be cancelled after it. To keep the content, cancel this one before that. Carried out first:",
     deletionErasedAt: (at) => `The content is erased at ${at}`,
+    deletionLimitDue: "Time is up",
+    deletionLimitDueOther:
+      "Another deletion of the same row is being carried out, and this one can no longer be cancelled after it:",
     deletionUncancellable: "It can no longer be cancelled",
     deletionUncancellableErased: "Another deletion of the same row was carried out:",
     deletionUncancellableWritten: "A row it changes was written to after it was confirmed.",

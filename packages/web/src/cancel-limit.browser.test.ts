@@ -29,6 +29,7 @@ async function itemPage(limit: () => object) {
     const expires_at = new Date(Date.now() + DAY).toISOString();
     await r.fulfill({ response: answer, json: { ...detail, expires_at, ...limit() } });
   });
+  await page.clock.install();
   await page.reload();
   const cancel = page.getByRole("button", { name: s.pendingDecisionLabels.cancel, exact: true });
   await cancel.waitFor();
@@ -36,22 +37,47 @@ async function itemPage(limit: () => object) {
 }
 
 it(
-  "when the other one is due the item is read once more, and the button stays while the service still offers it",
+  "when the other one is due the item is read again until the service has carried it out: the button stays as long as it is offered, then goes",
   async (ctx) => {
     if (skipped()) return ctx.skip();
-    const due = new Date(Date.now() + 8_000).toISOString();
-    const { page, cancel, reads } = await itemPage(() => ({
-      cancellable_until: due,
-      cancellable_until_by: OTHER,
-    }));
+    const due = new Date(Date.now() + 60_000).toISOString();
+    let carriedOut = false;
+    const { page, cancel, reads } = await itemPage(() =>
+      carriedOut
+        ? { uncancellable: { reason: "row_erased", deletion: OTHER }, decisions: [] }
+        : { cancellable_until: due, cancellable_until_by: OTHER },
+    );
     await page.getByRole("link", { name: OTHER }).waitFor();
     const before = reads();
-    await expect.poll(reads, { timeout: 20_000 }).toBe(before + 1);
+    await page.clock.runFor(65_000);
+    await expect.poll(reads).toBe(before + 1);
     await page.getByText(s.pendingDeletionGraceEndedNote).waitFor();
-    // The time is still past: not read again and again.
-    await page.waitForTimeout(4_000);
-    expect(reads()).toBe(before + 1);
+    // No countdown nor time to cancel by any more: the other one is being carried out.
+    await page.getByText(s.deletionLimitDue, { exact: true }).waitFor();
+    expect(await page.locator(".wv-grace-countdown").count()).toBe(0);
+    expect(await page.getByRole("link", { name: OTHER }).count()).toBe(1);
     expect(await cancel.count()).toBe(1);
+    // The service carries out what is due a while later, not at that moment.
+    await page.clock.runFor(31_000);
+    await expect.poll(reads).toBe(before + 2);
+    expect(await cancel.count()).toBe(1);
+    // Then after twice as long; not while the page is hidden, and at once when it is shown again.
+    await page.clock.runFor(31_000);
+    expect(reads()).toBe(before + 2);
+    const show = (state: string) =>
+      page.evaluate(`Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "${state}" });
+        document.dispatchEvent(new Event("visibilitychange"));`);
+    await show("hidden");
+    carriedOut = true;
+    await page.clock.runFor(600_000);
+    expect(reads()).toBe(before + 2);
+    await show("visible");
+    await page.getByText(s.deletionUncancellableErased).waitFor();
+    expect(await cancel.count()).toBe(0);
+    // Said once and for all: not read again.
+    const last = reads();
+    await page.clock.runFor(600_000);
+    expect(reads()).toBe(last);
     await page.context().close();
   },
   T,
