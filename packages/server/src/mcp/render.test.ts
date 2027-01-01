@@ -2766,6 +2766,17 @@ describe("a deletion item's detail over MCP (05 §6 `pending_show`, #1136 D1)", 
     expect(again({ state: "logically_deleted", due })).toContain(`can be cancelled until ${due}`);
   });
 
+  it("a receipt sent again once the deletion was cancelled: said so, and no way to cancel", () => {
+    const text = renderStrict("deletion_apply", { ...DEL.receipt, replayed: true, states: [] });
+    expect(text).toContain(
+      "it was cancelled since, and deletes nothing: what follows is as it was at the confirmation",
+    );
+    expect(text).not.toContain("may have been cancelled");
+    expect(text).not.toContain("can be cancelled until");
+    expect(text).not.toContain("pending_resolve");
+    expect(text).not.toContain("cancel first, then write");
+  });
+
   it("a source whose deletion is overdue: its grace period ended, never until when it can be cancelled", () => {
     const { "sources-get": get } = JSON.parse(
       readFileSync(new URL("./reads.samples.json", import.meta.url), "utf8"),

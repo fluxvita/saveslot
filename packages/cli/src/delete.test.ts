@@ -547,6 +547,17 @@ describe("the receipt's text (06 §5.3)", () => {
     );
   });
 
+  it("sent again once it was cancelled: said so, and no command to cancel", () => {
+    const text = render(deleteReceipt(receipt({ replayed: true, states: [] }) as never), terminal);
+    expect(text.split("\n").slice(1, 3)).toEqual([
+      `Deleted: ${DELETION} (#42)`,
+      "It was cancelled since, and deletes nothing. What follows is as it was at the confirmation",
+    ]);
+    expect(text).not.toContain("can be cancelled until");
+    expect(text).not.toContain("saveslot deletion cancel");
+    expect(text).not.toContain(TEXTS.cancelBeforeWriting);
+  });
+
   it("the deletion, when its grace period ends, how to cancel it, the totals, each row with its ver", () => {
     const r = receipt({
       rows: [
