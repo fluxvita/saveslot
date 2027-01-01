@@ -27,6 +27,7 @@ import {
   same,
   say,
   start,
+  startOver,
   T,
   TENANT,
   text,
@@ -106,6 +107,43 @@ const undo = async (words: string) => {
 };
 
 const undoAmount = () => undo("said two");
+
+// What the change of definition alone gives an entity is no result of a deletion (05-time «Intervals
+// without a value»), on a table a switch rebuilt before as on one that never was.
+it(
+  "a deletion after one that took the field lists the same, the table rebuilt before or not",
+  async () => {
+    const listed = async (rebuilt: boolean) => {
+      await draft([budget([AMOUNT, NOTE, MORE, text("unused")])]);
+      await start("said one", "2026-12-28", { amount: "a1" });
+      await say("said two", { valid_from: "2026-03-25", set: { amount: "secret2" } });
+      await say("said three", { valid_from: "2026-09-03", set: { note: "n3" } });
+      if (rebuilt) await draft([{ ...budget([AMOUNT, NOTE, MORE]), drop_fields: ["unused"] }]);
+      await say("said four", { valid_from: "2027-02-11", set: { more: "m4" } });
+      await drop("said two");
+      await draft([budget([LOOSE, NOTE, MORE, ...(rebuilt ? [] : [text("unused")])])]);
+      await drop("said four");
+      await same();
+      const blocks = await rows<{ path: string; body: string }>(
+        `SELECT c.path, c.body FROM log_content c
+         WHERE c.seq = (SELECT max(seq) FROM log_events WHERE type = 'deletion.confirmed')
+           AND c.path LIKE 'results/%' ORDER BY c.path`,
+      );
+      return blocks.map((b) => {
+        const { valid, value, outcome, gaps } = JSON.parse(b.body) ?? {};
+        return { path: b.path, valid, value, outcome, gaps };
+      });
+    };
+    const plain = await listed(false);
+    await startOver();
+    // The note is not what it took, and is not in it.
+    expect(new Set(plain.flatMap((x) => /\/fields\/([^/]+)\//.exec(x.path)?.[1] ?? []))).toEqual(
+      new Set(["f3"]),
+    );
+    expect(await listed(true)).toEqual(plain);
+  },
+  T,
+);
 
 describe.each(Object.keys(CHANGES))("%s", (name) => {
   const change = CHANGES[name] as (kind: Kind) => Promise<void>;

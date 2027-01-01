@@ -14,6 +14,7 @@ import {
   applyEvents,
   eventsOf,
   importIntoStaging,
+  logVerify,
   pending,
   repairValues,
   resolve,
@@ -31,6 +32,7 @@ import {
   drop,
   end,
   entity,
+  goOn,
   HOW,
   type Kind,
   now,
@@ -136,6 +138,96 @@ describe("wrong values 0.6.0 left, put right", () => {
       // The values back; the version of the row goes on.
       const values = (x: string) => x.replaceAll(/last_ver\\": \d+/g, "");
       if (how === "cancelled") expect(values(await table())).toBe(values(before));
+    },
+    T,
+  );
+
+  // The change of definition settles no row (05-time «Intervals without a value»): a value that
+  // shows only once the row is settled again is not wrong before.
+  it.each(Object.keys(OLD).filter((name) => name.endsWith("required")))(
+    "%s: put right, the write of the field carried out, then made optional: nothing is wrong",
+    async (name) => {
+      await load(OLD[name]);
+      const { confirm } = await repairValues(s.store, ctx());
+      await repairValues(s.store, ctx(), { confirm: confirm as string });
+      const { id } = await drop("said one");
+      await end("executed", id);
+      const found = async () => ((await logVerify(s.store, ctx())) as Any).values;
+      expect(await found()).toEqual({ wrong: [], wrong_total: 0 });
+      const before = await table();
+      await madeOptional(name.split(" ")[0] as Kind);
+      expect(await table()).toBe(before);
+      expect(await found()).toEqual({ wrong: [], wrong_total: 0 });
+      expect(await repairValues(s.store, ctx())).toEqual({ wrong: [] });
+      await same();
+    },
+    T,
+  );
+
+  // On the stretch the entity has by both definitions a wrong value is told as ever. Put right, the
+  // row is settled whole, and the other stretch shows: the list says so.
+  it(
+    "a value wrong beside what only the later definition gives is found and put right",
+    async () => {
+      await load(OLD["state 2026-03-25 required"]);
+      const { confirm } = await repairValues(s.store, ctx());
+      await repairValues(s.store, ctx(), { confirm: confirm as string });
+      await goOn();
+      await say("said before", {
+        valid_from: "2026-01-01",
+        valid_to: "2026-03-25",
+        set: { amount: { value: "7", unit: "g" } },
+      });
+      await say("said beside", {
+        valid_from: "2026-01-01",
+        valid_to: "2026-02-01",
+        set: { note: "n0" },
+      });
+      // Undone, the amount is gone there, and the entity has no value but for the note.
+      const [one] = await rows(
+        "SELECT e.op FROM log_content c JOIN log_events e ON e.seq = c.seq WHERE c.path = 'text' AND c.body LIKE '%said before%'",
+      );
+      await say("undone", { intent: undefined, ver: undefined, revert: { undo: Number(one.op) } });
+      for (const { id } of await rows("SELECT id FROM pending_items WHERE state = 'open'")) {
+        const item: Any = await pending(s.store, ctx(), { id } as never);
+        await resolve(s.store, ctx(), {
+          id,
+          item_ver: item.item_ver,
+          decision: "confirm",
+        } as never);
+      }
+      await madeOptional("state");
+      const found = async () => ((await logVerify(s.store, ctx())) as Any).values.wrong;
+      expect(await found()).toEqual([]);
+      const [c] = await rows(
+        "SELECT body FROM log_content WHERE path = 'compiled' ORDER BY seq DESC LIMIT 1",
+      );
+      const [t] = JSON.parse(c.body).tables;
+      const column = `f_${t.fields.find((f: Any) => f.name === "note").id}`;
+      await s.store.write(async (tx) => {
+        for (const name of [t.physical.table, `${t.physical.table}__ver`])
+          await tx.query(`UPDATE "${name}" SET ${column} = 'other' WHERE ${column} = 'n2'`);
+      });
+      expect(await found()).toEqual([expect.objectContaining({ fields: ["note"] })]);
+      const list = await repairValues(s.store, ctx());
+      expect(list.wrong[0]?.values).toEqual([
+        {
+          field: "note",
+          valid: { from: "2026-01-01", to: "2026-02-01" },
+          before: null,
+          after: "n0",
+        },
+        { field: "note", valid: { from: "2026-03-25", to: null }, before: "other", after: "n2" },
+      ]);
+      await repairValues(s.store, ctx(), { confirm: list.confirm as string });
+      expect(await found()).toEqual([]);
+      // What was set to another value by hand is in the history kept too, and in no log.
+      await s.store.write((tx) =>
+        tx.query(
+          `UPDATE "${t.physical.table}__ver" SET ${column} = 'n2' WHERE ${column} = 'other'`,
+        ),
+      );
+      await same();
     },
     T,
   );

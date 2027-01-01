@@ -7,7 +7,15 @@
 
 import type { CompiledBaseTable, Seq } from "@fluxvita/saveslot-contract-core";
 import type { ReadTx } from "../store/ports.ts";
-import { type IntervalSet, interval, meet, minus, unionOf, WHOLE } from "../time/index.ts";
+import {
+  canonical,
+  type IntervalSet,
+  interval,
+  meet,
+  minus,
+  unionOf,
+  WHOLE,
+} from "../time/index.ts";
 import { type Settled, type SettleItem, settle } from "./settle.ts";
 import type { SlotVersion } from "./shapes.ts";
 import { type OpenCell, settleTable } from "./write-base.ts";
@@ -201,4 +209,28 @@ export function lostEmpties(
     const gone = minus(unionOf(...open), saying(settled, field));
     return unionOf(...others.map((s) => meet(gone, saying(s, field))));
   };
+}
+
+/**
+ * All three, by field: where the row, its cells settled by `before`, comes to show a value or to say
+ * otherwise why it has none by definition `now` alone, once something settles it.
+ */
+export function gainedOf(
+  before: readonly CompiledBaseTable[],
+  now: CompiledBaseTable,
+  items: readonly SettleItem[],
+  settled: Settled,
+  openCells: readonly OpenCell[],
+): (field: string) => IntervalSet {
+  const values = gainedByDefinition(before, now, items, settled, openCells);
+  const empties = gainedEmpties(before, now, items, settled, openCells);
+  const lost = lostEmpties(before, now, items, settled, openCells);
+  /** Where the field has a value: a definition gives no empty cell in its place. */
+  const held = (field: string): IntervalSet =>
+    unionOf(
+      ...openCells
+        .filter((c) => c.field === field && c.src !== null && !c.no_value && !c.revoked)
+        .map((c) => interval(c.valid_from as never, c.valid_to as never)),
+    );
+  return (field) => canonical([...values, ...minus(empties(field), held(field)), ...lost(field)]);
 }

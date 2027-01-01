@@ -9,6 +9,9 @@
 // right and leaves the second. What a cancellation of such a release itself gave an item is in the
 // version of the item's own event, as a write judges it, not of the cancellation's (`givenBefore`);
 // those items are what a `values.resettled` restates (09-event-format §5.14). Reads only.
+//
+// A required field made optional settles no row (05-time «Intervals without a value»): what a row
+// would show by that definition alone, once it is settled again, is not wrong before.
 
 import {
   type CompiledBaseField,
@@ -20,16 +23,26 @@ import {
   type JsonValue,
   type Seq,
 } from "@fluxvita/saveslot-contract-core";
+import { cellsOf } from "../apply/apply.ts";
 import { tablesRebuilt } from "../apply/cut-off.ts";
+import {
+  askingOtherwise,
+  definitionsBefore,
+  definitionsSettling,
+  gainedOf,
+  type Listings,
+  listingsBefore,
+} from "../apply/loosened.ts";
 import { decodeStored } from "../apply/rebuild.ts";
 import { constsOf, givenBefore, type RowItem, rowItems } from "../apply/row-items.ts";
-import type { SettleItem } from "../apply/settle.ts";
+import type { Settled, SettleItem } from "../apply/settle.ts";
 import { itemsInShape, rebuildsOf, type SlotVersion, slotVersions } from "../apply/shapes.ts";
 import { cellKey, settleRowChanges } from "../apply/write-base.ts";
 import { readPendingTargets } from "../pending/pending-targets.ts";
 import { CONTRIBUTION } from "../store/erased.ts";
 import { physical, selectOf } from "../store/layout.ts";
 import type { ReadTx } from "../store/ports.ts";
+import { type IntervalSet, interval, minus } from "../time/index.ts";
 
 /** A value of the row on a stretch (state tables; elsewhere the row's one), before and after. */
 export interface WrongValue {
@@ -249,6 +262,34 @@ async function storedOf(
   };
 }
 
+/** After every event of the log. */
+const AT_THE_END = Number.MAX_SAFE_INTEGER as Seq;
+
+/**
+ * By field, where the row comes to show something by the definition of now alone, once something
+ * settles it (../apply/loosened.ts). `listings`: of the table, read once for its rows.
+ */
+async function shownLater(
+  tx: ReadTx,
+  versions: readonly SlotVersion[],
+  t: CompiledBaseTable,
+  sv: number,
+  id: string,
+  items: readonly SettleItem[],
+  settled: Settled,
+  listings: Listings,
+): Promise<(field: string) => IntervalSet> {
+  const { table } = t.physical;
+  if (askingOtherwise(definitionsBefore(versions, t.id, table, sv), t).length === 0)
+    return () => [];
+  const before = await definitionsSettling(tx, versions, t, table, sv, id, AT_THE_END, listings);
+  return gainedOf(before, t, items, settled, (await cellsOf(tx, t, id)).openCells);
+}
+
+/** Whether the value differs only where the field shows later. */
+const onlyLater = (v: WrongValue, later: (field: string) => IntervalSet): boolean =>
+  minus(interval(v.from as never, v.to as never), later(v.field)).length === 0;
+
 /**
  * The fields of a row the business table has with another value than the row settles to now, as a
  * cancellation of an earlier release left them: a deletion that lists the row puts them right, and
@@ -278,7 +319,10 @@ export async function misreadFields(
     (await storedOf(tx, t, id)).rows,
     settledRows(t, settled),
   );
-  return new Set(values.map((v) => v.field));
+  if (values.length === 0) return new Set();
+  const listings = listingsBefore(tx, t.id, AT_THE_END);
+  const later = await shownLater(tx, versions, t, now.sv, id, shaped.items, settled, listings);
+  return new Set(values.filter((v) => !onlyLater(v, later)).map((v) => v.field));
 }
 
 /**
@@ -324,6 +368,7 @@ export async function wrongRows(tx: ReadTx, slot: string): Promise<WrongRow[]> {
   for (const [table, ids] of [...found].sort(([a], [b]) => (a < b ? -1 : 1))) {
     const t = (now.compiled as CompiledSchema).tables.find((x) => x.id === table);
     if (t?.kind !== "base") continue;
+    const listings = listingsBefore(tx, table, AT_THE_END);
     for (const id of [...ids].sort()) {
       const read = await rowItems(tx, table, id, constsOf(tx, slot));
       if (read.length === 0) continue;
@@ -352,7 +397,11 @@ export async function wrongRows(tx: ReadTx, slot: string): Promise<WrongRow[]> {
         stored.rows,
         settledRows(t, settled),
       );
-      for (const v of values) wrong.add(v.field);
+      const later =
+        values.length === 0
+          ? () => []
+          : await shownLater(tx, versions, t, now.sv, id, shaped.items, settled, listings);
+      for (const v of values) if (!onlyLater(v, later)) wrong.add(v.field);
       for (const c of settled.cells) {
         const s = stored.cells.get(cellKey(c));
         if (s !== undefined && !same(s.value, c.value)) wrong.add(c.field as FieldId);
@@ -367,16 +416,19 @@ export async function wrongRows(tx: ReadTx, slot: string): Promise<WrongRow[]> {
       for (const x of restate) wrong.add(x.target as FieldId);
       // The row settles with every field's cells, and `apply` stops where one not listed changes: a
       // cell opened or closed is listed with those whose value is wrong (09 §5.14).
+      // One that is so by the definition of now alone is listed, and is not wrong.
+      const settles = new Set<FieldId>();
+      const moved = (f: FieldId) => (later(f).length > 0 ? settles : wrong).add(f);
       const after = new Set<string>();
       for (const c of settled.cells) {
         after.add(cellKey(c));
         // Of a field added after the row was written: no item gives it, and it has no cell.
         const blank = c.by === null && c.noValue !== true;
         if (c.field === "existence") continue;
-        if (!stored.cells.has(cellKey(c)) && !blank) wrong.add(c.field as FieldId);
+        if (!stored.cells.has(cellKey(c)) && !blank) moved(c.field as FieldId);
       }
-      for (const [key, c] of stored.cells) if (!after.has(key)) wrong.add(c.field as FieldId);
-      const settles = new Set(wrong);
+      for (const [key, c] of stored.cells) if (!after.has(key)) moved(c.field as FieldId);
+      for (const f of wrong) settles.add(f);
       shaped.items.forEach((x, i) => {
         const given = (items[i] as RowItem).content as unknown as JsonValue;
         if (canonicalize(given) !== canonicalize(x.content as unknown as JsonValue))
