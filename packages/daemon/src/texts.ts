@@ -1062,12 +1062,12 @@ export const TEXTS = {
       ({
         deletion_again_not_implemented:
           search?.bound === true
-            ? `error: putting back what the deletion registry has for ${deletions.join(", ")}, the restore reached its bound on the orders it tries: it tried ${search.tried} orders besides the registry's (bound: ${search.limit} for a group of steps) and found none it can carry out on the restored database (refused as ${kind ?? "not implemented"}). ${restoreOtherBackup(beforeWriting)}`
+            ? `error: putting back what the deletion registry has for ${deletions.join(", ")}, the restore reached its bound on the orders it tries: it tried ${search.tried} orders besides the registry's (bound: ${search.limit} for a group of steps) and found none it can carry out on the restored database (refused as ${kind ?? "not implemented"}). There may be one it did not try: this does not say that the backup is damaged. ${restoreOtherBackup(beforeWriting)}`
             : `error: deleting again, withdrawing again, or carrying out again what the deletion registry has for ${deletions.join(", ")} is a case this SaveSlot cannot carry out on the restored database yet (${kind ?? "not implemented"}). ${restoreOtherBackup(beforeWriting)}`,
         registry_log_impossible: `error: the deletion registry and the restored database disagree on these deletions in a way normal running cannot leave: ${deletions.join(", ")}. ${beforeWriting ? "Nothing was changed and the tenant does not serve; report it" : `${RESTORE_BEGUN}. ${RESTORE_AGAIN}`}`,
         positions_not_cleared:
           search?.bound === true
-            ? `error: the restore tried orders of the deletions' steps, but not all of them, and found none it can carry out that leaves none of the content of ${deletions.join(", ")}, which the deletion registry has as carried out. ${restoreOtherBackup(beforeWriting)}`
+            ? `error: the restore tried orders of the deletions' steps, but not all of them, and found none it can carry out that leaves none of the content of ${deletions.join(", ")}, which the deletion registry has as carried out. There may be one it did not try: this does not say that the backup is damaged. ${restoreOtherBackup(beforeWriting)}`
             : `error: content of these deletions, which the deletion registry has as carried out, is in the restored database: ${deletions.join(", ")}. ${beforeWriting ? POSITIONS_WAY_ON : `${RESTORE_BEGUN}. ${RESTORE_AGAIN}`}`,
         import_in_progress:
           "error: an import into this tenant is in progress; it must finish first. Nothing was done",
