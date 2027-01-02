@@ -576,10 +576,6 @@ p.ss-note-foot {
 .ss-hbar-val.is-highlight {
   color: var(--ssui-amber-ink);
 }
-.ss-hbar-val.is-other {
-  color: var(--ssui-ink-3);
-  font-weight: 500;
-}
 .ss-hbar-track {
   height: 5px;
   border-radius: 999px;

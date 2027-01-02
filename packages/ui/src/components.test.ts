@@ -503,7 +503,7 @@ describe("a label that is an instant (12-artifacts/02-blocks «Shared data seman
     rows: [[at, end, "x", 3]],
   };
   /** The page once the parts that load on their own are there. */
-  const render = async (block: Record<string, unknown>) => {
+  const render = async (block: Record<string, unknown>, rows: unknown[][] = query.rows) => {
     const { prelude } = await prerenderToNodeStream(
       createElement(ui.ArtifactView, {
         locale: "en",
@@ -524,7 +524,7 @@ describe("a label that is an instant (12-artifacts/02-blocks «Shared data seman
           at: "2026-12-14T08:00:00.000Z",
           params: {},
           timezone: "Asia/Tokyo",
-          queries: { q: query },
+          queries: { q: { ...query, rows } },
         },
       }),
     );
@@ -575,6 +575,22 @@ describe("a label that is an instant (12-artifacts/02-blocks «Shared data seman
     const html = await render(block);
     expect(html).toContain("Dec 13, 2026, 02:10");
     expect(html).not.toContain("2026-12-12T17:10");
+  });
+
+  it("horizontal bars: of more than 6, the largest are drawn and counted, and nothing is added up", async () => {
+    const values = [70, 68, 66, 64, 62, 60, 58, 57, -5, null];
+    const rows = values.map((n, i) => [at, end, `name ${i}`, n]);
+    const hbar = { ...bar, x: "what", kind: "hbar" };
+    const shown = (html: string) =>
+      [...html.matchAll(/class="ss-hbar-row" title="([^"]+)"/g)].map((m) => m[1]);
+    // The smallest first: what is drawn goes by the values.
+    const html = await render(hbar, [...rows].reverse());
+    expect(shown(html)).toEqual(values.slice(0, 6).map((n, i) => `name ${i}: ${n}`));
+    expect(html).toContain("Only the largest 6 of 10 are drawn");
+    expect(html).not.toContain("Other (");
+    const six = await render(hbar, rows.slice(0, 6));
+    expect(shown(six)).toHaveLength(6);
+    expect(six).not.toContain("Only the largest");
   });
 
   it("a span's hover text has the whole instant of its ends", async () => {

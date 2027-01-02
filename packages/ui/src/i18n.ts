@@ -125,6 +125,7 @@ export interface UiStrings {
   totalLabel: string;
   untitled: string;
   otherN: (n: number) => string;
+  chartLargestBars: (drawn: number, all: number) => string;
   targetPrefix: (val: string) => string;
   /** By how much a ceiling is passed: the amount, with its unit. */
   goalOver: (amount: string) => string;
@@ -240,6 +241,7 @@ const STRINGS: Record<ViewerLocale, UiStrings> = {
     totalLabel: "总计",
     untitled: "未命名",
     otherN: (n) => `其他（${n} 项）`,
+    chartLargestBars: (drawn, all) => `只画了最大的 ${drawn} 个，共 ${all} 个`,
     targetPrefix: (val) => `目标 ${val}`,
     goalOver: (amount) => `超出 ${amount}`,
     goalLeft: (amount) => `还差 ${amount}`,
@@ -356,6 +358,7 @@ const STRINGS: Record<ViewerLocale, UiStrings> = {
     totalLabel: "Total",
     untitled: "Untitled",
     otherN: (n) => `Other (${n})`,
+    chartLargestBars: (drawn, all) => `Only the largest ${drawn} of ${all} are drawn`,
     targetPrefix: (val) => `Target ${val}`,
     goalOver: (amount) => `Over by ${amount}`,
     goalLeft: (amount) => `${amount} to go`,
