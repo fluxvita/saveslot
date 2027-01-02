@@ -125,7 +125,7 @@ const EN: ConfirmTexts = {
     onlyYou: "Only you can choose these",
     notNow: (decision) => `This cannot be done now: ${decision}.`,
     creationNotUndone:
-      "This can no longer be confirmed: after a deletion, what it would undo is the write that creates the row or entity, which cannot be undone. You can reject it, and revoke the row or entity if it is to go.",
+      "This can no longer be confirmed: after a deletion, what it would undo is the write that creates the row or entity, which cannot be undone. You can reject it. To change a value, write it; to have the row or entity gone, revoke it.",
     nothingToChoose: "There is nothing left for you to decide here.",
     decision: {
       confirm: "Confirm",
@@ -192,7 +192,7 @@ const ZH: ConfirmTexts = {
     onlyYou: "只有你能选这些",
     notNow: (decision) => `现在不能这样处理：${decision}。`,
     creationNotUndone:
-      "这一项已不能确认：一次删除之后，它要撤回的是创建这一行或实体的写入，不能撤回。可以拒绝；整行或整个实体不要了，请改用撤销。",
+      "这一项已不能确认：一次删除之后，它要撤回的是创建这一行或实体的写入，不能撤回。可以拒绝。要改某个值，请直接写入；整行或整个实体不要了，请改用撤销。",
     nothingToChoose: "这里已经没有需要你决定的了。",
     decision: {
       confirm: "确认",

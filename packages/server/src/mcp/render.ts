@@ -2467,7 +2467,7 @@ function cancelling(ids: readonly unknown[], mayCancel = true): Part[] {
 
 /** An undo that waited, of what a deletion made the first creation since (04-contract `decisions_refused`). */
 const CREATION_NOT_UNDONE = (): Part[] =>
-  t`Cannot be confirmed: after a deletion, what it would undo is the write that creates this row or entity, which cannot be undone. Tell the user; if they want the row or entity gone, reject this and revoke it.`;
+  t`Cannot be confirmed: after a deletion, what it would undo is the write that creates this row or entity, which cannot be undone. Tell the user; reject this; to change a value, write it, and to have the row or entity gone, revoke it.`;
 
 /**
  * An open item's choices (05 §6 `pending_list`: "Choices"): the decisions the detail lists,
@@ -2757,7 +2757,9 @@ function pending(r: R, now: Date, who?: RenderFor): Line[] {
       out.push(t`  In effect now: ${sideOf(r["current"])}${sideDeleted(r["current"])}`);
     if (isObj(r["impact"])) {
       const isUndo = isObj(obj(r["proposal"])["revert"]);
-      out.push(...impactHead(impactLines(r["impact"], "    "), isUndo));
+      // What confirming it would do is not said of one that cannot be confirmed (`choicesOf` says why).
+      const can = !arr(r["decisions_refused"]).some((d) => obj(d)["decision"] === "confirm");
+      if (can) out.push(...impactHead(impactLines(r["impact"], "    "), isUndo));
       out.push(...revertedTell(r["impact"]));
       if (r["status"] === "open") out.push(t`  Not in effect; the value in effect is unchanged.`);
     }

@@ -1839,6 +1839,17 @@ describe("what 05 §6 asks for", () => {
     );
     expect(undo).toContain("Cannot be confirmed: after a deletion");
     expect(undo).toContain("Choices: reject");
+    // What confirming it would do is said of one that can be confirmed only.
+    const revert = {
+      ...refused,
+      proposal: { ...(open["proposal"] as R), revert: { undo: 5 } },
+      impact: {},
+    };
+    const why = { decisions_refused: [{ decision: "confirm", reason: "first_creation" }] };
+    const show = (x: R) =>
+      renderResult("pending_show", x, at, { scoped: false, schema: true, write: true });
+    expect(show(revert)).toContain("Confirming it records this undo");
+    expect(show({ ...revert, ...why })).not.toContain("Confirming it");
     const later = renderResult(
       "pending_show",
       { ...refused, decisions_refused: [{ decision: "confirm", reason: "later" }] },

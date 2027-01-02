@@ -842,11 +842,15 @@ export async function resolveInTx(tx: Tx, input: WriteInput): Promise<ResolveRec
 
   // `confirm` of an undo or revoke a connection proposed that would remove what another principal
   // wrote, under `undo_revoke_others: user_confirms`: a user session's only (decision record
-  // undo-of-another-writer-by-policy.md §3), judged on the state now, in this transaction.
+  // undo-of-another-writer-by-policy.md §3), judged on the state now, in this transaction. Not an
+  // undo of what is the first creation by now: nobody can confirm that, and the judgement below
+  // says so, as the item's details do (`usersOnlyDecisions`).
+  const undone = req.decision === "confirm" ? await undoneByItem(tx, item.id) : undefined;
   if (
     req.decision === "confirm" &&
     tracked !== undefined &&
     isRestricted(actor) &&
+    !(undone !== undefined && undoesFirstCreation(work.state, undone as OpNumber)) &&
     (await confirmIsUsersOnly(
       tx,
       work.state,
@@ -979,7 +983,7 @@ export async function resolveInTx(tx: Tx, input: WriteInput): Promise<ResolveRec
       if (req.decision === "confirm" && e.detail["reason"] === "undo_target")
         throw new WriteError(
           "invalid_argument",
-          "what this would undo is now the first creation, which cannot be undone: reject the item, and revoke the row or entity if it is to go",
+          "what this would undo is now the first creation, which cannot be undone: reject the item; to change a value, write it, and to have the row or entity gone, revoke it",
           { ...e.detail, param: "decision" },
         );
       throw judgeFailure(e, at);
@@ -1402,12 +1406,10 @@ export async function usersOnlyDecisions(
   // An undo that waits loads it too: whether it can be confirmed at all follows the row.
   const undone =
     item.type === "awaiting_confirmation" ? await undoneByItem(tx, item.id) : undefined;
-  if (
-    item.type === "awaiting_confirmation"
-      ? undone === undefined && !slot.confirmsOthers && !(await everConfirmsOthers(tx, slot.slot))
-      : !slot.confirmsOthers
-  )
-    return none;
+  const byPolicy =
+    slot.confirmsOthers ||
+    (item.type === "awaiting_confirmation" && (await everConfirmsOthers(tx, slot.slot)));
+  if (undone === undefined && !byPolicy) return none;
   const shape = tableShape(table);
   const isState = shape.kind === "state";
   const ctx: RowContext = {
@@ -1416,7 +1418,15 @@ export async function usersOnlyDecisions(
     shape,
     granularity: table.time.type === "state" ? table.time.granularity : "date",
   };
-  const work = await loadRow(tx, ctx, "id");
+  let work: RowWork;
+  try {
+    work = await loadRow(tx, ctx, "id");
+  } catch (e) {
+    // The policy asks nothing of this row: one that cannot be judged now does not take the item's
+    // details with it. `confirm` is refused on it as before.
+    if (!byPolicy && (e instanceof WriteError || e instanceof JudgeError)) return none;
+    throw e;
+  }
   const tail = ((await readTail(tx))?.seq ?? 0) as OpNumber;
   const tracked = work.items.find((x) => x.item === item.id);
   if (item.type === "awaiting_confirmation") {

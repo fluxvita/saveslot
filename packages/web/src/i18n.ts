@@ -1001,7 +1001,7 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     pendingRefusedBanner: ({ decision, reason }) =>
       decision !== "confirm" || reason !== "first_creation"
         ? `现在不能这样处理：${decision}。`
-        : "不能确认：一次删除之后，它要撤回的那次写入成了创建这一行或实体的写入，不能撤回。可以拒绝；如果整行或整个实体都不要了，请改用撤销。",
+        : "不能确认：一次删除之后，它要撤回的那次写入成了创建这一行或实体的写入，不能撤回。可以拒绝。要改某个值，请直接写入；整行或整个实体都不要了，请改用撤销。",
     pendingBlockedBanner: (expiresAt) =>
       `有一次还没执行的删除涉及这里，现在不能处理。要等那次删除执行完或被撤回，最晚的撤回期限是 ${expiresAt}。`,
     pendingSwitchBlockedBanner: (expiresAt) =>
@@ -1719,7 +1719,7 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     pendingRefusedBanner: ({ decision, reason }) =>
       decision !== "confirm" || reason !== "first_creation"
         ? `This cannot be done now: ${decision}.`
-        : "Cannot be confirmed: after a deletion, what it would undo is the write that creates this row or entity, which cannot be undone. You can reject it, and revoke the row or entity if it is to go.",
+        : "Cannot be confirmed: after a deletion, what it would undo is the write that creates this row or entity, which cannot be undone. You can reject it. To change a value, write it; to have the row or entity gone, revoke it.",
     pendingBlockedBanner: (expiresAt) =>
       `Target is affected by a pending deletion and cannot be resolved now. Latest grace deadline: ${expiresAt}.`,
     pendingSwitchBlockedBanner: (expiresAt) =>

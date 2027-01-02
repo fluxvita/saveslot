@@ -10,6 +10,7 @@ import {
   A,
   AMOUNT,
   type Any,
+  B,
   budget,
   ctx,
   draft,
@@ -51,8 +52,8 @@ describe.each(["none", "event", "state"] as Kind[])("on a table of kind %s", (ki
   });
   const detail = async (actor?: string) =>
     (await pending(s.store, ctx(actor), { id: item } as never)) as Any;
-  const decide = async (decision: string) =>
-    (await resolve(s.store, ctx(), {
+  const decide = async (decision: string, actor?: string) =>
+    (await resolve(s.store, ctx(actor), {
       id: item,
       item_ver: (await detail()).item_ver,
       decision,
@@ -87,6 +88,7 @@ describe.each(["none", "event", "state"] as Kind[])("on a table of kind %s", (ki
     async () => {
       expect(await detail()).toMatchObject({ decisions: ["confirm", "reject"] });
       expect(await detail()).not.toHaveProperty("decisions_refused");
+      await expect(decide("confirm", A)).rejects.toMatchObject({ code: "insufficient_scope" });
       await decide("confirm");
       expect(await amount()).toBe("a1");
     },
@@ -127,7 +129,9 @@ describe.each(["none", "event", "state"] as Kind[])("on a table of kind %s", (ki
       }
       const events = () => rows("SELECT seq FROM log_events ORDER BY seq");
       const before = await events();
-      await expect(decide("confirm")).rejects.toMatchObject(REFUSED);
+      // A connection is not sent to the user for it (the policy here): the user cannot either.
+      for (const actor of [undefined, A, B])
+        await expect(decide("confirm", actor)).rejects.toMatchObject(REFUSED);
       expect(await events()).toEqual(before);
       // The `undo` asked for now is refused the same.
       await expect(

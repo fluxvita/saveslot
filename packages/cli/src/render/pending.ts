@@ -229,7 +229,7 @@ const refusedNow = (x: R): R[] => arr(x["decisions_refused"]).map(obj);
 
 /** An undo that waited, of what a deletion made the first creation since (04-contract `decisions_refused`). */
 const creationNotUndone = (): Line =>
-  t`cannot be confirmed: after a deletion, what it would undo is the write that creates this row or entity, which cannot be undone. Reject it, and revoke the row or entity if it is to go`;
+  t`cannot be confirmed: after a deletion, what it would undo is the write that creates this row or entity, which cannot be undone. Reject it; to change a value, write it, and to have the row or entity gone, revoke it`;
 
 /**
  * What taking effect would change (06 §5.1): one line per overwritten segment, filled gap,
