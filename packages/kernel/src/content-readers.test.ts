@@ -88,7 +88,7 @@ const PENDING_REPLAYS: readonly string[] = [
   "kernel/src/ops/deletion-plan.ts planDeletionOf",
   // The cancellation's plan: it replays each row the deletion touched with that deletion still
   // pending (the state before) and without it, other pending deletions' blocks included.
-  "kernel/src/ops/deletion-cancel.ts planCancellation",
+  "kernel/src/ops/deletion-cancel.ts planOn",
   // Whether a later deletion's cancellation left a write awaiting in no item: that cancellation
   // worked out again on the log before it, the deletion it cancelled then still pending.
   "kernel/src/ops/deletion-cancel.ts leftInNoItem",

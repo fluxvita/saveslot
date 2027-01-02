@@ -330,6 +330,68 @@ describe("cancelled as if it had been first", () => {
     expect(after.told[0]?.["B"]).toEqual({ state: "open" });
   });
 
+  // A candidate on two pieces of evidence, taken by a decision that stays, and each deleted by one of
+  // two deletions: A has taken all that B takes, and cleared what the decision gave. Cancelling B
+  // changes nothing of the row, which only the positions B lists name, so it does not get in the way.
+  const taken: readonly (readonly [string, Case])[] = [
+    [
+      "line",
+      {
+        table: "line",
+        steps: [
+          { w: "c" },
+          { w: "a" },
+          { w: "x", ev: ["x", "y"], seen: "c" },
+          { decide: "take_candidate", as: "k" },
+          { w: "l", set: two, seen: "a" },
+        ],
+        deletions: of(["y"], ["x"]),
+      },
+    ],
+    [
+      "meal",
+      {
+        table: "meal",
+        steps: [
+          { w: "c" },
+          { w: "a", ev: ["a", "e"] },
+          { w: "x", ev: ["x", "y"], seen: "c" },
+          { decide: "take_candidate", as: "k" },
+          { w: "l", seen: "x" },
+          { w: "m", set: two },
+        ],
+        deletions: { E: ["a"], A: ["y"], B: ["x"] },
+      },
+    ],
+    [
+      "plan",
+      {
+        steps: [
+          C,
+          { w: "a", from: "2026-10-20", to: "2026-12-01" },
+          { w: "x", ev: ["x", "y"], from: "2026-11-01", to: "2026-12-01", seen: "c" },
+          { decide: "take_candidate", as: "k" },
+          { w: "l", from: "2026-12-01" },
+        ],
+        deletions: of(["y"], ["x"]),
+      },
+    ],
+  ];
+  it.each(taken)(
+    "a candidate taken, each of its two pieces of evidence deleted by one: %s",
+    async (_, c) => {
+      const others = Object.keys(c.deletions)
+        .filter((x) => x !== "B")
+        .map((x) => `x ${x}` as const);
+      const first = await h.play(c, ["c B", ...others]);
+      const after = await h.play(c, [...others, "c B"]);
+      clears(after.cleared["A"], /^k write\.base fields\//);
+      expect([first.refused, after.refused]).toEqual([{}, {}]);
+      expect(after.state).toEqual(first.state);
+      expect([first.left, after.left]).toEqual([[], []]);
+    },
+  );
+
   // Writes over one another, one of them in conflict, and a revoke: every two of them, but for
   // those where A cleared what the candidate was in conflict with (delete-cancel.test.ts).
   const words = ["five", "four", "three", "none"];

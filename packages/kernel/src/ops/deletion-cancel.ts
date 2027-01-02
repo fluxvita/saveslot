@@ -71,13 +71,8 @@ import { takingTurns } from "../store/turns.ts";
 import { canonical } from "../time/index.ts";
 import { baseTargetsOf, compareMarks, liftedTargets } from "../write/affected-reads.ts";
 import { premisesOfCancellation } from "../write/cancel-premises.ts";
-import {
-  changesNothing,
-  othersOf,
-  type PriorLog,
-  priorDeletions,
-  rowInputs,
-} from "../write/deletion-row.ts";
+import { readCitations } from "../write/citations.ts";
+import { othersOf, type PriorLog, priorDeletions, rowInputs } from "../write/deletion-row.ts";
 import { WriteError } from "../write/errors.ts";
 import { type SameKey, sameKeysOf } from "../write/keys.ts";
 import { droppedIn, replayShape } from "../write/plan.ts";
@@ -307,6 +302,8 @@ export interface CancellationPlan {
   readonly restated: readonly Restatement[];
   /** The cancellation event's own seq, if it were appended now. */
   readonly self: Seq;
+  /** Why rows were left out that only the positions the deletion lists name (`planCancellation`). */
+  readonly leftOut?: WriteError;
 }
 
 /** Told of the rows a cancellation touches, each with its table's last definition. */
@@ -316,10 +313,58 @@ type OnRows = (rows: readonly (RowOf & { readonly of: CompiledBaseTable })[]) =>
  * Works out the cancellation of pending deletion `d` on the state `tx` reads. Refuses
  * (`WriteError`) what this version does not do.
  * `onRows`: told of the rows it touches before their tables are read.
+ *
+ * A row that only the positions the deletion lists name may be one the cancellation changes: a write
+ * on two pieces of evidence no longer cites its own once the deletion of the other was carried out.
+ * It may as well be one it changes nothing of, the other deletion having taken the same. So where
+ * it is refused with those rows, it is worked out without them (`leftOut`): applying it stops at a
+ * row that changes and is not listed.
  */
 export async function planCancellation(
   tx: ReadTx,
   d: DeletionRow,
+  onRows?: OnRows,
+): Promise<CancellationPlan> {
+  const prior = await priorDeletions(tx, d.slot);
+  const mine = prior.deletions.find((x) => x.id === d.id);
+  const head = prior.events.find((e) => e.header.seq === d.confirmed);
+  if (mine === undefined || mine.state !== "pending" || head === undefined) {
+    throw new WriteError("internal", "the deletion to cancel is not pending in the log", {
+      reason: "inconsistent",
+    });
+  }
+  const citing = await rowsTakenFrom(tx, d.slot, prior, mine);
+  const all = new Map([...(await rowsTouched(tx, [head.blocks as never])), ...citing]);
+  return orWithout(
+    () => planOn(tx, d, prior, mine, all, onRows),
+    all.size === citing.size ? undefined : () => planOn(tx, d, prior, mine, citing),
+  );
+}
+
+/**
+ * The plan `first` works out or, where this version refuses it, the one `without` the rows added,
+ * with that refusal as `leftOut`. Any other error is a defect and stands.
+ */
+export async function orWithout(
+  first: () => Promise<CancellationPlan>,
+  without: (() => Promise<CancellationPlan>) | undefined,
+): Promise<CancellationPlan> {
+  try {
+    return await first();
+  } catch (e) {
+    const refused = e instanceof WriteError && e.detail["reason"] === "not_implemented";
+    if (!refused || without === undefined) throw e;
+    return { ...(await without()), leftOut: e };
+  }
+}
+
+/** `planCancellation` on the rows `byRow`, with their tables. */
+async function planOn(
+  tx: ReadTx,
+  d: DeletionRow,
+  prior: PriorLog,
+  mine: PriorLog["deletions"][number],
+  byRow: ReadonlyMap<string, string>,
   onRows?: OnRows,
 ): Promise<CancellationPlan> {
   const slotRow = (await readSlots(tx)).find((s) => s.slot === d.slot);
@@ -330,15 +375,6 @@ export async function planCancellation(
   }
   const compiled = slotRow.compiled;
   const self = (((await readTail(tx))?.seq ?? 0) + 1) as Seq;
-  const prior = await priorDeletions(tx, d.slot);
-  const mine = prior.deletions.find((x) => x.id === d.id);
-  const head = prior.events.find((e) => e.header.seq === d.confirmed);
-  if (mine === undefined || mine.state !== "pending" || head === undefined) {
-    throw new WriteError("internal", "the deletion to cancel is not pending in the log", {
-      reason: "inconsistent",
-    });
-  }
-  const byRow = await rowsTakenFrom(tx, prior, mine);
   const slotShapes = await slotVersions(tx, d.slot);
   const versions = slotShapes.map((v) => v.compiled);
   await onRows?.(
@@ -499,7 +535,7 @@ export async function planCancellation(
   }
   if (held !== undefined) {
     const order = await laterOnEveryRow(prior, d.id, {
-      rowsOf: (x) => rowsTakenFrom(tx, prior, x),
+      rowsOf: (x) => rowsTakenFrom(tx, d.slot, prior, x),
       later: async (x, tableId, id) => {
         const { ctx, events } = await cancelledRow(tableId, id);
         const of = { id: x.id, confirmed: x.seq };
@@ -521,18 +557,21 @@ export async function planCancellation(
   };
 }
 
-/**
- * The rows and entities deletion `x` touched, with their tables: by the positions it lists, as what
- * limits its cancellation reads them (../pending/cancellable-until.ts). Not by who cites its sources: a
- * write on two pieces of evidence no longer does once the deletion of the other was carried out.
- */
+/** The rows and entities deletion `x` took a contribution away from, as what cites its sources tells: their tables. */
 async function rowsTakenFrom(
   tx: ReadTx,
+  slot: string,
   prior: PriorLog,
   x: PriorLog["deletions"][number],
-): Promise<ReadonlyMap<string, string>> {
+): Promise<Map<string, string>> {
   const head = prior.events.find((e) => e.header.seq === x.seq);
-  return rowsTouched(tx, head === undefined ? [] : [head.blocks as never]);
+  const sources = ((head?.blocks["target"] as { sources?: Seq[] } | undefined)?.sources ??
+    []) as Seq[];
+  const byRow = new Map<string, string>();
+  for (const b of await readCitations(tx, slot, sources)) {
+    if (b.targets.some((t) => x.deleted.has(`${b.event}/${t}`))) byRow.set(b.row, b.table);
+  }
+  return byRow;
 }
 
 /**
@@ -777,7 +816,6 @@ async function rowCancellation(
     if (!("kind" in x)) continue;
     if (x.kind === "ops_after_deletion")
       throw refuse(x.kind, "on a row written or decided on after a deletion", { row: id, ...x });
-    if (changesNothing(ctx, events, prior, d.id)) return undefined;
     const { kind, deletion, why } = x;
     throw refuse(kind, `on a row a deletion carried out touched${BESIDE[why ?? "cleared"]}`, {
       row: id,
@@ -927,7 +965,7 @@ interface AppendedCancellation {
  * before it is worked out: nothing would stop it at one, and what it records goes by whether the row
  * was there. Where applying it stops at a row that changes and is not listed, what was done is taken
  * back, the damaged ones of all the rows are put right, and it is worked out and appended once more.
- * With none put right, or stopped again, the first error stands. `settledAgain`: how many were.
+ * With none put right, or stopped again, the first error stands; why a row was left out is its cause. `settledAgain`: how many were.
  * `planned`: tests only, another way to work it out.
  */
 export async function appendCancellation(
@@ -944,12 +982,14 @@ export async function appendCancellation(
     notedBefore();
   };
   const append = async (plan: CancellationPlan, settledAgain: number) => {
+    leftOut = plan.leftOut;
     const appended = await appendOnce(tx, plan, head);
     await tx.query("RELEASE SAVEPOINT cancellation");
     return { ...appended, plan, settledAgain };
   };
   let touched: readonly RowOf[] = [];
   let lost = 0;
+  let leftOut: WriteError | undefined;
   await tx.query("SAVEPOINT cancellation");
   try {
     const plan = await planned(tx, d, async (rows) => {
@@ -961,6 +1001,7 @@ export async function appendCancellation(
     return await append(plan, lost);
   } catch (e) {
     if (!(e instanceof RowChangesUnlisted)) throw e;
+    e.cause ??= leftOut;
     await back();
     try {
       const { put, failed } = await settleFromLog(tx, d.slot, touched, "either");
