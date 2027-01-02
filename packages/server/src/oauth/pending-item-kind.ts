@@ -299,6 +299,8 @@ async function show(c: KindCall): Promise<KindView> {
     parts.push(`<p role="alert">${escapeHtml(t.item.closed(howClosed(t, d)))}</p>`);
     return { open: false, html: parts.join("\n") };
   }
+  if (obj(d["confirm_refused"])["reason"] === "first_creation")
+    parts.push(`<p role="alert">${escapeHtml(t.item.confirmRefused)}</p>`);
   const choices = choicesOf(t, d);
   if (choices.length > 0) parts.push(`<p>${escapeHtml(t.item.onlyYou)}</p>`);
   else parts.push(`<p>${escapeHtml(t.item.nothingToChoose)}</p>`);

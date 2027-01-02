@@ -1545,6 +1545,34 @@ describe("pending resolve", () => {
     expect(r.err).toContain("affected by a deletion still pending (pi_4KWKRM296X61WJ8V");
   });
 
+  it("an undo of what is the first creation by now: confirm is not asked or sent, 5; rejected as usual", async () => {
+    const refused = {
+      ...awaiting("iv_A1B2C3D4E5F6G7H8.4.0"),
+      decisions: ["reject"],
+      confirm_refused: { reason: "first_creation" },
+    };
+    queue([refused], []);
+    seen.length = 0;
+    bodies.length = 0;
+    asked.length = 0;
+    const r = await cli(["pending", "resolve", ID, "confirm"], { answers: ["y"] });
+    expect(r.code).toBe(5);
+    expect(asked).toEqual([]);
+    expect(seen.map((x) => x.method)).toEqual(["GET"]);
+    expect(r.err).toContain("cannot be confirmed: after a deletion");
+    expect(r.err).toContain("choices: reject");
+    queue([refused], [[200, resolved("iv_A1B2C3D4E5F6G7H8.7.0")]]);
+    seen.length = 0;
+    const rejected = await cli(["pending", "resolve", ID, "reject"], { answers: ["y"] });
+    expect(rejected.code).toBe(0);
+    expect(seen.map((x) => x.method)).toEqual(["GET", "POST"]);
+    // A reason not known here: that it cannot be, and no why.
+    queue([{ ...refused, confirm_refused: { reason: "later" } }], []);
+    const later = await cli(["pending", "resolve", ID, "confirm"], { answers: ["y"] });
+    expect(later.code).toBe(5);
+    expect(later.err).toContain("cannot be confirmed now");
+  });
+
   it("changed between the question and the answer: shown again, asked again, sent with the new version", async () => {
     const mismatch = {
       error: {

@@ -2465,6 +2465,10 @@ function cancelling(ids: readonly unknown[], mayCancel = true): Part[] {
     : t` Cancelling ${one ? t`it` : t`them`} brings back what ${one ? t`it` : t`they`} removed and is only for the user to ask for; this connection cannot cancel ${one ? t`it` : t`them`} (needs saveslot.delete): tell the user that they, or a connection allowed to, do it.`;
 }
 
+/** An undo that waited, of what a deletion made the first creation since (04-contract `confirm_refused`). */
+const CREATION_NOT_UNDONE = (): Part[] =>
+  t`Cannot be confirmed: after a deletion, what it would undo is the write that creates this row or entity, which cannot be undone. Tell the user; if they want the row or entity gone, reject this and revoke it.`;
+
 /**
  * An open item's choices (05 §6 `pending_list`: "Choices"): the decisions the detail lists,
  * which are those this credential may take. None listed on an open item: this connection lacks the
@@ -2489,12 +2493,20 @@ function choicesOf(r: R, who?: RenderFor): Line[] {
       t`  No decision for now: ${blockedBy(t`its target`, b["deletions"], b["expires_at"], mayCancel)}`,
     ];
   }
+  const refused: Line[] = isObj(r["confirm_refused"])
+    ? [
+        obj(r["confirm_refused"])["reason"] !== "first_creation"
+          ? t`  Cannot be confirmed now.`
+          : t`  ${CREATION_NOT_UNDONE()}`,
+      ]
+    : [];
   const decisions = arr(r["decisions"]);
   if (decisions.length === 0) {
     const need = DECISION_SCOPE.get(String(r["type"]));
     return need === undefined
-      ? []
+      ? refused
       : [
+          ...refused,
           t`  This connection cannot decide on it: deciding a ${codeIn(r["type"], ITEM_TYPES)} item needs ${codeIn(need, SCOPES)}. Tell the user; they decide with a connection or session that has it.`,
         ];
   }
@@ -2507,7 +2519,7 @@ function choicesOf(r: R, who?: RenderFor): Line[] {
             t` / `,
           )}`,
         ];
-  return [...choices, ...inPersonLines(r)];
+  return [...refused, ...choices, ...inPersonLines(r)];
 }
 
 /**
@@ -6228,6 +6240,8 @@ function ownNext(error: R, takes: Takes): Part[] | undefined {
       }
       return blockedBy(t`The target`, error["deletions"], error["expires_at"]);
     }
+    // A confirmation, not an `undo` asked for.
+    if (reason === "undo_target" && error["param"] === "decision") return CREATION_NOT_UNDONE();
     if (reason === "premise_self") {
       return t`A premise cannot rest on the op's own record: rest it on another record, or leave it out.`;
     }

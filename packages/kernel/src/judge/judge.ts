@@ -33,6 +33,7 @@ import {
   judgeUndo,
   onFieldsNow,
   type RevertOutcome,
+  refuseFirstCreation,
   undoEntries,
 } from "./revert.ts";
 import {
@@ -199,7 +200,8 @@ export function judgeOp(
     // the confirmation (04-write-and-read «Undoing a write (undo)»; 03-deletion «The authoritative definition of reverting»
     // step 4; 09 §5.8).
     const u = awaitingUndo(state, input.target) as RevertRecord;
-    const before = u.revert.before as number;
+    const before = u.revert.before as typeof u.op;
+    if (input.recorded !== true && !firstCreationUnasked) refuseFirstCreation(state, before);
     const entries = onFieldsNow(
       state,
       undoEntries(state, before, u.includeLater === true, input.op, input.index),
@@ -264,6 +266,12 @@ function revertJudgement(out: RevertOutcome) {
     takesBack: out.takesBack,
     hides: out.hides,
   };
+}
+
+/** Tests only: confirm an undo of the first creation as releases up to 0.7.3 did, unasked. */
+let firstCreationUnasked = false;
+export function confirmFirstCreationForTests(on: boolean): void {
+  firstCreationUnasked = on;
 }
 
 /** The awaiting undo written by event `target`, not yet confirmed or rejected. */

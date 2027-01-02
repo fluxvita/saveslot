@@ -224,6 +224,10 @@ export function pendingList(r: PendingListResult, now: Date): Line[] {
   return [...out, ...warningsAndNotices(r)];
 }
 
+/** An undo that waited, of what a deletion made the first creation since (04-contract `confirm_refused`). */
+const creationNotUndone = (): Line =>
+  t`cannot be confirmed: after a deletion, what it would undo is the write that creates this row or entity, which cannot be undone. Reject it, and revoke the row or entity if it is to go`;
+
 /**
  * What taking effect would change (06 §5.1): one line per overwritten segment, filled gap,
  * reverted write and referencing row; `deep` indents them under a candidate.
@@ -313,7 +317,7 @@ export function pendingDetail(r: PendingDetailResult, now: Date): Line[] {
     out.push(t`  in effect now: ${sideOf(current)}${sideDeleted(current)}`);
     const impact = impactOf(x["impact"], false);
     if (impact.length > 0) out.push(t`  what taking effect would change:`, ...impact);
-    if (x["status"] === "open")
+    if (x["status"] === "open" && x["confirm_refused"] === undefined)
       out.push(t`  the value in effect does not change until it is confirmed`);
   }
   if (type === "conflict") {
@@ -437,6 +441,12 @@ export function pendingDetail(r: PendingDetailResult, now: Date): Line[] {
         : t`  no decision for now: ${blockedBy(t`its target`, b["deletions"], b["expires_at"])}`,
     );
   }
+  if (x["status"] === "open" && isObj(x["confirm_refused"]))
+    out.push(
+      obj(x["confirm_refused"])["reason"] !== "first_creation"
+        ? t`  cannot be confirmed now`
+        : t`  ${creationNotUndone()}`,
+    );
   const decisions = arr(x["decisions"]).map((d) => [codeOf(d, DECISION)]);
   if (decisions.length > 0) out.push(t`  choices: ${join(decisions, t` / `)}`);
   return [...out, ...warningsAndNotices(r)];

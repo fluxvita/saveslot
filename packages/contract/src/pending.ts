@@ -193,6 +193,13 @@ export interface ItemBase {
    * with no way to be cancelled, and only `confirm` is refused. `deletions` by operation; `expires_at` the latest due.
    */
   blocked?: { reason: "pending_deletion"; deletions: ItemId[]; expires_at: Instant };
+  /**
+   * An `undo` awaiting confirmation that cannot be confirmed now, whoever asks: what it undoes is the
+   * first creation by now, after a deletion. `decisions` keeps `reject`; `confirm` is
+   * `invalid_argument` (`undo_target`). Not given with `blocked`. As the item is when viewed:
+   * `resolve` judges again.
+   */
+  confirm_refused?: { reason: "first_creation" };
   /** status `resolved`. */
   resolution?: ItemResolution;
   /** status `superseded`. */

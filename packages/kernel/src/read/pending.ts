@@ -112,7 +112,12 @@ export interface PendingInput {
   readonly usersOnly?: (
     tx: ReadTx,
     item: string,
-  ) => Promise<{ readonly only: readonly string[]; readonly notCaller: readonly string[] }>;
+  ) => Promise<{
+    readonly only: readonly string[];
+    readonly notCaller: readonly string[];
+    /** Why `confirm` would be refused now, whoever asks (04-contract-types `confirm_refused`). */
+    readonly confirmRefused?: "first_creation";
+  }>;
   /** A `deletion` item's states (../ops/deletion-states.ts); without it such a detail is not read. */
   readonly deletionStates?: DeletionStates;
 }
@@ -895,7 +900,8 @@ async function detailOf(
   const listed =
     takes.length > 0 && usersOnly !== undefined
       ? await usersOnly(tx, x.id)
-      : { only: [], notCaller: [] };
+      : { only: [] as string[], notCaller: [] as string[] };
+  const refused = "confirmRefused" in listed ? listed.confirmRefused : undefined;
   const only = takes.filter((d) => listed.only.includes(d));
   const connection = isRestricted(base.actor);
   const notMine = connection ? [...only, ...listed.notCaller] : [];
@@ -908,7 +914,10 @@ async function detailOf(
     reason: reasonOf(x),
     opened_at: x.opened_at,
     opened_by: n.actor(x.opened_by),
-    decisions: takes.filter((d) => !notMine.includes(d)),
+    decisions: takes.filter(
+      (d) => !notMine.includes(d) && !(d === "confirm" && refused !== undefined),
+    ),
+    ...(refused !== undefined ? { confirm_refused: { reason: refused } } : {}),
     ...(only.length > 0 ? { user_session_only: only } : {}),
     ...(blocked !== undefined
       ? {

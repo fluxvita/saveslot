@@ -1828,6 +1828,24 @@ describe("what 05 §6 asks for", () => {
     });
     expect(deleter).toContain("pending_resolve pi_D3X7T10N0000AAAA cancel");
     expect(deleter).not.toContain("cannot cancel");
+    // An undo of what is the first creation by now: why, and rejecting the one choice.
+    const { blocked: _, ...open } = blocked;
+    const refused = { ...open, decisions: ["reject"] };
+    const undo = renderResult(
+      "pending_show",
+      { ...refused, confirm_refused: { reason: "first_creation" } },
+      at,
+      { scoped: false, schema: true, write: true },
+    );
+    expect(undo).toContain("Cannot be confirmed: after a deletion");
+    expect(undo).toContain("Choices: reject");
+    const later = renderResult(
+      "pending_show",
+      { ...refused, confirm_refused: { reason: "later" } },
+      at,
+      { scoped: false, schema: true, write: true },
+    );
+    expect(later).toContain("Cannot be confirmed now.");
     const change = of("pending-schema-change-open");
     const noSchema = renderResult("pending_show", change, at, {
       scoped: false,

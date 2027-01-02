@@ -699,7 +699,9 @@ function hypotheticalOp(state: RowState, upTo: number): OpNumber {
  * The judgement confirming an awaiting revert proposal (an `undo`) would make on the state now: the
  * same the confirmation makes (the revert listed again as of then, 04-write-and-read «撤回某次写入
  * （undo）»), so that the item shows what confirming it does (05-time «High-impact writes»). Undefined for any
- * other item, or where the confirmation would be refused now.
+ * other item, or where the confirmation would be refused now; but for the one refused because its
+ * target is the first creation by now, whose item stays open with its interval and its version as
+ * they are (judged as a recorded one): that is told by `confirm_refused` (`usersOnlyDecisions`).
  */
 function confirmNow(state: RowState, t: TrackedItem, upTo?: OpNumber): Judgement | undefined {
   if (t.type !== "awaiting_confirmation") return undefined;
@@ -714,6 +716,7 @@ function confirmNow(state: RowState, t: TrackedItem, upTo?: OpNumber): Judgement
       event: (op + 1) as Seq,
       ruleset: RULESET,
       target: t.origin,
+      recorded: true,
     }).judgement;
   } catch (e) {
     if (!(e instanceof JudgeError)) throw e;
