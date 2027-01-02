@@ -31,6 +31,7 @@ import {
   useFilledConstants,
   w,
 } from "./testing/filled-constants.fixture.ts";
+import { notYet } from "./testing/not-yet.fixture.ts";
 
 vi.setConfig({ testTimeout: 1_200_000 });
 const SEED = process.env["PROP_SEED"] === undefined ? undefined : Number(process.env["PROP_SEED"]);
@@ -120,38 +121,12 @@ interface History {
   readonly steps: readonly Step[];
 }
 
-/**
- * What this version does not do yet, of a deletion or its cancellation: the kinds a history here may
- * come to, each with where the scope names it. Not `schema_const`, which no row here may be refused for,
- * nor `row_changes_unlisted`, a row gone wrong.
- */
-const NOT_YET: readonly string[] = [
-  // 07-scope-v1 «Deletions refused whole in this version» and «Cancellations in this version»: a row
-  // written or decided on after a deletion; one a deletion was carried out on. The soak came to these.
-  "ops_after_deletion",
-  "executed_deletion_on_row",
-  // 07-scope-v1 «Deletions refused whole in this version»; not come to so far.
-  // An open item, neither a conflict nor awaiting, would be superseded or refreshed.
-  "pending_items_touched",
-  // The awaiting item the deletion would open is a revert's or a revoke's proposal.
-  "awaiting_not_a_write",
-  // Candidates or members would go back to an item an earlier deletion superseded or took them from.
-  "items_restored",
-  // A write awaiting would be a conflict's candidate in the replay.
-  "succeeded_as_conflict",
-  // There and in 07-scope-v1 «Cancellations in this version»; not come to so far.
-  // A restatement would give an (event, target) an index it did not have.
-  "item_numbered_anew",
-  // 07-scope-v1 «Cancellations in this version»; not come to so far.
-  // The cancellation would open an item of its own for a candidate or a member.
-  "cancellation_opens_item",
-];
 /** Refused by the rules, or not done yet: the request leaves nothing. Anything else is the test's failure. */
 const refused = (e: unknown) => {
   if (!(e instanceof WriteError || e instanceof JudgeError)) throw e;
   if ((e as Any).code === "internal") {
-    const { reason, kind } = (e as Any).detail ?? {};
-    if (reason !== "not_implemented" || !NOT_YET.includes(kind)) throw e;
+    const kind = notYet(e);
+    if (kind === undefined) throw e;
     count(`not done yet: ${kind}`);
   }
   // A rule never fails on these data, and no switch leaves a derived table to refuse a deletion for.
