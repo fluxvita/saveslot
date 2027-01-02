@@ -99,6 +99,44 @@ describe.each(KINDS)("a table of kind %s", (kind) => {
   );
 
   it(
+    "past its own grace period and not carried out yet: no limit is given, by the item or the source",
+    async () => {
+      const r = await row(kind);
+      await r.set("quince");
+      const a = requests();
+      await r.set("medlar");
+      const b = requests();
+      const one = await remove(a);
+      wait(3600);
+      const two = await remove(b);
+      // The limit is there until the deletion itself is due, the other being late too.
+      wait(86_400 - 1800);
+      expect(await told(two, b)).toEqual({
+        cancellable_until: await dueOf(one),
+        cancellable_until_by: one,
+      });
+      wait(3600);
+      const item: Any = await pending(store(), ctx(), { id: two } as never);
+      expect(item).toMatchObject({ overdue: true, decisions: [] });
+      expect(limitIn(item)).toEqual({});
+      const got: Any = await sources(store(), ctx(), {
+        mode: "get",
+        id: await sourceOf(b),
+      } as never);
+      const all: Any = await sources(store(), ctx(), { mode: "list" } as never);
+      const listed = all.sources.find((x: Any) => x.deletion?.item === two);
+      for (const x of [(got.source ?? got).deletion, listed.deletion])
+        expect(x).toEqual({
+          state: "pending",
+          item: two,
+          expires_at: await dueOf(two),
+          overdue: true,
+        });
+    },
+    T,
+  );
+
+  it(
     "the one due first cancelled: no limit left, and the other can be cancelled",
     async () => {
       const r = await row(kind);

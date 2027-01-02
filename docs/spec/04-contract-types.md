@@ -938,9 +938,9 @@ interface SourcesGetResult extends CommonResult {
   deletion?: SourceDeletion;          // when it is given, text / file / produced are not given
 }
 
-/** pending: within the grace period, the content cannot be read and the deletion can be cancelled. removed: physically erased. */
+/** pending: within the grace period, the content cannot be read and the deletion can be cancelled; with overdue, past its expiry but not yet physically erased, and it can no longer be cancelled (as in DeletionDetail). removed: physically erased. */
 type SourceDeletion =
-  | ({ state: "pending"; item: ItemId; expires_at: Instant } & CancelLimit)   // CancelLimit: section 4.8
+  | ({ state: "pending"; item: ItemId; expires_at: Instant; overdue?: true } & CancelLimit)   // CancelLimit: section 4.8
   | { state: "removed"; at: Instant; reason: TombstoneReason };
 
 /** expiry: the grace period expired. restore_backfill: re-applied from the deletion register after restoring a backup. import_placeholder: a tombstone added at import for an item that was a pending-deletion placeholder in the export. */
@@ -1361,7 +1361,7 @@ interface SchemaChangeDetail extends ItemBase {
   migration?: MigrationStatus;   // after confirmation, while the migration is in progress or when it fails. A resolved item can always be looked up by ID
 }
 
-/** What limits cancelling a deletion besides its own grace period, as things stand when it is given (data-model 03-deletion "Cancelling a deletion and the grace period"). Empty for one not pending. */
+/** What limits cancelling a deletion besides its own grace period, as things stand when it is given (data-model 03-deletion "Cancelling a deletion and the grace period"). Empty for one not pending, or past its own grace period and not carried out yet. */
 interface CancelLimit {
   /** Given only when sooner than its own expiry: another deletion of one of its rows (cancellable_until_by) is carried out then, and this one can no longer be cancelled after it. */
   cancellable_until?: Instant;

@@ -102,6 +102,7 @@ export type SourceDeletion =
       readonly state: "pending";
       readonly item: ItemId;
       readonly expires_at: string;
+      readonly overdue?: true;
     } & CancelLimit)
   | {
       readonly state: "removed";
@@ -280,6 +281,7 @@ const deletionOf = (
   limits: ReadonlyMap<string, CancelLimit>,
   removedBy: ReadonlyMap<number, { at: string; reason: string }>,
   seq: number,
+  now: string,
 ): { deletion?: SourceDeletion } => {
   const gone = removedBy.get(seq);
   if (gone !== undefined)
@@ -292,6 +294,7 @@ const deletionOf = (
           state: "pending",
           item: d.item as ItemId,
           expires_at: d.expiresAt,
+          ...(Date.parse(now) < Date.parse(d.expiresAt) ? {} : { overdue: true as const }),
           ...limits.get(d.item),
         },
       };
@@ -405,7 +408,7 @@ export async function sourcesInTx(
     lastRead: [],
   });
 
-  if (mode === "get") return getOne(tx, params, bySlot, latest, entryOf);
+  if (mode === "get") return getOne(tx, params, bySlot, latest, entryOf, input.now);
 
   // --- list and search ---
   const text = (k: string) => {
@@ -632,6 +635,7 @@ export async function sourcesInTx(
   const limits = await cancelLimits(
     tx,
     [...pendingBy.values()].map((x) => x.item),
+    input.now,
   );
   const fixes = await corrections(
     tx,
@@ -657,7 +661,7 @@ export async function sourcesInTx(
       ...(f !== undefined
         ? { file: { name: String(f["name"]), mime: String(f["mime"]), size: Number(f["size"]) } }
         : {}),
-      ...deletionOf(pendingBy, limits, removedBy, row.seq),
+      ...deletionOf(pendingBy, limits, removedBy, row.seq, input.now),
     };
   });
   // The next page starts after the last given; a search cut by its scan, after the last looked at.
@@ -695,6 +699,7 @@ async function getOne(
   bySlot: ReadonlyMap<string, VisibleSlot>,
   latest: number,
   entryOf: (o: { pos: number; slot?: SlotId; source?: SourceId }) => ReadEntry,
+  now: string,
 ): Promise<{ readonly result: SourcesGetResult; readonly entry: ReadEntry }> {
   if (!has(params, "id")) throw invalid("missing", "id");
   const id = get(params, "id");
@@ -729,6 +734,7 @@ async function getOne(
   const limits = await cancelLimits(
     tx,
     [...pendingBy.values()].map((x) => x.item),
+    now,
   );
   // A source not present gives none of its own blocks, whatever they say.
   const blocks =
@@ -819,7 +825,7 @@ async function getOne(
     ...(groups.size > 0 && row.state === "present"
       ? { produced: [...groups.values()].slice(0, PRODUCED_LIMIT), produced_total: groups.size }
       : {}),
-    ...deletionOf(pendingBy, limits, removedBy, row.seq),
+    ...deletionOf(pendingBy, limits, removedBy, row.seq, now),
   };
   return { result, entry: entryOf({ pos: latest, slot: slot.slot, source: row.id as SourceId }) };
 }

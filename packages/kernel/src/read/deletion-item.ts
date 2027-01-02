@@ -205,7 +205,7 @@ export async function deletionItemOf<E extends boolean = false>(
             reason: (JSON.parse(c.body) as { reason: TombstoneReason }).reason,
           };
   // A list says nothing of until when.
-  const limit = o.extent === true && open && inGrace ? await cancelLimit(tx, o.id) : {};
+  const limit = o.extent === true && open && inGrace ? await cancelLimit(tx, o.id, o.now) : {};
   const first =
     o.extent === true && open && inGrace && limit.uncancellable === undefined
       ? await cancelFirst(tx, { confirmed, slot: slot.slot, now: o.now })
@@ -217,6 +217,7 @@ export async function deletionItemOf<E extends boolean = false>(
       : await cancelLimits(
           tx,
           first.map((x) => x.deletion),
+          o.now,
         );
   const out: DeletionItemOut | DeletionDetailOut = {
     id: o.id as ItemId,

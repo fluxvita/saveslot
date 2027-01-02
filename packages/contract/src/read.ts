@@ -795,7 +795,13 @@ export interface SourcesParams extends CommonParams, PageParams {
 
 /** 04-contract-types §4.6 `SourceDeletion`: pending (in the grace period) or removed. */
 export type SourceDeletion =
-  | ({ state: "pending"; item: ItemId; expires_at: Instant } & CancelLimit)
+  | ({
+      state: "pending";
+      item: ItemId;
+      expires_at: Instant;
+      /** Past its expiry and not carried out yet: it can no longer be cancelled. */
+      overdue?: true;
+    } & CancelLimit)
   | { state: "removed"; at: Instant; reason: TombstoneReason };
 
 /** 04-contract-types §4.6 `SourcesListResult`: newest first (by `seq`). */

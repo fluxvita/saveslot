@@ -501,3 +501,54 @@ describe("the items a deletion opened and closed", () => {
     T,
   );
 });
+
+// The rows whose premises the deletion, or its cancellation, marks or clears (`premise_affected`):
+// of the operation, so as the first receipt gave them, whatever marks the premises have since.
+describe("the premises a deletion affects", () => {
+  it.each([
+    ["a value", "five"],
+    ["an empty field", "a place, then none"],
+  ])(
+    "on %s: the same again, after the cancellation, a later deletion, and once carried out",
+    async (_, words) => {
+      const first = await w(
+        [plan("2026-11-05", "2026-11-11", { note: "3", place: "park" })],
+        "three",
+      );
+      const entity = first.ops[0].target.entity as string;
+      const set = words === "five" ? { note: "5" } : { place: null };
+      const on = await w([plan("2026-11-05", "2026-11-11", set, entity)], words);
+      const ver = on.ops[0].ver as string;
+      const field = words === "five" ? "note" : "place";
+      await w(
+        [
+          {
+            intent: "insert",
+            table: "lunches",
+            set: { amount: "12" },
+            premises: [{ table: "plans", entity, ver, fields: [field] }],
+          },
+        ],
+        "a lunch on it",
+      );
+      const d = await remove(words);
+      expect(d.first.premise_affected.rows).toHaveLength(1);
+      expect((await sentAgain(d)).premise_affected).toEqual(d.first.premise_affected);
+      const c = await cancel(d);
+      // Cancelled, the mark is taken off: counted, and no row newly marked.
+      expect(c.first.cancelled.premise_affected).toMatchObject({ matched: 1, rows: [] });
+      await sentAgain(d);
+      await sentAgain(c);
+      const later = await remove("three");
+      for (const x of [d, c, later]) await sentAgain(x);
+      await carryOut(later);
+      for (const x of [d, c, later]) {
+        const again = await sentAgain(x);
+        expect((again.cancelled ?? again).premise_affected).toEqual(
+          (x.first.cancelled ?? x.first).premise_affected,
+        );
+      }
+    },
+    T,
+  );
+});
