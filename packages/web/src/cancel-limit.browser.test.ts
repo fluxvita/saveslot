@@ -253,3 +253,66 @@ it(
   },
   T,
 );
+
+/** What is thrown outside every test while `run` is under way, which Vitest would fail the run for. */
+async function thrownOutside(run: (thrown: readonly unknown[]) => Promise<void>) {
+  const thrown: unknown[] = [];
+  const others = process.listeners("unhandledRejection");
+  process.removeAllListeners("unhandledRejection");
+  process.on("unhandledRejection", (e) => thrown.push(e));
+  try {
+    await run(thrown);
+  } finally {
+    process.removeAllListeners("unhandledRejection");
+    for (const l of others) process.on("unhandledRejection", l);
+  }
+  return thrown.map(String);
+}
+
+it(
+  "a reading still being answered when its page is closed does not fail the run",
+  async (ctx) => {
+    if (skipped()) return ctx.skip();
+    const page = await open(pendingItemPath(MOCK_PENDING_4_ID), "UTC");
+    const held = Promise.withResolvers<void>();
+    const closed = Promise.withResolvers<void>();
+    const ended = Promise.withResolvers<unknown>();
+    await page.route(`**/web/pending/${MOCK_PENDING_4_ID}`, async (r) => {
+      const answer = await r.fetch();
+      held.resolve();
+      await closed.promise;
+      const read = answer.json();
+      read.then(ended.resolve, ended.resolve);
+      await r.fulfill({ response: answer, json: await read });
+    });
+    await page.reload();
+    await held.promise;
+    const thrown = await thrownOutside(async () => {
+      await page.context().close();
+      closed.resolve();
+      expect(String(await ended.promise)).toContain("disposed");
+      await new Promise((r) => setTimeout(r, 200));
+    });
+    expect(thrown).toEqual([]);
+  },
+  T,
+);
+
+it(
+  "what a handler throws while its page is open still fails the run",
+  async (ctx) => {
+    if (skipped()) return ctx.skip();
+    const page = await open(pendingItemPath(MOCK_PENDING_4_ID), "UTC");
+    await page.route(`**/web/pending/${MOCK_PENDING_4_ID}`, async (r) => {
+      await r.abort();
+      throw new Error("a mistake in the handler");
+    });
+    const thrown = await thrownOutside(async (soFar) => {
+      await page.reload();
+      await expect.poll(() => soFar.length).toBeGreaterThan(0);
+      await page.context().close();
+    });
+    expect(thrown[0]).toContain("a mistake in the handler");
+  },
+  T,
+);
