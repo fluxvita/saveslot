@@ -9,10 +9,16 @@
 // there when it was written, so one not there is revoked, as long as a revoke of it is in effect, or
 // else deleted. The revoke undone, or the deletion cancelled, the mark goes.
 
-import type { CompiledBaseTable, CompiledTable, TableId } from "@fluxvita/saveslot-contract-core";
+import type {
+  CompiledBaseTable,
+  CompiledTable,
+  Seq,
+  TableId,
+} from "@fluxvita/saveslot-contract-core";
 import { erasedStretches, inErasedStretch } from "../store/erased.ts";
 import { physical } from "../store/layout.ts";
 import type { ReadTx } from "../store/ports.ts";
+import { restatedIn } from "../store/restated.ts";
 import { interval, minus, unionOf } from "../time/index.ts";
 
 type ReadRow = { readonly values: Readonly<Record<string, unknown>> };
@@ -129,65 +135,144 @@ export async function goneTargets(
 }
 
 /**
- * Of entities with no value anywhere, those a revoke left so. Not one a deletion took away: it had a
- * value before that deletion, whose result says `deleted`, and nothing was written to it since; a
- * revoke of a stretch of it may still be in effect. Otherwise one whose cells say so (a revoke's, or
- * "no value" written back), or with a revoke in effect: with nothing left under it, no cell says it.
+ * Of `ids`, the entities with a revoke in effect: now, or as of `asOf`. Asked of the revokes alone,
+ * and not of what the deletions of the entity said of it: the same revokes and deletions in effect
+ * give the same answer, whatever the order they were made and cancelled in. What a revoke covered is
+ * not asked either: with what was under it deleted, nothing stored says it.
  */
 async function revokedEntities(
   tx: ReadTx,
   table: CompiledBaseTable,
   ids: readonly string[],
-  asOf = Number.MAX_SAFE_INTEGER,
+  asOf?: number,
 ): Promise<Set<string>> {
-  const r = await tx.query<{ id: string }>(
-    // The deletions that changed them by their key, then the results of each.
-    `WITH d AS MATERIALIZED (
-       SELECT row_id, op FROM deletion_versions
-       WHERE table_id = $1 AND row_id = ANY($2) AND op <= $3),
-     took AS MATERIALIZED (
-       SELECT x.b ->> 'entity' AS id, o.op
-       FROM (SELECT DISTINCT op FROM d) o CROSS JOIN LATERAL (
-         SELECT c.body::jsonb AS b FROM log_content c
-         WHERE c.seq = o.op AND c.path LIKE 'results/%/target' AND c.body IS NOT NULL OFFSET 0) x
-       WHERE x.b ->> 'outcome' = 'deleted'),
-     gone AS (
-       SELECT d.row_id AS id, max(d.op) AS op FROM d JOIN took ON took.id = d.row_id AND took.op = d.op
-       GROUP BY d.row_id)
-     SELECT id FROM gone WHERE NOT EXISTS (
-       SELECT 1 FROM log_events e WHERE e.target_table = $1 AND e.target_row = gone.id
-         AND e.type = 'write.base' AND e.seq > gone.op AND e.seq <= $3)`,
-    [table.id, ids, asOf] as never,
-  );
-  const deleted = new Set(r.rows.map((x) => x.id));
-  const rest = ids.filter((x) => !deleted.has(x));
-  if (rest.length === 0) return new Set();
-  const said = await tx.query<{ id: string }>(
-    `SELECT DISTINCT row_id AS id FROM ${physical(table).versions}
-     WHERE row_id = ANY($1) AND rec_from <= $2 AND (rec_to IS NULL OR rec_to > $2)`,
-    [rest, asOf] as never,
-  );
-  const out = new Set(said.rows.map((x) => x.id));
-  const unsaid = rest.filter((x) => !out.has(x));
-  if (unsaid.length === 0) return out;
-  const revokes = await tx.query<{
+  // Every existence item of their writes: a revoke, or one taken back (`restored`). With it, what
+  // the source table has of it now: nothing of one a deletion took.
+  const r = await tx.query<{
     id: string;
+    event: unknown;
+    op: unknown;
+    slot: string | null;
+    k: number;
+    body: string;
+    status: string | null;
     valid_from: string | null;
     valid_to: string | null;
-    reverted: string;
+    reverted: string | null;
   }>(
-    `SELECT row_id AS id, valid_from, valid_to, reverted FROM base_sources
-     WHERE row_id = ANY($1) AND field_id = 'existence' AND n = 0 AND status = 'applied'
-       AND event_seq <= $2`,
-    [unsaid, asOf] as never,
+    `SELECT e.target_row AS id, e.seq AS event, e.op, e.slot, x.k, x.body,
+       b.status, b.valid_from, b.valid_to, b.reverted
+     FROM log_events e
+     CROSS JOIN LATERAL (
+       SELECT CAST(substr(c.path, 11) AS integer) AS k, c.body FROM log_content c
+       WHERE c.seq = e.seq AND c.path LIKE 'existence/%' AND c.body IS NOT NULL OFFSET 0) x
+     LEFT JOIN base_sources b ON b.event_seq = e.seq AND b.row_id = e.target_row
+       AND b.field_id = 'existence' AND b.k = x.k AND b.n = 0
+     WHERE e.target_table = $1 AND e.target_row = ANY($2) AND e.type = 'write.base' AND e.op <= $3
+     ORDER BY e.seq`,
+    [table.id, ids, asOf ?? Number.MAX_SAFE_INTEGER] as never,
   );
-  for (const x of revokes.rows) {
-    const taken = (JSON.parse(x.reverted) as { op: number; valid: StoredInterval[] }[])
-      .filter((t) => t.op <= asOf)
-      .flatMap((t) => t.valid.map((v) => stored(v.from, v.to)));
-    if (minus(stored(x.valid_from, x.valid_to), unionOf(...taken)).length > 0) out.add(x.id);
-  }
+  const out = new Set<string>();
+  if (r.rows.length === 0) return out;
+  const events = [...new Set(r.rows.map((x) => Number(x.event)))];
+  // A deletion's replay can turn a revoke into one taken back, or back, and put it in effect or out.
+  const given = new Map(
+    (
+      await restatedIn(
+        tx,
+        false,
+        r.rows.find((x) => x.slot !== null)?.slot ?? null,
+        events,
+        asOf === undefined ? undefined : ((asOf + 1) as Seq),
+      )
+    )
+      .filter((x) => "existence" in x.body)
+      .map((x) => [`${x.body["event"]}/${x.body["existence"]}`, x.body]),
+  );
+  // As of a moment no deletion was confirmed or cancelled after, the source table has what the
+  // deletions left then; the later pages of a `query` are all so.
+  const since =
+    asOf !== undefined &&
+    (
+      await tx.query(
+        `SELECT 1 FROM log_events
+         WHERE type IN ('deletion.confirmed', 'deletion.cancelled') AND seq > $1 LIMIT 1`,
+        [asOf],
+      )
+    ).rows.length > 0;
+  const taken = since ? await takenAt(tx, table, ids, events, asOf) : undefined;
+  const items = r.rows.flatMap((x) => {
+    const key = `${Number(x.event)}/${x.k}`;
+    const own = JSON.parse(x.body) as Said;
+    const last = given.get(key) as Said | undefined;
+    const status = taken === undefined ? x.status : (last?.status ?? own.status);
+    if (status !== "applied" || taken?.listed.has(key) === true) return [];
+    const reverted = (
+      JSON.parse(x.reverted ?? "[]") as { op: number; valid: StoredInterval[] }[]
+    ).filter((t) => asOf === undefined || t.op <= asOf);
+    // Of one the source table has no more, what it covered is not kept: taken back, it is so whole.
+    const left =
+      x.reverted === null
+        ? taken?.reverted.has(Number(x.event)) === true
+          ? []
+          : [stored(null, null)]
+        : minus(
+            stored(x.valid_from, x.valid_to),
+            unionOf(...reverted.flatMap((t) => t.valid.map((v) => stored(v.from, v.to)))),
+          );
+    const restored = (last?.status === "dropped" ? own : (last ?? own)).restored === true;
+    return [{ id: x.id, restored, left }];
+  });
+  for (const x of items) if (!x.restored && x.left.length > 0) out.add(x.id);
   return out;
+}
+
+interface Said {
+  readonly status?: string;
+  readonly restored?: boolean;
+}
+
+/**
+ * Of the existence items of `events`, as of `asOf`: those a deletion in effect then lists
+ * (`<event>/<k>`), one cancelled only since among them; and the events whose revoke a write up to
+ * then took back.
+ */
+async function takenAt(
+  tx: ReadTx,
+  table: CompiledBaseTable,
+  ids: readonly string[],
+  events: readonly number[],
+  asOf: number,
+): Promise<{ readonly listed: ReadonlySet<string>; readonly reverted: ReadonlySet<number> }> {
+  const listed = await tx.query<{ event: unknown; path: string }>(
+    `SELECT q.p ->> 'seq' AS event, q.p ->> 'path' AS path
+     FROM deletions d JOIN log_content c ON c.seq = d.confirmed_seq AND c.path = 'positions'
+     CROSS JOIN LATERAL jsonb_array_elements(c.body::jsonb) q(p)
+     WHERE d.confirmed_seq <= $2 AND (q.p ->> 'seq')::bigint = ANY($1)
+       AND q.p ->> 'path' LIKE 'span/existence/%'
+       AND NOT (d.state = 'cancelled' AND EXISTS (
+         SELECT 1 FROM log_events x JOIN log_content y ON y.seq = x.seq AND y.path = 'target'
+         WHERE x.type = 'deletion.cancelled' AND x.seq <= $2 AND y.body::jsonb ->> 'deletion' = d.id))`,
+    [events, asOf] as never,
+  );
+  const reverts = await tx.query<{ body: string }>(
+    `SELECT c.body FROM log_events e JOIN log_content c ON c.seq = e.seq AND c.path = 'revert'
+     WHERE e.target_table = $1 AND e.target_row = ANY($2) AND e.type = 'write.base' AND e.op <= $3
+       AND c.body IS NOT NULL`,
+    [table.id, ids, asOf] as never,
+  );
+  return {
+    listed: new Set(
+      listed.rows.map((x) => `${Number(x.event)}/${x.path.slice("span/existence/".length)}`),
+    ),
+    reverted: new Set(
+      reverts.rows.flatMap((x) =>
+        (JSON.parse(x.body) as { items: { event: number; existence?: boolean }[] }).items
+          .filter((y) => y.existence === true)
+          .map((y) => y.event),
+      ),
+    ),
+  };
 }
 
 interface StoredInterval {

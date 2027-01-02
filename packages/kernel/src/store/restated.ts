@@ -32,7 +32,7 @@ export interface RestatedBlock {
  * deletions' restatements, not with the other slots'. A deletion restates only items of its own
  * slot's events, so no other is missed.
  */
-async function restatedIn(
+export async function restatedIn(
   tx: ReadTx,
   readable: boolean,
   slot: string | null,

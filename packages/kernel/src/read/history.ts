@@ -60,6 +60,7 @@ import { rowDetails } from "./detail.ts";
 import { rowEndGiven } from "./ends.ts";
 import { digest, limitOf, pageAfter, positionOf } from "./page.ts";
 import { bizPoint, kindOf, recordMoment, type TableKind, taskOf } from "./params.ts";
+import { asThen, compiledAt, PHYSICAL_NAME, svAsOf } from "./version-then.ts";
 
 export { taskOf };
 
@@ -566,26 +567,6 @@ async function versionAsOf(
   return x === undefined || x.v === null ? undefined : { op: Number(x.v), corrected: x.c === true };
 }
 
-/** The schema version of the slot after operation `s`. */
-async function svAsOf(tx: ReadTx, slot: string, s: number, current: number): Promise<number> {
-  // The version in effect after operation `s`: the last one switched to in an operation up to it
-  // (08 «State machine»: a version takes effect at its switch, not at its compilation; a confirmed draft
-  // is compiled in one operation and switched in a later one).
-  // Before the slot's first version took effect: its first version (04-contract `history` as_of: the
-  // answer says the sv of the time; there was none, and the rows are none either).
-  const r = await tx.query<{ sv: unknown }>(
-    `SELECT COALESCE(
-       (SELECT max(v.sv) FROM schema_versions v JOIN log_events e ON e.seq = v.switched_seq
-        WHERE v.slot_id = $1 AND e.op <= $2 AND v.state IN ('current', 'retired')),
-       (SELECT min(v.sv) FROM schema_versions v
-        WHERE v.slot_id = $1 AND v.switched_seq IS NOT NULL AND v.state IN ('current', 'retired'))
-     ) AS sv`,
-    [slot, s],
-  );
-  const sv = r.rows[0]?.sv;
-  return sv === null || sv === undefined ? current : Number(sv);
-}
-
 /**
  * The slot's name and the table as a version defines them, for reading and naming what was there
  * (05-time «The return contract»; 08 «The physical approach»: by that version's compiled definition, from its physical
@@ -608,24 +589,6 @@ export function namedAsOf(
   // A table that version has not: no row of it then, nothing to name otherwise.
   if (was === undefined || was.kind !== "base") return { slot: now.slot, table: now.table };
   return { slot: then.name, table: was };
-}
-
-/** A base table's physical name, as `baseTableDdl` makes it: checked before it goes into SQL. */
-const PHYSICAL_NAME = /^t_t[1-9][0-9]{0,8}_v[1-9][0-9]{0,8}$/;
-
-/** Version `sv` of the slot as it was compiled, from the log's content. */
-async function compiledAt(
-  tx: ReadTx,
-  slot: string,
-  sv: number,
-): Promise<CompiledSchema | undefined> {
-  const r = await tx.query<{ body: string | null }>(
-    `SELECT c.body FROM schema_versions v JOIN log_content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
-     WHERE v.slot_id = $1 AND v.sv = $2`,
-    [slot, sv],
-  );
-  const body = r.rows[0]?.body;
-  return body == null ? undefined : (JSON.parse(body) as CompiledSchema);
 }
 
 /** `namedAsOf` with version `sv`'s definition read from the log's content. */
@@ -651,11 +614,7 @@ async function shownAs(
   const tables = [...slot.tables, ...(then ? droppedOf(slot, then) : [])];
   // Whether a target was there is asked of its table as that version had it: one rebuilt since has
   // no cell of a field dropped since.
-  const targets = tables.map((x) => {
-    const was = then?.tables.find((y) => y.id === x.id);
-    return was?.kind === "base" && PHYSICAL_NAME.test(was.physical.table) ? was : x;
-  });
-  return { ...shown, tables, targets };
+  return { ...shown, tables, targets: asThen(tables, then) };
 }
 
 /** Whether the caller's range has the table, by its ID: one dropped since is judged as before. */

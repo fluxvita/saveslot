@@ -297,28 +297,18 @@ describe.each(KINDS)("%s table", (kind) => {
   );
 
   it(
-    "deleted, back by a write under a later definition, then revoked: `revoked`",
+    "deleted, back by a rebuild under a later definition, then revoked: `revoked`",
     async () => {
       const m = await made(kind);
       await later(m, "said note", {
         ...from(kind, "2026-10-10"),
         set: { amount: "3", ...(kind === "event" ? { on: "2026-10-02" } : {}) },
       });
-      const [{ ver }] = await read("budget", m.target);
       const d = await drop("said first");
       expect(await marked()).toEqual(DELETED);
       await draft(tables(kind, text("owner")));
       expect(await marked()).toEqual(DELETED);
-      await w("said again", [
-        {
-          table: "budget",
-          ...m.target,
-          ver,
-          intent: "update",
-          ...from(kind, "2026-10-20"),
-          set: { note: "tea" },
-        },
-      ]);
+      await draft(tables(kind, text("owner"), [text("more")]));
       expect((await read("budget", m.target)).length).toBeGreaterThan(0);
       expect(await marked()).toBeUndefined();
       // No revoke is confirmed on it while the deletion is pending.
@@ -389,7 +379,7 @@ describe.each(KINDS)("%s table", (kind) => {
 });
 
 it(
-  "a state entity revoked over a stretch, the rest of it deleted: `deleted`",
+  "a state entity revoked over a stretch, the rest of it deleted: `revoked`, as that revoke is in effect",
   async () => {
     const m = await made("state");
     await later(m, "said note", {
@@ -400,9 +390,9 @@ it(
     await revoke(m, { valid_from: "2026-10-05", valid_to: "2026-10-07" });
     expect(await marked()).toBeUndefined();
     const d = await drop("said first");
-    expect(await marked()).toEqual(DELETED);
+    expect(await marked()).toEqual(REVOKED);
     await end("executed", d.id);
-    expect(await marked()).toEqual(DELETED);
+    expect(await marked()).toEqual(REVOKED);
   },
   T,
 );
@@ -444,6 +434,141 @@ it.each(["state", "none"] as const)(
     // The table of now has no cell of the field it had then.
     expect((await markedAt(m, then))?.dangling_ref).toBeUndefined();
     expect(await marked()).toBeUndefined();
+  },
+  T,
+);
+
+describe("several deletions of one state entity", () => {
+  const ALL = { valid_from: "2026-10-01" };
+  /** The latest operation. */
+  const latest = async () => Number((await rows("SELECT max(op) AS op FROM log_events"))[0]?.op);
+  const both = async (m: Made, is: typeof REVOKED | undefined) => {
+    expect(await marked()).toEqual(is);
+    expect((await markedAt(m, await latest()))?.dangling_ref).toEqual(is);
+  };
+
+  it(
+    "all of them cancelled, a revoke in effect: `revoked`",
+    async () => {
+      const m = await made("state");
+      await revoke(m, ALL);
+      const ofRevoke = await drop("revoke it");
+      await both(m, undefined);
+      const ofWrite = await drop("said first");
+      await both(m, DELETED);
+      await end("cancelled", ofWrite.id);
+      await both(m, undefined);
+      await end("cancelled", ofRevoke.id);
+      await both(m, REVOKED);
+      await same();
+    },
+    T,
+  );
+
+  it(
+    "the same deletion and revoke in effect: the same mark, whatever came before",
+    async () => {
+      const m = await made("state");
+      await revoke(m, ALL);
+      const only = await drop("said first");
+      await both(m, REVOKED);
+      await end("cancelled", only.id);
+      // The other way round, with a deletion of the revoke in between.
+      const ofRevoke = await drop("revoke it");
+      const ofWrite = await drop("said first");
+      await both(m, DELETED);
+      await end("cancelled", ofRevoke.id);
+      await both(m, REVOKED);
+      await end("executed", ofWrite.id);
+      await both(m, REVOKED);
+    },
+    T,
+  );
+
+  it(
+    "deleted, cancelled, then revoked: `revoked`, as of the revoke's own operation too",
+    async () => {
+      const m = await made("state");
+      await end("cancelled", (await drop("said first")).id);
+      await revoke(m, ALL);
+      await both(m, REVOKED);
+    },
+    T,
+  );
+
+  it(
+    "an earlier moment keeps its mark when the revoke is deleted afterwards, or its deletion cancelled",
+    async () => {
+      const m = await made("state");
+      await revoke(m, ALL);
+      const ofWrite = await drop("said first");
+      const revoked = await latest();
+      const ofRevoke = await drop("revoke it");
+      const deleted = await latest();
+      const then = async () => {
+        expect((await markedAt(m, revoked)).dangling_ref).toEqual(REVOKED);
+        expect((await markedAt(m, deleted)).dangling_ref).toEqual(DELETED);
+      };
+      await then();
+      await end("cancelled", ofRevoke.id);
+      await then();
+      await both(m, REVOKED);
+      const again = await drop("revoke it");
+      await then();
+      await end("executed", ofWrite.id);
+      await then();
+      await end("executed", again.id);
+      // Inside the stretch the deletion of the revoke erased: not told any longer.
+      const at = await markedAt(m, revoked);
+      expect(at.dangling_ref).toBeUndefined();
+      expect(at.partially_deleted).toBe(true);
+    },
+    T,
+  );
+
+  it(
+    "a revoke taken back is none: `deleted` once the write is",
+    async () => {
+      const m = await made("state");
+      await revoke(m, ALL);
+      const op = await latest();
+      await w("undo it", [{ table: "budget", ...m.target, revert: { undo: op } }]);
+      await both(m, undefined);
+      await drop("said first");
+      await both(m, DELETED);
+    },
+    T,
+  );
+});
+
+it.each(KINDS)(
+  "%s table, rebuilt between two pages with every field replaced: a later page marks no target that is there",
+  async (kind) => {
+    await draft([budget([text("note")], kind), buys(kind)]);
+    for (const what of ["one", "two", "three"]) {
+      const a = (
+        await w(`said ${what}`, [
+          {
+            table: "budget",
+            intent: "insert",
+            ...from(kind, "2026-10-01"),
+            set: { note: what, ...(kind === "event" ? { on: "2026-10-01" } : {}) },
+          },
+        ])
+      ).ops[0].target;
+      await w(`bought ${what}`, [
+        { table: "buys", intent: "insert", set: { what, of: a.entity ?? a.row } },
+      ]);
+    }
+    const page = async (more: Op = {}): Promise<Any> =>
+      query(s.store, ctx(), { table: "buys", limit: 1, ...more } as never);
+    let at = await page();
+    await draft([{ ...budget([text("amount")], kind), drop_fields: ["note"] }, buys(kind)]);
+    for (let n = 0; n < 2; n++) {
+      at = await page({ position: at.next_position });
+      expect(at.rows).toHaveLength(1);
+      expect(at.rows[0].marks?.dangling_ref).toBeUndefined();
+    }
   },
   T,
 );
