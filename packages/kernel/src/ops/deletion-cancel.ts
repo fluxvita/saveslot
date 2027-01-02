@@ -56,7 +56,7 @@ import {
 } from "../judge/replay-deletion.ts";
 import { onlyCancelledGave } from "../judge/restate.ts";
 import type { NewEvent } from "../log/build.ts";
-import { type CallEffect, noteEffect } from "../log/effect.ts";
+import { type CallEffect, noteEffect, restoresAt } from "../log/effect.ts";
 import { appendOperation, continueOperation, readEvents, readTail } from "../log/log.ts";
 import { othersFirstUntil } from "../pending/cancellable-until.ts";
 import { type PendingDeletionRef, stillPending } from "../read/deletion-order.ts";
@@ -84,7 +84,14 @@ import type { ResolveReceipt } from "../write/resolve.ts";
 import { recordsAsGiven } from "../write/row-as-given.ts";
 import { crossingsOf, withFills } from "../write/switched.ts";
 import type { OpsContext } from "./context.ts";
-import { itemVerOf, premisesAffectedBy, verOf, versionsAt } from "./deletion.ts";
+import {
+  existingAt,
+  itemVerOf,
+  premisesAffectedBy,
+  verOut,
+  versionsAgain,
+  versionsAt,
+} from "./deletion.ts";
 import { type DerivedBehindListener, refreshDerivedAround } from "./deletion-derived.ts";
 import {
   type CancellationItemsOut,
@@ -107,6 +114,8 @@ export interface CancelledOut {
   readonly rows: readonly {
     readonly target: { readonly table: string; readonly row?: string; readonly entity?: string };
     readonly ver?: string;
+    /** In a replayed receipt: the version of then, or whether the row was there, is not known. */
+    readonly ver_unknown?: true;
     /** It was not there before, and not this deletion took it: see `cameBack`. */
     readonly came_back?: { readonly fields: readonly string[] };
   }[];
@@ -145,7 +154,7 @@ export interface CancelledOut {
 export type CancelReceipt = ResolveReceipt & {
   readonly cancelled: CancelledOut;
   /** A replayed receipt: what the log does not keep apart (`reverted`, `derived`) is not rebuilt. */
-  readonly omitted?: readonly ("lists" | "derived_values")[];
+  readonly omitted?: readonly ("lists" | "derived_values" | "deleted_content")[];
 };
 
 /** A deletion as the deletion table and its confirmation event say. */
@@ -1093,52 +1102,9 @@ const restoredOf = (rows: readonly CancelRow[]) =>
   ].sort();
 
 /**
- * Of `rows`, those that exist as of operation `seq`, by the version table's cells open then (its
- * `rec_from` at or before, its `rec_to` after or none): an entity where some field cell is not a
- * no-value one (05-time «Intervals without a value»: it has a value at some time); an event or timeless row likewise,
- * and not revoked (no open `existence` cell marked revoked). As of one operation, whatever comes
- * after it: the first receipt and a replayed one read the same.
- */
-async function existingAt(
-  tx: ReadTx,
-  slot: string,
-  rows: readonly { readonly table: string; readonly id: string; readonly isState: boolean }[],
-  seq: Seq,
-): Promise<Set<string>> {
-  const out = new Set<string>();
-  const versions = (await slotVersions(tx, slot)).map((v) => v.compiled);
-  const byTable = new Map<string, { ids: string[]; isState: boolean }>();
-  for (const r of rows) {
-    const x = byTable.get(r.table) ?? { ids: [], isState: r.isState };
-    x.ids.push(r.id);
-    byTable.set(r.table, x);
-  }
-  const open = "v.rec_from <= $2 AND (v.rec_to IS NULL OR v.rec_to > $2)";
-  for (const [tableId, x] of byTable) {
-    const t = lastTable(versions, tableId);
-    if (t === undefined || t.kind !== "base") continue;
-    const ver = `"${t.physical.table}__ver"`;
-    const r = await tx.query<{ row_id: string }>(
-      `SELECT DISTINCT v.row_id FROM ${ver} v
-       WHERE v.row_id = ANY($1) AND ${open} AND v.field_id <> 'existence' AND v.no_value IS NOT TRUE
-       ${
-         x.isState
-           ? ""
-           : `AND NOT EXISTS (SELECT 1 FROM ${ver} v2 WHERE v2.row_id = v.row_id
-               AND v2.field_id = 'existence' AND v2.revoked IS TRUE
-               AND v2.rec_from <= $2 AND (v2.rec_to IS NULL OR v2.rec_to > $2))`
-       }`,
-      [x.ids, seq] as never,
-    );
-    for (const y of r.rows) out.add(y.row_id);
-  }
-  return out;
-}
-
-/**
  * The rows a cancellation's event lists (`results/<k>/target`), each with its version after when
- * it exists after (04-contract-types `cancelled.rows`; `existingAt`). The same function for the
- * first receipt and a replayed one.
+ * it exists after (04-contract-types `cancelled.rows`; `existingAt`). `again`: for a receipt sent
+ * again, which has to tell a row that was not there from one it can no longer tell of.
  */
 async function rowsOf(
   tx: ReadTx,
@@ -1146,6 +1112,7 @@ async function rowsOf(
   seq: Seq,
   head: Readonly<Record<string, unknown>>,
   rc: number,
+  again: boolean,
 ): Promise<CancelledOut["rows"][number][]> {
   const named = await tableNaming(tx, slot, seq);
   const listed = Object.entries(head)
@@ -1154,23 +1121,30 @@ async function rowsOf(
       const v = b as Record<string, unknown>;
       const k = Number(p.split("/")[1]);
       const isState = typeof v["entity"] === "string";
-      return { k, table: v["table"] as string, id: (v["entity"] ?? v["row"]) as string, isState };
+      return {
+        k,
+        table: v["table"] as string,
+        id: (v["entity"] ?? v["row"]) as string,
+        isState,
+        outcome: v["outcome"] as string,
+      };
     })
     .sort((a, b) => a.k - b.k);
-  const existing = await existingAt(tx, slot, listed, seq);
-  const vers = await versionsAt(
-    tx,
-    slot,
-    listed.filter((x) => existing.has(x.id)).map((x) => ({ table: x.table, id: x.id })),
-    seq,
-  );
-  return listed.map((x) => {
-    const v = vers.get(x.id);
-    return {
-      target: { ...named(x.table), ...(x.isState ? { entity: x.id } : { row: x.id }) },
-      ...(existing.has(x.id) && v !== undefined ? { ver: verOf(v as Seq, rc) } : {}),
-    };
-  });
+  const vers = again ? await versionsAgain(tx, slot, listed, seq) : await versionsNow();
+  return listed.map((x) => ({
+    target: { ...named(x.table), ...(x.isState ? { entity: x.id } : { row: x.id }) },
+    ...verOut(vers.get(x.id), rc),
+  }));
+
+  async function versionsNow() {
+    const existing = await existingAt(tx, slot, listed, seq);
+    return versionsAt(
+      tx,
+      slot,
+      listed.filter((x) => existing.has(x.id)),
+      seq,
+    );
+  }
 }
 
 /**
@@ -1182,9 +1156,8 @@ async function rowsOf(
 async function replayedReceipt(
   tx: ReadTx,
   d: DeletionRow,
-  rc: number,
   now: Instant,
-): Promise<{ receipt: CancelReceipt; seq: Seq }> {
+): Promise<{ receipt: CancelReceipt; effect: CallEffect }> {
   const heads = await tx.query<{ seq: unknown }>(
     "SELECT seq FROM log_events WHERE type = 'deletion.cancelled' AND slot = $1 AND seq > $2 ORDER BY seq",
     [d.slot, d.confirmed],
@@ -1215,7 +1188,9 @@ async function replayedReceipt(
     ) as Record<string, unknown>,
   }));
   const head = events.find((e) => e.seq === seq)?.blocks ?? {};
-  const rows = await rowsOf(tx, d.slot, seq, head, rc);
+  // Its versions as the first receipt wrote them, whatever was restored or imported since.
+  const rc = await restoresAt(tx, seq);
+  const rows = await rowsOf(tx, d.slot, seq, head, rc, true);
   const restored = [
     ...new Set([
       ...((head["restored_items"] as string[] | undefined) ?? []),
@@ -1229,7 +1204,7 @@ async function replayedReceipt(
   const left = await stillPending(tx, { ...d, now });
   const premises = await premisesAffectedBy(tx, d.slot, seq, true);
   return {
-    seq,
+    effect: { effect: "replayed", seq, restores: rc },
     receipt: {
       id: d.id as never,
       type: "deletion" as never,
@@ -1249,7 +1224,11 @@ async function replayedReceipt(
         ...(premises !== undefined ? { premise_affected: premises } : {}),
       },
       replayed: true,
-      omitted: ["lists", "derived_values"],
+      omitted: [
+        "lists",
+        "derived_values",
+        ...(rows.some((x) => x.ver_unknown === true) ? (["deleted_content"] as const) : []),
+      ],
     },
   };
 }
@@ -1350,8 +1329,7 @@ export async function cancelDeletion(
       const rc = await restoreCount(tx);
       // 2. Cancelled already: the same decision, its receipt again.
       if (d.state === "cancelled") {
-        const r = await replayedReceipt(tx, d, rc, ctx.now);
-        return { receipt: r.receipt, effect: { effect: "replayed", seq: r.seq, restores: rc } };
+        return await replayedReceipt(tx, d, ctx.now);
       }
       // Past its grace period: executed, or due and not yet executed.
       if (d.state === "executed") {
@@ -1393,7 +1371,7 @@ export async function cancelDeletion(
         [...(own?.blocks ?? [])].flatMap(([p, b]) => (b.state === "present" ? [[p, b.value]] : [])),
       );
       const back = await cameBack(tx, plan);
-      const rows = (await rowsOf(tx, plan.slot, seq, head, rc)).map((x) => {
+      const rows = (await rowsOf(tx, plan.slot, seq, head, rc, false)).map((x) => {
         const fields = back.get((x.target.entity ?? x.target.row) as string);
         return fields === undefined ? x : { ...x, came_back: { fields } };
       });

@@ -473,10 +473,15 @@ export interface ResolveResultBase extends CommonResult {
   };
   /** deletion `cancel`. */
   cancelled?: {
-    /** `ver`: the row's new version; absent when it does not exist after the cancellation. */
+    /**
+     * `ver`: the row's new version; absent when it does not exist after the cancellation.
+     * `ver_unknown`, in a replayed receipt only: the version of then, or whether the row was
+     * there, is not known any more (`omitted`: `deleted_content`).
+     */
     rows: Array<{
       target: TargetRef;
       ver?: Ver;
+      ver_unknown?: true;
       /**
        * The row was not there before the cancellation and is after it, and it was another deletion
        * that took it: a required field was made optional since. `fields`: those with a value again.
