@@ -4,7 +4,7 @@
 import { readFileSync } from "node:fs";
 import type { Page } from "playwright";
 import { expect, it } from "vitest";
-import { getStrings } from "./i18n.ts";
+import { formatInstantShort, getStrings } from "./i18n.ts";
 import { ARTIFACTS } from "./mock/fixtures.ts";
 import { pictureFile, placed } from "./picture-places.ts";
 import { T, viewerOnMock } from "./viewer-on-mock.fixture.ts";
@@ -76,9 +76,24 @@ it("one that is on the picture already changes places, and what is not there cha
 
 it("the file's name has no character a file system refuses, and is never only a date", () => {
   const at = "2026-12-30T21:40:00Z";
-  expect(pictureFile('Runs: 2026/12 "all"?', at)).toBe("Runs 2026 12 all 2026-12-30.png");
-  expect(pictureFile("..\\..\u202e\u0000", at)).toBe("SaveSlot 2026-12-30.png");
-  expect(pictureFile("跑".repeat(60), at)).toBe(`${"跑".repeat(40)} 2026-12-30.png`);
+  expect(pictureFile('Runs: 2026/12 "all"?', at, "UTC")).toBe("Runs 2026 12 all 2026-12-30.png");
+  expect(pictureFile("..\\..\u202e\u0000", at, "UTC")).toBe("SaveSlot 2026-12-30.png");
+  expect(pictureFile("跑".repeat(60), at, "UTC")).toBe(`${"跑".repeat(40)} 2026-12-30.png`);
+});
+
+it("the file's day is the one the picture says, in the time zone of the data", () => {
+  const at = "2026-12-30T21:40:00Z";
+  for (const [zone, day] of [
+    ["Asia/Shanghai", 31],
+    ["UTC", 30],
+    ["America/New_York", 30],
+    ["Nowhere/Known", 30],
+  ] as const) {
+    expect(pictureFile("Runs", at, zone)).toBe(`Runs 2026-12-${day}.png`);
+    expect(formatInstantShort(at, "en", { includeYear: true, timeZone: zone })).toContain(
+      `Dec ${day}, 2026`,
+    );
+  }
 });
 
 it(

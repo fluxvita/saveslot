@@ -182,7 +182,7 @@ function Choices({
       if (canvas.current === null) made(null);
       else canvas.current.toBlob(made, "image/png");
     });
-  const file = pictureFile(title, evaluation.at);
+  const file = pictureFile(title, evaluation.at, evaluation.timezone);
   const save = async () => {
     try {
       const url = URL.createObjectURL(await png());
