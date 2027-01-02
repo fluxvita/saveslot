@@ -2108,7 +2108,8 @@ interface ResolveResultBase extends CommonResult {
   /** The cancel of a deletion. */
   cancelled?: {
     /** came_back: the row or entity is not there before the cancellation and is after it, and another deletion took it (a required field it lacks was made optional since); fields: those with a value again. Not given otherwise, nor on a replay (omitted: lists). */
-    rows: Array<{ target: TargetRef; ver?: Ver; came_back?: { fields: FieldName[] } }>;   // the new ver of the affected rows / entities; absent for one that does not exist after the cancellation
+    /** ver_unknown: only in a receipt sent again, the version of then, or whether it was there, is not known any more (omitted: deleted_content). */
+    rows: Array<{ target: TargetRef; ver?: Ver; ver_unknown?: true; came_back?: { fields: FieldName[] } }>;   // the new ver of the affected rows / entities; neither ver nor ver_unknown for one that does not exist after the cancellation
     reverted: Array<{ seq: Seq; target: TargetRef }>;                   // the writes returned to their original state
     restored: ItemId[];                                                 // the items that were restored
     kept_superseded: Array<{ item: ItemId; by: Seq }>;                  // the items that stay "superseded", and the writes that changed them
@@ -2127,7 +2128,7 @@ interface ResolveResultBase extends CommonResult {
     still_pending?: Array<{ deletion: ItemId; expires_at: Instant }>;
     premise_affected?: PremiseAffected;   // the undo changed or restored the value of a premise: the dependent rows newly flagged and whose flag was removed
   };
-  /** The parts omitted from the receipt, with values from the same set as WriteResult.omitted: it refers to the receipt of the triggered write (write); a deletion's cancel triggers no write, and it refers to cancelled (on a replay, lists is reverted and same_key, and derived_values is derived).
+  /** The parts omitted from the receipt, with values from the same set as WriteResult.omitted: it refers to the receipt of the triggered write (write); a deletion's cancel triggers no write, and it refers to cancelled (on a replay, lists is reverted and same_key, derived_values is derived, and deleted_content is the ver of rows[]).
    *  What cannot be rebuilt from the log on a replay, or the parts truncated when the receipt exceeds the result budget of the surface. The operation number, the target, the new ver and the generated item IDs are not truncated. */
   omitted?: WriteResult["omitted"];
 }
@@ -2364,9 +2365,11 @@ interface DeleteResult extends CommonResult {
   /** From totals to local_deferred: the preview content, recomputed from the state at confirmation. Every list the preview has is also in the receipt, with the same limits and _total as the preview (except rows, see below);
    *  rows additionally carries the new ver, and now_awaiting additionally carries the generated item. The rest is given by the receipt alone. */
   totals: { sources: number; rows: number; derived: number };
-  rows: Array<DeletionRowResult & { ver?: Ver }>;    // a row / entity that still exists carries the new ver. At most 200 entries, with rows_total given separately
+  /** ver_unknown: only in a receipt sent again, the version of then, or whether it was there, is not known any more (omitted: deleted_content). With neither ver nor this, it does not exist after the deletion. */
+  rows: Array<DeletionRowResult & { ver?: Ver; ver_unknown?: true }>;    // a row / entity that still exists carries the new ver. At most 200 entries, with rows_total given separately
   rows_total: number;
   now_effective: DeletionPreviewResult["now_effective"];
+  /** A receipt sent again may be without this, and without the impact of a now_awaiting[] entry (omitted: deleted_content): it is not given, which is neither 0 nor none. */
   now_effective_total: number;
   now_awaiting: Array<{ seq: Seq; target: TargetRef; item: { id: ItemId; item_ver: ItemVer }; impact: AwaitingImpact }>;
   now_awaiting_total: number;
@@ -2398,8 +2401,9 @@ interface DeleteResult extends CommonResult {
   replayed?: true;
   /** The receipt exceeds the surface's result budget: the deletion has taken effect, no error is raised, and the receipt is truncated with the truncation listed: rows (the per-row result details), derived (the last entries of the derived values),
    *  lists (the last entries of the other lists), premise_affected (premise_affected.rows). When rows is truncated, each row keeps only its target, its result, absent_before and its new ver (a replayed receipt has absent_before for entities only): the deletion ID, the operation number, the target, the new ver and the generated item ID are not truncated.
-   *  replayed: what cannot be rebuilt from the log, derived_values (the derived values before and after; see derived_total); reverted_to and gaps_closed of the per-row results (as rows); history_erased with its total and tables (as lists). */
-  omitted?: Array<"rows" | "derived" | "derived_values" | "lists" | "premise_affected">;
+   *  replayed: what cannot be rebuilt from the log, derived_values (the derived values before and after; see derived_total); reverted_to and gaps_closed of the per-row results (as rows); now_effective (only its total is given), now_removes_others, now_overridden, group_keys_cleared, and history_erased with its total and tables (as lists);
+   *    what a deletion has taken since (deleted_content: the impact of now_awaiting[], now_effective_total, the ver of rows[]; 04-contract section 14). */
+  omitted?: Array<"rows" | "derived" | "derived_values" | "lists" | "premise_affected" | "deleted_content">;
   reextract?: Array<{ target: TargetRef; fields: FieldName[]; job: JobId }>;   // @later
   cleared?: Array<{ target: TargetRef; fields: FieldName[] }>;                 // @later
 }

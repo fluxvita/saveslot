@@ -2110,7 +2110,8 @@ interface ResolveResultBase extends CommonResult {
   /** deletion 的 cancel。 */
   cancelled?: {
     /** came_back：这一行 / 实体取消前不在、取消后在，而带走它的是另一次删除（它缺的必填字段后来改成了可选）；fields 是重新有值的字段。其他情形不给，重发得到的回执也不给（omitted：lists）。 */
-    rows: Array<{ target: TargetRef; ver?: Ver; came_back?: { fields: FieldName[] } }>;   // 受影响行 / 实体的新 ver；撤回后不存在的不给
+    /** ver_unknown：只在重发得到的回执里，认不出当时的版本，或当时在不在（omitted：deleted_content）。 */
+    rows: Array<{ target: TargetRef; ver?: Ver; ver_unknown?: true; came_back?: { fields: FieldName[] } }>;   // 受影响行 / 实体的新 ver；撤回后不存在的，ver 与 ver_unknown 都不给
     reverted: Array<{ seq: Seq; target: TargetRef }>;                   // 退回原状态的写入
     restored: ItemId[];                                                 // 恢复的事项
     kept_superseded: Array<{ item: ItemId; by: Seq }>;                  // 保持"已被取代"的事项及改过它的写入
@@ -2129,7 +2130,7 @@ interface ResolveResultBase extends CommonResult {
     still_pending?: Array<{ deletion: ItemId; expires_at: Instant }>;
     premise_affected?: PremiseAffected;   // 撤回让前提的值变了或恢复了：新带上与撤掉标记的依赖行
   };
-  /** 回执里省略的部分，取值与 WriteResult.omitted 同一集合：指的是触发的写入（write）的回执；deletion 的 cancel 没有触发的写入，指的是 cancelled（重放时 lists 指 reverted 与 same_key，derived_values 指 derived）。
+  /** 回执里省略的部分，取值与 WriteResult.omitted 同一集合：指的是触发的写入（write）的回执；deletion 的 cancel 没有触发的写入，指的是 cancelled（重放时 lists 指 reverted 与 same_key，derived_values 指 derived，deleted_content 指 rows[] 的 ver）。
    *  重放时按日志重建不出的部分，或回执超出外化面的结果预算时截短的部分。操作号、目标、新 ver、生成的事项 ID 不截。 */
   omitted?: WriteResult["omitted"];
 }
@@ -2367,9 +2368,11 @@ interface DeleteResult extends CommonResult {
   /** 从 totals 到 local_deferred：按确认时的状态重算的预览内容。预览里有的列表回执里都有，上限与 _total 同预览（rows 除外，见下）；
    *  rows 另带新 ver，now_awaiting 另带生成的事项。其余是回执另给的。 */
   totals: { sources: number; rows: number; derived: number };
-  rows: Array<DeletionRowResult & { ver?: Ver }>;    // 仍存在的行 / 实体带新 ver。最多 200 条，另给 rows_total
+  /** ver_unknown：只在重发得到的回执里，认不出当时的版本，或当时在不在（omitted：deleted_content）。没有 ver 也没有它，才是删除之后不存在。 */
+  rows: Array<DeletionRowResult & { ver?: Ver; ver_unknown?: true }>;    // 仍存在的行 / 实体带新 ver。最多 200 条，另给 rows_total
   rows_total: number;
   now_effective: DeletionPreviewResult["now_effective"];
+  /** 重发得到的回执里，这一项与 now_awaiting[] 的 impact 可能没有（omitted：deleted_content）：是没有给出，不是 0 或没有。 */
   now_effective_total: number;
   now_awaiting: Array<{ seq: Seq; target: TargetRef; item: { id: ItemId; item_ver: ItemVer }; impact: AwaitingImpact }>;
   now_awaiting_total: number;
@@ -2401,8 +2404,9 @@ interface DeleteResult extends CommonResult {
   replayed?: true;
   /** 回执超出外化面的结果预算：删除已生效，不报错，截短并列明——rows（逐行结果的明细）、derived（派生值的后几条）、
    *  lists（其余各列表的后几条）、premise_affected（premise_affected.rows）。rows 截短时每行只留目标、result、absent_before 与新 ver（重发得到的回执只对实体有 absent_before）：删除 ID、操作号、目标、新 ver、生成的事项 ID 不截。
-   *  replayed：按日志重建不出的——derived_values（派生值的改前改后值，见 derived_total）；逐行结果里的 reverted_to、gaps_closed（记作 rows）；history_erased 连同它的总数与逐表行数（记作 lists）。 */
-  omitted?: Array<"rows" | "derived" | "derived_values" | "lists" | "premise_affected">;
+   *  replayed：按日志重建不出的——derived_values（派生值的改前改后值，见 derived_total）；逐行结果里的 reverted_to、gaps_closed（记作 rows）；now_effective（只给总数）、now_removes_others、now_overridden、group_keys_cleared，与 history_erased 连同它的总数与逐表行数（记作 lists）；
+   *    此后的删除拿走的内容（deleted_content：now_awaiting[] 的 impact、now_effective_total、rows[] 的 ver，见 04-contract 第 14 节）。 */
+  omitted?: Array<"rows" | "derived" | "derived_values" | "lists" | "premise_affected" | "deleted_content">;
   reextract?: Array<{ target: TargetRef; fields: FieldName[]; job: JobId }>;   // @later
   cleared?: Array<{ target: TargetRef; fields: FieldName[] }>;                 // @later
 }

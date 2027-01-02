@@ -294,14 +294,20 @@ export interface DeleteResult extends CommonResult {
   seq: Seq;
   kind: "privacy";
   totals: { sources: number; rows: number; derived: number };
-  rows: Array<DeletionRowResult & { ver?: Ver }>;
+  /**
+   * `ver`: absent when the row does not exist after the deletion. `ver_unknown`, in a replayed
+   * receipt only: the version of then, or whether the row was there, is not known any more.
+   */
+  rows: Array<DeletionRowResult & { ver?: Ver; ver_unknown?: true }>;
   rows_total: number;
   now_effective: NowEffective[];
+  /** A replayed receipt may be without it (`omitted`: `deleted_content`): not known, not none. */
   now_effective_total: number;
   now_awaiting: Array<{
     seq: Seq;
     target: TargetRef;
     item: { id: ItemId; item_ver: ItemVer };
+    /** As `now_effective_total`: absent in a replayed receipt when a deletion took part of it. */
     impact: AwaitingImpact;
   }>;
   now_awaiting_total: number;
@@ -327,7 +333,10 @@ export interface DeleteResult extends CommonResult {
   states: DeletionState[];
   retained_metadata: Array<(typeof RETAINED_METADATA)[number]>;
   replayed?: true;
-  omitted?: Array<"rows" | "derived" | "derived_values" | "lists" | "premise_affected">;
+  /** `deleted_content`, in a replayed receipt: what a deletion took since is left out. */
+  omitted?: Array<
+    "rows" | "derived" | "derived_values" | "lists" | "premise_affected" | "deleted_content"
+  >;
 }
 
 /** 04-contract-types §5.4 `SlotDeleteResult`: the receipt of a whole slot's deletion. */
