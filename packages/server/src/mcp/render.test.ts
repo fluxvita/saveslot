@@ -2741,6 +2741,62 @@ describe("a deletion item's detail over MCP (05 §6 `pending_show`, #1136 D1)", 
     }
   });
 
+  it("a receipt sent again once the grace period ended: said so, carried out or not yet, and no way to cancel", () => {
+    const due = DEL.receipt.deletion.expires_at;
+    const since = "2026-11-11T09:12:30Z";
+    const again = (store: object) =>
+      renderStrict("deletion_apply", {
+        ...DEL.receipt,
+        replayed: true,
+        states: [{ place: "store", since, ...store }],
+      });
+    const late = again({ state: "logically_deleted", due, overdue: true });
+    expect(late).toContain(
+      `its grace period ended ${due}: it can no longer be cancelled; not carried out yet, and it will be tried again`,
+    );
+    const done = again({ state: "physically_deleted", since: due });
+    expect(done).toContain(
+      `its grace period ended ${due}: it can no longer be cancelled; it was carried out`,
+    );
+    for (const text of [late, done]) {
+      expect(text).not.toContain("can be cancelled until");
+      expect(text).not.toContain("pending_resolve");
+      expect(text).not.toContain("cancel first, then write");
+    }
+    expect(again({ state: "logically_deleted", due })).toContain(`can be cancelled until ${due}`);
+  });
+
+  it("a receipt sent again once the deletion was cancelled: said so, and no way to cancel", () => {
+    const text = renderStrict("deletion_apply", { ...DEL.receipt, replayed: true, states: [] });
+    expect(text).toContain(
+      "it was cancelled since, and deletes nothing: what follows is as it was at the confirmation",
+    );
+    expect(text).not.toContain("may have been cancelled");
+    expect(text).not.toContain("can be cancelled until");
+    expect(text).not.toContain("pending_resolve");
+    expect(text).not.toContain("cancel first, then write");
+  });
+
+  it("a source whose deletion is overdue: its grace period ended, never until when it can be cancelled", () => {
+    const { "sources-get": get } = JSON.parse(
+      readFileSync(new URL("./reads.samples.json", import.meta.url), "utf8"),
+    ) as { "sources-get": { result: R } };
+    const { text: _, produced: __, produced_total: ___, ...rest } = get.result;
+    const deletion = {
+      state: "pending",
+      item: `pi_${"B".repeat(16)}`,
+      expires_at: "2026-11-11T08:00:00.000Z",
+    };
+    const text = renderStrict("source_get", { ...rest, deletion: { ...deletion, overdue: true } });
+    expect(text).toContain(
+      `pending deletion (${deletion.item}, overdue: its grace period ended 2026-11-11T08:00:00.000Z, not carried out yet; it will be tried again)`,
+    );
+    expect(text).not.toContain("can be cancelled");
+    expect(renderStrict("source_get", { ...rest, deletion })).toContain(
+      "can be cancelled until 2026-11-11T08:00:00.000Z",
+    );
+  });
+
   it("the deletions to cancel before it: which, when each is due, and what may happen otherwise; nothing without them", () => {
     const more = {
       decisions: ["cancel"],

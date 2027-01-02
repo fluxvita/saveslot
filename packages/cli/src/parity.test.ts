@@ -238,6 +238,24 @@ const DERIVED: Readonly<Record<string, Derived & { cli: (r: never) => Line[] }>>
     };
     return { tool: "source_find", result: s.result, cli: sourcesList };
   })(),
+  // One source, its deletion past its grace period and not carried out yet.
+  source_overdue: (() => {
+    const s = structuredClone(READS["sources-get"]) as Derived;
+    const { text: _, produced: __, produced_total: ___, ...rest } = s.result;
+    return {
+      tool: "source_get",
+      result: {
+        ...rest,
+        deletion: {
+          state: "pending",
+          item: "pi_4KWKRM296X61WJ8V",
+          expires_at: "2026-11-20T08:00:00.000Z",
+          overdue: true,
+        },
+      },
+      cli: sourceDetail,
+    };
+  })(),
   // A read with a row a deletion left a value out of (04-contract `partially_deleted`): the field
   // the first row gives and the second does not is `(deleted)` on both sides.
   query_value_left_out: (() => {

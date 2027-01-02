@@ -1510,7 +1510,9 @@ function cancelSooner(x: R, indent: Part[] = []): Line[] {
 function deletionOf(d: unknown): Part[] | undefined {
   if (!isObj(d)) return undefined;
   if (d["state"] === "pending")
-    return t`pending deletion (${idOf(d["item"])}, ${cancelWhen(d, d["expires_at"])})`;
+    return d["overdue"] === true
+      ? t`pending deletion (${idOf(d["item"])}, overdue: its grace period ended ${timeOf(d["expires_at"])}, not carried out yet; it will be tried again)`
+      : t`pending deletion (${idOf(d["item"])}, ${cancelWhen(d, d["expires_at"])})`;
   const why = said(REMOVED_WHY, d["reason"]);
   return t`deleted (${timeOf(d["at"])}${why !== undefined ? t`, ${why}` : d["reason"] !== undefined ? t`, ${untrusted(String(d["reason"]))}` : []})`;
 }
@@ -4757,20 +4759,34 @@ function deleteReceipt(r: R, now: Date): Line[] {
   need(isObj(r["deletion"]));
   const d = obj(r["deletion"]);
   const out: Line[] = [];
+  // Sent again once it was cancelled: no place is listed (04-contract-types `DeletionState`).
+  const cancelled =
+    r["replayed"] === true && Array.isArray(r["states"]) && r["states"].length === 0;
   if (r["replayed"] === true) {
-    // Rebuilt as it was at confirmation (04-contract «delete»): it does not say what became of
-    // the deletion since.
+    // Rebuilt as it was at confirmation (04-contract «delete»), but for its states.
     out.push(
-      t`This is the receipt of the same deletion confirmed earlier, as it was given then; nothing new was done. It may have been cancelled since: pending_show with ${idOf(d["id"])} shows where it stands.`,
+      t`This is the receipt of the same deletion confirmed earlier, as it was given then; nothing new was done.${cancelled ? [] : t` It may have been cancelled since: pending_show with ${idOf(d["id"])} shows where it stands.`}`,
     );
   }
   // The way to cancel it, as the receipt gives it (04-contract-types `cancel_with`): a resolve.
   const w = obj(d["cancel_with"]);
   need(w["op"] === "resolve" && w["decision"] === "cancel");
+  // Sent again past its grace period: by the state of the store, carried out or overdue.
+  const store = arr(r["states"])
+    .map(obj)
+    .find((x) => x["place"] === "store");
+  const done = store?.["state"] === "physically_deleted";
+  const over = r["replayed"] === true && (done || store?.["overdue"] === true);
+  const no = cancelled || over || isObj(d["uncancellable"]);
+  const when = cancelled
+    ? t`it was cancelled since, and deletes nothing: what follows is as it was at the confirmation`
+    : over
+      ? t`its grace period ended ${timeOf(d["expires_at"])}: it can no longer be cancelled; ${done ? t`it was carried out` : t`not carried out yet, and it will be tried again`}`
+      : t`it ${cancelWhen(d, d["expires_at"])}`;
   out.push(
-    t`Deletion confirmed · ${idOf(d["id"])} (version ${idOf(d["item_ver"])}) · ${op(r["seq"])} · it ${cancelWhen(d, d["expires_at"])}${isObj(d["uncancellable"]) ? [] : t`: pending_resolve ${idOf(w["id"])} cancel`}`,
-    ...cancelSooner(d),
-    ...(isObj(d["uncancellable"]) ? [] : [CANCEL_BEFORE_WRITING]),
+    t`Deletion confirmed · ${idOf(d["id"])} (version ${idOf(d["item_ver"])}) · ${op(r["seq"])} · ${when}${no ? [] : t`: pending_resolve ${idOf(w["id"])} cancel`}`,
+    ...(cancelled || over ? [] : cancelSooner(d)),
+    ...(no ? [] : [CANCEL_BEFORE_WRITING]),
   );
   const totals = obj(r["totals"]);
   const rowsN = int(totals["rows"]) ?? 0;

@@ -1433,7 +1433,7 @@ export async function confirmDeletion(
           true,
           [],
           [],
-          await cancelLimit(tx, was.id),
+          await cancelLimit(tx, was.id, ctx.now),
         );
         return {
           receipt: {
@@ -1557,7 +1557,7 @@ export async function confirmDeletion(
             plan.schema,
             (await readSlots(tx)).find((x) => x.slot === plan.slot)?.name ?? plan.slot,
           ),
-          await cancelLimit(tx, id),
+          await cancelLimit(tx, id, ctx.now),
         ),
         registered: { id, seq, dueAt, positions: plan.positions, sources: plan.sources, ids },
         effect: { effect: "appended", seq, restores: rc },

@@ -6,6 +6,7 @@ import { cancelLimits } from "@fluxvita/saveslot-kernel/testing";
 import { expect, it } from "vitest";
 import {
   type Any,
+  ctx,
   remove,
   requests,
   row,
@@ -58,6 +59,7 @@ it("scans neither the log's events nor its content", async () => {
         },
       } as never,
       [one, two],
+      ctx().now,
     ),
   );
   expect([...limits.keys()]).toEqual([two]);

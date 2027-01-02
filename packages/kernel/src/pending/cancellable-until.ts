@@ -146,14 +146,15 @@ export async function limitByOthers(
   return by === undefined ? {} : { cancellable_until: until, cancellable_until_by: by };
 }
 
-/** What limits cancelling the deletion `id` (`cancelLimits`). */
-export async function cancelLimit(tx: ReadTx, id: string): Promise<CancelLimit> {
-  return (await cancelLimits(tx, [id])).get(id) ?? {};
+/** What limits cancelling the deletion `id` at `now` (`cancelLimits`). */
+export async function cancelLimit(tx: ReadTx, id: string, now: string): Promise<CancelLimit> {
+  return (await cancelLimits(tx, [id], now)).get(id) ?? {};
 }
 
 /**
  * What limits cancelling each of the deletions `ids`, as things stand, read at once for all: nothing
- * (left out, or empty) for one that is not pending, or where only its own grace period does. Told as the
+ * (left out, or empty) for one that is not pending or whose own grace period is over at `now`, carried
+ * out or not yet, and where only its own grace period does. Told as the
  * cancellation refuses (write/deletion-row.ts `rowInputs`): a deletion carried out on one of its
  * rows, or an operation on one, since it was confirmed. What was there before needs no look: its
  * confirmation would have been refused.
@@ -161,6 +162,7 @@ export async function cancelLimit(tx: ReadTx, id: string): Promise<CancelLimit> 
 export async function cancelLimits(
   tx: ReadTx,
   ids: readonly string[],
+  now: string,
 ): Promise<ReadonlyMap<string, CancelLimit>> {
   const out = new Map<string, CancelLimit>();
   if (ids.length === 0) return out;
@@ -174,7 +176,7 @@ export async function cancelLimits(
     .map((x) => ({ id: x.id, due: x.due_at as Instant, seq: Number(x.seq) as Seq }))
     .sort((a, b) => Date.parse(a.due) - Date.parse(b.due));
   const wanted = new Set(ids);
-  const asked = pending.filter((x) => wanted.has(x.id));
+  const asked = pending.filter((x) => wanted.has(x.id) && Date.parse(now) < Date.parse(x.due));
   if (asked.length === 0) return out;
   const touched = await rowsTouchedByEach(
     tx,

@@ -522,6 +522,42 @@ describe("the receipt's text (06 §5.3)", () => {
     }
   });
 
+  it("sent again once its grace period ended: said so, carried out or not yet, and no command to cancel", () => {
+    const due = "2026-11-12T13:05:00.000Z";
+    const since = "2026-11-11T13:05:00.000Z";
+    const again = (store: object) => {
+      const states = [{ place: "store", since, ...store }];
+      return render(deleteReceipt(receipt({ replayed: true, states }) as never), terminal);
+    };
+    const late = again({ state: "logically_deleted", due, overdue: true });
+    expect(late).toContain(
+      `Its grace period ended at ${due}: it can no longer be cancelled; not carried out yet`,
+    );
+    const done = again({ state: "physically_deleted", since: due });
+    expect(done).toContain(
+      `Its grace period ended at ${due}: it can no longer be cancelled; it was carried out`,
+    );
+    for (const text of [late, done]) {
+      expect(text).not.toContain("can be cancelled until");
+      expect(text).not.toContain("saveslot deletion cancel");
+      expect(text).not.toContain(TEXTS.cancelBeforeWriting);
+    }
+    expect(again({ state: "logically_deleted", due })).toContain(
+      `It can be cancelled until ${due}`,
+    );
+  });
+
+  it("sent again once it was cancelled: said so, and no command to cancel", () => {
+    const text = render(deleteReceipt(receipt({ replayed: true, states: [] }) as never), terminal);
+    expect(text.split("\n").slice(1, 3)).toEqual([
+      `Deleted: ${DELETION} (#42)`,
+      "It was cancelled since, and deletes nothing. What follows is as it was at the confirmation",
+    ]);
+    expect(text).not.toContain("can be cancelled until");
+    expect(text).not.toContain("saveslot deletion cancel");
+    expect(text).not.toContain(TEXTS.cancelBeforeWriting);
+  });
+
   it("the deletion, when its grace period ends, how to cancel it, the totals, each row with its ver", () => {
     const r = receipt({
       rows: [

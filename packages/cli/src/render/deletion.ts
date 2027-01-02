@@ -532,18 +532,34 @@ export function deleteReceipt(d: DeleteResult): Line[] {
   if (r["replayed"] === true) {
     out.push(t`This deletion was confirmed already: its receipt again; nothing new was done`);
   }
-  out.push(
-    t`Deleted: ${idOf(del["id"])} (${op(r["seq"])}) · its grace period ends ${time(String(del["expires_at"] ?? ""))}`,
-  );
-  out.push(
-    ...(isObj(del["uncancellable"])
-      ? [t`It ${cancelWhen(del, del["expires_at"])}`]
-      : [
-          t`It ${cancelWhen(del, del["expires_at"])}: saveslot deletion cancel ${idOf(del["id"])}`,
-          ...cancelSooner(del),
-          [words(TEXTS.cancelBeforeWriting)],
-        ]),
-  );
+  // Sent again, what became of it since, by its states: none once cancelled (04-contract-types
+  // `DeletionState`); past its grace period, the store's, carried out or overdue.
+  const store = arr(r["states"])
+    .map(obj)
+    .find((x) => x["place"] === "store");
+  const done = store?.["state"] === "physically_deleted";
+  const due = time(String(del["expires_at"] ?? ""));
+  if (r["replayed"] === true && Array.isArray(r["states"]) && r["states"].length === 0)
+    out.push(
+      t`Deleted: ${idOf(del["id"])} (${op(r["seq"])})`,
+      t`It was cancelled since, and deletes nothing. What follows is as it was at the confirmation`,
+    );
+  else if (r["replayed"] === true && (done || store?.["overdue"] === true))
+    out.push(
+      t`Deleted: ${idOf(del["id"])} (${op(r["seq"])})`,
+      t`Its grace period ended at ${due}: it can no longer be cancelled; ${done ? t`it was carried out` : t`not carried out yet`}`,
+    );
+  else
+    out.push(
+      t`Deleted: ${idOf(del["id"])} (${op(r["seq"])}) · its grace period ends ${due}`,
+      ...(isObj(del["uncancellable"])
+        ? [t`It ${cancelWhen(del, del["expires_at"])}`]
+        : [
+            t`It ${cancelWhen(del, del["expires_at"])}: saveslot deletion cancel ${idOf(del["id"])}`,
+            ...cancelSooner(del),
+            [words(TEXTS.cancelBeforeWriting)],
+          ]),
+    );
   out.push(
     t`Deleted ${sources(totalOf(r, "sources"))}; ${rowCount(totalOf(r, "rows"))} affected; ${derived(totalOf(r, "derived"))} recomputed`,
   );

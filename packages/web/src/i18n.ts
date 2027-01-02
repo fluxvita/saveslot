@@ -315,6 +315,7 @@ export interface ViewerStrings extends UiStrings {
   sourceNoProduced: string;
   sourceDeletionPending: (until: string) => string;
   sourceDeletionUncancellable: (erasedAt: string) => string;
+  sourceDeletionOverdue: (endedAt: string) => string;
   sourceDeletionRemoved: (at: string, reason: string) => string;
   sourceViewPendingItem: string;
   sourceNotFound: string;
@@ -920,6 +921,8 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     sourceDeletionPending: (until) => `等待删除，内容已隐藏。${until} 前还可以撤回。`,
     sourceDeletionUncancellable: (at) =>
       `等待删除，内容已隐藏，已经不能撤回。内容将在 ${at} 抹除。`,
+    sourceDeletionOverdue: (at) =>
+      `等待删除，内容已隐藏。撤回期限已在 ${at} 结束，不能再撤回；内容还没有抹除。`,
     sourceDeletionRemoved: (at, reason) => `已于 ${at} 删除（原因：${reason}）。`,
     sourceViewPendingItem: "查看待处理事项",
     sourceNotFound: "找不到该源数据，或当前会话无法查看。",
@@ -1611,6 +1614,8 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
       `Deletion pending; content withheld. It can be cancelled until ${until}.`,
     sourceDeletionUncancellable: (at) =>
       `Deletion pending; content withheld. It can no longer be cancelled, and the content is erased at ${at}.`,
+    sourceDeletionOverdue: (at) =>
+      `Deletion pending; content withheld. Its grace period ended at ${at} and it can no longer be cancelled; the content is not erased yet.`,
     sourceDeletionRemoved: (at, reason) => `Removed at ${at} (reason: ${reason}).`,
     sourceViewPendingItem: "Open pending item",
     sourceNotFound: "Source not found, or not available in this session.",

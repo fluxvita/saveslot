@@ -29,7 +29,9 @@ function deletionOf(d: unknown): Part[] | undefined {
   if (!isObj(d)) return undefined;
   const x = obj(d);
   if (x["state"] === "pending")
-    return t`pending deletion (${idOf(x["item"])}, ${cancelWhen(x, x["expires_at"])})`;
+    return x["overdue"] === true
+      ? t`pending deletion (${idOf(x["item"])}, its grace period ended ${time(String(x["expires_at"] ?? ""))}; not carried out yet)`
+      : t`pending deletion (${idOf(x["item"])}, ${cancelWhen(x, x["expires_at"])})`;
   const reason = x["reason"];
   const why =
     typeof reason === "string" && Object.hasOwn(REMOVED_WHY, reason)
