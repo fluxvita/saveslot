@@ -160,7 +160,7 @@ Server mode only. The rules are in [`../12-artifacts/06-sharing.md`](../12-artif
 1. **Adding a person**: a field for an email address and "Add". Below it, who the other person will see as the sharer (`shown_as`; when absent, "A SaveSlot user"), and "See what they will see" (`artifact.share_preview`). In a deployment that cannot add people by address (`can_add` is `false`), the reason stands here and there is no field, so that nobody learns it only after filling one in. With `verified_email_expired`, the page signs in again before anything is typed ([`02-sessions.md`](02-sessions.md) §2.3).
 2. **Who can see it now**: the owner first, then one line for each person: the address added, the account name too for one who opened it, the date added, and "Remove". One not opened yet is marked; one that expired says that it can no longer be opened and can be added again; a paused one says that it cannot be seen now.
 3. **Who can open it**, one of two: only the people added; anyone with the link.
-4. **Copy link**. Under "More", "Reset the link".
+4. **Copy link**, and **Save as a picture** (below). Under "More", "Reset the link".
 
 When it opens it calls `artifact.shares`, and `artifact.link` when there is no link yet; when there is one that cannot be computed (`link_lost`), it says that the link has to be reset before it can be copied; when they cannot be read it says so, does not take it as none, and nothing can be sent.
 
@@ -184,6 +184,16 @@ When it opens it calls `artifact.shares`, and `artifact.link` when there is no l
 `restored` and `account_unknown` can be used by nobody any more: in the dialog each says what happened to it, and its button is "Take off the list", not "Remove".
 
 **The dialog that deletes an Artifact** says with how many accounts it is being shared and whether it is public, and that others no longer see it after the deletion; when that cannot be read, it says that whether it is being shared could not be found out.
+
+### Saving it as a picture
+
+What a picture has, and its layouts, are in [`../12-artifacts/06-sharing.md`](../12-artifacts/06-sharing.md) §10. It is opened from the sharing dialog, in local mode from the head of the Artifact's page, and only on the owner's own page.
+
+- **The preview is the picture**: what is saved, copied or sent is what is drawn there, from the evaluation the page shows. It begins upright, in the colors of the page, with the first numbers and charts of the page.
+- **What can be chosen**: the layout, where there is more than one; upright or wide; light or dark. Each number and each chart on it is a button that lists the others of the page; one chosen is on the picture at once, and one that is on it already changes places. A choice stays when the layout, the shape or the colors change. A place with nothing else to hold is no button.
+- **The code**: it has one only while the public link is in force; the dialog says whether it has one. When something was chosen on the page (a parameter), it says that the link opens the page without it.
+- **Taking it away**: saving as a PNG file named after the title and the day of the data; copying, where the browser can; on a touch screen, sending it with the system's own sheet. When one of these fails it says so. The dialog says that a picture that has been sent cannot be taken back.
+- **A page with no number or chart a picture can have** says so, and there is nothing to save.
 
 ### Shared with me
 

@@ -983,6 +983,13 @@ textarea {
   overflow: hidden;
 }
 
+/* In the dark the page behind is as dark as the dialog: a line is its edge. */
+[data-theme="dark"] .wv-modal {
+  box-shadow:
+    0 0 0 1px var(--ssui-line-3),
+    0 20px 54px rgba(0, 0, 0, 0.24);
+}
+
 .wv-drawer-head {
   padding: 20px 24px;
   border-bottom: 1px solid var(--ssui-line-2);

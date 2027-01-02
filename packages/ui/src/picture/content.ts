@@ -241,6 +241,12 @@ export function layoutsFor(
   return out;
 }
 
+/** The charts in the order in which a picture takes them: those with too many series for a small one come last. */
+export const smallFirst = (charts: readonly PictureChart[]): PictureChart[] => [
+  ...charts.filter((c) => c.block.y.length <= MANY_SERIES),
+  ...charts.filter((c) => c.block.y.length > MANY_SERIES),
+];
+
 /** The one a picture begins with. Never "against last year": whether adding up makes sense, a person knows. */
 export function firstLayout(
   numbers: readonly PictureNumber[],
