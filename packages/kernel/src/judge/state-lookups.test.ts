@@ -382,6 +382,24 @@ const switched = (op: number, from: number, to: number | null): OpRecord =>
     ],
   }) as unknown as OpRecord;
 
+it("a stretch only a constant has a value on: still one with the revoke over it set aside", () => {
+  const table = shape(STATE);
+  const seg = { from: day(2), to: day(3) };
+  const at = (records: OpRecord[]) => {
+    const { state } = judgeOp(
+      new RowState(table, records),
+      toInput({ kind: "revoke", op: 20, event: 21, seen: 10 }),
+    );
+    return [
+      new RowState(table, records).hasValue(seg, EVERYTHING),
+      state.hasValue(seg, EVERYTHING),
+      state.hasValueAside(seg, EVERYTHING),
+    ];
+  };
+  expect(at([switched(10, 1, null)])).toEqual([true, false, true]);
+  expect(at([])).toEqual([false, false, false]);
+});
+
 /**
  * The ops judged as `judged` does, some of them (`joins`) as one more op of the request before:
  * each on the version it had, which may leave other operations between that one and its request.

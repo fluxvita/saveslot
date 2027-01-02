@@ -692,8 +692,7 @@ export function judgeUndo(state: RowState, u: UndoInput): RevertOutcome & { befo
     { entries: out.entries, pos: { before: m }, k: null },
     {
       param: "revert/undo",
-      instead:
-        "write the value it should have first and then undo (without include_later), or revoke the row or entity",
+      instead: "to change a value, write it, and to have the row or entity gone, revoke it",
     },
   );
   return { ...out, before: m };

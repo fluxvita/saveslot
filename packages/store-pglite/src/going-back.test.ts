@@ -246,7 +246,7 @@ describe.each(["none", "event", "state"] as Kind[])("on a table of kind %s", (k)
   );
 
   it(
-    "the ops of a request in turn: a value given first lets the undo through",
+    "the ops of a request in turn: a new value given first lets the undo through, one given after does not",
     async () => {
       kind = k;
       await draft([budget([AMOUNT, B], k)]);
@@ -266,6 +266,17 @@ describe.each(["none", "event", "state"] as Kind[])("on a table of kind %s", (k)
       );
       const back = { table: "budget", ...target, ver, revert: { undo: two.seq } };
       await stays(() => w("said both", [back, give]), BOTH);
+      if (k === "event") {
+        // The day is the one it has, so it is only corroborated: none is left without the undone write.
+        await stays(
+          () => w("said both", [give, back]),
+          refused("ops/1/revert/undo", FIELD, ["on"]),
+        );
+        Object.assign(give["set"] as Op, { on: "2026-05-06" });
+      }
+      await w("said both", [give, back]);
+      expect((await row()).values).toMatchObject({ amount: "a4", owner: "b3" });
+      await same();
     },
     T,
   );
@@ -277,7 +288,7 @@ describe.each(["none", "event", "state"] as Kind[])("on a table of kind %s", (k)
       await draft([budget([AMOUNT, B], k)]);
       await insert({ amount: "a1", owner: "b1" });
       const two = await say("said two", { amount: "a2" });
-      await say("said later", { amount: "a4" });
+      const later = await say("said later", { amount: "a4" });
       await say("said three", { owner: "b3" });
       // Taking a later write back with it waits for the user.
       const waits = await undo(two.seq, { include_later: true });
@@ -286,6 +297,8 @@ describe.each(["none", "event", "state"] as Kind[])("on a table of kind %s", (k)
       expect(await detail(id)).toMatchObject({
         decisions: ["reject"],
         decisions_refused: [{ decision: "confirm", ...why(both) }],
+        // What it would take back is still told.
+        impact: { reverted: expect.arrayContaining([expect.objectContaining({ seq: later.seq })]) },
       });
       await stays(() => decide(waits, { decision: "confirm" }), refused("decision", WHAT, both));
       await decide(waits, { decision: "reject" });
@@ -300,7 +313,7 @@ describe.each(["none", "event", "state"] as Kind[])("on a table of kind %s", (k)
       kind = k;
       await draft([budget([AMOUNT, NOTE], k)]);
       const ver = await insert({ amount: "a1" });
-      await say("said two", { amount: "a2" });
+      const two = await say("said two", { amount: "a2" });
       const three = await say("said three", { amount: "a3" }, { ver });
       const { id } = three.pending[0];
       expect(await detail(id)).not.toHaveProperty("decisions_refused");
@@ -308,6 +321,7 @@ describe.each(["none", "event", "state"] as Kind[])("on a table of kind %s", (k)
       expect(await detail(id)).toMatchObject({
         decisions: ["keep_effective", "take_candidate"],
         decisions_refused: [{ decision: "take_previous", ...why(["amount"]) }],
+        reverted_by_previous: [{ seq: two.seq }],
       });
       await stays(() => decide(three, { decision: "take_previous" }), refused("decision", WHAT));
       await decide(three, TAKE);
@@ -535,3 +549,25 @@ describe.each(["none", "event"] as Kind[])("with no field required, kind %s", (k
     T,
   );
 });
+
+it.each(["none", "event", "state"] as Kind[])(
+  "a conflict item opens where the row's log is damaged, kind %s: what would be refused is left out",
+  async (k) => {
+    kind = k;
+    await draft([budget([AMOUNT, NOTE], k)]);
+    const ver = await insert({ amount: "a1" });
+    await say("said two", { amount: "a2" });
+    const three = await say("said three", { amount: "a3" }, { ver });
+    await s.store.write(async (tx) => {
+      await tx.query(
+        `DELETE FROM log_content WHERE path = 'target'
+         AND seq = (SELECT min(seq) FROM log_events WHERE type = 'write.base')`,
+      );
+    });
+    const shownItem = await detail(three.pending[0].id);
+    expect(shownItem).toMatchObject({ status: "open" });
+    expect(shownItem.decisions).toContain("take_previous");
+    expect(shownItem).not.toHaveProperty("decisions_refused");
+  },
+  T,
+);

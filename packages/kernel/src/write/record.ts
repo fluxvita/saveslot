@@ -1200,6 +1200,12 @@ export function decodeRecords(
   const resolutions = new Map<OpNumber, StoredEvent>();
   const items = new Map<ItemId, PendingItem>();
   const opOf = (x: StoredEvent): OpNumber => x.header.op ?? x.header.seq;
+  // Every event read here has one, and no deletion clears it: a log without it is damaged.
+  const targetIn = <B>(x: StoredEvent): B => {
+    const t = x.blocks["target"];
+    if (t === undefined) throw inconsistent(`no target in ${x.header.type} (seq ${x.header.seq})`);
+    return t as B;
+  };
 
   for (const x of sorted) {
     const b = x.blocks;
@@ -1222,7 +1228,12 @@ export function decodeRecords(
     if (x.header.type === "write.head") heads.set(x.header.seq, b);
     if (x.header.type === "item.resolved") resolutions.set(opOf(x), x);
     if (x.header.type === "item.created" || x.header.type === "item.merged") {
-      const t = b["target"] as { item: ItemId; type?: string; unit?: string[]; origin_event: Seq };
+      const t = targetIn<{
+        item: ItemId;
+        type?: string;
+        unit?: string[];
+        origin_event: Seq;
+      }>(x);
       const prior = items.get(t.item);
       items.set(t.item, {
         type: prior?.type ?? t.type ?? "conflict",
@@ -1235,7 +1246,7 @@ export function decodeRecords(
     // again, each in place of the one its index had, a dropped one back in the item.
     const given = x.header.type === "item.refreshed" ? candidatesIn(b) : [];
     if (given.length > 0) {
-      const id = (b["target"] as { item: ItemId }).item;
+      const id = targetIn<{ item: ItemId }>(x).item;
       const it = items.get(id);
       const again = new Set(given.map((c) => c.index));
       if (it !== undefined) {
@@ -1251,7 +1262,7 @@ export function decodeRecords(
     const left = (b["target"] as { item?: ItemId; dropped_candidates?: number[] } | undefined)
       ?.dropped_candidates;
     if (x.header.type === "item.refreshed" && left !== undefined) {
-      const id = (b["target"] as { item: ItemId }).item;
+      const id = targetIn<{ item: ItemId }>(x).item;
       const it = items.get(id);
       if (it !== undefined) {
         items.set(id, { ...it, candidates: it.candidates.filter((c) => !left.includes(c.index)) });
@@ -1419,7 +1430,7 @@ export function decodeRecords(
     const { ruleset, policy, now } = ctxOf(op);
     const versions = { ruleset, ...(policy !== undefined ? { policy } : {}) };
     if (x.header.type === "item.resolved") {
-      const t = b["target"] as { item: ItemId; decision: string };
+      const t = targetIn<{ item: ItemId; decision: string }>(x);
       const it = items.get(t.item);
       if (it === undefined) throw inconsistent(`no pending item ${t.item}`);
       if (!DECISIONS.has(t.decision))
@@ -1438,12 +1449,12 @@ export function decodeRecords(
       continue;
     }
     if (x.header.type !== "write.base") continue;
-    const target = b["target"] as {
+    const target = targetIn<{
       intent: Intent;
       cause: string;
       op_index?: number;
       item?: ItemId;
-    };
+    }>(x);
     const recItems = itemsIn(x.header.seq, b);
     const base = { op, index: target.op_index ?? 0, event: x.header.seq, ...versions };
 
