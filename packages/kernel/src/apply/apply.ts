@@ -1289,6 +1289,19 @@ export async function readDeletion(
   return cancel === undefined ? { rows } : { rows, listed };
 }
 
+/** The rows and entities (`<table>/<row>`) the deletions pending touch, but for deletion `id`. */
+async function touchedByOthersPending(tx: Tx, id: string): Promise<ReadonlySet<string>> {
+  const pending = await tx.query<{ confirmed_seq: unknown }>(
+    "SELECT confirmed_seq FROM deletions WHERE state = 'pending' AND kind <> 'slot' AND id <> $1",
+    [id],
+  );
+  const out = new Set<string>();
+  for (const d of pending.rows)
+    for (const x of (await touchedByDeletion(tx, Number(d.confirmed_seq) as Seq)).rows)
+      out.add(`${x.table}/${x.row}`);
+  return out;
+}
+
 /**
  * What a `deletion.executed` reads (./deletion.ts `planDeletionExecuted`): the deletion it carries
  * out, pending (its confirmation's seq and sources); the partitions whose mapping a `key` block it
@@ -2602,7 +2615,8 @@ export async function write(tx: Tx, seq: Seq, c: Change, opts: ApplyOptions = {}
         [c.slot, c.max_table, c.max_rule],
       );
       return;
-    case "marks_unspan":
+    case "marks_unspan": {
+      let held: Promise<ReadonlySet<string>> | undefined;
       for (const x of c.targets) {
         const marked = await tx.query(
           "SELECT 1 FROM affected_marks WHERE table_id = $1 AND target = $2 LIMIT 1",
@@ -2622,7 +2636,8 @@ export async function write(tx: Tx, seq: Seq, c: Change, opts: ApplyOptions = {}
                   [x.row],
                 )
               ).rows;
-        if (left.length === 0) {
+        held ??= left.length === 0 ? touchedByOthersPending(tx, c.deletion) : undefined;
+        if (left.length === 0 && !(await held)?.has(`${x.table}/${x.row}`)) {
           await tx.query("DELETE FROM affected_marks WHERE table_id = $1 AND target = $2", [
             x.table,
             x.row,
@@ -2644,6 +2659,7 @@ export async function write(tx: Tx, seq: Seq, c: Change, opts: ApplyOptions = {}
         );
       }
       return;
+    }
     case "deletion_execute":
       await one(
         tx,

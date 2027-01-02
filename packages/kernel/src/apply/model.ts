@@ -438,10 +438,13 @@ export type Change =
    * The impact query's marks on the rows and entities a tombstone touches (`affected_marks`;
    * 02-integrity «Querying the reads a correction affects»): kept without their stretches, so that
    * each stands for its whole target; gone where the target has no version left in its version
-   * tables (`versions`), removed whole.
+   * tables (`versions`), removed whole, unless a deletion still pending touches it: cancelled, it
+   * may bring the target back.
    */
   | {
       readonly kind: "marks_unspan";
+      /** The deletion carried out: pending still, here. */
+      readonly deletion: string;
       readonly targets: readonly {
         readonly table: string;
         readonly row: string;

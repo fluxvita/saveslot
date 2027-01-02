@@ -51,6 +51,8 @@ const step = fc.record({
   /** By a task that read none of the row's items. */
   elsewhere: fc.nat(3).map((x) => x === 0),
   settle: fc.constantFrom("confirm", "confirm", "reject"),
+  /** The row read before it, so that a change by another task marks the read. */
+  read: fc.nat(2).map((x) => x === 0),
   how: fc.constantFrom("keep_effective", "take_candidate", "take_previous"),
 });
 const history = fc.record({
@@ -108,6 +110,7 @@ function caseOf(p: typeof history extends fc.Arbitrary<infer X> ? X : never): Ca
   for (const [i, x] of p.steps.entries()) {
     const w = `w${i + 1}`;
     const earlier = writes[x.of % writes.length] as string;
+    if (x.read) steps.push({ read: true });
     if (x.kind === "undo") steps.push({ undo: earlier, as: w });
     else if (x.kind === "undo later") steps.push({ undo: earlier, as: w, later: true });
     else if (x.kind === "decide") steps.push({ decide: x.how, as: w });

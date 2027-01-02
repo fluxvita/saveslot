@@ -43,7 +43,8 @@
 // stretch that holds in part is split). A mark also goes with its read record (a whole slot's
 // deletion, ../apply/apply.ts `purgeReads`). Carrying a deletion out compares nothing: what it set
 // aside goes, or waits for another deletion on the target (`releaseMarks`); the marks left on what
-// it touched lose their stretches, and those of a target it removed whole go
+// it touched lose their stretches, and those of a target it removed whole go once no other deletion
+// pending touches it, which could be cancelled and bring it back
 // (../apply/deletion.ts `planDeletionExecuted`, `marks_unspan`).
 
 import type { CompiledBaseTable, OpNumber, TableId } from "@fluxvita/saveslot-contract-core";

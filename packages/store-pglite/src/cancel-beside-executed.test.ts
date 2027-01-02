@@ -496,6 +496,30 @@ describe("cancelled as if it had been first", () => {
   });
 });
 
+it("the whole row taken by the two together: a read affected before is still marked", async () => {
+  const c: Case = {
+    steps: [
+      { w: "a", from: "2026-10-01" },
+      { w: "x", from: "2026-10-20" },
+      { read: true },
+      // By another task than the one that read the row.
+      { w: "n", set: { note: "n" }, from: "2026-11-10", task: "other" },
+    ],
+    // B confirmed first: carried out, A leaves no version of the row.
+    deletions: { B: ["x"], A: ["a"] },
+  };
+  const first = await h.play(c, ["c B", "x A"]);
+  const after = await h.play(c, ["x A", "c B"]);
+  expect([first.refused, after.refused]).toEqual([{}, {}]);
+  expect(after.state).toEqual(first.state);
+  expect(first.marks.affected).toHaveLength(1);
+  expect(after.marks.affected).toEqual(first.marks.affected);
+  // Both carried out, nothing is left to mark.
+  const both = await h.play(c, ["x A", "x B"]);
+  expect([both.left, both.marks.affected]).toEqual([[], []]);
+  expect(both.reads).toBe(0);
+});
+
 describe("a third deletion, cancelled before", () => {
   /** `x` stops where `a` begins, and its interval is cleared with `a`. */
   const steps = [

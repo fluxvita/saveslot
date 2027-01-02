@@ -134,6 +134,8 @@ const TABLES: Any[] = [
 
 /** One step of a history. Words (`w`, `as`) name what was said, and the value it gives. */
 export type Step =
+  /** The row read, by the task that writes unless told otherwise. */
+  | { readonly read: true }
   | {
       readonly w: string;
       /** The pieces of evidence, by their words; `[w]` left out. */
@@ -187,6 +189,8 @@ export interface Ended {
   readonly state: unknown;
   /** What the operations left marked, apart: see `marksMissing`. */
   readonly marks: Marks;
+  /** How many marks are stored of reads a change affected, shown by a read of the row or not. */
+  readonly reads: number;
   /** The blocks carrying each deletion out cleared, each as `"<word> <type> <path>"`: whose operation. */
   readonly cleared: Readonly<Record<string, readonly string[]>>;
   /** The refusal of an end that was refused, by the end. */
@@ -211,6 +215,7 @@ const VOID: Ended = {
   void: true,
   state: undefined,
   marks: { premises: {}, affected: [] },
+  reads: 0,
   cleared: {},
   refused: {},
   told: [],
@@ -300,7 +305,9 @@ export async function besideExecuted() {
       vers[as] = last;
     };
     const step = async (z: Step) => {
-      if ("w" in z) {
+      if ("read" in z) {
+        await query(live.store as never, ctx(), { table, ...who() } as never);
+      } else if ("w" in z) {
         const values = Object.entries(z.set ?? { amount: z.w });
         const set = Object.fromEntries([
           ...values.map(([k, v]) => [k, v === null ? v : givenBy(v)]),
@@ -534,7 +541,7 @@ export async function besideExecuted() {
       (q: Any) =>
         q.rows.map(({ ver: _, marks, ...x }: Any) => {
           const { possibly_affected, disputed, ...others } = marks ?? {};
-          if (possibly_affected !== undefined) affected.push(JSON.stringify(x));
+          if (possibly_affected !== undefined) affected.push(named(JSON.stringify(x)));
           // In the order of the items' ids, which are random.
           const sorted = disputed?.map((y: Any) => JSON.stringify(y.fields)).sort();
           return named(JSON.stringify({ ...x, marks: { ...others, disputed: sorted } }));
@@ -544,6 +551,7 @@ export async function besideExecuted() {
     return {
       state: { current: current.sort(), items, stored: stored.sort(), answer },
       marks: { premises, affected },
+      reads: all.filter(([t]) => t === "affected_marks").length,
       cleared,
       refused,
       told: [before, await told()],
