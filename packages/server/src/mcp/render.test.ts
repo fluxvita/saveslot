@@ -1862,14 +1862,16 @@ describe("what 05 §6 asks for", () => {
       {
         ...refused,
         decisions_refused: [
-          { decision: "confirm", reason: "required_left_empty" },
+          { decision: "confirm", reason: "required_left_empty", fields: ["on"] },
           { decision: "take_previous", reason: "row_left_absent" },
         ],
       },
       at,
       { scoped: false, schema: true, write: true },
     );
-    expect(left).toContain("Cannot be confirmed: it would leave a required field without a value");
+    expect(left).toContain(
+      "Cannot be confirmed: it would leave a required field without a value (on)",
+    );
     expect(left).toContain(
       "Cannot go back to before (take_previous): it would leave the entity without a value on any day",
     );

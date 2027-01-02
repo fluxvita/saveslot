@@ -90,6 +90,9 @@ const asOpened = (state: RowState, live: RowState): RowState => {
   );
 };
 
+/** The version a write had seen. */
+const seenOf = (o: Op): number => ("seen" in o ? o.seen : undefined) ?? o.op - 1;
+
 const sourcesOf = (o: Op): readonly string[] =>
   o.kind === "write" ? Object.values(o.fields).flatMap((x) => x?.sources ?? []) : [];
 
@@ -122,6 +125,7 @@ describe.each(TABLES)("%s table", (name, schema, isState) => {
                 { kind: "execute" as const, op: last + 2, id: "pi_x" },
               ]),
         ];
+        const created = kept[0]?.op ?? 0;
         const records = steps.map((x) => x.judgement.record);
         const gone = deletedContributions(kept, deleted, isState);
         const live = steps.at(-1)?.state;
@@ -152,7 +156,7 @@ describe.each(TABLES)("%s table", (name, schema, isState) => {
           });
           // The deletion put a revoke in effect, and this undo still waits on the revoked row: the
           // kernel asks about the revoke only once the undo takes effect, the reference has refused
-          // it by then. Not this rule's.
+          // it by then (#2215). Not this rule's.
           if (waitsRevoked.has(o.op)) {
             count("an undo waiting on a revoked row");
             continue;
@@ -182,6 +186,12 @@ describe.each(TABLES)("%s table", (name, schema, isState) => {
         );
         for (const unit of units.values())
           for (const { events } of itemsOfUnit(state, unit)) {
+            // A candidate that had seen less than the row's creation: no write can say so
+            // (`not_this_target`), so there is no merge base before the row.
+            if (kept.some((o) => events.includes(o.event as never) && seenOf(o) < created)) {
+              count("a merge base before the row");
+              continue;
+            }
             asked.push({
               what: "take_previous",
               op: {
@@ -220,14 +230,15 @@ describe.each(TABLES)("%s table", (name, schema, isState) => {
             if (o.kind !== "undo")
               mine =
                 e instanceof LostError
-                  ? e.lost
+                  ? e.lost.reason
                   : e.reason === "invalid"
                     ? "invalid"
                     : "first_creation";
             if (e instanceof LostError)
-              count(`${e.lost}: ${what}${deleted.size === 0 ? ", nothing deleted" : ""}`);
+              count(`${e.lost.reason}: ${what}${deleted.size === 0 ? ", nothing deleted" : ""}`);
           }
           count(mine === "accepted" ? "accepted" : "refused");
+          if (what === "take_previous" && deleted.size === 0) count(`${what}, nothing deleted`);
           expect({ what, o, deleted: [...deleted], answer: mine }).toEqual({
             what,
             o,
@@ -246,6 +257,9 @@ describe.each(TABLES)("%s table", (name, schema, isState) => {
     expect(seen["accepted"] ?? 0).toBeGreaterThan(0);
     // The reasons the table can come to at all.
     const reasons = Object.keys(seen).join("\n");
+    // With nothing deleted the values the row was created with are still there, if under a revoke.
+    expect(seen["take_previous, nothing deleted"] ?? 0).toBeGreaterThan(0);
+    expect(reasons).not.toMatch(/left_\w+: take_previous, nothing deleted/);
     if (isState) expect(reasons).toContain("row_left_absent");
     if (!isState && schema.required.length > 0) expect(reasons).toContain("required_left_empty");
     if (!isState && schema.required.length === 0) expect(reasons).not.toContain("left_");

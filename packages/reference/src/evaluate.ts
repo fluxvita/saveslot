@@ -2408,7 +2408,7 @@ class Replay {
       // its record lists the field writes of its unit (09 §5.7).
       // Refused by its result like an undo, when the person decides.
       (_, apply, rollback) => {
-        if (!this.rec.judged.has(n)) loses = this.losesBy(n, apply, rollback);
+        if (!this.rec.judged.has(n)) loses = this.losesBy(n, apply, rollback, true);
         return loses === undefined ? "applied" : "loses";
       },
     );
@@ -3051,6 +3051,8 @@ class Replay {
     n: OpNumber,
     apply: () => void,
     rollback: () => void,
+    /** A `take_previous`: a day left under any revoke is left. */
+    previous = false,
   ): "row_left_absent" | "required_left_empty" | undefined {
     const { required } = this.schema;
     // The last of the field's own items on the stretch, whatever revoke lies over it.
@@ -3098,7 +3100,7 @@ class Replay {
       (_, i) =>
         after.read[i] === true ||
         // Under a revoke after, and not before: this revert put it there.
-        (after.lies[i] === true && before.revoked[i] !== true),
+        (after.lies[i] === true && (previous || before.revoked[i] !== true)),
     );
     if (before.read.includes(true) && !kept) return "row_left_absent";
     return before.filled.some((f) => !after.filled.includes(f)) ? "required_left_empty" : undefined;

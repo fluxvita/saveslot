@@ -903,7 +903,13 @@ export function PendingDetailContent({
 
         {detail.decisions_refused?.map((r) => (
           <div key={r.decision} className="wv-banner wv-banner-warn" role="status">
-            <span>{s.pendingRefusedBanner(r)}</span>
+            <span>
+              {s.pendingRefusedBanner(
+                r.fields === undefined
+                  ? r
+                  : { ...r, fields: r.fields.map((f) => nameOf(shape, f)) },
+              )}
+            </span>
           </div>
         ))}
 

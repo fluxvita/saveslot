@@ -19,7 +19,7 @@ import { judgeWrite } from "./write.ts";
 const T: TableShape = {
   kind: "timeless",
   fields: ["f2", "f3", "f4", "f9"],
-  valued: ["f2", "f3", "f4", "f9"],
+  valued: [],
   required: [],
   groups: [],
 };

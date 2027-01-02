@@ -380,6 +380,13 @@ export function describeError(
         t`  dropped from the schema since, so not written back: ${gone.flatMap((f, i) => (i === 0 ? untrusted(String(f)) : t`, ${untrusted(String(f))}`))}`,
       );
     }
+    // Going back refused: the required fields it would leave empty.
+    const empty = Object.hasOwn(e.body, "empty_fields") ? e.body["empty_fields"] : undefined;
+    if (Array.isArray(empty) && empty.length > 0) {
+      lines.push(
+        t`  would be left without a value: ${empty.flatMap((f, i) => (i === 0 ? untrusted(String(f)) : t`, ${untrusted(String(f))}`))}`,
+      );
+    }
     // The candidates to name with --candidate.
     const choices = Object.hasOwn(e.body, "candidate_choices")
       ? e.body["candidate_choices"]

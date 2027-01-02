@@ -66,6 +66,8 @@ export interface ConfirmTexts {
     readonly leftWithout: (
       what: "row_left_absent" | "required_left_empty",
       confirm: boolean,
+      /** The fields, where the item says. */
+      fields: readonly string[],
     ) => string;
     /** The same of a decision or reason not known here. */
     readonly notNow: (decision: string) => string;
@@ -129,11 +131,11 @@ const EN: ConfirmTexts = {
     done: (d) => `Done: ${d}.`,
     onlyYou: "Only you can choose these",
     notNow: (decision) => `This cannot be done now: ${decision}.`,
-    leftWithout: (what, confirm) =>
+    leftWithout: (what, confirm, fields) =>
       `${confirm ? "This can no longer be confirmed" : "Going back to before is not possible"}: it would leave ${
         what === "row_left_absent"
           ? "the entity without a value on any day"
-          : "a required field without a value"
+          : `a required field without a value${fields.length > 0 ? ` (${fields.join(", ")})` : ""}`
       }. ${
         confirm
           ? "You can reject it. To change a value, write it; to have the row or entity gone, revoke it."
@@ -206,9 +208,11 @@ const ZH: ConfirmTexts = {
     done: (d) => `已完成：${d}。`,
     onlyYou: "只有你能选这些",
     notNow: (decision) => `现在不能这样处理：${decision}。`,
-    leftWithout: (what, confirm) =>
+    leftWithout: (what, confirm, fields) =>
       `${confirm ? "这一项已不能确认" : "不能退回到之前"}：${
-        what === "row_left_absent" ? "这样实体会一天都没有值" : "这样会有必填字段没有值"
+        what === "row_left_absent"
+          ? "这样实体会一天都没有值"
+          : `这样会有必填字段没有值${fields.length > 0 ? `（${fields.join("、")}）` : ""}`
       }。${confirm ? "可以拒绝。要改某个值，请直接写入；整行或整个实体不要了，请改用撤销。" : "请选其他处理方式。"}`,
     creationNotUndone:
       "这一项已不能确认：一次删除之后，它要撤回的是创建这一行或实体的写入，不能撤回。可以拒绝。要改某个值，请直接写入；整行或整个实体不要了，请改用撤销。",

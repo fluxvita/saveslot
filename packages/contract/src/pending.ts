@@ -150,6 +150,8 @@ export interface PendingListResult extends CommonResult, PageResult {
 export interface RefusedDecision {
   decision: Decision;
   reason: "first_creation" | "row_left_absent" | "required_left_empty";
+  /** Of `required_left_empty`: the fields that would be left without a value. */
+  fields?: FieldName[];
 }
 
 /** 04-contract-types §4.8 `ItemBase`. */

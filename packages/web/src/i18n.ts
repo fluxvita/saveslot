@@ -998,14 +998,14 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     pendingOpenedAtLabel: "提出时间",
     pendingTargetLabel: "哪条记录",
     pendingUnitLabel: "涉及的字段",
-    pendingRefusedBanner: ({ decision, reason }) => {
+    pendingRefusedBanner: ({ decision, reason, fields = [] }) => {
       if (decision === "confirm" && reason === "first_creation")
         return "不能确认：一次删除之后，它要撤回的那次写入成了创建这一行或实体的写入，不能撤回。可以拒绝。要改某个值，请直接写入；整行或整个实体都不要了，请改用撤销。";
       const what =
         reason === "row_left_absent"
           ? "这样实体会一天都没有值"
           : reason === "required_left_empty"
-            ? "这样会有必填字段没有值"
+            ? `这样会有必填字段没有值${fields.length > 0 ? `（${fields.join("、")}）` : ""}`
             : undefined;
       if (what !== undefined && decision === "confirm")
         return `不能确认：${what}。可以拒绝。要改某个值，请直接写入；整行或整个实体都不要了，请改用撤销。`;
@@ -1727,14 +1727,14 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     pendingOpenedAtLabel: "Opened at",
     pendingTargetLabel: "Target",
     pendingUnitLabel: "Conflict unit",
-    pendingRefusedBanner: ({ decision, reason }) => {
+    pendingRefusedBanner: ({ decision, reason, fields = [] }) => {
       if (decision === "confirm" && reason === "first_creation")
         return "Cannot be confirmed: after a deletion, what it would undo is the write that creates this row or entity, which cannot be undone. You can reject it. To change a value, write it; to have the row or entity gone, revoke it.";
       const what =
         reason === "row_left_absent"
           ? "it would leave the entity without a value on any day"
           : reason === "required_left_empty"
-            ? "it would leave a required field without a value"
+            ? `it would leave a required field without a value${fields.length > 0 ? ` (${fields.join(", ")})` : ""}`
             : undefined;
       if (what !== undefined && decision === "confirm")
         return `Cannot be confirmed: ${what}. You can reject it. To change a value, write it; to have the row or entity gone, revoke it.`;

@@ -88,6 +88,7 @@ import { appendWithDerived } from "./derive-step.ts";
 import { WriteError } from "./errors.ts";
 import { settleFlagged } from "./flagged.ts";
 import {
+  byFieldName,
   confirmIsUsersOnly,
   gapDetails,
   judgeFailure,
@@ -990,8 +991,13 @@ export async function resolveInTx(tx: Tx, input: WriteInput): Promise<ResolveRec
           { ...e.detail, param: "decision" },
         );
       // A decision has no op to name the parameter under.
-      if (e instanceof LostError)
-        throw new WriteError("invalid_argument", e.message, { ...e.detail });
+      if (e instanceof LostError) {
+        const empty = byFieldName(e.lost, at.table).fields;
+        throw new WriteError("invalid_argument", e.message, {
+          ...e.detail,
+          ...(empty !== undefined ? { empty_fields: empty } : {}),
+        });
+      }
       throw judgeFailure(e, at);
     }
     throw e;
@@ -1376,9 +1382,9 @@ function confirmRefused(
   undone: number | undefined,
   tracked: TrackedItem | undefined,
   base: ReturnType<typeof nextOp>,
-): "first_creation" | Lost | undefined {
+): { readonly reason: "first_creation" } | Lost | undefined {
   if (undone === undefined) return undefined;
-  if (undoesFirstCreation(state, undone as OpNumber)) return "first_creation";
+  if (undoesFirstCreation(state, undone as OpNumber)) return { reason: "first_creation" };
   return tracked && lostIn(state, decisionInput("confirm", base, tracked, undefined));
 }
 
@@ -1404,7 +1410,9 @@ export interface UsersOnly {
    */
   readonly refused?: readonly {
     readonly decision: "confirm" | "take_previous";
-    readonly reason: "first_creation" | Lost;
+    readonly reason: "first_creation" | Lost["reason"];
+    /** Of `required_left_empty`: the fields, by name. */
+    readonly fields?: readonly string[];
   }[];
 }
 
@@ -1469,8 +1477,17 @@ export async function usersOnlyDecisions(
   const tracked = work.items.find((x) => x.item === item.id);
   const base = nextOp(tail, slot.policyVersion);
   if (item.type === "awaiting_confirmation") {
-    const reason = confirmRefused(work.state, undone, tracked, base);
-    if (reason !== undefined) return { ...none, refused: [{ decision: "confirm", reason }] };
+    const why = confirmRefused(work.state, undone, tracked, base);
+    if (why !== undefined)
+      return {
+        ...none,
+        refused: [
+          {
+            decision: "confirm",
+            ...(why.reason === "first_creation" ? why : byFieldName(why, table)),
+          },
+        ],
+      };
     return tracked !== undefined &&
       (await confirmIsUsersOnly(tx, work.state, tracked, tail, slot.confirmsOthers))
       ? { only: ["confirm"], notCaller: [] }
@@ -1526,7 +1543,7 @@ export async function usersOnlyDecisions(
   const back = decisionInput("take_previous", base, tracked, undefined);
   const lost = lostIn(work.state, back);
   const refused: UsersOnly["refused"] =
-    lost === undefined ? [] : [{ decision: "take_previous", reason: lost }];
+    lost === undefined ? [] : [{ decision: "take_previous", ...byFieldName(lost, table) }];
   if (!slot.confirmsOthers) return { only, notCaller, refused };
   // `take_candidate`: the strictest among the candidates still on the item.
   let cand: "only" | "notCaller" | null = null;

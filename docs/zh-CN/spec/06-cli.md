@@ -800,7 +800,7 @@ pi_9B… 待确认 · marketing.budgets 推广 · 未处理 · 3 小时前开启
 - 只列当前凭证可用的处理方式；用户会话全都可用。事项详情的 `user_session_only` 列出的处理方式（slot 策略 `undo_revoke_others` 为 `user_confirms` 时，会去掉别的主体写下的值的确认与处理；`user_session_only` 含结构改动的 `confirm` 时，拿掉或改掉东西的 `schema_change` 事项的确认），在用户会话的详情里照常列出，并写明会去掉谁写下的哪些值、这是只有用户本人能做的那一步。
 - 目标受一项仍待执行的删除影响的事项（契约的 `blocked`）：`saveslot pending` 在这一行标明此刻不能处理；`saveslot pending show` 不列处理方式，写明是哪几项删除、最晚何时到期，以及等它们执行之后再处理；另写撤回（逐项写出 `saveslot deletion cancel pi_…`，撤回会把删掉的东西放回来）。这类报错的说法相同。`schema_change` 事项带 `blocked` 时不能的只是确认：列表标明此刻不能确认，详情照样写明那几项删除与两条路，处理方式只列拒绝。
 - 已不能确认的待确认 `undo`（契约的 `decisions_refused`）：`saveslot pending show` 写明不能确认和原因，以及改做什么：拒绝它；要改某个值就直接写入，整行或整个实体不要了就改用撤销；处理方式只列拒绝。确认被拒时的报错说法相同。
-- 会让实体一天都没有值、或让必填字段没有值的 `confirm` 或 `take_previous`（也在 `decisions_refused` 里）：同样写明，并说改做什么。遇到不认识的处理方式或原因，只说现在不能这样处理。
+- 会让实体一天都没有值、或让必填字段没有值的 `confirm` 或 `take_previous`（也在 `decisions_refused` 里）：同样写明，点名会空的字段，并说改做什么。遇到不认识的处理方式或原因，只说现在不能这样处理。
 
 ### 5.2 处理：怎么绑定内容
 

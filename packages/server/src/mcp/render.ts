@@ -2469,6 +2469,12 @@ function cancelling(ids: readonly unknown[], mayCancel = true): Part[] {
 const CREATION_NOT_UNDONE = (): Part[] =>
   t`Cannot be confirmed: after a deletion, what it would undo is the write that creates this row or entity, which cannot be undone. Tell the user; reject this; to change a value, write it, and to have the row or entity gone, revoke it.`;
 
+/** Which fields, where the item says (`decisions_refused.fields`). */
+const leftEmpty = (d: R): Part[] => {
+  const fields = arr(d["fields"]);
+  return fields.length === 0 ? [] : t` (${join(fields.map(fieldOf), t`, `)})`;
+};
+
 /** Why a decision cannot be taken now, and what to do instead; none for a pair not known here. */
 function whyRefused(d: R): Part[] | undefined {
   const { decision, reason } = d;
@@ -2478,7 +2484,7 @@ function whyRefused(d: R): Part[] | undefined {
     reason === "row_left_absent"
       ? t`it would leave the entity without a value on any day`
       : reason === "required_left_empty"
-        ? t`it would leave a required field without a value`
+        ? t`it would leave a required field without a value${leftEmpty(d)}`
         : undefined;
   if (what === undefined) return undefined;
   return decision === "confirm"
@@ -5694,6 +5700,10 @@ function errorLines(error: R, now: Date, takes: Takes): Line[] {
     lines.push(
       t`Dropped from the schema since, so not written back: ${join(gone.map(fieldOf), t`, `)}`,
     );
+  // Going back refused: the required fields it would leave empty.
+  const empty = arr(error["empty_fields"]);
+  if (empty.length > 0)
+    lines.push(t`Would be left without a value: ${join(empty.map(fieldOf), t`, `)}`);
   const candidates = arr(error["candidates"]);
   if (candidates.length > 0) {
     lines.push(

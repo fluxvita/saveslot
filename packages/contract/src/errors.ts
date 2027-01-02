@@ -99,6 +99,8 @@ export interface ErrorDetails {
   candidate_choices?: Array<{ index: number; seq: Seq; actor: Actor }>;
   /** `undo_target`: the undone write's only changes were on these fields, dropped since. */
   dropped_fields?: string[];
+  /** `undo_target`: the required fields going back would leave without a value. */
+  empty_fields?: string[];
   /** A complete correct example of the mode or parameter. */
   example?: Record<string, unknown>;
   /** A parameter of a few values: those this version takes. */

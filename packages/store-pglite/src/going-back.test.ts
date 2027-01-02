@@ -31,13 +31,18 @@ afterEach(() => goBackUnaskedForTests(false));
 
 const B = text("owner", { required: true });
 const NOTE = text("owner");
-const refused = (param: string, what: RegExp) => ({
-  code: "invalid_argument",
-  message: expect.stringMatching(what),
-  detail: { reason: "undo_target", param },
-});
 const DAY = /leave the entity without a value on any day/;
 const FIELD = /leave a required field of the row or entity without a value/;
+/** With the fields left empty, where it is that. */
+const refused = (param: string, what: RegExp, fields: readonly string[] = ["amount"]) => ({
+  code: "invalid_argument",
+  message: expect.stringMatching(what),
+  detail: {
+    reason: "undo_target",
+    param,
+    ...(what === FIELD ? { empty_fields: fields } : {}),
+  },
+});
 
 let kind: Kind;
 let target: Any;
@@ -108,7 +113,11 @@ const stays = async (tried: () => Promise<unknown>, error: unknown) => {
 describe.each(["none", "event", "state"] as Kind[])("on a table of kind %s", (k) => {
   const WHAT = k === "state" ? DAY : FIELD;
   const UNDO = refused("ops/0/revert/undo", WHAT);
-  const reason = k === "state" ? "row_left_absent" : "required_left_empty";
+  /** Where the write gave the event's day too, and nothing else left does. */
+  const both = k === "event" ? ["on", "amount"] : ["amount"];
+  const BOTH = refused("ops/0/revert/undo", WHAT, both);
+  const why = (fields: string[]) =>
+    k === "state" ? { reason: "row_left_absent" } : { reason: "required_left_empty", fields };
 
   it(
     "the decision that gave the last value is not undone; another write is",
@@ -140,7 +149,7 @@ describe.each(["none", "event", "state"] as Kind[])("on a table of kind %s", (k)
       expect((await row()).values).toMatchObject({ amount: "a2" });
       await gone("said one");
       expect((await row()).values).toMatchObject({ amount: "a2" });
-      await stays(() => undo(again.seq), UNDO);
+      await stays(() => undo(again.seq), BOTH);
     },
     T,
   );
@@ -154,9 +163,12 @@ describe.each(["none", "event", "state"] as Kind[])("on a table of kind %s", (k)
       const two = await say("said two", { amount: "a2" });
       const three = await say("said three", { owner: "b3" });
       await gone("said one");
-      await stays(() => undo(two.seq), UNDO);
-      await stays(() => undo(three.seq), UNDO);
-      await stays(() => undo(two.seq, { include_later: true }), UNDO);
+      await stays(() => undo(two.seq), BOTH);
+      await stays(
+        () => undo(three.seq),
+        k === "state" ? UNDO : refused("ops/0/revert/undo", FIELD, ["owner"]),
+      );
+      await stays(() => undo(two.seq, { include_later: true }), BOTH);
     },
     T,
   );
@@ -225,10 +237,10 @@ describe.each(["none", "event", "state"] as Kind[])("on a table of kind %s", (k)
       await gone("said one");
       expect(await detail(id)).toMatchObject({
         decisions: ["reject"],
-        decisions_refused: [{ decision: "confirm", reason }],
+        decisions_refused: [{ decision: "confirm", ...why(both) }],
       });
-      await stays(() => confirm(A), refused("decision", WHAT));
-      await stays(() => confirm(), refused("decision", WHAT));
+      await stays(() => confirm(A), refused("decision", WHAT, both));
+      await stays(() => confirm(), refused("decision", WHAT, both));
     },
     T,
   );
@@ -253,7 +265,7 @@ describe.each(["none", "event", "state"] as Kind[])("on a table of kind %s", (k)
         },
       );
       const back = { table: "budget", ...target, ver, revert: { undo: two.seq } };
-      await stays(() => w("said both", [back, give]), UNDO);
+      await stays(() => w("said both", [back, give]), BOTH);
     },
     T,
   );
@@ -273,9 +285,9 @@ describe.each(["none", "event", "state"] as Kind[])("on a table of kind %s", (k)
       const { id } = waits.pending[0];
       expect(await detail(id)).toMatchObject({
         decisions: ["reject"],
-        decisions_refused: [{ decision: "confirm", reason }],
+        decisions_refused: [{ decision: "confirm", ...why(both) }],
       });
-      await stays(() => decide(waits, { decision: "confirm" }), refused("decision", WHAT));
+      await stays(() => decide(waits, { decision: "confirm" }), refused("decision", WHAT, both));
       await decide(waits, { decision: "reject" });
       await same();
     },
@@ -295,7 +307,7 @@ describe.each(["none", "event", "state"] as Kind[])("on a table of kind %s", (k)
       await gone("said one");
       expect(await detail(id)).toMatchObject({
         decisions: ["keep_effective", "take_candidate"],
-        decisions_refused: [{ decision: "take_previous", reason }],
+        decisions_refused: [{ decision: "take_previous", ...why(["amount"]) }],
       });
       await stays(() => decide(three, { decision: "take_previous" }), refused("decision", WHAT));
       await decide(three, TAKE);
@@ -438,7 +450,7 @@ describe("on a state table", () => {
   );
 
   it(
-    "take_previous where the days of the merge base are revoked since: refused, with no deletion",
+    "take_previous where the days left are all under a revoke: the entity is then a revoked one",
     async () => {
       kind = "state";
       await draft([budget([AMOUNT, NOTE])]);
@@ -447,12 +459,18 @@ describe("on a state table", () => {
       await say("said two", { amount: "a2" }, span);
       const three = await say("said three", { amount: "a3" }, { ver, ...span });
       const { id } = three.pending[0];
-      await revoke("said off", { valid_from: "2026-06-01" });
-      expect(await detail(id)).toMatchObject({
-        decisions: ["keep_effective", "take_candidate"],
-        decisions_refused: [{ decision: "take_previous", reason: "row_left_absent" }],
-      });
-      await stays(() => decide(three, { decision: "take_previous" }), refused("decision", DAY));
+      const off = await revoke("said off", { valid_from: "2026-06-01" });
+      expect(await shown()).toEqual(["2026-01-01..2026-06-01 a2 null"]);
+      // The days in conflict had no value before it.
+      expect(await detail(id)).not.toHaveProperty("decisions_refused");
+      await decide(three, { decision: "take_previous" });
+      expect(await shown()).toEqual([]);
+      await same();
+      await w("said on", [
+        { table: "budget", ...target, ver: off.ops[0].ver, revert: { undo: off.seq } },
+      ]);
+      expect(await shown()).toEqual(["2026-06-01.. a1 null"]);
+      await same();
     },
     T,
   );
@@ -486,7 +504,7 @@ it(
     const two = await say("said two", { owner: "n2" });
     await say("said three", { amount: "a3" });
     await gone("said one");
-    await stays(() => undo(two.seq), refused("ops/0/revert/undo", FIELD));
+    await stays(() => undo(two.seq), refused("ops/0/revert/undo", FIELD, ["on"]));
     expect((await row()).values).toMatchObject({ amount: "a3", owner: "n2", on: "2026-05-05" });
   },
   T,

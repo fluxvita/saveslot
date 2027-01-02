@@ -1580,6 +1580,19 @@ describe("pending resolve", () => {
     expect(left.err).toContain(
       "cannot be confirmed: it would leave the entity without a value on any day",
     );
+    queue(
+      [
+        {
+          ...refused,
+          decisions_refused: [
+            { decision: "confirm", reason: "required_left_empty", fields: ["on"] },
+          ],
+        },
+      ],
+      [],
+    );
+    const empty = await cli(["pending", "resolve", ID, "confirm"], { answers: ["y"] });
+    expect(empty.err).toContain("it would leave a required field without a value (on)");
   });
 
   it("changed between the question and the answer: shown again, asked again, sent with the new version", async () => {

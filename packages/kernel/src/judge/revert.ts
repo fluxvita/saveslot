@@ -690,7 +690,11 @@ export function judgeUndo(state: RowState, u: UndoInput): RevertOutcome & { befo
     state,
     u,
     { entries: out.entries, pos: { before: m }, k: null },
-    { param: "revert/undo", instead: "revoke the row or entity instead" },
+    {
+      param: "revert/undo",
+      instead:
+        "write the value it should have first and then undo (without include_later), or revoke the row or entity",
+    },
   );
   return { ...out, before: m };
 }
@@ -716,15 +720,18 @@ export function lostBy(
   if (state.isState) {
     // `after` has every item of `state`, so its pieces cut both.
     const pieces = after.pieces();
-    // A day a revoke takes only by this operation still counts: undoing that brings it back.
+    // A day a revoke takes only by this operation still counts: undoing that brings it back. For a
+    // `take_previous` any day under a revoke does: the days in conflict may have had no value
+    // before it, and the entity is then a revoked one.
+    const aside = (p: Interval) => "asOf" in revert.pos || !state.revokedOn(p, at);
     const left = (p: Interval) =>
-      after.hasValue(p, afterAt) || (after.hasValueAside(p, afterAt) && !state.revokedOn(p, at));
-    if (pieces.some((p) => state.hasValue(p, at)) && !pieces.some(left)) return "row_left_absent";
+      after.hasValue(p, afterAt) || (after.hasValueAside(p, afterAt) && aside(p));
+    if (pieces.some((p) => state.hasValue(p, at)) && !pieces.some(left))
+      return { reason: "row_left_absent" };
   }
   const given = after.requiredGiven(afterAt);
-  return [...state.requiredGiven(at)].some((f) => !given.has(f))
-    ? "required_left_empty"
-    : undefined;
+  const fields = [...state.requiredGiven(at)].filter((f) => !given.has(f));
+  return fields.length > 0 ? { reason: "required_left_empty", fields } : undefined;
 }
 
 /** Tests only: go back unasked, as releases before the two rules did (the log of one is replayed). */

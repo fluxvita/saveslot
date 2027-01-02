@@ -306,7 +306,7 @@ async function show(c: KindCall): Promise<KindView> {
         ? t.item.creationNotUndone
         : (decision === "confirm" || decision === "take_previous") &&
             (r["reason"] === "row_left_absent" || r["reason"] === "required_left_empty")
-          ? t.item.leftWithout(r["reason"], decision === "confirm")
+          ? t.item.leftWithout(r["reason"], decision === "confirm", arr(r["fields"]).map(str))
           : t.item.notNow(t.item.decision[decision] ?? decision);
     parts.push(`<p role="alert">${escapeHtml(why)}</p>`);
   }

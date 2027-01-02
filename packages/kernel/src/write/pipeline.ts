@@ -70,6 +70,8 @@ import {
   type Judgement,
   judgeOp,
   type Limit,
+  type Lost,
+  LostError,
   opsOf,
   proposalImpact,
   type RowState,
@@ -1037,6 +1039,18 @@ export interface FailedAt {
   readonly dropped?: ReadonlyMap<string, string>;
 }
 
+/** What going back would take, its fields by their names now. */
+export const byFieldName = (
+  lost: Lost,
+  table: CompiledBaseTable,
+): { readonly reason: Lost["reason"]; readonly fields?: readonly string[] } =>
+  lost.reason === "row_left_absent"
+    ? { reason: lost.reason }
+    : {
+        reason: lost.reason,
+        fields: table.fields.filter((x) => lost.fields.includes(x.id)).map((x) => x.name),
+      };
+
 /** A judgement's failure as the contract's error (04-contract-types §9). */
 export function judgeFailure(e: JudgeError, at: FailedAt): WriteError {
   const param = at.index !== undefined ? `ops/${at.index}` : undefined;
@@ -1057,8 +1071,11 @@ export function judgeFailure(e: JudgeError, at: FailedAt): WriteError {
       const sub =
         typeof given === "string" ? given : name !== undefined ? `set/${name}` : undefined;
       const where = param === undefined ? undefined : sub !== undefined ? `${param}/${sub}` : param;
+      // What going back would leave empty.
+      const empty = e instanceof LostError ? byFieldName(e.lost, at.table).fields : undefined;
       return new WriteError("invalid_argument", e.message, {
         ...(where !== undefined ? { param: where } : {}),
+        ...(empty !== undefined ? { empty_fields: empty } : {}),
         ...(param === undefined && name !== undefined ? { field: name } : {}),
         ...(gone.length > 0 ? { dropped_fields: gone } : {}),
         ...rest,
