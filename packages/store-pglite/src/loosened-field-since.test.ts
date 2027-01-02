@@ -367,6 +367,44 @@ describe.each(["none", "event", "state"] as const)(
       },
       T,
     );
+    // A deletion by a release before 0.7.2 could leave the register on the write it took: nothing of
+    // that write is in effect, so the definition of now tells which write is refused.
+    it(
+      "the mark left on a write a deletion took: undo refuses the earliest write that creates the row now",
+      async () => {
+        const row = async () =>
+          ((await query(s.store, ctx(), { table: "budget" } as never)) as Any).rows[0];
+        await draft([budget([AMOUNT, NOTE], kind as Kind)]);
+        const one = await w("said one", [
+          { ...op({}, "amount", "a1"), intent: "insert", evidence_by_field: undefined },
+        ]);
+        const { target } = one.ops[0];
+        const say = async (words: string, field: string, value: string) =>
+          w(words, [op({ ...target, ver: (await row()).ver, intent: "update" }, field, value)]);
+        const two = await say("said two", "note", "n2");
+        const three = await say("said three", "amount", "a3");
+        const registered = async () =>
+          Number(
+            (await rows<{ origin_seq: unknown }>("SELECT origin_seq FROM row_origins"))[0]
+              ?.origin_seq,
+          );
+        const left = await registered();
+        await end("executed", (await drop("said one")).id);
+        expect(await registered()).toBeGreaterThan(left);
+        await s.store.write((tx) => tx.query("UPDATE row_origins SET origin_seq = $1", [left]));
+        await draft([budget([LOOSE, NOTE], kind as Kind)]);
+        const undo = async (undone: Any) =>
+          w("said undo", [
+            { table: "budget", ...target, ver: (await row()).ver, revert: { undo: undone.seq } },
+          ]);
+        await expect(undo(two)).rejects.toMatchObject({
+          code: "invalid_argument",
+          detail: { reason: "undo_target" },
+        });
+        expect((await undo(three)).ops[0].undo.of).toBe(three.seq);
+      },
+      T,
+    );
     it(
       "an undo that waits, of a write the mark is not on, still says what it takes back",
       async () => {
