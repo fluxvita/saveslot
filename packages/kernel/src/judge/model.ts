@@ -261,6 +261,8 @@ export interface UndoInput extends OpBase, SeenVersion {
   readonly target: OpNumber;
   readonly includeLater?: boolean;
   readonly acknowledge?: boolean;
+  /** Judged for what it would write, as an item's contents are: whether its result is allowed is not asked. */
+  readonly recorded?: true;
   /**
    * `other_writer` (decision record undo-of-another-writer-by-policy.md §2): the write path found
    * that, by the slot policy of this write, it would remove what another principal wrote. It waits
@@ -276,6 +278,8 @@ export interface TakePreviousInput extends OpBase {
   readonly unit: Unit;
   /** All candidates of the item, as for `KeepEffectiveInput`. */
   readonly candidates: readonly Seq[];
+  /** Judged for what it would write, as an item's contents are: whether its result is allowed is not asked. */
+  readonly recorded?: true;
 }
 
 /** A conflict item resolved by `take_candidate`: the candidate of write `take` takes effect. */

@@ -21,7 +21,7 @@ import {
   within,
 } from "../time/index.ts";
 import { endsOf, withoutConstants } from "./ends.ts";
-import { JudgeError } from "./errors.ts";
+import { JudgeError, type Lost, LostError } from "./errors.ts";
 import type {
   CoveredCorroboration,
   ItemContent,
@@ -685,7 +685,68 @@ export function judgeUndo(state: RowState, u: UndoInput): RevertOutcome & { befo
     );
   }
   const entries = onFieldsNow(state, undoEntries(state, m, u.includeLater === true, u.op, u.index));
-  return { ...judgeRevertOf(state, u, entries, { before: m }, null, true), before: m };
+  const out = judgeRevertOf(state, u, entries, { before: m }, null, true);
+  refuseLost(
+    state,
+    u,
+    { entries: out.entries, pos: { before: m }, k: null },
+    { param: "revert/undo", instead: "revoke the row or entity instead" },
+  );
+  return { ...out, before: m };
+}
+
+/**
+ * What going back would take from the row or entity (04-write-and-read «What write n is»): that it
+ * stands, or the last value of a required field. One rule for `undo`, its confirmation and
+ * `take_previous`, by the result and not by what is taken back.
+ */
+export function lostBy(
+  state: RowState,
+  r: { readonly op: OpNumber; readonly index: number; readonly event: Seq },
+  revert: {
+    readonly entries: readonly RevertEntry[];
+    readonly pos: Position;
+    readonly k: readonly Item[] | null;
+  },
+): Lost | undefined {
+  const c = compute(state, { n: r.op, index: r.index, event: r.event, ...revert });
+  const after = state.with(c.asWritten, c.regs);
+  const at = c.cur;
+  const afterAt: Limit = { upTo: r.op - 1, request: { op: r.op, below: r.index + 1 } };
+  if (state.isState) {
+    // `after` has every item of `state`, so its pieces cut both.
+    const pieces = after.pieces();
+    // A day a revoke takes only by this operation still counts: undoing that brings it back.
+    const left = (p: Interval) =>
+      after.hasValue(p, afterAt) || (after.hasValueAside(p, afterAt) && !state.revokedOn(p, at));
+    if (pieces.some((p) => state.hasValue(p, at)) && !pieces.some(left)) return "row_left_absent";
+  }
+  const given = after.requiredGiven(afterAt);
+  return [...state.requiredGiven(at)].some((f) => !given.has(f))
+    ? "required_left_empty"
+    : undefined;
+}
+
+/** Tests only: go back unasked, as releases before the two rules did (the log of one is replayed). */
+let unasked = false;
+export function goBackUnaskedForTests(on: boolean): void {
+  unasked = on;
+}
+
+/** The first creation stays, and what stood stays: both asked when a person decides, once. */
+export const asksGoingBack = (input: { readonly recorded?: true }) =>
+  input.recorded !== true && !unasked;
+
+/** Refuses what `lostBy` finds; what the log has is not asked again. */
+export function refuseLost(
+  state: RowState,
+  input: Parameters<typeof lostBy>[1] & { readonly recorded?: true },
+  revert: Parameters<typeof lostBy>[2],
+  say: { readonly param: string; readonly instead: string },
+): void {
+  if (!asksGoingBack(input)) return;
+  const lost = lostBy(state, input, revert);
+  if (lost !== undefined) throw new LostError(lost, say.param, say.instead);
 }
 
 /**
@@ -931,8 +992,12 @@ export function judgeTakePrevious(
   const k = candidatesOf(state, t.unit, t.candidates);
   const mergeBase = mergeBaseOf(state, t.candidates, t.unit);
   const entries = onFieldsNow(state, coveredSince(state, t, mergeBase, k));
-  return {
-    ...judgeRevertOf(state, t, entries, { asOf: mergeBase }, k, false),
-    mergeBase,
-  };
+  const out = judgeRevertOf(state, t, entries, { asOf: mergeBase }, k, false);
+  refuseLost(
+    state,
+    t,
+    { entries: out.entries, pos: { asOf: mergeBase }, k },
+    { param: "decision", instead: "choose another decision" },
+  );
+  return { ...out, mergeBase };
 }

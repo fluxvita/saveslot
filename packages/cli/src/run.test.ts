@@ -1571,6 +1571,15 @@ describe("pending resolve", () => {
     const later = await cli(["pending", "resolve", ID, "confirm"], { answers: ["y"] });
     expect(later.code).toBe(5);
     expect(later.err).toContain("cannot be done now: confirm");
+    queue(
+      [{ ...refused, decisions_refused: [{ decision: "confirm", reason: "row_left_absent" }] }],
+      [],
+    );
+    const left = await cli(["pending", "resolve", ID, "confirm"], { answers: ["y"] });
+    expect(left.code).toBe(5);
+    expect(left.err).toContain(
+      "cannot be confirmed: it would leave the entity without a value on any day",
+    );
   });
 
   it("changed between the question and the answer: shown again, asked again, sent with the new version", async () => {

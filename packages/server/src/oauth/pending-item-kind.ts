@@ -304,7 +304,10 @@ async function show(c: KindCall): Promise<KindView> {
     const why =
       decision === "confirm" && r["reason"] === "first_creation"
         ? t.item.creationNotUndone
-        : t.item.notNow(t.item.decision[decision] ?? decision);
+        : (decision === "confirm" || decision === "take_previous") &&
+            (r["reason"] === "row_left_absent" || r["reason"] === "required_left_empty")
+          ? t.item.leftWithout(r["reason"], decision === "confirm")
+          : t.item.notNow(t.item.decision[decision] ?? decision);
     parts.push(`<p role="alert">${escapeHtml(why)}</p>`);
   }
   const choices = choicesOf(t, d);

@@ -27,6 +27,7 @@ import type {
   WriteRecord,
 } from "./model.ts";
 import {
+  asksGoingBack,
   candidatesOf,
   judgeRevertOf,
   judgeTakePrevious,
@@ -34,6 +35,7 @@ import {
   onFieldsNow,
   type RevertOutcome,
   refuseFirstCreation,
+  refuseLost,
   undoEntries,
 } from "./revert.ts";
 import {
@@ -201,12 +203,22 @@ export function judgeOp(
     // step 4; 09 §5.8).
     const u = awaitingUndo(state, input.target) as RevertRecord;
     const before = u.revert.before as typeof u.op;
-    if (input.recorded !== true && !firstCreationUnasked) refuseFirstCreation(state, before);
+    if (asksGoingBack(input)) refuseFirstCreation(state, before);
     const entries = onFieldsNow(
       state,
       undoEntries(state, before, u.includeLater === true, input.op, input.index),
     );
     const out = judgeRevertOf(state, input, entries, { before }, null, false);
+    refuseLost(
+      state,
+      input,
+      { entries: out.entries, pos: { before }, k: null },
+      {
+        param: "decision",
+        instead:
+          "reject the item; to change a value, write it, and to have the row or entity gone, revoke it",
+      },
+    );
     judgement = {
       ...quiet,
       ...revertJudgement(out),
@@ -266,12 +278,6 @@ function revertJudgement(out: RevertOutcome) {
     takesBack: out.takesBack,
     hides: out.hides,
   };
-}
-
-/** Tests only: confirm an undo of the first creation as releases up to 0.7.3 did, unasked. */
-let firstCreationUnasked = false;
-export function confirmFirstCreationForTests(on: boolean): void {
-  firstCreationUnasked = on;
 }
 
 /** The awaiting undo written by event `target`, not yet confirmed or rejected. */

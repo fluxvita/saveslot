@@ -459,6 +459,8 @@ An item whose target a deletion still pending affects (the contract's `blocked`,
 
 An `undo` awaiting confirmation that can no longer be confirmed (the contract's `decisions_refused`, section 6): the detail says so before "Choices", and why: after a deletion, what it would undo is the write that creates the row or entity. It says to tell the user, and that to have the row or entity gone is to reject this and revoke it. "Choices" has only reject. The refusal of a `confirm` says the same, and so does the confirmation page for the user in person.
 
+The same where the `confirm` of such an `undo`, or the `take_previous` of a conflict item, would leave the entity without a value on any day or a required field without its value: the detail says which, and for `take_previous` that another decision has to be chosen. Of a decision or reason it does not know, a surface says only that it cannot be done now, and offers what `decisions` lists. The refusal says that the item is still open and to read it again.
+
 ```
 ledger · 3 pending items
 pi_7C… conflict · expenses r_01JD… amount · opened 1 d ago · decide with keep_effective / take_candidate / take_previous

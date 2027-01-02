@@ -954,6 +954,7 @@ function undoNow(state: RowState, t: TrackedItem, at: Limit): Judgement | undefi
       seen: at.upTo,
       seenExplicit: true,
       target: opened.revert.before,
+      recorded: true,
       ...(opened.includeLater ? { includeLater: true } : {}),
     }).judgement;
   } catch (e) {
@@ -1006,6 +1007,7 @@ function previousNow(
       ruleset: RULESET,
       unit: t.unit,
       candidates: liveCandidates(t),
+      recorded: true,
     });
     return { state: out.state, at: { upTo: (op - 1) as OpNumber }, afterAt: { upTo: op } };
   } catch (e) {

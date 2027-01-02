@@ -719,7 +719,10 @@ function withoutVer(o: Op, drop: boolean): Op {
  * (01-objects «Targets and merging»): by write, in log order, a write's candidates joining the earliest item
  * whose interval meets theirs (on state tables), or opening one.
  */
-function itemsOfUnit(state: RowState, unit: UnitName): { events: number[]; spans: IntervalSet }[] {
+export function itemsOfUnit(
+  state: RowState,
+  unit: UnitName,
+): { events: number[]; spans: IntervalSet }[] {
   const spansOf = new Map<number, IntervalSet>();
   for (const x of state.items) {
     if (x.status !== "candidate" || unitKeyOf(unitOf(x, state.table.groups)) !== unitKeyOf(unit))

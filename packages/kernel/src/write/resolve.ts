@@ -44,6 +44,9 @@ import {
   type Judgement,
   judgeOp,
   type Limit,
+  type Lost,
+  LostError,
+  type RowState,
   reaches,
   removedBy,
   removedByChange,
@@ -842,22 +845,17 @@ export async function resolveInTx(tx: Tx, input: WriteInput): Promise<ResolveRec
 
   // `confirm` of an undo or revoke a connection proposed that would remove what another principal
   // wrote, under `undo_revoke_others: user_confirms`: a user session's only (decision record
-  // undo-of-another-writer-by-policy.md §3), judged on the state now, in this transaction. Not an
-  // undo of what is the first creation by now: nobody can confirm that, and the judgement below
-  // says so, as the item's details do (`usersOnlyDecisions`).
+  // undo-of-another-writer-by-policy.md §3), judged on the state now, in this transaction. Not one
+  // nobody can confirm now: the judgement below says so, as the item's details do
+  // (`usersOnlyDecisions`).
   const undone = req.decision === "confirm" ? await undoneByItem(tx, item.id) : undefined;
+  const tail = ((await readTail(tx))?.seq ?? 0) as OpNumber;
   if (
     req.decision === "confirm" &&
     tracked !== undefined &&
     isRestricted(actor) &&
-    !(undone !== undefined && undoesFirstCreation(work.state, undone as OpNumber)) &&
-    (await confirmIsUsersOnly(
-      tx,
-      work.state,
-      tracked,
-      ((await readTail(tx))?.seq ?? 0) as OpNumber,
-      slot.confirmsOthers,
-    ))
+    confirmRefused(work.state, undone, tracked, nextOp(tail, slot.policyVersion)) === undefined &&
+    (await confirmIsUsersOnly(tx, work.state, tracked, tail, slot.confirmsOthers))
   ) {
     throw new WriteError(
       "insufficient_scope",
@@ -980,12 +978,20 @@ export async function resolveInTx(tx: Tx, input: WriteInput): Promise<ResolveRec
         throw decisionGap(req.decision, gapDetails(told, at));
       }
       // An undo that waited, of what a deletion made the first creation since: the item stays open.
-      if (req.decision === "confirm" && e.detail["reason"] === "undo_target")
+      // What it would take from the row (`LostError`) says so itself.
+      if (
+        req.decision === "confirm" &&
+        e.detail["reason"] === "undo_target" &&
+        !(e instanceof LostError)
+      )
         throw new WriteError(
           "invalid_argument",
           "what this would undo is now the first creation, which cannot be undone: reject the item; to change a value, write it, and to have the row or entity gone, revoke it",
           { ...e.detail, param: "decision" },
         );
+      // A decision has no op to name the parameter under.
+      if (e instanceof LostError)
+        throw new WriteError("invalid_argument", e.message, { ...e.detail });
       throw judgeFailure(e, at);
     }
     throw e;
@@ -1344,6 +1350,38 @@ export async function resolvedMayBeUsersOnly(
   }
 }
 
+/** The numbers of an operation judged on the state now and not written. */
+const nextOp = (tail: OpNumber, policy: number) => ({
+  op: (tail + 1) as OpNumber,
+  index: 0,
+  event: (tail + 2) as Seq,
+  ruleset: RULESET,
+  policy,
+});
+
+/** What a decision that goes back would take from the row now, for which it would be refused. */
+function lostIn(state: RowState, input: JudgeInput): Lost | undefined {
+  try {
+    judgeOp(state, input);
+  } catch (e) {
+    if (e instanceof LostError) return e.lost;
+    if (!(e instanceof JudgeError)) throw e;
+  }
+  return undefined;
+}
+
+/** Why nobody can confirm a waiting undo of operation `undone` now; of any other item, nothing. */
+function confirmRefused(
+  state: RowState,
+  undone: number | undefined,
+  tracked: TrackedItem | undefined,
+  base: ReturnType<typeof nextOp>,
+): "first_creation" | Lost | undefined {
+  if (undone === undefined) return undefined;
+  if (undoesFirstCreation(state, undone as OpNumber)) return "first_creation";
+  return tracked && lostIn(state, decisionInput("confirm", base, tracked, undefined));
+}
+
 /** The decisions on an open item reserved for a user session, and those `caller` may not take. */
 export interface UsersOnly {
   /**
@@ -1361,13 +1399,12 @@ export interface UsersOnly {
    */
   readonly notCaller: ResolveDecision[];
   /**
-   * 04-contract-types `decisions_refused`: what would be refused now, whoever asks. `confirm` of an
-   * undo that waits, as what it undoes is the first creation by now (04-write-and-read «What write
-   * n is»).
+   * 04-contract-types `decisions_refused`: what would be refused now, whoever asks, and why
+   * (04-write-and-read «What write n is»): `confirm` of an undo that waits, `take_previous`.
    */
   readonly refused?: readonly {
-    readonly decision: "confirm";
-    readonly reason: "first_creation";
+    readonly decision: "confirm" | "take_previous";
+    readonly reason: "first_creation" | Lost;
   }[];
 }
 
@@ -1409,7 +1446,8 @@ export async function usersOnlyDecisions(
   const byPolicy =
     slot.confirmsOthers ||
     (item.type === "awaiting_confirmation" && (await everConfirmsOthers(tx, slot.slot)));
-  if (undone === undefined && !byPolicy) return none;
+  // And so does a conflict item, for whether its `take_previous` would be refused.
+  if (undone === undefined && !byPolicy && item.type !== "conflict") return none;
   const shape = tableShape(table);
   const isState = shape.kind === "state";
   const ctx: RowContext = {
@@ -1429,23 +1467,16 @@ export async function usersOnlyDecisions(
   }
   const tail = ((await readTail(tx))?.seq ?? 0) as OpNumber;
   const tracked = work.items.find((x) => x.item === item.id);
+  const base = nextOp(tail, slot.policyVersion);
   if (item.type === "awaiting_confirmation") {
-    if (undone !== undefined && undoesFirstCreation(work.state, undone as OpNumber))
-      return { ...none, refused: [{ decision: "confirm", reason: "first_creation" }] };
+    const reason = confirmRefused(work.state, undone, tracked, base);
+    if (reason !== undefined) return { ...none, refused: [{ decision: "confirm", reason }] };
     return tracked !== undefined &&
       (await confirmIsUsersOnly(tx, work.state, tracked, tail, slot.confirmsOthers))
       ? { only: ["confirm"], notCaller: [] }
       : none;
   }
   const connection = isRestricted(o.caller);
-  const op = (tail + 1) as OpNumber;
-  const base = {
-    op,
-    index: 0,
-    event: (op + 1) as Seq,
-    ruleset: RULESET,
-    policy: slot.policyVersion,
-  };
   const judged = (input: JudgeInput) => {
     try {
       return judgeOp(work.state, input).state;
@@ -1465,7 +1496,7 @@ export async function usersOnlyDecisions(
       decision,
       existence: tracked?.unit === "existence",
       caller: undefined,
-      op,
+      op: base.op,
     });
     const [one] = writers;
     if (writers.size > 1 || (one !== undefined && !isRestricted(one))) return "only";
@@ -1492,6 +1523,11 @@ export async function usersOnlyDecisions(
     return { only, notCaller };
   }
   if (tracked === undefined) return { only, notCaller };
+  const back = decisionInput("take_previous", base, tracked, undefined);
+  const lost = lostIn(work.state, back);
+  const refused: UsersOnly["refused"] =
+    lost === undefined ? [] : [{ decision: "take_previous", reason: lost }];
+  if (!slot.confirmsOthers) return { only, notCaller, refused };
   // `take_candidate`: the strictest among the candidates still on the item.
   let cand: "only" | "notCaller" | null = null;
   for (const k of tracked.cands.keys()) {
@@ -1504,9 +1540,7 @@ export async function usersOnlyDecisions(
     cand ??= where;
   }
   put("take_candidate", cand);
-  put(
-    "take_previous",
-    await placed("take_previous", decisionInput("take_previous", base, tracked, undefined)),
-  );
-  return { only, notCaller };
+  // Refused, it has no state to read writers from: in neither list.
+  put("take_previous", await placed("take_previous", back));
+  return { only, notCaller, refused };
 }

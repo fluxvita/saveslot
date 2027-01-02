@@ -347,7 +347,11 @@ export type RejectionReason =
   | "missing_required"
   | "invalid"
   /** The confirmation of an undo of what is the first creation by then. */
-  | "first_creation";
+  | "first_creation"
+  /** Going back would leave the entity with no day it can be read on. */
+  | "row_left_absent"
+  /** Going back would leave a required field without the value it had. */
+  | "required_left_empty";
 
 export interface RevertResult {
   readonly op: OpNumber;
