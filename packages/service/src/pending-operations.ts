@@ -82,7 +82,10 @@ export interface PendingOperation {
   readonly createdAt: string;
   readonly expiresAt: string;
   readonly status: PendingStatus;
-  /** Signing in again for its page did not make a newer sign-in: it is for the command line. */
+  /**
+   * Signing in again for its page did not make a newer sign-in: the page says so, and where the
+   * sign-in does not say when it was made, it is for the command line only.
+   */
   readonly reloginFailed?: true;
 }
 
@@ -187,7 +190,8 @@ function statusAt(
  * `idem_key`: unique while a row waits only, so that the key makes another once it has ended; an
  * expired row still says `waiting`, which `begin` takes out of the way first. `login`: the signing
  * in under which its page carried it out (`claimOnPage`), none when the command line did. `relogin_failed`: a
- * sign-in asked for on its page came back no newer, so the page asks for none again. Who asked is
+ * sign-in asked for on its page came back no newer, which the page says; it asks for one again only
+ * where a sign-in says when it was made. Who asked is
  * the web session, or the console session's grant with its platform session (`Asker`); the grant is
  * no reference, since it may be cleared away before the row is.
  */
