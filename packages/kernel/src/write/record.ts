@@ -945,6 +945,19 @@ export function lastCreation(marks: readonly CreationMark[]): {
 }
 
 /**
+ * As `lastCreation`, but a write's own mark on a row that had a first creation at the time does not
+ * count: 0.6.1 marked, after a schema switch filled a constant, a later write besides the one that
+ * created the row, and registered it.
+ */
+export function heldCreation(marks: readonly CreationMark[]): Seq | undefined {
+  const own = marks.filter((m) => m.created && m.at === m.event).sort((a, b) => a.at - b.at);
+  let held = marks.filter((m) => m.at !== m.event);
+  for (const m of own)
+    if (lastCreation(held.filter((x) => x.at < m.at)).origin === undefined) held = [...held, m];
+  return lastCreation(held).origin;
+}
+
+/**
  * The first creation of a row or entity as its log last recorded it: from its events, and from the
  * deletions and cancellations of its slot, one cancelled later included.
  */

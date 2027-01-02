@@ -27,7 +27,7 @@ import {
 import { rowNamedBy } from "../store/restating.ts";
 import { tableIdOf, versionOpsApart } from "../store/version-ops.ts";
 import { WriteError } from "./errors.ts";
-import { type CreationMark, lastCreation, type StoredEvent } from "./record.ts";
+import { type CreationMark, heldCreation, lastCreation, type StoredEvent } from "./record.ts";
 
 /** The versions of a version-table row `v` (../store/version-ops.ts). */
 
@@ -363,26 +363,35 @@ export async function rowTable(tx: ReadTx, row: string): Promise<string | undefi
   return r.rows[0]?.table_id;
 }
 
-/** The write that first created a row or entity, as registered (`row_origins`). */
-export async function registeredCreation(tx: ReadTx, row: string): Promise<Seq | undefined> {
-  const r = await tx.query<{ origin_seq: unknown }>(
-    "SELECT origin_seq FROM row_origins WHERE row_id = $1",
+/** The table a row or entity was created in, and the write that did, as registered (`row_origins`). */
+export async function registeredRow(
+  tx: ReadTx,
+  row: string,
+): Promise<{ readonly table: string; readonly creation: Seq } | undefined> {
+  const r = await tx.query<{ table_id: string; origin_seq: unknown }>(
+    "SELECT table_id, origin_seq FROM row_origins WHERE row_id = $1",
     [row],
   );
-  return r.rows[0] === undefined ? undefined : (Number(r.rows[0].origin_seq) as Seq);
+  const x = r.rows[0];
+  return x === undefined ? undefined : { table: x.table_id, creation: Number(x.origin_seq) as Seq };
 }
 
 /**
  * The write that first created a row or entity by what the log recorded of it, as `apply` registers
  * it: `target.created` of its writes, and `recreated/<k>` of the deletions and cancellations since,
  * one cancelled later included (09-event-format «`recreated/<k>`»). `at`: the event that
- * made it so, 0 when none did. All of it is metadata, which no deletion clears.
+ * made it so, 0 when none did. `held`: the same without the marks 0.6.1 gave a second time
+ * (`heldCreation`). All of it is metadata, which no deletion clears.
  */
 export async function recordedCreation(
   tx: ReadTx,
   table: string,
   row: string,
-): Promise<{ readonly origin: Seq | undefined; readonly at: number }> {
+): Promise<{
+  readonly origin: Seq | undefined;
+  readonly at: number;
+  readonly held: Seq | undefined;
+}> {
   const writes = await tx.query<{ seq: unknown; body: string | null }>(
     `SELECT e.seq, c.body FROM log_events e
      LEFT JOIN log_content c ON c.seq = e.seq AND c.path = 'target'
@@ -404,7 +413,7 @@ export async function recordedCreation(
     const b = JSON.parse(x.body) as { event: number; created: boolean };
     if (own.has(b.event)) marks.push({ at: Number(x.seq), ...b });
   }
-  return lastCreation(marks);
+  return { ...lastCreation(marks), held: heldCreation(marks) };
 }
 
 /** The task a head event recorded (`task`), as SQL on head event `e`: NULL when it has none. */
