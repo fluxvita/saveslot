@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   type AnchorStore,
+  cancelDeletion,
   confirmDeletion,
   createOpsContext,
   createTenant,
@@ -146,6 +147,140 @@ describe("the deletions that fall due", () => {
       expect(done).toEqual([a, b].sort());
       expect([...r1.failed, ...r2.failed]).toEqual([]);
       expect(await tombstones()).toBe(2);
+    },
+    T,
+  );
+
+  const HELD = "2026-11-18T08:00:00.000Z";
+  const entryOf = async (id: string) =>
+    (await anchor.read(TENANT as never)).deletions.find((x) => x.deletion === id);
+  /** Written into the register by hand: this release never holds a deletion. */
+  const hold = async (id: string, heldUntil = HELD) => {
+    const entry = await entryOf(id);
+    if (entry === undefined) throw new Error("no registry entry");
+    await anchor.putDeletion(TENANT as never, { ...entry, heldUntil });
+  };
+
+  it(
+    "held: not carried out nor reported before heldUntil, the others carried out; at it, carried out, the key gone",
+    async () => {
+      const held = await deletedLunch("a lunch of 12");
+      const other = await deletedLunch("a lunch of 15");
+      await hold(held);
+      const r = await run(DUE);
+      expect(r.failed).toEqual([]);
+      expect(r.executed.map((x) => x.id)).toEqual([other]);
+      expect(await run("2026-11-18T07:59:59.999Z")).toEqual({ executed: [], failed: [] });
+      expect(await stateOf(held)).toBe("pending");
+      // A new deletion is confirmed meanwhile, and the hold stays.
+      await deletedLunch("a lunch of 20");
+      expect(await entryOf(held)).toMatchObject({ state: "pending", heldUntil: HELD });
+      expect((await run(HELD)).executed.map((x) => x.id)).toContain(held);
+      const after = await entryOf(held);
+      expect(after?.state).toBe("executed");
+      expect(after).not.toHaveProperty("heldUntil");
+    },
+    T,
+  );
+
+  it.each([
+    ["far later than 7 days after its due time", "9999-12-31T23:59:59.999Z"],
+    ["a month and a day that do not exist", "2026-13-45T08:00:00.000Z"],
+    ["a day that does not exist, before its due time", "2026-11-00T08:00:00.000Z"],
+    ["the 30th of February", "2026-02-30T08:00:00.000Z"],
+  ])(
+    "held until a wrong value, %s: carried out 7 days after its due time",
+    async (_, wrong) => {
+      const id = await deletedLunch("a lunch of 12");
+      await hold(id, wrong);
+      expect(await run("2026-11-18T07:59:59.999Z")).toEqual({ executed: [], failed: [] });
+      expect((await run(HELD)).executed.map((x) => x.id)).toEqual([id]);
+      expect(await entryOf(id)).not.toHaveProperty("heldUntil");
+    },
+    T,
+  );
+
+  it(
+    "held after the run read the register: read again under the lock, not carried out",
+    async () => {
+      const id = await deletedLunch("a lunch of 12");
+      let writes = 0;
+      const store = new Proxy(s.store, {
+        get(target, key) {
+          const v = Reflect.get(target, key, target);
+          if (key === "write")
+            return async (fn: never) => {
+              writes += 1;
+              if (writes === 1) await hold(id);
+              return target.write(fn);
+            };
+          return typeof v === "function" ? v.bind(target) : v;
+        },
+      });
+      expect(await runDueDeletions(store, anchor, { tenant: TENANT as never, now: DUE })).toEqual({
+        executed: [],
+        failed: [],
+      });
+      expect(writes).toBe(1);
+      expect(await stateOf(id)).toBe("pending");
+    },
+    T,
+  );
+
+  it(
+    "the register not readable under the lock: nothing carried out, reported; the next run carries it out",
+    async () => {
+      const id = await deletedLunch("a lunch of 12");
+      const boom = new Error("the register cannot be read");
+      let reads = 0;
+      const failing = new Proxy(anchor, {
+        get(target, key) {
+          const v = Reflect.get(target, key, target);
+          if (key === "read")
+            return (tenant: never) => {
+              reads += 1;
+              return reads === 2 ? Promise.reject(boom) : target.read(tenant);
+            };
+          return typeof v === "function" ? v.bind(target) : v;
+        },
+      });
+      const r = await runDueDeletions(s.store, failing, { tenant: TENANT as never, now: DUE });
+      expect(r).toEqual({ executed: [], failed: [{ id, reason: "error", error: boom }] });
+      expect(await stateOf(id)).toBe("pending");
+      expect((await run(DUE)).executed.map((x) => x.id)).toEqual([id]);
+    },
+    T,
+  );
+
+  it(
+    "held and cancelled before its due time: the key gone from the register",
+    async () => {
+      const id = await deletedLunch("a lunch of 12");
+      await hold(id);
+      await cancelDeletion(s.store, anchor, ctx("2026-11-10T09:00:00.000Z"), {
+        id,
+        request: { content: `cancel ${id}` },
+      });
+      const after = await entryOf(id);
+      expect(after?.state).toBe("cancelled");
+      expect(after).not.toHaveProperty("heldUntil");
+      expect(await run(HELD)).toEqual({ executed: [], failed: [] });
+    },
+    T,
+  );
+
+  it(
+    "held, its state behind the log: reconciling moves it on without the key",
+    async () => {
+      const id = await deletedLunch("a lunch of 12");
+      const pending = await entryOf(id);
+      if (pending === undefined) throw new Error("no registry entry");
+      await run(DUE);
+      await anchor.putDeletion(TENANT as never, { ...pending, heldUntil: HELD });
+      expect(await run(DUE)).toEqual({ executed: [], failed: [] });
+      const after = await entryOf(id);
+      expect(after?.state).toBe("executed");
+      expect(after).not.toHaveProperty("heldUntil");
     },
     T,
   );

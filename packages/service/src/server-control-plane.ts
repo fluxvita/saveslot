@@ -23,6 +23,7 @@ import {
   entryProblem,
   isCount,
   isName,
+  MAX_HOLD_MS,
   newerEntry,
   type PrincipalEntry,
   principalEntriesProblem,
@@ -720,7 +721,10 @@ export class ServerControlPlane implements ServerControl {
    * The tenants with a deletion due by `now` in their registry (02-architecture «Background tasks»: the
    * server's scan opens them to carry it out), by the index of the entries' due times. One left
    * `intent` counts too: the process that confirmed it can be gone since its commit, and the scan is
-   * what corrects the entry then (03-deletion "Before an expiry scan"). A tenant frozen by a whole
+   * what corrects the entry then (03-deletion "Before an expiry scan"). A held one counts from its
+   * `heldUntil`, at most `MAX_HOLD_MS` after its due time (03-deletion «A held deletion»);
+   * one that is no moment of the calendar may have the tenant opened sooner, where `isHeld` still
+   * waits. A tenant frozen by a whole
    * tenant's deletion is left out: nothing of it runs (02-architecture §7 «Background tasks»); withdrawn, the next
    * scan finds its deletions again.
    */
@@ -730,9 +734,11 @@ export class ServerControlPlane implements ServerControl {
         `SELECT DISTINCT d.tenant FROM anchor_deletions d
          WHERE d.entry::jsonb ->> 'state' IN ('pending', 'intent')
            AND (d.entry::jsonb ->> 'dueAt') <= $1
+           AND (COALESCE(d.entry::jsonb ->> 'heldUntil', '') <= $1
+                OR (d.entry::jsonb ->> 'dueAt') <= $2)
            AND NOT EXISTS (SELECT 1 FROM tenants t WHERE t.id = d.tenant AND t.state IN ${FROZEN_STATES})
          ORDER BY d.tenant`,
-        [now],
+        [now, new Date(Date.parse(now) - MAX_HOLD_MS).toISOString()],
       ),
     );
     return r.rows.map((x) => x.tenant as TenantId);

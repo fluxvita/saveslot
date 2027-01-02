@@ -31,6 +31,7 @@ import type {
   DeletionKind,
   TenantId,
 } from "../store/anchor.ts";
+import { inState } from "../store/anchor-check.ts";
 import type { ReadTx, TenantStore, Tx } from "../store/ports.ts";
 import { rawContentOf } from "../store/readable-content.ts";
 import { WriteError } from "../write/errors.ts";
@@ -340,7 +341,7 @@ export async function reconcileRegistryIn(
       await anchor.removeDeletion(tenant, a.deletion);
     } else if (step.kind === "set_state") {
       const entry = entries.find((e) => e.deletion === a.deletion) as DeletionEntry;
-      await anchor.putDeletion(tenant, { ...entry, state: step.to });
+      await anchor.putDeletion(tenant, inState(entry, step.to));
     } else if (step.kind === "add") {
       const d = logged.find((x) => x.id === a.deletion) as LoggedDeletion;
       await anchor.putDeletion(tenant, await entryFromLog(tx, d, step.state));
@@ -515,7 +516,7 @@ export async function registerCancelled(
     const entry = deletions.find((x) => x.deletion === id);
     if (entry === undefined) return;
     if (carriedOutInRegister(entry, deletions, now)) tell([mismatchOf(entry, "cancelled")], o);
-    else await anchor.putDeletion(tenant, { ...entry, state: "cancelled" });
+    else await anchor.putDeletion(tenant, inState(entry, "cancelled"));
   } catch {
     // The next reconciliation.
   }

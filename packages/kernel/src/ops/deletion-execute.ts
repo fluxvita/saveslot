@@ -18,6 +18,7 @@ import { applyEvents, eventsOf } from "../apply/index.ts";
 import type { NewEvent } from "../log/build.ts";
 import { appendOperation } from "../log/log.ts";
 import type { AnchorStore } from "../store/anchor.ts";
+import { inState, isHeld } from "../store/anchor-check.ts";
 import type { ReadTx, TenantStore, Tx } from "../store/ports.ts";
 import { rawContentOf } from "../store/readable-content.ts";
 import { releaseMarks } from "../write/affected-reads.ts";
@@ -146,6 +147,11 @@ export async function executeDeletion(
       if (row?.state !== "pending" || Date.parse(row.due_at) > Date.parse(input.ifDueBy)) {
         return undefined;
       }
+      // The register again, under the lock: a hold written since the scan read it stands. One that
+      // cannot be read carries nothing out (03-deletion «A held deletion»); the next run tries again.
+      const { deletions } = await anchor.read(input.tenant);
+      const entry = deletions.find((x) => x.deletion === input.id);
+      if (entry !== undefined && isHeld(entry, input.ifDueBy)) return undefined;
     }
     return appendTombstone(tx, { id: input.id, now: input.now, why });
   });
@@ -154,8 +160,7 @@ export async function executeDeletion(
   try {
     const a = await anchor.read(input.tenant);
     const entry = a.deletions.find((x) => x.deletion === input.id);
-    if (entry !== undefined)
-      await anchor.putDeletion(input.tenant, { ...entry, state: "executed" });
+    if (entry !== undefined) await anchor.putDeletion(input.tenant, inState(entry, "executed"));
   } catch {
     // Normal opening's reconciliation moves pending to executed (the log has the tombstone).
   }

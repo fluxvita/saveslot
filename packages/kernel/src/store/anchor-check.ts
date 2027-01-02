@@ -9,6 +9,7 @@ import {
   DELETION_ENTRY_STATES,
   DELETION_KINDS,
   type DeletionEntry,
+  type DeletionEntryState,
   PRINCIPAL_STATES,
   type PrincipalEntry,
 } from "./anchor.ts";
@@ -55,7 +56,13 @@ function positionProblem(v: unknown): string | undefined {
 }
 
 const ENTRY_KEYS = ["deletion", "kind", "state", "dueAt", "confirmedSeq", "sources", "positions"];
-const ENTRY_OPTIONAL_KEYS = ["absentAtRestore", "confirmedAtRestore", "sourceIds", "places"];
+const ENTRY_OPTIONAL_KEYS = [
+  "absentAtRestore",
+  "confirmedAtRestore",
+  "heldUntil",
+  "sourceIds",
+  "places",
+];
 /** A whole slot's entry's own keys. */
 const SLOT_ENTRY_KEYS = ["slotId", "deletions"];
 
@@ -93,6 +100,12 @@ export function entryProblem(v: unknown): string | undefined {
   if (!knownKinds().includes(v["kind"])) return "kind";
   if (!(DELETION_ENTRY_STATES as readonly unknown[]).includes(v["state"])) return "state";
   if (typeof v["dueAt"] !== "string" || !INSTANT.test(v["dueAt"])) return "dueAt";
+  if (Object.hasOwn(v, "heldUntil")) {
+    if (typeof v["heldUntil"] !== "string" || !INSTANT.test(v["heldUntil"])) return "heldUntil";
+    if (v["kind"] !== "privacy" || v["state"] !== "pending") {
+      return "heldUntil: only on a privacy deletion's pending entry";
+    }
+  }
   if (!isSeq(v["confirmedSeq"])) return "confirmedSeq";
   const sources = v["sources"];
   if (!Array.isArray(sources)) return "sources";
@@ -269,6 +282,31 @@ export function anchorProblem(v: unknown): string | undefined {
   return undefined;
 }
 
+/** `entry` in state `state`: a change of state ends a hold (03-deletion «A held deletion»). */
+export function inState(entry: DeletionEntry, state: DeletionEntryState): DeletionEntry {
+  if (state === entry.state) return entry;
+  const { heldUntil: _, ...rest } = entry;
+  return { ...rest, state };
+}
+
+/** The longest a hold lasts past the due time, whatever `heldUntil` says: 7 days. */
+export const MAX_HOLD_MS = 7 * 24 * 60 * 60 * 1000;
+
+/**
+ * Whether `entry` is held at `now` (03-deletion «A held deletion»): not carried out yet. A
+ * `heldUntil` more than `MAX_HOLD_MS` after the due time, or one that is no moment of the calendar
+ * (`2026-13-45T…`), counts as that long after it: a wrong one neither ends the hold early nor keeps
+ * the deletion from ever being carried out. The server's choice of tenants (`tenantsWithDueDeletions`)
+ * is never later than this.
+ */
+export function isHeld(entry: Pick<DeletionEntry, "dueAt" | "heldUntil">, now: string): boolean {
+  if (entry.heldUntil === undefined) return false;
+  const longest = Date.parse(entry.dueAt) + MAX_HOLD_MS;
+  const until = Date.parse(entry.heldUntil);
+  const real = !Number.isNaN(until) && new Date(until).toISOString() === entry.heldUntil;
+  return (real ? Math.min(until, longest) : longest) > Date.parse(now);
+}
+
 /** A deep copy of an entry with exactly the port's keys. */
 export function copyEntry(e: DeletionEntry): DeletionEntry {
   return {
@@ -276,6 +314,7 @@ export function copyEntry(e: DeletionEntry): DeletionEntry {
     kind: e.kind,
     state: e.state,
     dueAt: e.dueAt,
+    ...(e.heldUntil !== undefined ? { heldUntil: e.heldUntil } : {}),
     confirmedSeq: e.confirmedSeq,
     sources: [...e.sources],
     ...(e.sourceIds !== undefined
