@@ -4,7 +4,12 @@
 // cancelled. Each case says which block A has to clear for it to test anything. Fictional content.
 
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { besideExecuted, type Case, type Step } from "./testing/beside-executed.fixture.ts";
+import {
+  besideExecuted,
+  type Case,
+  marksMissing,
+  type Step,
+} from "./testing/beside-executed.fixture.ts";
 
 vi.setConfig({ testTimeout: 240_000, hookTimeout: 240_000 });
 
@@ -382,6 +387,7 @@ describe("cancelled as if it had been first", () => {
     clears(after.cleared["A"], block);
     expect([first.refused, after.refused]).toEqual([{}, {}]);
     expect(after.state).toEqual(first.state);
+    expect(marksMissing(first.marks, after.marks)).toEqual([]);
     expect([first.left, after.left]).toEqual([[], []]);
     // Nothing foretold that does not hold.
     expect(after.told[0]?.["B"]).toEqual({ state: "open" });
@@ -445,6 +451,7 @@ describe("cancelled as if it had been first", () => {
       clears(after.cleared["A"], /^k write\.base fields\//);
       expect([first.refused, after.refused]).toEqual([{}, {}]);
       expect(after.state).toEqual(first.state);
+      expect(marksMissing(first.marks, after.marks)).toEqual([]);
       expect([first.left, after.left]).toEqual([[], []]);
     },
   );
@@ -471,6 +478,7 @@ describe("cancelled as if it had been first", () => {
     clears(after.cleared["A"], a === "none" ? span(a) : content(a));
     expect([first.refused, after.refused]).toEqual([{}, {}]);
     expect(after.state).toEqual(first.state);
+    expect(marksMissing(first.marks, after.marks)).toEqual([]);
     expect([first.left, after.left]).toEqual([[], []]);
   });
 
@@ -484,6 +492,7 @@ describe("cancelled as if it had been first", () => {
     clears(after.cleared["A"], candidate("x"));
     expect([first.refused, after.refused]).toEqual([{}, {}]);
     expect(after.state).toEqual(first.state);
+    expect(marksMissing(first.marks, after.marks)).toEqual([]);
   });
 });
 
@@ -510,6 +519,7 @@ describe("a third deletion, cancelled before", () => {
         clears(after.cleared["A"], span("x"));
         expect([first.refused, after.refused]).toEqual([{}, {}]);
         expect(after.state).toEqual(first.state);
+        expect(marksMissing(first.marks, after.marks)).toEqual([]);
       },
     );
 });

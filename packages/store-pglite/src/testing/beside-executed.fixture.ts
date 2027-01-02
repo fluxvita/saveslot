@@ -23,6 +23,32 @@ import {
 import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
 import { openReusable, type ReusableStore } from "./reusable-store.fixture.ts";
 
+interface Marks {
+  /** What is recorded of each declaration, by the declaration. */
+  readonly premises: Readonly<Record<string, string>>;
+  /** The rows a read gives as `possibly_affected`. */
+  readonly affected: readonly string[];
+}
+/**
+ * The marks that `after`, a deletion cancelled once another was carried out on the row, has not as
+ * `first`, cancelled before that, and may not: a mark may be there for nothing (03-deletion «After
+ * deletion»), one that is needed is never missing, and what a mark is since is told or is the
+ * cancellation.
+ */
+export function marksMissing(first: Marks, after: Marks): string[] {
+  return [
+    ...Object.entries(first.premises)
+      .filter(([which, was]) => {
+        const is = after.premises[which];
+        if (is === was) return false;
+        const x = JSON.parse(is ?? "{}");
+        return x.state !== "changed" || x.reason !== "deleted";
+      })
+      .map(([which, was]) => `${which}: ${was}, then ${after.premises[which]}`),
+    ...first.affected.filter((x) => !after.affected.includes(x)),
+  ];
+}
+
 // biome-ignore lint/suspicious/noExplicitAny: results read as JSON
 type Any = any;
 
@@ -154,11 +180,13 @@ export interface Ended {
   /** A random history that came to nothing (`Case.random`). */
   readonly void?: true;
   /**
-   * The rows of every table, the version tables' stretches not replaced, the items, the premises, the
+   * The rows of every table, the version tables' stretches not replaced, the items, the
    * rows' origins and keys, and what a read of the row gives: operations after the confirmations
    * named alike.
    */
   readonly state: unknown;
+  /** What the operations left marked, apart: see `marksMissing`. */
+  readonly marks: Marks;
   /** The blocks carrying each deletion out cleared, each as `"<word> <type> <path>"`: whose operation. */
   readonly cleared: Readonly<Record<string, readonly string[]>>;
   /** The refusal of an end that was refused, by the end. */
@@ -182,6 +210,7 @@ const NO_CONFLICT = "no item to decide on";
 const VOID: Ended = {
   void: true,
   state: undefined,
+  marks: { premises: {}, affected: [] },
   cleared: {},
   refused: {},
   told: [],
@@ -493,14 +522,28 @@ export async function besideExecuted() {
       );
     }
     const stored = all
-      .filter(([t]) => ["premise_decls", "row_origins", "external_keys"].includes(t))
+      .filter(([t]) => ["row_origins", "external_keys"].includes(t))
       .map(([t, j]) => named(`${t} ${j}`));
+    const premises: Record<string, string> = {};
+    for (const [, j] of all.filter(([t]) => t === "premise_decls")) {
+      const { state, reason, since, ...which } = JSON.parse(named(j));
+      premises[JSON.stringify(which)] = JSON.stringify({ state, reason, since });
+    }
+    const affected: string[] = [];
     const answer = await query(live.store as never, ctx(), { table, ...who() } as never).then(
-      (q: Any) => q.rows.map(({ ver: _, ...x }: Any) => named(JSON.stringify(x))),
+      (q: Any) =>
+        q.rows.map(({ ver: _, marks, ...x }: Any) => {
+          const { possibly_affected, disputed, ...others } = marks ?? {};
+          if (possibly_affected !== undefined) affected.push(JSON.stringify(x));
+          // In the order of the items' ids, which are random.
+          const sorted = disputed?.map((y: Any) => JSON.stringify(y.fields)).sort();
+          return named(JSON.stringify({ ...x, marks: { ...others, disputed: sorted } }));
+        }),
       (e: Any) => e.code ?? Promise.reject(e),
     );
     return {
       state: { current: current.sort(), items, stored: stored.sort(), answer },
+      marks: { premises, affected },
       cleared,
       refused,
       told: [before, await told()],
