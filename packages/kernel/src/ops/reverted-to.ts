@@ -40,6 +40,12 @@ export function chain(byKey: ReadonlyMap<string, Item>, x: Item): Item[] {
   }
 }
 
+/** Who said a value: the write `said`, or the switch whose constant it is, one an undo wrote back too. */
+export function fromOf(s: RowState, said: Item): RevertedTo["from"] {
+  const constant = s.constantOf(said);
+  return constant !== undefined ? { sv: constant.sv } : { seq: said.event };
+}
+
 export const itemsOf = (s: RowState) => new Map(s.items.map((x) => [keyOf(refOf(x)), x]));
 
 /** The pieces on which neither state changes. */
@@ -113,8 +119,7 @@ export function revertedTo(
         field: f,
         valid,
         value: now.value,
-        from:
-          said.schemaConst !== undefined ? { sv: said.schemaConst.sv } : { seq: said.event as Seq },
+        from: fromOf(after, said),
         reason:
           lay !== undefined && undos.has(lay.event)
             ? "revert_source_removed"

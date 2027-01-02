@@ -1,6 +1,5 @@
 // Why a value not deleted is read on fewer days (./now-shorter.ts), on states judged without a
-// store: what a deletion of this version is refused for before it has a preview (a write back to
-// waiting, 07-scope-v1 «Deletions refused whole in this version»), and what a resolution put back.
+// store: a write that waits again, and what a resolution put back.
 
 import type { Op } from "@fluxvita/saveslot-reference";
 import { STATE } from "@fluxvita/saveslot-reference/testing";

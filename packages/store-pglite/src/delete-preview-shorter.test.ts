@@ -12,9 +12,11 @@ import {
   confirm,
   ctx,
   draft,
+  FILLED,
   preview,
   rows,
   s,
+  sv,
   T,
   text,
   useFilledConstants,
@@ -67,7 +69,7 @@ const days = (v: Any): string => `${v.valid_from ?? ""}..${v.valid_to ?? ""}`;
 /** The list as `from_seq fields | before | after | lost why, …`. */
 const listed = (p: Any): Any[] =>
   (p.now_shorter ?? []).map((x: Any) => ({
-    by: x.from_seq,
+    by: x.from_seq ?? x.schema_const,
     fields: x.fields,
     before: x.before.map(days),
     after: x.after.map(days),
@@ -79,6 +81,22 @@ const takePrevious = async (): Promise<void> => {
   expect(open).toHaveLength(1);
   const { id, item_ver }: Any = await pending(s.store, ctx(), { id: open[0].id } as never);
   await resolve(s.store, ctx(), { id, item_ver, decision: "take_previous" } as never);
+};
+/** Takes back the write `seq`; `waits`: it goes to a person, and is left there. */
+const undone = async (seq: number, waits = false): Promise<void> => {
+  const [e] = await rows("SELECT op FROM log_events WHERE seq = $1", [seq]);
+  const r = await w("said undo", [
+    {
+      table: "budget",
+      ...last.target,
+      ver: last.ver,
+      revert: { undo: Number(e.op) },
+      ...(waits ? {} : { acknowledge: ["overwrite"] }),
+    },
+  ]);
+  const open = await rows("SELECT id FROM pending_items WHERE state = 'open'");
+  expect(open).toHaveLength(waits ? 1 : 0);
+  last = { ...last, ver: r.ops[0].ver ?? last.ver };
 };
 const previewed = async (words: string): Promise<Any> => (await preview(words)).preview;
 
@@ -270,6 +288,158 @@ it(
         before: ["2026-11-01.."],
         after: ["2026-11-01..2026-11-05"],
         lost: ["2026-11-05.. end_recomputed"],
+      },
+    ]);
+  },
+  T,
+);
+
+it.each(["undo", "take_previous"])(
+  "put back by what stays (%s), and the write that said it ends earlier",
+  async (how) => {
+    await start();
+    await said("said one", { amount: "1" }, ["2026-11-02"]);
+    await said("said two", { amount: "2" }, ["2026-11-10"]);
+    const note = await said("said three", { note: "n" }, ["2026-11-05"]);
+    const { ver } = last;
+    const other = await said("said four", { note: "m" }, ["2026-11-12", "2026-11-20"]);
+    if (how === "undo") await undone(other);
+    else {
+      await said("said five", { note: "k" }, ["2026-11-12", "2026-11-20"], ver);
+      await takePrevious();
+    }
+    expect(listed(await previewed("said one")).filter((x) => x.by === note)).toMatchObject([
+      {
+        after: [],
+        lost: ["2026-11-05..2026-11-10 no_required_value", "2026-11-10.. end_recomputed"],
+      },
+    ]);
+  },
+  T,
+);
+
+it(
+  "said again, and a later value on a part taken back: that day too",
+  async () => {
+    await start([text("amount"), NOTE]);
+    await said("said one", { amount: "2" }, ["2026-10-01"]);
+    await said("said two", { note: "n" }, ["2026-11-05"]);
+    const again = await said("said three", { amount: "2" }, ["2026-11-01"]);
+    await undone(await said("said four", { amount: "7" }, ["2026-11-08", "2026-11-09"]));
+    expect(listed(await previewed("said one")).filter((x) => x.by === again)).toEqual([
+      {
+        by: again,
+        fields: { amount: "2" },
+        before: ["2026-11-01.."],
+        after: ["2026-11-01..2026-11-05"],
+        lost: ["2026-11-05.. end_recomputed"],
+      },
+    ]);
+  },
+  T,
+);
+
+it(
+  "taken back by an undo that waited and takes effect with the deletion",
+  async () => {
+    await start();
+    await said("said one", { amount: "1" }, ["2026-10-01"]);
+    await said("said two", { amount: "5" }, ["2026-11-10"]);
+    const note = await said("said three", { note: "b" }, ["2026-11-03"]);
+    await undone(note, true);
+    const own = listed(await previewed("said one")).filter((x) => x.by === note);
+    expect(own).toHaveLength(1);
+    expect(own[0].lost[0]).toBe("2026-11-03..2026-11-10 undone");
+    expect(own[0].lost.join()).not.toContain("covered");
+  },
+  T,
+);
+
+it(
+  "a constant that goes with the values it was filled beside",
+  async () => {
+    await start([AMOUNT, text("owner")]);
+    await said("said one", { amount: "1" }, ["2026-10-01", "2026-11-01"]);
+    await said("said two", { amount: "2" }, ["2026-12-01"]);
+    await draft([budget([AMOUNT, FILLED])]);
+    expect(listed(await previewed("said one"))).toEqual([
+      {
+        by: { sv },
+        fields: { owner: "unset" },
+        before: ["2026-10-01..2026-11-01", "2026-12-01.."],
+        after: ["2026-12-01.."],
+        lost: ["2026-10-01..2026-11-01 constant_deleted"],
+      },
+    ]);
+  },
+  T,
+);
+
+it.each([false, true])(
+  "a constant covered is one entry, of its version; a part written back by an undo: %s",
+  async (part) => {
+    await start([AMOUNT, text("owner")]);
+    await said("said one", { amount: "1" }, ["2026-10-01"]);
+    await draft([budget([AMOUNT, FILLED])]);
+    if (part)
+      await undone(await said("said alex", { owner: "alex" }, ["2026-12-22", "2026-12-25"]));
+    await said("said bob", { owner: "bob" }, ["2026-12-10", "2026-12-20"]);
+    await said("said eve", { owner: "eve" }, ["2026-12-02"]);
+    expect(listed(await previewed("said bob")).map((x) => [x.by, x.lost])).toEqual([
+      [{ sv }, ["2026-12-20.. covered"]],
+    ]);
+  },
+  T,
+);
+
+it(
+  "a correction given neither end, its span earlier after",
+  async () => {
+    await start();
+    await said("said one", { amount: "1" }, ["2026-10-01"]);
+    await said("said two", { amount: "2" }, ["2026-11-10", "2026-11-20"]);
+    await said("said five", { amount: "3" }, ["2026-11-25"]);
+    await said("said three", { note: "n" }, ["2026-10-01"]);
+    const r = await w("said four", [
+      {
+        table: "budget",
+        ...last.target,
+        ver: last.ver,
+        intent: "correct",
+        set: { note: "x" },
+        evidence_by_field: { note: [0] },
+      },
+    ]);
+    const [e] = await rows("SELECT max(seq) AS seq FROM log_events WHERE op = $1", [r.seq]);
+    const own = listed(await previewed("said one")).filter((x) => x.by === Number(e.seq));
+    expect(own).toHaveLength(1);
+    expect(own[0].lost.at(-1)).toBe("2026-11-20.. end_recomputed");
+  },
+  T,
+);
+
+// The fourth write repeats the first between two others it did not see: in effect in the middle,
+// a candidate at both ends. With the first gone all of it conflicts, and its item is decided already.
+it(
+  "a part that conflicts again after its item was decided: closed, nobody is asked",
+  async () => {
+    await start([text("amount"), NOTE]);
+    await said("said one", { amount: "1" }, ["2026-10-01"]);
+    const { ver } = last;
+    await said("said two", { amount: "2" }, ["2026-11-01", "2026-11-03"]);
+    await said("said three", { amount: "2" }, ["2026-11-07", "2026-11-09"]);
+    const again = await said("said four", { amount: "1" }, ["2026-11-01", "2026-11-09"], ver);
+    const open = await rows("SELECT id FROM pending_items WHERE state = 'open'");
+    expect(open).toHaveLength(1);
+    const { id, item_ver }: Any = await pending(s.store, ctx(), { id: open[0].id } as never);
+    await resolve(s.store, ctx(), { id, item_ver, decision: "keep_effective" } as never);
+    expect(listed(await previewed("said one")).filter((x) => x.by === again)).toEqual([
+      {
+        by: again,
+        fields: { amount: "1" },
+        before: ["2026-11-03..2026-11-07"],
+        after: [],
+        lost: ["2026-11-03..2026-11-07 closed_with_item"],
       },
     ]);
   },

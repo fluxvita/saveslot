@@ -253,9 +253,11 @@ export function PrivacyDeletionPreviewBody({
                     {formatTargetTable(entry.target, locale)} ·{" "}
                     {formatTargetLabel(entry.target, locale)}
                   </span>
-                  {entry.from_seq !== undefined && (
-                    <span className="wv-mark-chip is-warn num">#{entry.from_seq}</span>
-                  )}
+                  <span className="wv-mark-chip is-warn num">
+                    {entry.from_seq !== undefined
+                      ? `#${entry.from_seq}`
+                      : s.privacyDeleteShorterConstant}
+                  </span>
                 </div>
                 <div className="wv-rev-meta num">
                   {Object.entries(entry.fields)

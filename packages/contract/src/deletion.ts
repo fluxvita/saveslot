@@ -175,17 +175,16 @@ export interface NowOverridden {
   after: Value | null;
 }
 
-/**
- * 04-contract-types §4.7 `now_shorter[].lost[].reason`. This version gives no `undecided`: it
- * refuses a deletion that would put a write back to waiting (07-scope-v1 «Deletions refused whole
- * in this version»); kept so that a client knows it when such a deletion is taken.
- */
+/** 04-contract-types §4.7 `now_shorter[].lost[].reason`. */
 export const SHORTER_REASONS = [
   "end_recomputed",
   "no_required_value",
   "revoked",
   "covered",
+  "undone",
   "undecided",
+  "closed_with_item",
+  "constant_deleted",
   "judged_again",
 ] as const;
 

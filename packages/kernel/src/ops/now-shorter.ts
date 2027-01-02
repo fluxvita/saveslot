@@ -7,27 +7,30 @@
 // (`now_overridden`); and a row deleted whole, which says it all.
 
 import type { FieldId, FieldValue, Seq } from "@fluxvita/saveslot-contract-core";
+import { pendingIn } from "../judge/fates.ts";
 import { contributionKey } from "../judge/model.ts";
 import { EVERYTHING, effective, type Item, later, type RowState } from "../judge/state.ts";
 import { canonical, type Interval, meet, within } from "../time/index.ts";
-import { chain, itemsOf, piecesOf, same, shown } from "./reverted-to.ts";
+import { chain, fromOf, itemsOf, piecesOf, same, shown } from "./reverted-to.ts";
 
 /**
  * Why a value is no longer read on a stretch: `end_recomputed`, its write gave no end, and the one
  * worked out is earlier now; `no_required_value`, no write left gives a required field there;
- * `revoked`, a revoke reaches it; `covered`, another write's does; `undecided`, its write waits for
- * a decision there; `judged_again`, its write no longer reaches there for another reason.
- *
- * This version gives no `undecided`: it refuses a deletion that would put a write back to waiting
- * (07-scope-v1 «Deletions refused whole in this version»). It is kept so that a client already
- * knows the reason when such a deletion is taken.
+ * `revoked`, a revoke reaches it; `covered`, another write's does; `undone`, an undo leaves the field
+ * without a value there; `undecided`, its write waits for a decision there; `closed_with_item`, its
+ * write is a proposal again there, of an item closed already, so nobody is asked; `constant_deleted`,
+ * a schema switch's constant goes with the values it was filled beside; `judged_again`, its write no
+ * longer reaches there for another reason.
  */
 export type ShorterReason =
   | "end_recomputed"
   | "no_required_value"
   | "revoked"
   | "covered"
+  | "undone"
   | "undecided"
+  | "closed_with_item"
+  | "constant_deleted"
   | "judged_again";
 
 export interface NowShorter {
@@ -43,35 +46,75 @@ export interface NowShorter {
 }
 
 /**
- * Why the value read through `givers` (`chain`: what gave it, then what each put back, the write that
- * said it last) is not read on `valid` after. Where a revert or a resolution had put it back, what is
- * there now tells: the write that said it may reach there as before, or be a candidate as it was.
+ * Why `value`, read through `givers` (`chain`: what gave it, then what each put back, the write that
+ * said it last) before, is not read on `valid` after. First what lies on the field there now: the
+ * same value, so the entity has none; then what is over the write that said it. Where a revert or a
+ * resolution had put the value back, what it or another gives there now tells, whether or not the
+ * write that said it still reaches there.
  */
 function reasonOf(
+  before: RowState,
   after: RowState,
   f: FieldId,
   valid: Interval,
   givers: readonly Item[],
+  value: FieldValue,
+  closed: ReadonlySet<string>,
 ): ShorterReason {
+  const said = givers.at(-1) as Item;
+  const constant = before.constantOf(said);
+  const putBack = givers.length > 1 || (constant !== undefined && said.schemaConst === undefined);
   const own = after.items.filter((y) =>
-    givers.some((x) => y.event === x.event && y.target === x.target),
+    constant !== undefined
+      ? y.target === f && y.schemaConst?.sv === constant.sv
+      : y.event === said.event && y.target === said.target,
   );
   const on = own.filter((y) => within(valid, y.valid));
   const reaches = on.some((y) => effective(y.status));
-  if (reaches || givers.length > 1) {
-    const by = after.fieldState(f, valid, EVERYTHING);
-    const over = by.kind === "none" ? after.noValueBy(f, valid, EVERYTHING) : by.by;
-    if (over?.content.kind === "revoke") return "revoked";
-    if (over !== undefined && !givers.some((x) => x.event === over.event)) return "covered";
-    if (reaches) return "no_required_value";
-  } else if (on.length > 0) return "undecided";
-  return givers.some((x) => x.defaultEnd) && own.some((y) => effective(y.status))
-    ? "end_recomputed"
-    : "judged_again";
+  const state = after.fieldState(f, valid, EVERYTHING);
+  if (state.kind === "value" && same(state.value, value)) return "no_required_value";
+  if (reaches || putBack) {
+    if (state.kind === "hole") return "revoked";
+    if (state.kind === "value") return "covered";
+    const by = after.noValueBy(f, valid, EVERYTHING);
+    if (reaches || (by !== undefined && !givers.some((x) => x.event === by.event))) return "undone";
+  }
+  if (constant !== undefined) return "constant_deleted";
+  if (on.length > 0)
+    return closed.has(contributionKey(said.event, said.target)) ||
+      pendingIn(after, said.event, said.target) === undefined
+      ? "closed_with_item"
+      : "undecided";
+  return endsEarlier(after, own, givers, valid) ? "end_recomputed" : "judged_again";
+}
+
+/** Whether the value is lost on `valid` because its write, which gave no end, ends before it now. */
+function endsEarlier(
+  after: RowState,
+  own: readonly Item[],
+  givers: readonly Item[],
+  valid: Interval,
+): boolean {
+  const inEffect = after.items.filter(
+    (y) => effective(y.status) && givers.some((x) => x.event === y.event && x.target === y.target),
+  );
+  if (givers.some((x) => x.defaultEnd)) return inEffect.length > 0;
+  // A correction given neither end keeps no mark of it on its items.
+  const said = givers.at(-1) as Item;
+  const record = after.records.find((r) => r.event === said.event);
+  return (
+    record?.kind === "write" &&
+    record.valid === "corrected_span" &&
+    own.some(
+      (y) =>
+        effective(y.status) &&
+        y.valid.some((v) => v.to !== null && valid.from !== null && v.to <= valid.from),
+    )
+  );
 }
 
 /**
- * The writes left that said again the value `by`, which goes, gave field `f` on `valid`
+ * The writes left that said again, after the write `said`, the value field `f` had on `valid`
  * (`corroborated`): it is theirs too. Mostly it is read after as before, from one of them; one part
  * of which was not in effect is judged again whole, and may wait for a decision.
  */
@@ -79,7 +122,7 @@ const saidAgain = (
   before: RowState,
   f: FieldId,
   valid: Interval,
-  by: Item,
+  said: Item,
   value: FieldValue,
   deleted: ReadonlySet<string>,
 ): Item[] =>
@@ -89,25 +132,27 @@ const saidAgain = (
       y.target === f &&
       y.content.kind === "value" &&
       same(y.content.value, value) &&
-      later(y, by) &&
+      later(y, said) &&
       within(valid, y.valid) &&
       meet([valid], before.registeredSet(y, EVERYTHING)).length === 0 &&
       !deleted.has(contributionKey(y.event, y.target)),
   );
 
-/** Of a state table's row that is there after the deletion; `deleted`, `overridden`: as `revertedTo`. */
+/**
+ * Of a state table's row that is there after the deletion; `deleted`, `overridden`: as `revertedTo`.
+ * `closed`: the contributions pending again whose item is closed (`ItemsResult.fates`).
+ */
 export function nowShorter(
   fields: readonly FieldId[],
   before: RowState,
   after: RowState,
   deleted: ReadonlySet<string>,
   overridden: readonly { readonly field: FieldId; readonly valid: Interval }[],
+  closed: ReadonlySet<string> = new Set(),
 ): NowShorter[] {
   if (!before.isState) return [];
   const [was, is] = [itemsOf(before), itemsOf(after)];
   const pieces = piecesOf(before, after);
-  const fromOf = (said: Item): NowShorter["from"] =>
-    said.schemaConst !== undefined ? { sv: said.schemaConst.sv } : { seq: said.event };
   /** By who said them and the stretches: the fields that share both make one entry. */
   const out = new Map<string, NowShorter & { readonly fields: Map<FieldId, FieldValue> }>();
   for (const f of fields) {
@@ -119,8 +164,8 @@ export function nowShorter(
       readonly lost: { valid: Interval; reason: ShorterReason }[];
     }
     const byWrite = new Map<string, Of>();
-    const of = (said: Item, value: FieldValue): Of => {
-      const from = fromOf(said);
+    const of = (s: RowState, said: Item, value: FieldValue): Of => {
+      const from = fromOf(s, said);
       const key = JSON.stringify([from, value]);
       const has = byWrite.get(key) ?? { from, value, before: [], after: [], lost: [] };
       byWrite.set(key, has);
@@ -129,21 +174,22 @@ export function nowShorter(
     for (const valid of pieces) {
       const then = shown(before, f, valid);
       const now = shown(after, f, valid);
-      if (now !== undefined) of(chain(is, now.by).at(-1) as Item, now.value).after.push(valid);
+      if (now !== undefined)
+        of(after, chain(is, now.by).at(-1) as Item, now.value).after.push(valid);
       if (then === undefined) continue;
       const givers = chain(was, then.by);
       const taken = givers.some((y) => deleted.has(contributionKey(y.event, y.target)));
       for (const by of taken
-        ? saidAgain(before, f, valid, then.by, then.value, deleted).map((y) => [y])
+        ? saidAgain(before, f, valid, givers.at(-1) as Item, then.value, deleted).map((y) => [y])
         : [givers]) {
-        const own = of(by.at(-1) as Item, then.value);
+        const own = of(before, by.at(-1) as Item, then.value);
         own.before.push(valid);
         if (now !== undefined && same(then.value, now.value)) {
           own.after.push(valid);
           continue;
         }
         if (overridden.some((x) => x.field === f && within(valid, [x.valid]))) continue;
-        const reason = reasonOf(after, f, valid, by);
+        const reason = reasonOf(before, after, f, valid, by, then.value, closed);
         const last = own.lost.at(-1);
         if (last?.reason === reason && last.valid.to !== null && last.valid.to === valid.from)
           last.valid = { from: last.valid.from, to: valid.to };

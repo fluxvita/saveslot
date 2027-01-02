@@ -99,11 +99,31 @@ export function saysWhatChanges(plan: Plan, seen: Said): void {
       const x = was0.find((i) => i.event === by.event && i.target === by.target && i.k === by.k);
       const from = x?.carried?.[0];
       if (from !== undefined) return standing(from);
-      return x?.schemaConst !== undefined ? `sv ${x.schemaConst.sv}` : `${by.event}`;
+      const constant = x?.schemaConst ?? x?.constSource;
+      return constant !== undefined ? `sv ${constant.sv}` : `${by.event}`;
+    };
+    /** The event of the write that said a value first, whether or not it is deleted. */
+    const first = (by: Any): number => {
+      const x = was0.find((i) => i.event === by.event && i.target === by.target && i.k === by.k);
+      const from = x?.carried?.[0];
+      return from !== undefined ? first(from) : by.event;
+    };
+    const gap = (v: Any, day: string | null) => v.gaps.some((g: Span) => covers(g, day));
+    // What a reason says is so there, told from the state after on the smallest stretch of the day.
+    const after = r.result.replay.state;
+    const pieces = (r.isState ? after.pieces() : []) as readonly Span[];
+    const holds = (reason: string, f: string, day: string | null, value: Any): boolean => {
+      const piece = pieces.find((x) => covers(x, day)) as Any;
+      const state = after.fieldState(f, piece, { upTo: Number.MAX_SAFE_INTEGER });
+      const kept = state.kind === "value" && JSON.stringify(state.value) === JSON.stringify(value);
+      if (reason === "no_required_value") return kept && gap(is, day);
+      if (reason === "covered") return state.kind === "value" && !kept;
+      if (reason === "revoked") return state.kind === "hole";
+      if (reason === "undone") return state.kind === "none";
+      return !kept;
     };
     for (const e of r.shorter as readonly Any[])
       expect({ row: r.id, lost: e.lost.length > 0 }).toEqual({ row: r.id, lost: true });
-    const gap = (v: Any, day: string | null) => v.gaps.some((g: Span) => covers(g, day));
     for (const day of days) {
       const opened = (said?.gaps_opened ?? []).some((g: Any) => covers(out(g.valid), day));
       const closed = (said?.gaps_closed ?? []).some((g: Any) => covers(out(g), day));
@@ -147,7 +167,7 @@ export function saysWhatChanges(plan: Plan, seen: Said): void {
                     (i) =>
                       i.status === "corroborated" &&
                       i.target === f &&
-                      i.event > then.by.event &&
+                      i.event > first(then.by) &&
                       JSON.stringify(i.content.value) === JSON.stringify(then.value) &&
                       i.valid.some((g: Span) => covers(g, day)) &&
                       !r.result.before
@@ -189,6 +209,11 @@ export function saysWhatChanges(plan: Plan, seen: Said): void {
           for (const l of e.lost as readonly Any[])
             if (covers(l.valid, day)) {
               seen.why[l.reason] = (seen.why[l.reason] ?? 0) + 1;
+              const said = { row: r.id, field: f, day, reason: l.reason };
+              expect({ ...said, so: holds(l.reason, f, day, then?.value) }).toEqual({
+                ...said,
+                so: true,
+              });
             }
         const what = {
           row: r.id,

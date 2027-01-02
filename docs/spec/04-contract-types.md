@@ -1011,7 +1011,7 @@ interface DeletionPreviewResult extends CommonResult, PageResult {   // paging a
    *  after empty: read on no day any more. lost: the stretches where they are no longer read, and why ("What the preview and the receipt must state" in the data model). An entity deleted whole is not listed.
    *  Computed, not in the deletion event. Not given when there are none; at most 50 entries, with the total given separately. */
   now_shorter?: Array<{ from_seq?: Seq; schema_const?: { sv: Sv }; target: TargetRef; fields: Values; before: Interval[]; after: Interval[];
-    lost: Array<{ valid: Interval; reason: "end_recomputed" | "no_required_value" | "revoked" | "covered" | "undecided" | "judged_again" }> }>;
+    lost: Array<{ valid: Interval; reason: "end_recomputed" | "no_required_value" | "revoked" | "covered" | "undone" | "undecided" | "closed_with_item" | "constant_deleted" | "judged_again" }> }>;
   now_shorter_total?: number;
   /** Values that stand (before, given by the write seq) and that a choice made in a conflict (by: the resolve) covers only after the deletion: one entry for each stretch of a field, with the value it gets (after; null: no value).
    *  Computed, not in the deletion event. Not given when there are none; no cap, so there is no total. */

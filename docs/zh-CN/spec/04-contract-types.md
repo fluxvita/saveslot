@@ -1013,7 +1013,7 @@ interface DeletionPreviewResult extends CommonResult, PageResult {   // 分页�
    *  after 为空：之后哪天都读不到。lost：读不到了的各段与原因（data-model「预览与回执要写明的内容」）。整个实体被删的不列。
    *  现算，不进删除事件。没有时不给；最多 50 条，另给总数。 */
   now_shorter?: Array<{ from_seq?: Seq; schema_const?: { sv: Sv }; target: TargetRef; fields: Values; before: Interval[]; after: Interval[];
-    lost: Array<{ valid: Interval; reason: "end_recomputed" | "no_required_value" | "revoked" | "covered" | "undecided" | "judged_again" }> }>;
+    lost: Array<{ valid: Interval; reason: "end_recomputed" | "no_required_value" | "revoked" | "covered" | "undone" | "undecided" | "closed_with_item" | "constant_deleted" | "judged_again" }> }>;
   now_shorter_total?: number;
   /** 本身没被删的值（before，由写入 seq 给出），删除之后才被某次冲突处理（by：那次 resolve）选定的值盖住：每个字段的每一段一条，after 是删后的值（null：无值）。
    *  现算，不进删除事件。没有时不给；没有上限，所以不另给总数。 */

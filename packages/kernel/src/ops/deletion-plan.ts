@@ -1604,6 +1604,11 @@ export async function planDeletionOf(
               result.replay.state,
               deleted,
               overridden,
+              new Set(
+                [...result.items.fates].flatMap(([key, x]) =>
+                  x.kind === "returned" && x.into !== "merged" ? [key] : [],
+                ),
+              ),
             ),
     });
   }

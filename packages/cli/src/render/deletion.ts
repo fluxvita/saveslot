@@ -260,7 +260,10 @@ const SHORTER_WORDS: ReadonlyMap<string, Part[]> = new Map([
   ["no_required_value", t`a field the row needs has no value there any more`],
   ["revoked", t`a revoke now reaches there`],
   ["covered", t`another write now reaches there`],
+  ["undone", t`an undo leaves the field without a value there`],
   ["undecided", t`their write waits for a decision again`],
+  ["closed_with_item", t`their write conflicts there, and its item is closed already`],
+  ["constant_deleted", t`the schema's constant goes with the values it was filled beside`],
   ["judged_again", t`their write no longer applies there`],
 ]);
 
