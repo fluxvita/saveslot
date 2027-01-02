@@ -1,0 +1,1434 @@
+diff --git a/packages/contract/src/pending.ts b/packages/contract/src/pending.ts
+index d0d10fb01..d182a3841 100644
+--- a/packages/contract/src/pending.ts
++++ b/packages/contract/src/pending.ts
+@@ -369,8 +369,7 @@ export type Uncancellable =
+ export interface CancelLimit {
+   /**
+    * Only when sooner than its own expiry: another deletion of one of its rows,
+-   * `cancellable_until_by`, is carried out then and clears what cancelling this one reads: it can no longer be
+-   * cancelled after that.
++   * `cancellable_until_by`, is carried out then, and this one can no longer be cancelled after it.
+    */
+   cancellable_until?: Instant;
+   cancellable_until_by?: ItemId;
+diff --git a/packages/kernel/src/log/row-events.ts b/packages/kernel/src/log/row-events.ts
+deleted file mode 100644
+index 6c3b13306..000000000
+--- a/packages/kernel/src/log/row-events.ts
++++ /dev/null
+@@ -1,176 +0,0 @@
+-// The events of one row or entity, with their blocks, as its writes' replay reads them. What tells
+-// until when a deletion can be cancelled (../pending/cancellable-until.ts) reads the same ones.
+-
+-import type { ItemId, JsonValue, OpNumber, Seq } from "@fluxvita/saveslot-contract-core";
+-import type { ReadTx } from "../store/ports.ts";
+-import { rawContentOf, readableContentOf } from "../store/readable-content.ts";
+-
+-/** A stored event, parsed: its header fields this mapping reads, and its blocks by path. */
+-export interface StoredEvent {
+-  readonly header: {
+-    readonly type: string;
+-    readonly seq: Seq;
+-    readonly op?: OpNumber;
+-    /** Read only for an event that gives a row's items again (`givenIn`). */
+-    readonly v?: number;
+-  };
+-  readonly blocks: Readonly<Record<string, unknown>>;
+-}
+-
+-/** How `rowEvents` reads the log's blocks. */
+-export interface RowEventsOptions {
+-  /**
+-   * Read the blocks pending deletions list, as stored (default: read no more, 09 §5.9). Only a
+-   * deletion's or a cancellation's replay passes it: it replays the row from every contribution,
+-   * those other pending deletions list included (each deletion lists its own in full), and a
+-   * cancellation those of the deletion it cancels. Every call passing it is named in
+-   * content-readers.test.ts.
+-   */
+-  readonly includePendingDeletionBlocks?: boolean;
+-  /**
+-   * Of an operation's head event, read only the blocks outside `ops/` and those of the row's own
+-   * ops (`ops/<i>/…`, `i` from the row's `write.base` of that operation): a row written by a
+-   * request of many ops does not read every op's blocks (#500). A head with no `write.base` of the
+-   * row, or with one that has no `op_index` (written by a `resolve`), is read whole. For a caller that reads only its own ops of a head (`decodeRecords`).
+-   */
+-  readonly ownOpsOnly?: boolean;
+-}
+-
+-/**
+- * The blocks of the events given, by their sequence numbers, as everything but a deletion's replay
+- * reads them: `log_content`'s primary key `(seq, path)` finds them, so the cost is the events' blocks,
+- * not the log's. (Joined with `log_events` on another column instead, the planner scans the whole of
+- * `log_content`.) Blocks a deletion cleared, and blocks a pending deletion lists, are left out. In the
+- * order of sequence number and path, as the log's own read (./log.ts `readEvents`): a receipt
+- * takes its objects' key order from its blocks' order, and a replayed receipt gives the first one's
+- * (04-contract §14), whatever order the database would scan them in.
+- */
+-export const BLOCKS_OF_EVENTS_SQL = `SELECT seq, path, body FROM ${readableContentOf("$1")} c WHERE body IS NOT NULL ORDER BY seq, path COLLATE "C"`;
+-
+-/**
+- * The events `where` selects, in order, with their blocks. `paths`: read only the blocks outside
+- * `ops/` and those whose `<seq>|<path>` is `LIKE` one of them (`RowEventsOptions.ownOpsOnly`).
+- */
+-export async function eventsAt(
+-  tx: ReadTx,
+-  where: string,
+-  args: readonly unknown[],
+-  o: RowEventsOptions = {},
+-  paths?: readonly string[],
+-): Promise<StoredEvent[]> {
+-  const heads = await tx.query<{ seq: unknown; type: string; op: unknown }>(
+-    `SELECT seq, type, op FROM log_events WHERE ${where} ORDER BY seq`,
+-    args as never,
+-  );
+-  if (heads.rows.length === 0) return [];
+-  const seqs = heads.rows.map((h) => Number(h.seq));
+-  const only =
+-    paths === undefined
+-      ? undefined
+-      : `x.path NOT LIKE 'ops/%' OR (x.seq::text || '|' || x.path) LIKE ANY(CAST($2 AS text[]))`;
+-  const blocks = await tx.query<{ seq: unknown; path: string; body: string | null }>(
+-    o.includePendingDeletionBlocks === true
+-      ? `SELECT seq, path, body FROM ${rawContentOf("$1", only)} c WHERE body IS NOT NULL ORDER BY seq, path COLLATE "C"`
+-      : only === undefined
+-        ? BLOCKS_OF_EVENTS_SQL
+-        : `SELECT seq, path, body FROM ${readableContentOf("$1", only)} c WHERE body IS NOT NULL ORDER BY seq, path COLLATE "C"`,
+-    (paths === undefined ? [seqs] : [seqs, [...paths]]) as never,
+-  );
+-  const by = new Map<number, Record<string, unknown>>();
+-  for (const b of blocks.rows) {
+-    const s = Number(b.seq);
+-    const m = by.get(s) ?? Object.create(null);
+-    m[b.path] = JSON.parse(b.body as string) as JsonValue;
+-    by.set(s, m);
+-  }
+-  return heads.rows.map((h) => ({
+-    header: {
+-      type: h.type,
+-      seq: Number(h.seq) as Seq,
+-      op: Number(h.op) as OpNumber,
+-    },
+-    blocks: by.get(Number(h.seq)) ?? {},
+-  }));
+-}
+-
+-/**
+- * The events `decodeRecords` reads for a row or entity: its `write.base` and pending item events,
+- * the head events of those operations, and the `item.resolved` events on its items (a decision
+- * that writes nothing has no event on the row).
+- */
+-export async function rowEvents(
+-  tx: ReadTx,
+-  table: string,
+-  row: string,
+-  o: RowEventsOptions = {},
+-): Promise<StoredEvent[]> {
+-  const rowOwn = await eventsAt(
+-    tx,
+-    "target_table = $1 AND target_row = $2 AND type IN ('write.base', 'item.created')",
+-    [table, row],
+-    o,
+-  );
+-  const items = [
+-    ...new Set(
+-      rowOwn
+-        .filter((e) => e.header.type === "item.created")
+-        .map((e) => (e.blocks["target"] as { item: ItemId }).item),
+-    ),
+-  ];
+-  // Joins and resolutions of the row's items: their target names the item, not the row.
+-  // TODO(index): a lookup of an item's events without reading their targets.
+-  // A whole slot's deletion cancelled since closed the slot's open items at its confirmation and
+-  // its cancellation opened them again by its `restored_items`, no item event (09-event-format
+-  // «Deleting a whole slot»): the two cancel out, and its `item.superseded` events are none of
+-  // the row's, as if there had been no such deletion (03-deletion «Deleting a whole slot»). One
+-  // still pending, or carried out, leaves no slot to read a row of.
+-  const onItems =
+-    items.length === 0
+-      ? []
+-      : await eventsAt(
+-          tx,
+-          `type IN ('item.merged', 'item.refreshed', 'item.superseded', 'item.resolved') AND seq IN (SELECT c.seq FROM log_content c
+-             WHERE c.path = 'target' AND c.body IS NOT NULL AND (c.body::jsonb ->> 'item') = ANY($1))
+-             AND NOT EXISTS (SELECT 1 FROM deletions d WHERE d.kind = 'slot' AND d.state = 'cancelled'
+-               AND d.confirmed_seq = log_events.op)`,
+-          [items],
+-          o,
+-        );
+-  const ops = [
+-    ...new Set(
+-      [...rowOwn, ...onItems]
+-        .filter(
+-          (e) =>
+-            e.header.type === "write.base" ||
+-            e.header.type === "item.created" ||
+-            e.header.type === "item.merged",
+-        )
+-        .map((e) => e.header.op),
+-    ),
+-  ];
+-  // A head's own ops: the op index of each `write.base` of the row in that operation. One with no
+-  // `op_index` (a `resolve` writes it, 09 §5.7 `write.base`) names no op: that head is read whole.
+-  const own = new Map<number, Set<number> | "whole">();
+-  if (o.ownOpsOnly === true)
+-    for (const e of rowOwn)
+-      if (e.header.type === "write.base") {
+-        const i = (e.blocks["target"] as { op_index?: number } | undefined)?.op_index;
+-        const op = e.header.op ?? e.header.seq;
+-        const had = own.get(op);
+-        if (i === undefined || had === "whole") own.set(op, "whole");
+-        else own.set(op, (had ?? new Set<number>()).add(i));
+-      }
+-  const paths =
+-    o.ownOpsOnly === true
+-      ? ops.flatMap((op) => {
+-          const is = op === undefined ? undefined : own.get(op);
+-          return is === undefined || is === "whole"
+-            ? [`${op}|%`]
+-            : [...is].map((i) => `${op}|ops/${i}/%`);
+-        })
+-      : undefined;
+-  const heads = ops.length === 0 ? [] : await eventsAt(tx, "seq = ANY($1)", [ops], o, paths);
+-  const all = new Map<number, StoredEvent>();
+-  for (const e of [...rowOwn, ...onItems, ...heads]) all.set(e.header.seq, e);
+-  return [...all.values()].sort((a, b) => a.header.seq - b.header.seq);
+-}
+diff --git a/packages/kernel/src/ops/deletion-cancel.ts b/packages/kernel/src/ops/deletion-cancel.ts
+index df34d27b7..b28772021 100644
+--- a/packages/kernel/src/ops/deletion-cancel.ts
++++ b/packages/kernel/src/ops/deletion-cancel.ts
+@@ -58,7 +58,6 @@ import { onlyCancelledGave } from "../judge/restate.ts";
+ import type { NewEvent } from "../log/build.ts";
+ import { type CallEffect, noteEffect, restoresAt } from "../log/effect.ts";
+ import { appendOperation, continueOperation, readEvents, readTail } from "../log/log.ts";
+-import type { InTheWay } from "../pending/beside-executed.ts";
+ import { othersFirstUntil } from "../pending/cancellable-until.ts";
+ import { type PendingDeletionRef, stillPending } from "../read/deletion-order.ts";
+ import { privacyDeletionSeen } from "../read/sources.ts";
+@@ -220,13 +219,6 @@ const refuse = (kind: string, message: string, detail: Record<string, unknown> =
+     ...detail,
+   });
+ 
+-/** What keeps a row from being read beside a deletion carried out on it, as the refusal says it. */
+-const BESIDE: Readonly<Record<InTheWay, string>> = {
+-  cleared: ", clearing what this cancellation has to read,",
+-  switched: ", its table changed by a schema switch since the row was written,",
+-  resettled: ", its values settled again before,",
+-};
+-
+ /**
+  * What the caller is told of a cancellation that did not go through, whatever stopped it: the
+  * deletion is still pending and is carried out at `expires_at`. `others`, where cancelling one of
+@@ -269,7 +261,7 @@ async function withUncancelled(store: TenantStore, e: unknown, d: DeletionRow):
+       const rows = await rowsTouched(tx, [await deletionMetadata(tx, d.confirmed)]);
+       const { until, others } = await othersFirstUntil(tx, {
+         slot: d.slot,
+-        rows,
++        rows: rows.keys(),
+         dueAt: d.dueAt as Instant,
+         except: d.id,
+       });
+@@ -302,8 +294,6 @@ export interface CancellationPlan {
+   readonly restated: readonly Restatement[];
+   /** The cancellation event's own seq, if it were appended now. */
+   readonly self: Seq;
+-  /** Why rows were left out that only the positions the deletion lists name (`planCancellation`). */
+-  readonly leftOut?: WriteError;
+ }
+ 
+ /** Told of the rows a cancellation touches, each with its table's last definition. */
+@@ -313,59 +303,11 @@ type OnRows = (rows: readonly (RowOf & { readonly of: CompiledBaseTable })[]) =>
+  * Works out the cancellation of pending deletion `d` on the state `tx` reads. Refuses
+  * (`WriteError`) what this version does not do.
+  * `onRows`: told of the rows it touches before their tables are read.
+- *
+- * A row that only the positions the deletion lists name may be one the cancellation changes: a write
+- * on two pieces of evidence no longer cites its own once the deletion of the other was carried out.
+- * It may as well be one it changes nothing of, the other deletion having taken the same. So where
+- * it is refused with those rows, it is worked out without them (`leftOut`): applying it stops at a
+- * row that changes and is not listed.
+  */
+ export async function planCancellation(
+   tx: ReadTx,
+   d: DeletionRow,
+   onRows?: OnRows,
+-): Promise<CancellationPlan> {
+-  const prior = await priorDeletions(tx, d.slot);
+-  const mine = prior.deletions.find((x) => x.id === d.id);
+-  const head = prior.events.find((e) => e.header.seq === d.confirmed);
+-  if (mine === undefined || mine.state !== "pending" || head === undefined) {
+-    throw new WriteError("internal", "the deletion to cancel is not pending in the log", {
+-      reason: "inconsistent",
+-    });
+-  }
+-  const citing = await rowsTakenFrom(tx, d.slot, prior, mine);
+-  const all = new Map([...(await rowsTouched(tx, [head.blocks as never])), ...citing]);
+-  return orWithout(
+-    () => planOn(tx, d, prior, mine, all, onRows),
+-    all.size === citing.size ? undefined : () => planOn(tx, d, prior, mine, citing),
+-  );
+-}
+-
+-/**
+- * The plan `first` works out or, where this version refuses it, the one `without` the rows added,
+- * with that refusal as `leftOut`. Any other error is a defect and stands.
+- */
+-export async function orWithout(
+-  first: () => Promise<CancellationPlan>,
+-  without: (() => Promise<CancellationPlan>) | undefined,
+-): Promise<CancellationPlan> {
+-  try {
+-    return await first();
+-  } catch (e) {
+-    const refused = e instanceof WriteError && e.detail["reason"] === "not_implemented";
+-    if (!refused || without === undefined) throw e;
+-    return { ...(await without()), leftOut: e };
+-  }
+-}
+-
+-/** `planCancellation` on the rows `byRow`, with their tables. */
+-async function planOn(
+-  tx: ReadTx,
+-  d: DeletionRow,
+-  prior: PriorLog,
+-  mine: PriorLog["deletions"][number],
+-  byRow: ReadonlyMap<string, string>,
+-  onRows?: OnRows,
+ ): Promise<CancellationPlan> {
+   const slotRow = (await readSlots(tx)).find((s) => s.slot === d.slot);
+   if (slotRow === undefined) {
+@@ -375,6 +317,15 @@ async function planOn(
+   }
+   const compiled = slotRow.compiled;
+   const self = (((await readTail(tx))?.seq ?? 0) + 1) as Seq;
++  const prior = await priorDeletions(tx, d.slot);
++  const mine = prior.deletions.find((x) => x.id === d.id);
++  const head = prior.events.find((e) => e.header.seq === d.confirmed);
++  if (mine === undefined || mine.state !== "pending" || head === undefined) {
++    throw new WriteError("internal", "the deletion to cancel is not pending in the log", {
++      reason: "inconsistent",
++    });
++  }
++  const byRow = await rowsTakenFrom(tx, d.slot, prior, mine);
+   const slotShapes = await slotVersions(tx, d.slot);
+   const versions = slotShapes.map((v) => v.compiled);
+   await onRows?.(
+@@ -450,9 +401,7 @@ async function planOn(
+       const at = cancelledAt.get(x.id);
+       if (x.state !== "cancelled" || x.seq <= d.confirmed || at === undefined) continue;
+       if (!withIt.touchedBy.includes(x.seq) && !withIt.touchedBy.includes(at as Seq)) continue;
+-      if (
+-        await leftInNoItem(tx, ctx, id, d.slot, x, at as Seq, withIt.touchedBy, everOthers, prior)
+-      ) {
++      if (await leftInNoItem(tx, ctx, id, d.slot, x, at as Seq, withIt.touchedBy, everOthers)) {
+         throw refuse(
+           "cancellation_opens_item",
+           "before a later one whose cancellation left a write awaiting in no item",
+@@ -559,7 +508,7 @@ async function planOn(
+   };
+ }
+ 
+-/** The rows and entities deletion `x` took a contribution away from, as what cites its sources tells: their tables. */
++/** The rows and entities deletion `x` took a contribution away from (the rows it touched): their tables. */
+ async function rowsTakenFrom(
+   tx: ReadTx,
+   slot: string,
+@@ -809,23 +758,21 @@ async function rowCancellation(
+   everOthers: boolean,
+   /** Whether the row is there as its table has it (`storedThere`), for a cancellation made now. */
+   there?: boolean,
+-  /** The slot's deletions now, where `events` and `prior` are those of an earlier time. */
+-  now?: PriorLog,
+ ) {
+   const shape = ctx.shape;
+   // With the deletion still pending (the state before), and without it (the cancellation's).
+-  const withIt = rowInputs(ctx, events, prior, undefined, true, now);
+-  const without = rowInputs(ctx, events, prior, d.id, true, now);
++  const withIt = rowInputs(ctx, events, prior);
++  const without = rowInputs(ctx, events, prior, d.id);
+   for (const x of [withIt, without]) {
+-    if (!("kind" in x)) continue;
+-    if (x.kind === "ops_after_deletion")
+-      throw refuse(x.kind, "on a row written or decided on after a deletion", { row: id, ...x });
+-    const { kind, deletion, why } = x;
+-    throw refuse(kind, `on a row a deletion carried out touched${BESIDE[why ?? "cleared"]}`, {
+-      row: id,
+-      kind,
+-      deletion,
+-    });
++    if ("kind" in x) {
++      throw refuse(
++        x.kind,
++        x.kind === "ops_after_deletion"
++          ? "on a row written or decided on after a deletion"
++          : "on a row a deletion carried out touched",
++        { row: id, ...x },
++      );
++    }
+   }
+   if ("kind" in withIt || "kind" in without || without.cancelling === undefined) return undefined;
+   const cancelling = without.cancelling;
+@@ -911,7 +858,6 @@ async function leftInNoItem(
+   at: Seq,
+   touchedBy: readonly Seq[],
+   everOthers: boolean,
+-  now: PriorLog,
+ ): Promise<boolean> {
+   const then = await priorDeletions(tx, slot, at);
+   const d = { id: x.id, confirmed: x.seq };
+@@ -928,20 +874,7 @@ async function leftInNoItem(
+   const events = (
+     await rowEvents(tx, ctx.table, id, { includePendingDeletionBlocks: true })
+   ).filter((e) => e.header.seq < at);
+-  // What a deletion carried out since took away was pending then, and is taken as gone; its blocks
+-  // are cleared now.
+-  const worked = await rowCancellation(
+-    tx,
+-    ctx,
+-    id,
+-    events,
+-    then,
+-    d,
+-    mine.deleted,
+-    everOthers,
+-    undefined,
+-    now,
+-  );
++  const worked = await rowCancellation(tx, ctx, id, events, then, d, mine.deleted, everOthers);
+   return worked !== undefined && worked.result.items.opened.length > 0;
+ }
+ 
+@@ -983,7 +916,7 @@ interface AppendedCancellation {
+  * before it is worked out: nothing would stop it at one, and what it records goes by whether the row
+  * was there. Where applying it stops at a row that changes and is not listed, what was done is taken
+  * back, the damaged ones of all the rows are put right, and it is worked out and appended once more.
+- * With none put right, or stopped again, the first error stands; why a row was left out is its cause. `settledAgain`: how many were.
++ * With none put right, or stopped again, the first error stands. `settledAgain`: how many were.
+  * `planned`: tests only, another way to work it out.
+  */
+ export async function appendCancellation(
+@@ -1000,14 +933,12 @@ export async function appendCancellation(
+     notedBefore();
+   };
+   const append = async (plan: CancellationPlan, settledAgain: number) => {
+-    leftOut = plan.leftOut;
+     const appended = await appendOnce(tx, plan, head);
+     await tx.query("RELEASE SAVEPOINT cancellation");
+     return { ...appended, plan, settledAgain };
+   };
+   let touched: readonly RowOf[] = [];
+   let lost = 0;
+-  let leftOut: WriteError | undefined;
+   await tx.query("SAVEPOINT cancellation");
+   try {
+     const plan = await planned(tx, d, async (rows) => {
+@@ -1019,7 +950,6 @@ export async function appendCancellation(
+     return await append(plan, lost);
+   } catch (e) {
+     if (!(e instanceof RowChangesUnlisted)) throw e;
+-    e.cause ??= leftOut;
+     await back();
+     try {
+       const { put, failed } = await settleFromLog(tx, d.slot, touched, "either");
+diff --git a/packages/kernel/src/ops/deletion.ts b/packages/kernel/src/ops/deletion.ts
+index 488a53775..60791a00d 100644
+--- a/packages/kernel/src/ops/deletion.ts
++++ b/packages/kernel/src/ops/deletion.ts
+@@ -627,7 +627,7 @@ async function limitIfConfirmed(tx: ReadTx, plan: DeletionPlan, now: string): Pr
+   const listed = await rowsTouched(tx, [{ positions: plan.positions as never }]);
+   return limitByOthers(tx, {
+     slot: plan.slot,
+-    rows: new Map([...listed, ...plan.rows.map((r) => [r.id, r.table.id] as const)]),
++    rows: [...listed.keys(), ...plan.rows.map((r) => r.id)],
+     dueAt: new Date(Date.parse(now) + GRACE_MS).toISOString() as Instant,
+   });
+ }
+diff --git a/packages/kernel/src/pending/beside-executed.ts b/packages/kernel/src/pending/beside-executed.ts
+deleted file mode 100644
+index bbaf22fb9..000000000
+--- a/packages/kernel/src/pending/beside-executed.ts
++++ /dev/null
+@@ -1,304 +0,0 @@
+-// What keeps a deletion from being cancelled beside another one of the same row that was, or will be,
+-// carried out (03-deletion «Cancelling a deletion and the grace period»).
+-//
+-// The cancellation replays the row without the cancelled deletion, the writes the other one took
+-// away marked as deleted. It goes through only where every block the other deletion clears is one
+-// known to be no loss to that replay (`unreadBeside`, block by block). Any other refuses it, a kind
+-// of block added later too, until it is shown to be none. Those known to be a loss:
+-// - the content of a write that stays: what a write-back or a confirmed write gives is carried from
+-//   what the other deletion deleted, and the replay knows it by that;
+-// - the candidate of a write that stays, in an item closed since: it names what it was in conflict with;
+-// - the interval of a write that stays, where the replay goes by it as it was recorded: of a
+-//   confirmed write, or on a row where a candidate or the values before were taken.
+-//
+-// Told from the positions the deletion lists and from metadata alone, which no deletion clears, so
+-// that the answer is the same before the deletion is carried out and after: the limit told of a
+-// deletion (./cancellable-until.ts) and the refusal of its cancellation (../write/deletion-row.ts)
+-// are this one.
+-
+-import type { FieldId, Seq } from "@fluxvita/saveslot-contract-core";
+-import type { StoredEvent } from "../log/row-events.ts";
+-
+-/** A contribution: its event, and the field it gives or the row's existence. */
+-export interface Given {
+-  readonly event: Seq;
+-  readonly target: FieldId | "existence";
+-}
+-const keyOf = (event: number, target: string): string => `${event} ${target}`;
+-
+-/** What a deletion deletes and the blocks it clears, as its event says. */
+-export interface Clearing {
+-  /** The `source.recorded` events it deletes. */
+-  readonly sources: ReadonlySet<number>;
+-  /** The blocks it lists, each as `"<seq> <path>"`. */
+-  readonly blocks: ReadonlySet<string>;
+-}
+-
+-/** What the deletion with these blocks in its `deletion.confirmed` deletes, and clears. */
+-export function clearingOf(confirmed: Readonly<Record<string, unknown>>): Clearing {
+-  const target = confirmed["target"] as { sources?: number[] } | undefined;
+-  const positions = (confirmed["positions"] ?? []) as { seq: number; path: string }[];
+-  return {
+-    sources: new Set(target?.sources ?? []),
+-    blocks: new Set(positions.map((p) => `${p.seq} ${p.path}`)),
+-  };
+-}
+-
+-/** The two deletions' as one: what either deletes, and clears. */
+-export const clearingBoth = (a: Clearing, b: Clearing): Clearing => ({
+-  sources: new Set([...a.sources, ...b.sources]),
+-  blocks: new Set([...a.blocks, ...b.blocks]),
+-});
+-
+-/** A contribution's block: its own content (`own`), or the interval of it. */
+-const CONTENT = /^(fields|sources|literal|span)\/([^/]+)\/\d+$/;
+-const CANDIDATE = /^candidates\/(\d+)$/;
+-
+-/** A write that gives back what others gave (`undo`, `take_previous`, `take_candidate`). */
+-const writesBack = (e: StoredEvent) =>
+-  e.blocks["revert"] !== undefined || e.blocks["take"] !== undefined;
+-
+-/**
+- * A write an item's decision made that is none of the two taking a side of a conflict: a confirmed
+- * write or undo. It cites no source of its own; what it gives is carried from what was confirmed.
+- */
+-const confirmed = (e: StoredEvent) =>
+-  (e.blocks["target"] as { cause?: string } | undefined)?.cause !== "request" &&
+-  e.blocks["take"] === undefined &&
+-  (e.blocks["revert"] as { as_of_op?: number } | undefined)?.as_of_op === undefined;
+-
+-/**
+- * The contributions of the row's writes that the deletion takes away, as `takenAway`
+- * (judge/taken.ts) tells them, but without the `sources` blocks, which are gone once it is carried
+- * out: of a write that is no write-back, every value source is source data, so its content is
+- * listed where one of them is deleted, and only there.
+- */
+-export function takenBeside(
+-  events: readonly StoredEvent[],
+-  by: Clearing,
+-): ReadonlyMap<string, Given> {
+-  const out = new Map<string, Given>();
+-  const add = (event: Seq, target: string) =>
+-    out.set(keyOf(event, target), { event, target: target as Given["target"] });
+-  const listed = new Map<number, string[]>();
+-  for (const b of by.blocks) {
+-    const at = b.indexOf(" ");
+-    const seq = Number(b.slice(0, at));
+-    listed.set(seq, [...(listed.get(seq) ?? []), b.slice(at + 1)]);
+-  }
+-  for (const e of events) {
+-    if (e.header.type !== "write.base") continue;
+-    const paths = [...Object.keys(e.blocks), ...(listed.get(e.header.seq) ?? [])];
+-    const valid = (e.blocks["valid_sources"] ?? []) as number[];
+-    if (valid.some((s) => by.sources.has(s))) {
+-      for (const path of paths) {
+-        const t =
+-          CONTENT.exec(path)?.[2] ?? (/^existence\/\d+$/.test(path) ? "existence" : undefined);
+-        if (t !== undefined) add(e.header.seq, t);
+-      }
+-      continue;
+-    }
+-    if (writesBack(e) || confirmed(e)) continue;
+-    for (const path of listed.get(e.header.seq) ?? []) {
+-      const m = CONTENT.exec(path);
+-      if (m !== null && m[1] !== "span") add(e.header.seq, m[2] as string);
+-    }
+-  }
+-  return out;
+-}
+-
+-/** The kind of block that is missing (the file's head); `unknown`: one not known to be no loss. */
+-type Unread = "content" | "candidate" | "interval" | "unknown";
+-
+-/**
+- * Why a row is not read beside a deletion carried out: a block is missing (`cleared`), or its table
+- * was switched since it was written, or `values.resettled` gave its items again.
+- */
+-export type InTheWay = "cleared" | "switched" | "resettled";
+-
+-/** Who made the request and how, by its caller (09-event-format §5.1): no replay reads them. */
+-const REQUEST_ID = /^(task|request_key|idempotency)$/;
+-
+-/**
+- * Blocks no cancellation reads from the events of a row, by the type of the event. What a closed
+- * item showed is not read again; an open one's is given again whole where a block of it is gone.
+- */
+-const NOT_READ: readonly (readonly [RegExp, RegExp])[] = [
+-  [/^write\.head$/, /^ops\/\d+\/(set\/f\d+|refs|premise_valid\/\d+)$/],
+-  [/^write\.base$/, /^(ack\/\d+|duplicate)$/],
+-  [/^item\.(created|merged|refreshed)$/, /^(scope_valid|(current|previous|proposed|impact)\/\d+)$/],
+-  [/^item\.resolved$/, /^confirmation$/],
+-];
+-
+-/**
+- * Of a deletion or a cancellation: what it gave the row. One that another deletion lists is not
+- * counted while that one is pending either (`rowInputs`).
+- */
+-const GIVEN = /^(results\/\d+\/(existence|fields\/f\d+\/\d+)|restated\/\d+|summary)$/;
+-
+-/**
+- * Blocks of events that are none of the row's: the replay reads the row's own events, the slot's
+- * deletions (`GIVEN`) and the switches the row went through, and with one of these it is refused.
+- */
+-const ELSEWHERE: readonly RegExp[] = [
+-  // source.recorded
+-  /^(text|file|request|stated_at)$/,
+-  // write.head, write.base and item.* of other rows
+-  /^ops\/\d+\/(set\/f\d+|valid|refs|premise_valid\/\d+)$/,
+-  CONTENT,
+-  /^(ack\/\d+|duplicate)$/,
+-  CANDIDATE,
+-  /^(scope_valid|(current|previous|proposed|impact)\/\d+|confirmation)$/,
+-  // schema.switched, write.derived
+-  /^(tables\/[^/]+|backfill\/[^/]+\/[^/]+\/\d+|key|checksum)$/,
+-  GIVEN,
+-];
+-
+-/**
+- * The first kind of block a cancellation on the row of `events` (`rowEvents`) cannot do without
+- * once the deletion of `by` is carried out; undefined: it has all it reads.
+- */
+-export function unreadBeside(events: readonly StoredEvent[], by: Clearing): Unread | undefined {
+-  const taken = takenBeside(events, by);
+-  const at = new Map(events.map((e) => [e.header.seq as number, e]));
+-  const chosen = events.some(
+-    (e) =>
+-      e.header.type === "item.resolved" &&
+-      ["take_candidate", "take_previous"].includes(
+-        (e.blocks["target"] as { decision?: string } | undefined)?.decision ?? "",
+-      ),
+-  );
+-  /** What is lost with block `path` of `e`; undefined: nothing, by one of the rules here. */
+-  const lost = (e: StoredEvent | undefined, path: string): Unread | undefined => {
+-    if (REQUEST_ID.test(path)) return undefined;
+-    if (e === undefined) return ELSEWHERE.some((x) => x.test(path)) ? undefined : "unknown";
+-    const type = e.header.type;
+-    if (NOT_READ.some(([t, p]) => t.test(type) && p.test(path))) return undefined;
+-    if (type.startsWith("deletion.")) return GIVEN.test(path) ? undefined : "unknown";
+-    if (type === "write.base") {
+-      const content = CONTENT.exec(path);
+-      if (content === null) return "unknown";
+-      if (confirmed(e)) return content[1] === "span" ? "interval" : "content";
+-      // Gone as what a pending deletion takes away: the replay leaves it out.
+-      if (taken.has(keyOf(e.header.seq, content[2] as string))) return undefined;
+-      if (content[1] !== "span") return "content";
+-      return chosen ? "interval" : undefined;
+-    }
+-    if (type.startsWith("item.")) {
+-      const k = CANDIDATE.exec(path)?.[1];
+-      if (k === undefined) return "unknown";
+-      return candidateUnread(events, by, taken, e, k) ? "candidate" : undefined;
+-    }
+-    const op = type === "write.head" ? /^ops\/(\d+)\/valid$/.exec(path)?.[1] : undefined;
+-    if (op === undefined) return "unknown";
+-    // The interval as asked for, read with the write: no loss where all the write gave is gone.
+-    const stays = events.some((x) => {
+-      const t = x.blocks["target"] as { op_index?: number } | undefined;
+-      return (
+-        x.header.type === "write.base" &&
+-        x.header.op === e.header.seq &&
+-        t?.op_index === Number(op) &&
+-        !((x.blocks["valid_sources"] ?? []) as number[]).some((s) => by.sources.has(s))
+-      );
+-    });
+-    return stays ? "interval" : undefined;
+-  };
+-  const found = new Set<Unread>();
+-  for (const b of by.blocks) {
+-    const space = b.indexOf(" ");
+-    const kind = lost(at.get(Number(b.slice(0, space))), b.slice(space + 1));
+-    if (kind !== undefined) found.add(kind);
+-  }
+-  return (["content", "candidate", "interval", "unknown"] as const).find((k) => found.has(k));
+-}
+-
+-/** Whether the `values.resettled` with these blocks gave the items of row or entity `id` again. */
+-export const settledAgain = (blocks: Readonly<Record<string, unknown>>, id: string): boolean =>
+-  Object.entries(blocks).some(([path, b]) => {
+-    const x = b as { row?: string; entity?: string };
+-    return /^rows\/\d+$/.test(path) && (x.row ?? x.entity) === id;
+-  });
+-
+-/** What is known of a row besides its events. */
+-export interface RowPast {
+-  /** The switches that part what is written on its table (`partingSwitches`). */
+-  readonly switches: readonly Seq[];
+-  /** Whether a `values.resettled` gave items of the row again. */
+-  readonly resettled: boolean;
+-}
+-
+-/**
+- * Of deletions carried out on the row one after the other (`inOrder`), the first after which another
+- * deletion of the row can no longer be cancelled, by its place; undefined: none. Judged together up
+- * to each, as what one of them took away is not read where another cleared it. The first of them
+- * where the table was switched since the row was written, or the row's items were given again by
+- * `values.resettled`: neither is tried beside a deletion carried out.
+- */
+-export function firstInTheWay(
+-  events: readonly StoredEvent[],
+-  past: RowPast,
+-  inOrder: readonly Clearing[],
+-): { readonly at: number; readonly why: InTheWay } | undefined {
+-  if (inOrder.length === 0) return undefined;
+-  const written = Math.min(...events.map((e) => e.header.seq as number));
+-  if (past.switches.some((x) => x > written)) return { at: 0, why: "switched" };
+-  if (past.resettled) return { at: 0, why: "resettled" };
+-  let all: Clearing | undefined;
+-  for (const [i, x] of inOrder.entries()) {
+-    all = all === undefined ? x : clearingBoth(all, x);
+-    const zz = unreadBeside(events, all);
+-    if (zz !== undefined) (globalThis as { zzUnread?: string }).zzUnread = zz;
+-    if (zz !== undefined) return { at: i, why: "cleared" };
+-  }
+-  return undefined;
+-}
+-
+-/** Whether candidate `k` of the item of `e` is of a write that stays, and not given again after `e`. */
+-function candidateUnread(
+-  events: readonly StoredEvent[],
+-  by: Clearing,
+-  taken: ReadonlyMap<string, Given>,
+-  e: StoredEvent,
+-  k: string,
+-): boolean {
+-  const targetOf = (x: StoredEvent) =>
+-    x.blocks["target"] as { item?: string; origin_event?: number; unit?: string[] } | undefined;
+-  const path = `candidates/${k}`;
+-  const item = targetOf(e)?.item;
+-  const ofItem = events.filter(
+-    (x) => x.header.type.startsWith("item.") && targetOf(x)?.item === item,
+-  );
+-  const given = (x: StoredEvent) =>
+-    x.blocks[path] !== undefined || by.blocks.has(`${x.header.seq} ${path}`);
+-  if (
+-    ofItem.some(
+-      (x) =>
+-        x.header.seq > e.header.seq &&
+-        x.blocks[path] !== undefined &&
+-        !by.blocks.has(`${x.header.seq} ${path}`),
+-    )
+-  )
+-    return false;
+-  // A candidate keeps its index through the item's life: the event that brought it in, opening the
+-  // item or joining it, names its write.
+-  const brought = ofItem.find(
+-    (x) => (x.header.type === "item.created" || x.header.type === "item.merged") && given(x),
+-  );
+-  const write = brought === undefined ? undefined : targetOf(brought)?.origin_event;
+-  const w = events.find((x) => x.header.seq === write);
+-  // Not told by the log: taken as one that stays.
+-  if (w === undefined) return true;
+-  const unit = ofItem.map((x) => targetOf(x)?.unit).find((u) => u !== undefined) ?? [];
+-  const targets = new Set(
+-    [
+-      ...Object.keys(w.blocks),
+-      ...[...by.blocks]
+-        .filter((b) => b.startsWith(`${write} `))
+-        .map((b) => b.slice(b.indexOf(" ") + 1)),
+-    ].flatMap((p) => {
+-      const t = CONTENT.exec(p)?.[2] ?? (/^existence\/\d+$/.test(p) ? "existence" : undefined);
+-      return t !== undefined && unit.includes(t) ? [t] : [];
+-    }),
+-  );
+-  return targets.size === 0 || [...targets].some((t) => !taken.has(keyOf(write as number, t)));
+-}
+diff --git a/packages/kernel/src/pending/cancellable-until.ts b/packages/kernel/src/pending/cancellable-until.ts
+index 983d11e0d..6754bf4ae 100644
+--- a/packages/kernel/src/pending/cancellable-until.ts
++++ b/packages/kernel/src/pending/cancellable-until.ts
+@@ -1,22 +1,13 @@
+ // Until when a deletion can be cancelled (03-deletion «Cancelling a deletion and the grace period»):
+-// its own grace period, or the end of that of another deletion of one of its rows, if sooner and if
+-// carrying that one out clears what the cancellation reads (./beside-executed.ts, which the
+-// refusal `executed_deletion_on_row` goes by too). Rows are told as that refusal tells them: by the
+-// events a deletion's `positions` point at.
++// its own grace period, or the end of that of another deletion of one of its rows, if sooner. Once
++// a deletion is carried out on a row, no other deletion of that row is cancelled
++// (write/deletion-row.ts `executedOn`, `executed_deletion_on_row`). Rows are told as that refusal
++// tells them: by the events a deletion's `positions` point at.
+ 
+ import type { Instant, ItemId, Seq } from "@fluxvita/saveslot-contract-core";
+ import { deletionsMetadata, rowsTouched, rowsTouchedByEach } from "../apply/deletion-version.ts";
+-import { partingSwitches, slotVersions } from "../apply/shapes.ts";
+-import { rowEvents, type StoredEvent } from "../log/row-events.ts";
+ import type { ReadTx } from "../store/ports.ts";
+ import { rawContentOf } from "../store/readable-content.ts";
+-import {
+-  type Clearing,
+-  clearingOf,
+-  firstInTheWay,
+-  type RowPast,
+-  settledAgain,
+-} from "./beside-executed.ts";
+ 
+ /** Until when, and the other deletion that ends it sooner than the grace period does, if one does. */
+ export interface CancellableUntil {
+@@ -64,78 +55,8 @@ async function touching(
+   return out;
+ }
+ 
+-/** The metadata of each `values.resettled` of the slot that names the rows it settled again. */
+-async function resettlements(
+-  tx: ReadTx,
+-  slot: string,
+-): Promise<readonly Readonly<Record<string, unknown>>[]> {
+-  const r = await tx.query<{ seq: unknown }>(
+-    "SELECT seq FROM log_events WHERE type = 'values.resettled' AND slot = $1",
+-    [slot],
+-  );
+-  if (r.rows.length === 0) return [];
+-  const blocks = await tx.query<{ path: string; body: string }>(
+-    `SELECT path, body FROM ${rawContentOf("$1", "x.path LIKE 'rows/%'")} c WHERE body IS NOT NULL`,
+-    [r.rows.map((x) => Number(x.seq))] as never,
+-  );
+-  return blocks.rows.map((x) => ({ "rows/0": JSON.parse(x.body) }));
+-}
+-
+ /**
+- * Tells the first of some deletions after which another one of the same rows can no longer be
+- * cancelled. `inOrder`: each with its event and its rows (`touching`), in the order they were or will be
+- * carried out. Each row and deletion read once, whatever is asked.
+- */
+-function besideOf(tx: ReadTx) {
+-  const rowsRead = new Map<string, { events: StoredEvent[]; past: RowPast }>();
+-  const clearings = new Map<number, Clearing>();
+-  const versions = new Map<string, Awaited<ReturnType<typeof slotVersions>>>();
+-  const resettled = new Map<string, readonly Readonly<Record<string, unknown>>[]>();
+-  const rowOf = async (slot: string, id: string, table: string) => {
+-    const known = rowsRead.get(id);
+-    if (known !== undefined) return known;
+-    const of = versions.get(slot) ?? (await slotVersions(tx, slot));
+-    versions.set(slot, of);
+-    const events = await rowEvents(tx, table, id, { includePendingDeletionBlocks: true });
+-    const again = resettled.get(slot) ?? (await resettlements(tx, slot));
+-    resettled.set(slot, again);
+-    const row = {
+-      events,
+-      past: {
+-        switches: partingSwitches(of, table).map((x) => x.at.switchedSeq),
+-        resettled: again.some((x) => settledAgain(x, id)),
+-      },
+-    };
+-    rowsRead.set(id, row);
+-    return row;
+-  };
+-  return async <T extends { readonly seq: number }>(
+-    slot: string,
+-    rows: ReadonlyMap<string, string>,
+-    inOrder: readonly T[],
+-    on: ReadonlyMap<number, ReadonlySet<string>>,
+-  ): Promise<T | undefined> => {
+-    let first = inOrder.length;
+-    for (const [row, table] of rows) {
+-      const meets = inOrder.flatMap((x, i) => (on.get(x.seq)?.has(row) ? [i] : []));
+-      if (meets.length === 0 || (meets[0] as number) >= first) continue;
+-      const unread = meets.map((i) => (inOrder[i] as T).seq).filter((seq) => !clearings.has(seq));
+-      const read = await deletionsMetadata(tx, unread as Seq[]);
+-      for (const [i, seq] of unread.entries()) clearings.set(seq, clearingOf(read[i] as never));
+-      const { events, past } = await rowOf(slot, row, table);
+-      const found = firstInTheWay(
+-        events,
+-        past,
+-        meets.map((i) => clearings.get((inOrder[i] as T).seq) as Clearing),
+-      );
+-      if (found !== undefined) first = Math.min(first, meets[found.at] as number);
+-    }
+-    return inOrder[first];
+-  };
+-}
+-
+-/**
+- * Until when a deletion that touches `rows` (IDs of rows and entities, each with its table) and is carried out at
++ * Until when a deletion that touches `rows` (IDs of rows and entities) and is carried out at
+  * `dueAt` can be cancelled, as things stand: a deletion cancelled since no longer counts. `except`:
+  * the deletion itself, once confirmed.
+  */
+@@ -143,12 +64,12 @@ export async function cancellableUntil(
+   tx: ReadTx,
+   d: {
+     readonly slot: string;
+-    readonly rows: ReadonlyMap<string, string>;
++    readonly rows: Iterable<string>;
+     readonly dueAt: Instant;
+     readonly except?: string;
+   },
+ ): Promise<CancellableUntil> {
+-  const { rows } = d;
++  const rows = new Set(d.rows);
+   const pending = await tx.query<{ id: string; due_at: string; seq: unknown }>(
+     `SELECT d.id, d.due_at, d.confirmed_seq AS seq FROM deletions d
+        JOIN log_events e ON e.seq = d.confirmed_seq
+@@ -160,22 +81,17 @@ export async function cancellableUntil(
+   const on = await touching(
+     tx,
+     pending.rows.map((x) => Number(x.seq)),
+-    rows.keys(),
++    rows,
+   );
+   const others = pending.rows
+     .filter((x) => on.has(Number(x.seq)))
+     .sort((a, b) => Date.parse(a.due_at) - Date.parse(b.due_at));
+-  const first = await besideOf(tx)(
+-    d.slot,
+-    rows,
+-    others
+-      .filter((x) => Date.parse(x.due_at) < Date.parse(d.dueAt))
+-      .map((x) => ({ ...x, seq: Number(x.seq) })),
+-    on,
+-  );
++  const first = others[0];
+   return {
+     until: d.dueAt,
+-    ...(first !== undefined ? { until: first.due_at as Instant, by: first.id as ItemId } : {}),
++    ...(first !== undefined && Date.parse(first.due_at) < Date.parse(d.dueAt)
++      ? { until: first.due_at as Instant, by: first.id as ItemId }
++      : {}),
+     others: others.map((x) => x.id as ItemId),
+   };
+ }
+@@ -190,7 +106,7 @@ export async function othersFirstUntil(
+   tx: ReadTx,
+   d: Parameters<typeof cancellableUntil>[1],
+ ): Promise<Pick<CancellableUntil, "until" | "others">> {
+-  const rows = new Map(d.rows);
++  const rows = new Set(d.rows);
+   const own = await cancellableUntil(tx, { ...d, rows });
+   const followed = new Set<string>();
+   for (let reached = own; ; reached = await cancellableUntil(tx, { ...d, rows })) {
+@@ -204,7 +120,7 @@ export async function othersFirstUntil(
+       tx,
+       at.rows.map((x) => Number(x.seq) as Seq),
+     );
+-    for (const [row, table] of await rowsTouched(tx, confirmed)) rows.set(row, table);
++    for (const row of (await rowsTouched(tx, confirmed)).keys()) rows.add(row);
+     for (const x of added) followed.add(x);
+   }
+ }
+@@ -240,8 +156,8 @@ export async function cancelLimit(tx: ReadTx, id: string, now: string): Promise<
+  * (left out, or empty) for one that is not pending or whose own grace period is over at `now`, carried
+  * out or not yet, and where only its own grace period does. Told as the
+  * cancellation refuses (write/deletion-row.ts `rowInputs`): a deletion carried out on one of its
+- * rows that cleared what the cancellation reads, or an operation on one, since it was confirmed.
+- * What was there before needs no look: its confirmation would have been refused.
++ * rows, or an operation on one, since it was confirmed. What was there before needs no look: its
++ * confirmation would have been refused.
+  */
+ export async function cancelLimits(
+   tx: ReadTx,
+@@ -252,18 +168,12 @@ export async function cancelLimits(
+   if (ids.length === 0) return out;
+   // Every deletion pending, by when it is due: each may limit another.
+   const pending = (
+-    await tx.query<{ id: string; due_at: string; seq: unknown; slot: string }>(
+-      `SELECT d.id, d.due_at, d.confirmed_seq AS seq, e.slot FROM deletions d
+-         JOIN log_events e ON e.seq = d.confirmed_seq
+-         WHERE d.kind = 'privacy' AND d.state = 'pending' ORDER BY d.confirmed_seq`,
++    await tx.query<{ id: string; due_at: string; seq: unknown }>(
++      `SELECT id, due_at, confirmed_seq AS seq FROM deletions
++         WHERE kind = 'privacy' AND state = 'pending' ORDER BY confirmed_seq`,
+     )
+   ).rows
+-    .map((x) => ({
+-      id: x.id,
+-      due: x.due_at as Instant,
+-      seq: Number(x.seq) as Seq,
+-      slot: x.slot,
+-    }))
++    .map((x) => ({ id: x.id, due: x.due_at as Instant, seq: Number(x.seq) as Seq }))
+     .sort((a, b) => Date.parse(a.due) - Date.parse(b.due));
+   const wanted = new Set(ids);
+   const asked = pending.filter((x) => wanted.has(x.id) && Date.parse(now) < Date.parse(x.due));
+@@ -275,16 +185,14 @@ export async function cancelLimits(
+       asked.map((x) => x.seq),
+     ),
+   );
+-  // `seq`: of its confirmation, whose positions are those it cleared; `at`: of its tombstone.
+   const executed = (
+-    await tx.query<{ at: unknown; id: string; seq: unknown }>(
+-      `SELECT e.seq AS at, d.id, d.confirmed_seq AS seq FROM log_events e
++    await tx.query<{ seq: unknown; id: string }>(
++      `SELECT e.seq, t.body::jsonb ->> 'deletion' AS id FROM log_events e
+          JOIN log_content t ON t.seq = e.seq AND t.path = 'target' AND t.body IS NOT NULL
+-         JOIN deletions d ON d.id = t.body::jsonb ->> 'deletion' AND d.kind = 'privacy'
+          WHERE e.seq = e.op AND e.type = 'deletion.executed' AND e.seq > $1 ORDER BY e.seq`,
+       [Math.min(...asked.map((x) => x.seq))],
+     )
+-  ).rows.map((x) => ({ id: x.id, at: Number(x.at), seq: Number(x.seq) }));
++  ).rows.map((x) => ({ id: x.id, seq: Number(x.seq) }));
+   const on = await touching(
+     tx,
+     [...pending, ...executed].map((x) => x.seq),
+@@ -294,22 +202,17 @@ export async function cancelLimits(
+     tx,
+     asked.map((x, i) => ({ confirmed: x.seq, rows: touched[i] as ReadonlyMap<string, string> })),
+   );
+-  const beside = besideOf(tx);
+   for (const [i, d] of asked.entries()) {
+-    const gone = executed.filter((x) => x.at > d.seq);
+-    const sooner = pending.filter((x) => x.id !== d.id && Date.parse(x.due) < Date.parse(d.due));
+-    // The first that is in the way: one carried out, else one due before this one.
+-    const first = await beside(
+-      d.slot,
+-      touched[i] as ReadonlyMap<string, string>,
+-      [...gone.map((x) => ({ ...x, due: undefined })), ...sooner],
+-      on,
+-    );
++    const rows = [...(touched[i] as ReadonlyMap<string, string>).keys()];
++    const meets = (x: { readonly seq: number }) => rows.some((r) => on.get(x.seq)?.has(r));
++    const by = executed.find((x) => x.seq > d.seq && meets(x));
+     const op = written.get(d.seq);
+-    if (first !== undefined && first.due === undefined)
+-      out.set(d.id, { uncancellable: { reason: "row_erased", deletion: first.id as ItemId } });
++    // The first due of the others, where it is due before this one.
++    const first = pending.find((x) => x.id !== d.id && meets(x));
++    if (by !== undefined)
++      out.set(d.id, { uncancellable: { reason: "row_erased", deletion: by.id as ItemId } });
+     else if (op !== undefined) out.set(d.id, { uncancellable: { reason: "row_written", op } });
+-    else if (first?.due !== undefined)
++    else if (first !== undefined && Date.parse(first.due) < Date.parse(d.due))
+       out.set(d.id, { cancellable_until: first.due, cancellable_until_by: first.id as ItemId });
+   }
+   return out;
+diff --git a/packages/kernel/src/write/deletion-row.ts b/packages/kernel/src/write/deletion-row.ts
+index 5613b8695..7ba78269f 100644
+--- a/packages/kernel/src/write/deletion-row.ts
++++ b/packages/kernel/src/write/deletion-row.ts
+@@ -13,8 +13,7 @@
+ // (`ops_after_deletion`): an operation after a deletion or a cancellation meets it as L of the
+ // conflict criterion, which neither the write path nor this replay reads yet. A row a deletion
+ // carried out (`deletion.executed`) touched is refused (`executed_deletion_on_row`): this replay
+-// does not read its erased stretch. Only a cancellation asks for such a row (`beside`), and is given
+-// it where no block its replay reads is missing (../pending/beside-executed.ts).
++// does not read its erased stretch.
+ 
+ import {
+   type CompiledSchema,
+@@ -34,15 +33,6 @@ import { contributionKey, type ItemUnits, type SwitchSuperseded } from "../judge
+ import type { ReplayOthers } from "../judge/replay-deletion.ts";
+ import { type GivenBlock, givenByRecords, type LatestGiven, overlay } from "../judge/restate.ts";
+ import { takenAway } from "../judge/taken.ts";
+-import {
+-  type Clearing,
+-  clearingBoth,
+-  clearingOf,
+-  firstInTheWay,
+-  type InTheWay,
+-  settledAgain,
+-  takenBeside,
+-} from "../pending/beside-executed.ts";
+ import type { ReadTx } from "../store/ports.ts";
+ import { READABLE_CONTENT, rawContentOf } from "../store/readable-content.ts";
+ import { givesItemsAgain } from "../store/restating.ts";
+@@ -238,12 +228,7 @@ function candidateKeys(e: StoredEvent): string[] {
+ /** Why a row with earlier deletions is not read in this version. */
+ export type PriorRefusal =
+   | { readonly kind: "ops_after_deletion"; readonly op: number }
+-  | {
+-      readonly kind: "executed_deletion_on_row";
+-      readonly deletion: string;
+-      /** For a cancellation: what keeps it from being read beside that deletion. */
+-      readonly why?: InTheWay;
+-    };
++  | { readonly kind: "executed_deletion_on_row"; readonly deletion: string };
+ 
+ /** The records that give a row's items again. */
+ type RowGiving = DeletionRecord | CancellationRecord | ResettlementRecord;
+@@ -251,7 +236,7 @@ type RowGiving = DeletionRecord | CancellationRecord | ResettlementRecord;
+ /** One row's inputs to the deletion replay, with earlier deletions on it. */
+ export interface RowInputs {
+   readonly records: readonly OpRecord[];
+-  /** What the other deletions still pending take away from the row, and those carried out took. */
++  /** What the other deletions still pending take away from the row. */
+   readonly pendingBefore: ReadonlySet<string>;
+   /** The blocks last given, with the other pending deletions (for the event). */
+   readonly latest: LatestGiven;
+@@ -281,74 +266,31 @@ export interface RowInputs {
+   };
+ }
+ 
+-/** The `deletion.executed` of each deletion carried out on the row of `events` (`rowEvents`). */
+-function executedAllOn(events: readonly StoredEvent[], prior: PriorLog): StoredEvent[] {
++/** The `deletion.executed` of a deletion carried out on the row of `events` (`rowEvents`), if any. */
++export function executedOn(
++  events: readonly StoredEvent[],
++  prior: PriorLog,
++): StoredEvent | undefined {
+   const rowSeqs = new Set(events.map((e) => e.header.seq as number));
+-  return prior.events.filter((e) => {
++  return prior.events.find((e) => {
+     if (e.header.type !== "deletion.executed") return false;
+     const positions = (e.blocks["positions"] ?? []) as { seq: number }[];
+     return positions.some((p) => rowSeqs.has(p.seq));
+   });
+ }
+ 
+-/** The first of them, if any. */
+-export const executedOn = (
+-  events: readonly StoredEvent[],
+-  prior: PriorLog,
+-): StoredEvent | undefined => executedAllOn(events, prior)[0];
+-
+-/**
+- * What the deletions carried out on the row cleared, together, where a cancellation can do without
+- * it; else the deletion it is refused for (`firstInTheWay`).
+- */
+-function clearedOn(
+-  ctx: RowContext,
+-  events: readonly StoredEvent[],
+-  prior: PriorLog,
+-  executed: readonly StoredEvent[],
+-): Clearing | { readonly refusedFor: string; readonly why: InTheWay } {
+-  const idOf = (e: StoredEvent | undefined) =>
+-    (e?.blocks["target"] as { deletion?: string } | undefined)?.deletion ?? "";
+-  const rowId = "row" in ctx.target ? ctx.target.row : ctx.target.entity;
+-  const confirmed = new Map(
+-    prior.events.filter((e) => e.header.type === "deletion.confirmed").map((e) => [idOf(e), e]),
+-  );
+-  const inOrder = executed.map((e) => {
+-    const of = confirmed.get(idOf(e));
+-    if (of === undefined) throw new Error(`no confirmation of the deletion ${idOf(e)} carried out`);
+-    return clearingOf(of.blocks);
+-  });
+-  const past = {
+-    switches: (ctx.crossings ?? []).map((x) => x.event),
+-    resettled: prior.events.some(
+-      (e) => e.header.type === "values.resettled" && settledAgain(e.blocks, rowId),
+-    ),
+-  };
+-  const first = firstInTheWay(events, past, inOrder);
+-  return first === undefined
+-    ? inOrder.reduce(clearingBoth)
+-    : { refusedFor: idOf(executed[first.at]), why: first.why };
+-}
+-
+ /**
+  * The deletion replay's inputs for one row: `events`, the row's own (`rowEvents`); `prior`, the
+  * slot's deletions. Refused (`PriorRefusal`) where this version does not read the row.
+  * `cancelling`: the ID of a pending deletion being cancelled: the inputs are then those of the log
+  * without it (03-deletion «Cancelling a deletion»: the deletion cancelled no longer counts): not among the pending,
+  * its blocks not counted (09 §5.7), with what `RowInputs.cancelling` gives besides.
+- * `beside`: a row a deletion was carried out on is read too, where nothing a cancellation reads is
+- * missing (`clearedOn`): what that deletion took away is then gone as what a pending one takes.
+- * Only for the two replays of a cancellation; another reader would go on to what is not tried.
+- * `now`: the slot's deletions now, where `events` and `prior` are those of an earlier time. What was
+- * carried out since has cleared its blocks: it counts as carried out.
+  */
+ export function rowInputs(
+   ctx: RowContext,
+   events: readonly StoredEvent[],
+   prior: PriorLog,
+   cancelling?: string,
+-  beside = false,
+-  now?: PriorLog,
+ ): RowInputs | PriorRefusal {
+   // The item events a deletion or cancellation appended after its own event (same operation):
+   // not the row's operations. An item.refreshed re-giving candidates is one of them.
+@@ -357,21 +299,10 @@ export function rowInputs(
+   const rowSeqs = new Set(events.map((e) => e.header.seq as number));
+   // A deletion carried out on the row: refused before anything is decoded, as a block its
+   // tombstone cleared can no longer be read.
+-  const executed = executedAllOn(events, now ?? prior);
+-  let erased: ReadonlySet<string> = new Set();
+-  if (executed.length > 0) {
+-    const cleared = beside ? clearedOn(ctx, events, now ?? prior, executed) : undefined;
+-    if (cleared === undefined || "refusedFor" in cleared) {
+-      const t = executed[0]?.blocks["target"] as { deletion?: string } | undefined;
+-      return {
+-        kind: "executed_deletion_on_row",
+-        deletion: cleared?.refusedFor ?? t?.deletion ?? "",
+-        ...(cleared === undefined ? {} : { why: cleared.why }),
+-      };
+-    }
+-    erased = new Set(
+-      [...takenBeside(events, cleared).values()].map((x) => contributionKey(x.event, x.target)),
+-    );
++  const executed = executedOn(events, prior);
++  if (executed !== undefined) {
++    const t = executed.blocks["target"] as { deletion?: string } | undefined;
++    return { kind: "executed_deletion_on_row", deletion: t?.deletion ?? "" };
+   }
+   const crossings = (ctx.crossings ?? []).map((known) => {
+     const x = {
+@@ -387,11 +318,7 @@ export function rowInputs(
+     const later = new Set([...taken(true), ...(ctx.deleting ?? [])]);
+     return { ...x, spared: new Set(taken(false).filter((k) => !later.has(k))) };
+   });
+-  const records = acrossSwitches(
+-    crossings,
+-    // An interval a deletion carried out cleared is not read by the replay (`unreadBeside`).
+-    decodeRecords(ctx, own, executed.length > 0 ? new Set() : undefined),
+-  );
++  const records = acrossSwitches(crossings, decodeRecords(ctx, own));
+   const eventAt = new Map(prior.events.map((e) => [e.header.seq as number, e]));
+   // A value an event gave, as the tables have it: converted by every switch after that event. Where
+   // a release that did not convert gave it (`givenIn`), it so differs from what the replay works
+@@ -440,10 +367,7 @@ export function rowInputs(
+   const pending = prior.deletions.filter((d) => stateOf(d) === "pending");
+   // Of this row only: with none, the row needs no replay for deletions pending on other rows.
+   const ofRow = (et: string) => rowSeqs.has(Number(et.slice(0, et.indexOf("/"))));
+-  const pendingBefore = new Set([
+-    ...pending.flatMap((d) => [...d.deleted].filter(ofRow)),
+-    ...erased,
+-  ]);
++  const pendingBefore = new Set(pending.flatMap((d) => [...d.deleted].filter(ofRow)));
+   const idOf = (r: DeletionRecord) => r.id;
+   // With a deletion being cancelled, the restatements the other pending deletions list do not
+   // become readable again (09 §5.9 `deletion.cancelled`): they are cleared when those are carried
+diff --git a/packages/kernel/src/write/reads.ts b/packages/kernel/src/write/reads.ts
+index 582efdfbe..1bdab6b3c 100644
+--- a/packages/kernel/src/write/reads.ts
++++ b/packages/kernel/src/write/reads.ts
+@@ -7,6 +7,7 @@ import type {
+   CompiledSchema,
+   CompiledTable,
+   FieldId,
++  ItemId,
+   JsonValue,
+   OpNumber,
+   Seq,
+@@ -14,12 +15,12 @@ import type {
+ } from "@fluxvita/saveslot-contract-core";
+ import { SCHEMA_CHANGE_CONFIRM, SELFCHECK_TASK } from "@fluxvita/saveslot-contract-core";
+ import { slotVersions } from "../apply/shapes.ts";
+-import { eventsAt, type RowEventsOptions } from "../log/row-events.ts";
+ import { FieldVisibilityNotImplemented, type Visibility, visibleTables } from "../request/index.ts";
+ import type { ReadTx } from "../store/ports.ts";
+ import {
+   READABLE_CONTENT,
+   rawContentOf,
++  readableContentOf,
+   taskKnown,
+   taskOfOperation,
+ } from "../store/readable-content.ts";
+@@ -28,13 +29,6 @@ import { tableIdOf, versionOpsApart } from "../store/version-ops.ts";
+ import { WriteError } from "./errors.ts";
+ import { type CreationMark, lastCreation, type StoredEvent } from "./record.ts";
+ 
+-export {
+-  BLOCKS_OF_EVENTS_SQL,
+-  eventsAt,
+-  type RowEventsOptions,
+-  rowEvents,
+-} from "../log/row-events.ts";
+-
+ /** The versions of a version-table row `v` (../store/version-ops.ts). */
+ 
+ export interface SlotRow {
+@@ -184,6 +178,164 @@ export function schemaConfirmsByUser(policy: unknown): boolean {
+   );
+ }
+ 
++/** How `rowEvents` reads the log's blocks. */
++export interface RowEventsOptions {
++  /**
++   * Read the blocks pending deletions list, as stored (default: read no more, 09 §5.9). Only a
++   * deletion's or a cancellation's replay passes it: it replays the row from every contribution,
++   * those other pending deletions list included (each deletion lists its own in full), and a
++   * cancellation those of the deletion it cancels. Every call passing it is named in
++   * content-readers.test.ts.
++   */
++  readonly includePendingDeletionBlocks?: boolean;
++  /**
++   * Of an operation's head event, read only the blocks outside `ops/` and those of the row's own
++   * ops (`ops/<i>/…`, `i` from the row's `write.base` of that operation): a row written by a
++   * request of many ops does not read every op's blocks (#500). A head with no `write.base` of the
++   * row, or with one that has no `op_index` (written by a `resolve`), is read whole. For a caller that reads only its own ops of a head (`decodeRecords`).
++   */
++  readonly ownOpsOnly?: boolean;
++}
++
++/**
++ * The blocks of the events given, by their sequence numbers, as everything but a deletion's replay
++ * reads them: `log_content`'s primary key `(seq, path)` finds them, so the cost is the events' blocks,
++ * not the log's. (Joined with `log_events` on another column instead, the planner scans the whole of
++ * `log_content`.) Blocks a deletion cleared, and blocks a pending deletion lists, are left out. In the
++ * order of sequence number and path, as the log's own read (../log/log.ts `readEvents`): a receipt
++ * takes its objects' key order from its blocks' order, and a replayed receipt gives the first one's
++ * (04-contract §14), whatever order the database would scan them in.
++ */
++export const BLOCKS_OF_EVENTS_SQL = `SELECT seq, path, body FROM ${readableContentOf("$1")} c WHERE body IS NOT NULL ORDER BY seq, path COLLATE "C"`;
++
++/**
++ * The events `where` selects, in order, with their blocks. `paths`: read only the blocks outside
++ * `ops/` and those whose `<seq>|<path>` is `LIKE` one of them (`RowEventsOptions.ownOpsOnly`).
++ */
++export async function eventsAt(
++  tx: ReadTx,
++  where: string,
++  args: readonly unknown[],
++  o: RowEventsOptions = {},
++  paths?: readonly string[],
++): Promise<StoredEvent[]> {
++  const heads = await tx.query<{ seq: unknown; type: string; op: unknown }>(
++    `SELECT seq, type, op FROM log_events WHERE ${where} ORDER BY seq`,
++    args as never,
++  );
++  if (heads.rows.length === 0) return [];
++  const seqs = heads.rows.map((h) => Number(h.seq));
++  const only =
++    paths === undefined
++      ? undefined
++      : `x.path NOT LIKE 'ops/%' OR (x.seq::text || '|' || x.path) LIKE ANY(CAST($2 AS text[]))`;
++  const blocks = await tx.query<{ seq: unknown; path: string; body: string | null }>(
++    o.includePendingDeletionBlocks === true
++      ? `SELECT seq, path, body FROM ${rawContentOf("$1", only)} c WHERE body IS NOT NULL ORDER BY seq, path COLLATE "C"`
++      : only === undefined
++        ? BLOCKS_OF_EVENTS_SQL
++        : `SELECT seq, path, body FROM ${readableContentOf("$1", only)} c WHERE body IS NOT NULL ORDER BY seq, path COLLATE "C"`,
++    (paths === undefined ? [seqs] : [seqs, [...paths]]) as never,
++  );
++  const by = new Map<number, Record<string, unknown>>();
++  for (const b of blocks.rows) {
++    const s = Number(b.seq);
++    const m = by.get(s) ?? Object.create(null);
++    m[b.path] = JSON.parse(b.body as string) as JsonValue;
++    by.set(s, m);
++  }
++  return heads.rows.map((h) => ({
++    header: {
++      type: h.type,
++      seq: Number(h.seq) as Seq,
++      op: Number(h.op) as OpNumber,
++    },
++    blocks: by.get(Number(h.seq)) ?? {},
++  }));
++}
++
++/**
++ * The events `decodeRecords` reads for a row or entity: its `write.base` and pending item events,
++ * the head events of those operations, and the `item.resolved` events on its items (a decision
++ * that writes nothing has no event on the row).
++ */
++export async function rowEvents(
++  tx: ReadTx,
++  table: string,
++  row: string,
++  o: RowEventsOptions = {},
++): Promise<StoredEvent[]> {
++  const rowOwn = await eventsAt(
++    tx,
++    "target_table = $1 AND target_row = $2 AND type IN ('write.base', 'item.created')",
++    [table, row],
++    o,
++  );
++  const items = [
++    ...new Set(
++      rowOwn
++        .filter((e) => e.header.type === "item.created")
++        .map((e) => (e.blocks["target"] as { item: ItemId }).item),
++    ),
++  ];
++  // Joins and resolutions of the row's items: their target names the item, not the row.
++  // TODO(index): a lookup of an item's events without reading their targets.
++  // A whole slot's deletion cancelled since closed the slot's open items at its confirmation and
++  // its cancellation opened them again by its `restored_items`, no item event (09-event-format
++  // «Deleting a whole slot»): the two cancel out, and its `item.superseded` events are none of
++  // the row's, as if there had been no such deletion (03-deletion «Deleting a whole slot»). One
++  // still pending, or carried out, leaves no slot to read a row of.
++  const onItems =
++    items.length === 0
++      ? []
++      : await eventsAt(
++          tx,
++          `type IN ('item.merged', 'item.refreshed', 'item.superseded', 'item.resolved') AND seq IN (SELECT c.seq FROM log_content c
++             WHERE c.path = 'target' AND c.body IS NOT NULL AND (c.body::jsonb ->> 'item') = ANY($1))
++             AND NOT EXISTS (SELECT 1 FROM deletions d WHERE d.kind = 'slot' AND d.state = 'cancelled'
++               AND d.confirmed_seq = log_events.op)`,
++          [items],
++          o,
++        );
++  const ops = [
++    ...new Set(
++      [...rowOwn, ...onItems]
++        .filter(
++          (e) =>
++            e.header.type === "write.base" ||
++            e.header.type === "item.created" ||
++            e.header.type === "item.merged",
++        )
++        .map((e) => e.header.op),
++    ),
++  ];
++  // A head's own ops: the op index of each `write.base` of the row in that operation. One with no
++  // `op_index` (a `resolve` writes it, 09 §5.7 `write.base`) names no op: that head is read whole.
++  const own = new Map<number, Set<number> | "whole">();
++  if (o.ownOpsOnly === true)
++    for (const e of rowOwn)
++      if (e.header.type === "write.base") {
++        const i = (e.blocks["target"] as { op_index?: number } | undefined)?.op_index;
++        const op = e.header.op ?? e.header.seq;
++        const had = own.get(op);
++        if (i === undefined || had === "whole") own.set(op, "whole");
++        else own.set(op, (had ?? new Set<number>()).add(i));
++      }
++  const paths =
++    o.ownOpsOnly === true
++      ? ops.flatMap((op) => {
++          const is = op === undefined ? undefined : own.get(op);
++          return is === undefined || is === "whole"
++            ? [`${op}|%`]
++            : [...is].map((i) => `${op}|ops/${i}/%`);
++        })
++      : undefined;
++  const heads = ops.length === 0 ? [] : await eventsAt(tx, "seq = ANY($1)", [ops], o, paths);
++  const all = new Map<number, StoredEvent>();
++  for (const e of [...rowOwn, ...onItems, ...heads]) all.set(e.header.seq, e);
++  return [...all.values()].sort((a, b) => a.header.seq - b.header.seq);
++}
++
+ /**
+  * The heads of the operations that declared a premise for the row and are not among `events`: a
+  * restatement of premises writes nothing to its row (09 §5.7), so `rowEvents` has not its head.
+diff --git a/packages/kernel/src/write/record.ts b/packages/kernel/src/write/record.ts
+index b2d2fedc5..78ada3ef0 100644
+--- a/packages/kernel/src/write/record.ts
++++ b/packages/kernel/src/write/record.ts
+@@ -70,7 +70,6 @@ import type {
+   WriteRecord,
+ } from "../judge/index.ts";
+ import { uniqueRefs } from "../judge/index.ts";
+-import type { StoredEvent } from "../log/row-events.ts";
+ import { type RestorePoint, restoreAt, seenOfVer } from "../store/restore-point.ts";
+ import { type Interval, WHOLE } from "../time/index.ts";
+ import { WriteError } from "./errors.ts";
+@@ -101,7 +100,17 @@ export interface RowContext {
+   readonly deleting?: ReadonlySet<string>;
+ }
+ 
+-export type { StoredEvent } from "../log/row-events.ts";
++/** A stored event, parsed: its header fields this mapping reads, and its blocks by path. */
++export interface StoredEvent {
++  readonly header: {
++    readonly type: string;
++    readonly seq: Seq;
++    readonly op?: OpNumber;
++    /** Read only for an event that gives a row's items again (`givenIn`). */
++    readonly v?: number;
++  };
++  readonly blocks: Readonly<Blocks>;
++}
+ 
+ // --- values ------------------------------------------------------------------------------------
+ 
