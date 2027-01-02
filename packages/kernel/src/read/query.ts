@@ -18,7 +18,7 @@ import { readPendingTargets } from "../pending/index.ts";
 import { get, has, isObj, type Obj } from "../request/index.ts";
 import type { ReadTx } from "../store/ports.ts";
 import { changersOf } from "./changed-by.ts";
-import { erasedTargets, revokedTargets } from "./dangling.ts";
+import { erasedTargets, goneTargets } from "./dangling.ts";
 import { queryDerived } from "./derived.ts";
 import { rowDetails } from "./detail.ts";
 import { enumValuesEver } from "./former.ts";
@@ -55,6 +55,7 @@ import {
 } from "./select.ts";
 import { resolveTableAt, visibleSlots, withRenamed } from "./slots.ts";
 import { invalid, type QueryReadResult } from "./types.ts";
+import { tablesAsOf } from "./version-then.ts";
 import { changedSince, rowFactsAsOf, selectRowsAsOf, switchedOrExecutedSince } from "./versions.ts";
 
 export type { QueryInput, QueryOutput };
@@ -105,7 +106,14 @@ async function factsOf(
       : await rowFactsAsOf(tx, plan.table, ids, asOf)),
     premises: await premiseFacts(tx, plan.table, ids, asOf, plan.detailed),
     // Targets in tables the caller can see only: a target out of range says nothing of itself.
-    revokedTargets: await revokedTargets(tx, plan.table, plan.named.slot.tables, selected, asOf),
+    // Asked of their tables as of then: one rebuilt since has no cell of a field dropped with it.
+    goneTargets: await goneTargets(
+      tx,
+      plan.table,
+      await tablesAsOf(tx, plan.named.slot, plan.named.slot.tables, asOf),
+      selected,
+      asOf,
+    ),
     erasedTargets: await erasedTargets(tx, plan.table, plan.named.slot.tables, selected, asOf),
     // Of the row as it is now, whatever the record time read: what can be done with it is now.
     ...(ids.length > 0 ? { pendingTargets: await readPendingTargets(tx) } : {}),

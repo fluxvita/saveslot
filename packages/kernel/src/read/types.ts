@@ -119,7 +119,7 @@ export interface Marks {
   readonly corrected?: true;
   /**
    * A ref field of this row names a row or entity revoked since (`revoked`), or deleted
-   * (`deleted`, with deletion): its value is kept (04-contract §7).
+   * (`deleted`): its value is kept (04-contract §7).
    */
   readonly dangling_ref?: readonly {
     readonly field: string;

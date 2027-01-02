@@ -20,6 +20,7 @@ import { column, INSTANT_TEXT, physical, selectOf } from "../store/layout.ts";
 import type { ReadTx } from "../store/ports.ts";
 import { eachRowsCells, rowVer } from "../store/version-ops.ts";
 import { containsPoint, pointWithin } from "../time/index.ts";
+import type { Gone } from "./dangling.ts";
 import { afterKeysSql, type KeyValue, orderBySql, rowAfterSql, type SqlKey } from "./order-sql.ts";
 import type { Condition, Literal, QueryPlan } from "./params.ts";
 import { type Actor, ReadError } from "./types.ts";
@@ -55,8 +56,8 @@ export interface RowFacts {
   readonly flags: ReadonlyMap<string, readonly Flag[]>;
   /** The changed premises the rows' values rest on (`premiseFacts`); absent: none asked for. */
   readonly premises?: PremiseFacts;
-  /** The targets of the rows' ref values revoked as read (`revokedTargets`); absent: none asked. */
-  readonly revokedTargets?: ReadonlySet<string>;
+  /** The targets of the rows' ref values not there as read (`goneTargets`); absent: none asked. */
+  readonly goneTargets?: ReadonlyMap<string, Gone>;
   /**
    * The targets of the rows' ref values inside a stretch an executed deletion erased, at the
    * record time read (`erasedTargets`): the referencing row is `partially_deleted`.

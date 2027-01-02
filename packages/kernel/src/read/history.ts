@@ -55,11 +55,12 @@ import { cellWithheld, withholdingIn, withholdingOn } from "../store/readable-co
 import { rowVer, versionOps } from "../store/version-ops.ts";
 import { valueOut } from "../time/index.ts";
 import { changersOf } from "./changed-by.ts";
-import { danglingOf, erasedTargets, revokedTargets } from "./dangling.ts";
+import { danglingOf, erasedTargets, goneTargets } from "./dangling.ts";
 import { rowDetails } from "./detail.ts";
 import { rowEndGiven } from "./ends.ts";
 import { digest, limitOf, pageAfter, positionOf } from "./page.ts";
 import { bizPoint, kindOf, recordMoment, type TableKind, taskOf } from "./params.ts";
+import { asThen, compiledAt, PHYSICAL_NAME, svAsOf } from "./version-then.ts";
 
 export { taskOf };
 
@@ -566,26 +567,6 @@ async function versionAsOf(
   return x === undefined || x.v === null ? undefined : { op: Number(x.v), corrected: x.c === true };
 }
 
-/** The schema version of the slot after operation `s`. */
-async function svAsOf(tx: ReadTx, slot: string, s: number, current: number): Promise<number> {
-  // The version in effect after operation `s`: the last one switched to in an operation up to it
-  // (08 «State machine»: a version takes effect at its switch, not at its compilation; a confirmed draft
-  // is compiled in one operation and switched in a later one).
-  // Before the slot's first version took effect: its first version (04-contract `history` as_of: the
-  // answer says the sv of the time; there was none, and the rows are none either).
-  const r = await tx.query<{ sv: unknown }>(
-    `SELECT COALESCE(
-       (SELECT max(v.sv) FROM schema_versions v JOIN log_events e ON e.seq = v.switched_seq
-        WHERE v.slot_id = $1 AND e.op <= $2 AND v.state IN ('current', 'retired')),
-       (SELECT min(v.sv) FROM schema_versions v
-        WHERE v.slot_id = $1 AND v.switched_seq IS NOT NULL AND v.state IN ('current', 'retired'))
-     ) AS sv`,
-    [slot, s],
-  );
-  const sv = r.rows[0]?.sv;
-  return sv === null || sv === undefined ? current : Number(sv);
-}
-
 /**
  * The slot's name and the table as a version defines them, for reading and naming what was there
  * (05-time «The return contract»; 08 «The physical approach»: by that version's compiled definition, from its physical
@@ -610,40 +591,30 @@ export function namedAsOf(
   return { slot: then.name, table: was };
 }
 
-/** A base table's physical name, as `baseTableDdl` makes it: checked before it goes into SQL. */
-const PHYSICAL_NAME = /^t_t[1-9][0-9]{0,8}_v[1-9][0-9]{0,8}$/;
-
-/** Version `sv` of the slot as it was compiled, from the log's content. */
-async function compiledAt(
-  tx: ReadTx,
-  slot: string,
-  sv: number,
-): Promise<CompiledSchema | undefined> {
-  const r = await tx.query<{ body: string | null }>(
-    `SELECT c.body FROM schema_versions v JOIN log_content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
-     WHERE v.slot_id = $1 AND v.sv = $2`,
-    [slot, sv],
-  );
-  const body = r.rows[0]?.body;
-  return body == null ? undefined : (JSON.parse(body) as CompiledSchema);
-}
-
 /** `namedAsOf` with version `sv`'s definition read from the log's content. */
 async function shownAs(
   tx: ReadTx,
   slot: VisibleSlot,
   t: CompiledBaseTable,
   sv: number,
-): Promise<{ slot: string; table: CompiledBaseTable; tables: readonly CompiledTable[] }> {
+): Promise<{
+  slot: string;
+  table: CompiledBaseTable;
+  tables: readonly CompiledTable[];
+  targets: readonly CompiledTable[];
+}> {
   const now = { slot: slot.name, table: t };
-  if (sv === slot.sv) return { ...now, tables: slot.tables };
+  if (sv === slot.sv) return { ...now, tables: slot.tables, targets: slot.tables };
   const then = await compiledAt(tx, slot.slot, sv);
   const shown = namedAsOf(then, now);
   // Its physical table goes into SQL: checked first.
   if (shown.table !== t && !PHYSICAL_NAME.test(shown.table.physical.table))
     throw new ReadError("internal", "not a physical table name", { reason: "inconsistent" });
   // What its refs can name: the tables there now, and those that version has dropped since.
-  return { ...shown, tables: [...slot.tables, ...(then ? droppedOf(slot, then) : [])] };
+  const tables = [...slot.tables, ...(then ? droppedOf(slot, then) : [])];
+  // Whether a target was there is asked of its table as that version had it: one rebuilt since has
+  // no cell of a field dropped since.
+  return { ...shown, tables, targets: asThen(tables, then) };
 }
 
 /** Whether the caller's range has the table, by its ID: one dropped since is judged as before. */
@@ -1054,12 +1025,12 @@ export async function asOfInTx(
     // Of the row as it is now, whatever the moment read, as `query` marks it.
     const pendingDeletion = pendingDeletionMark(await readPendingTargets(tx), src.id, target.id);
     const ver = `h${recorded.op}.${restore}`;
-    // Ref values naming a target revoked then (`dangling_ref`), in tables the caller can see.
+    // Ref values naming a target gone then (`dangling_ref`), in tables the caller can see.
     const gone = (values: Readonly<Record<string, unknown>>[]) =>
-      revokedTargets(
+      goneTargets(
         tx,
         src,
-        shown.tables,
+        shown.targets,
         values.map((v) => ({ values: v })),
         point.seq,
       );
@@ -1075,8 +1046,8 @@ export async function asOfInTx(
         : undefined;
       const stated = statedBy(days, point.seq);
       const given = (p: string | null) => rowEndGiven([...readAll], cells, p, stated);
-      const revoked = await gone(segments.map((s) => s.values));
-      // Ref targets inside an erased stretch then: not revoked, and the row is partially deleted.
+      const goneRefs = await gone(segments.map((s) => s.values));
+      // Ref targets inside an erased stretch then: not gone, and the row is partially deleted.
       const erasedRefs = await erasedTargets(
         tx,
         src,
@@ -1164,7 +1135,7 @@ export async function asOfInTx(
             : {}),
           // By segment, as query gives it: every field is read.
           ...((): { marks?: Marks } => {
-            const dangling = danglingOf(src, s.values, revoked);
+            const dangling = danglingOf(src, s.values, goneRefs);
             const m: Marks = {
               ...(correctedWithin(correct, readAll, s.from, s.to)
                 ? { corrected: true as const }
@@ -1191,7 +1162,7 @@ export async function asOfInTx(
       }
       const revoke = cells.find((c) => c.field_id === "existence" && c.revoked === true);
       const dangling = danglingOf(src, values, await gone([values]));
-      // A ref target inside an erased stretch then: not revoked, and the row is partially deleted.
+      // A ref target inside an erased stretch then: not gone, and the row is partially deleted.
       const erasedRef =
         (await erasedTargets(tx, src, shown.tables, [{ values }], point.seq)).size > 0;
       const marks: Marks = {

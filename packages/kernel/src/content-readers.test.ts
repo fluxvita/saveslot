@@ -439,6 +439,10 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
     "pending/detail.ts": { why: META, readers: { itemEntries: 1 } },
     "pending/index.ts": { why: META, readers: { writerHadRead: 1 } },
     "read/catalog.ts": { why: META, readers: { policyOf: 1 } },
+    "read/dangling.ts": {
+      why: "the revokes of an entity: a `write.base`'s `existence/<k>` and `revert`, a deletion's `positions` and a cancellation's `target`: metadata, never the stretch of a revoke a deletion took",
+      readers: { deletionsAt: 2, revertedAt: 2, revokedEntities: 1 },
+    },
     // A deletion item's confirmation `target` and `results/<k>/target` (its sources and rows, by
     // ID), and the `target` of what closed it (which deletion, the tombstone's reason): metadata.
     "read/deletion-item.ts": { why: META, readers: { deletionItemOf: 2 } },
@@ -520,8 +524,12 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
       readers: { formerVersions: 1, enumValuesEver: 1, switchedVersionAt: 2 },
     },
     "read/history.ts": {
-      why: `${SCHEMA_TEXT}: compiledAt and droppedNamed, for slots among visibleSlots`,
-      readers: { compiledAt: 1, droppedNamed: 1 },
+      why: `${SCHEMA_TEXT}: droppedNamed, for slots among visibleSlots`,
+      readers: { droppedNamed: 1 },
+    },
+    "read/version-then.ts": {
+      why: `${SCHEMA_TEXT}: compiledAt, for slots read/history.ts and read/query.ts took from visibleSlots`,
+      readers: { compiledAt: 1 },
     },
     "read/notices.ts": {
       why: `${SCHEMA_TEXT}: changedBetween, for a slot of visibleSlots`,

@@ -23,7 +23,8 @@ export interface RestatedBlock {
 /**
  * The restatements of the items of events `events` of slot `slot`, in log order, by the deletion
  * confirmations not cancelled, the cancellations and the `values.resettled` before `before` (all, when absent): as stored,
- * or those a read may show (`readable`).
+ * or those a read may show (`readable`). `cancelledSince`: confirmations (by `seq`) cancelled only
+ * after the moment asked of, whose restatements counted then.
  *
  * Read by the row's slot, as apply.ts reads a deletion's own restatements: the index
  * `log_events_slot (slot, seq)` does not hold the event type, so the read walks the slot's events
@@ -32,13 +33,15 @@ export interface RestatedBlock {
  * deletions' restatements, not with the other slots'. A deletion restates only items of its own
  * slot's events, so no other is missed.
  */
-async function restatedIn(
+export async function restatedIn(
   tx: ReadTx,
   readable: boolean,
   slot: string | null,
   events: readonly number[],
   before?: Seq,
+  cancelledSince: readonly number[] = [],
 ): Promise<RestatedBlock[]> {
+  const since = [...new Set(cancelledSince)].map((x) => String(Number(x))).join(", ");
   if (events.length === 0 || slot === null) return [];
   const r = await tx.query<{ seq: unknown; v: unknown; body: string }>(
     `SELECT e.seq, e.header::jsonb ->> 'v' AS v, c.body FROM log_events e
@@ -48,7 +51,9 @@ async function restatedIn(
        AND (c.body::jsonb ->> 'event')::bigint = ANY($2)
        ${before === undefined ? "" : "AND e.seq < $3"}
        AND NOT (e.type = 'deletion.confirmed'
-         AND e.seq IN (SELECT confirmed_seq FROM deletions WHERE state = 'cancelled'))
+         AND e.seq IN (SELECT confirmed_seq FROM deletions WHERE state = 'cancelled')${
+           since === "" ? "" : ` AND e.seq NOT IN (${since})`
+         })
      ORDER BY e.seq, c.path`,
     (before === undefined
       ? [slot, [...new Set(events)]]

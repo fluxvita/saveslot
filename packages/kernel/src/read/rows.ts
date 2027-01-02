@@ -37,6 +37,7 @@ import {
   type Visibility,
 } from "../request/index.ts";
 import { valueOut } from "../time/index.ts";
+import type { Gone } from "./dangling.ts";
 import { intervalOf } from "./interval.ts";
 import type { KeySpec, KeyType } from "./order-sql.ts";
 import type { QueryPlan } from "./params.ts";
@@ -240,7 +241,7 @@ function marksOf(plan: QueryPlan, r: SelectedRow, facts: RowFacts): WorkMarks | 
     flagged?: { item: never; reason: "duplicate_keys" }[];
     corrected?: true;
     revoked?: { seq: never };
-    dangling_ref?: { field: string; state: "revoked" }[];
+    dangling_ref?: { field: string; state: Gone }[];
     partially_deleted?: true;
     pending_deletion?: { item: ItemId };
   } = {};
@@ -280,14 +281,14 @@ function marksOf(plan: QueryPlan, r: SelectedRow, facts: RowFacts): WorkMarks | 
   }
   const revokedBy = facts.revokedBy.get(r.id);
   if (r.revoked && revokedBy !== undefined) out.revoked = { seq: revokedBy as never };
-  // dangling_ref: a ref field read whose value names a target revoked since (04-contract §7).
+  // dangling_ref: a ref field read whose value names a target revoked or deleted since (04-contract §7).
   for (const f of t.fields) {
     if (f.type !== "ref" || (plan.fieldsGiven && !read.has(f.id))) continue;
     const v = r.values[f.id];
-    if (typeof v === "string" && facts.revokedTargets?.has(v) === true) {
-      out.dangling_ref = [...(out.dangling_ref ?? []), { field: f.name, state: "revoked" }];
-    }
-    // A target inside an erased stretch at the time read: not revoked, but not readable then.
+    const state = typeof v === "string" ? facts.goneTargets?.get(v) : undefined;
+    if (state !== undefined)
+      out.dangling_ref = [...(out.dangling_ref ?? []), { field: f.name, state }];
+    // A target inside an erased stretch at the time read: not gone, but not readable then.
     if (typeof v === "string" && facts.erasedTargets?.has(v) === true) out.partially_deleted = true;
   }
   // Changed premises: those covering a value on this segment (02-integrity «On which row a flag appears»);
