@@ -112,7 +112,15 @@ export interface PendingInput {
   readonly usersOnly?: (
     tx: ReadTx,
     item: string,
-  ) => Promise<{ readonly only: readonly string[]; readonly notCaller: readonly string[] }>;
+  ) => Promise<{
+    readonly only: readonly string[];
+    readonly notCaller: readonly string[];
+    /** What would be refused now, whoever asks (04-contract-types `decisions_refused`). */
+    readonly refused?: readonly {
+      readonly decision: "confirm";
+      readonly reason: "first_creation";
+    }[];
+  }>;
   /** A `deletion` item's states (../ops/deletion-states.ts); without it such a detail is not read. */
   readonly deletionStates?: DeletionStates;
 }
@@ -895,7 +903,8 @@ async function detailOf(
   const listed =
     takes.length > 0 && usersOnly !== undefined
       ? await usersOnly(tx, x.id)
-      : { only: [], notCaller: [] };
+      : { only: [] as string[], notCaller: [] as string[] };
+  const refused = ("refused" in listed ? listed.refused : undefined) ?? [];
   const only = takes.filter((d) => listed.only.includes(d));
   const connection = isRestricted(base.actor);
   const notMine = connection ? [...only, ...listed.notCaller] : [];
@@ -908,7 +917,8 @@ async function detailOf(
     reason: reasonOf(x),
     opened_at: x.opened_at,
     opened_by: n.actor(x.opened_by),
-    decisions: takes.filter((d) => !notMine.includes(d)),
+    decisions: takes.filter((d) => !notMine.includes(d) && !refused.some((r) => r.decision === d)),
+    ...(refused.length > 0 ? { decisions_refused: [...refused] } : {}),
     ...(only.length > 0 ? { user_session_only: only } : {}),
     ...(blocked !== undefined
       ? {

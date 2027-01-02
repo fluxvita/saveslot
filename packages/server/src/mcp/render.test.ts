@@ -1828,6 +1828,35 @@ describe("what 05 §6 asks for", () => {
     });
     expect(deleter).toContain("pending_resolve pi_D3X7T10N0000AAAA cancel");
     expect(deleter).not.toContain("cannot cancel");
+    // An undo of what is the first creation by now: why, and rejecting the one choice.
+    const { blocked: _, ...open } = blocked;
+    const refused = { ...open, decisions: ["reject"] };
+    const undo = renderResult(
+      "pending_show",
+      { ...refused, decisions_refused: [{ decision: "confirm", reason: "first_creation" }] },
+      at,
+      { scoped: false, schema: true, write: true },
+    );
+    expect(undo).toContain("Cannot be confirmed: after a deletion");
+    expect(undo).toContain("Choices: reject");
+    // What confirming it would do is said of one that can be confirmed only.
+    const revert = {
+      ...refused,
+      proposal: { ...(open["proposal"] as R), revert: { undo: 5 } },
+      impact: {},
+    };
+    const why = { decisions_refused: [{ decision: "confirm", reason: "first_creation" }] };
+    const show = (x: R) =>
+      renderResult("pending_show", x, at, { scoped: false, schema: true, write: true });
+    expect(show(revert)).toContain("Confirming it records this undo");
+    expect(show({ ...revert, ...why })).not.toContain("Confirming it");
+    const later = renderResult(
+      "pending_show",
+      { ...refused, decisions_refused: [{ decision: "confirm", reason: "later" }] },
+      at,
+      { scoped: false, schema: true, write: true },
+    );
+    expect(later).toContain("Cannot be done now: confirm.");
     const change = of("pending-schema-change-open");
     const noSchema = renderResult("pending_show", change, at, {
       scoped: false,

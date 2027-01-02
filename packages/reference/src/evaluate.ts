@@ -2122,6 +2122,17 @@ class Replay {
       if (this.revertStatus.get(target.op) !== "awaiting") return;
       // The confirmation lists its own record as of the confirmation (09 §5.8 `item.resolved`).
       const m = this.undone(target.target);
+      // As the undo itself, when a person decides: a deletion may have made what it undoes the first
+      // creation while it waited (04-write-and-read «What write n is»).
+      const creation = this.created();
+      if (
+        !this.rec.judged.has(o.op) &&
+        creation !== undefined &&
+        this.opsByEvent.get(creation)?.op === m
+      ) {
+        this.reject(o, "first_creation");
+        return;
+      }
       const record =
         this.rec.revertRecords.get(o.op) ?? this.undoRecord(m, target.includeLater ?? false, o.op);
       this.revert(o.event, o.op, record, { before: m }, null, () => "applied");
