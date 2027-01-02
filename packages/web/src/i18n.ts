@@ -10,6 +10,7 @@ import type {
   NOT_DELETED_KINDS,
   PrincipalVia,
   ReadOperation,
+  SHORTER_REASONS,
   WhereOp,
 } from "@fluxvita/saveslot-contract";
 import {
@@ -506,6 +507,14 @@ export interface ViewerStrings extends UiStrings {
   privacyDeleteHistoryHeading: string;
   privacyDeleteHistoryNote: string;
   privacyDeleteHistoryValuesStay: string;
+  privacyDeleteShorterHeading: string;
+  privacyDeleteShorterNote: string;
+  privacyDeleteShorterFirst: (shown: number, total: number) => string;
+  privacyDeleteShorterLost: (period: string, reason: string) => string;
+  privacyDeleteShorterReasons: Record<(typeof SHORTER_REASONS)[number], string>;
+  privacyDeleteShorterLeft: (periods: string) => string;
+  privacyDeleteShorterNoneLeft: string;
+  privacyDeleteShorterConstant: string;
   privacyDeleteOverriddenHeading: string;
   privacyDeleteOverriddenNote: string;
   privacyDeleteOverriddenBy: (decision: string) => string;
@@ -1181,6 +1190,25 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     privacyDeleteHistoryNote:
       "删除执行之后，这些行从标出的那次操作起、到确认这次删除为止是什么样，都读不到了，没被删的字段也一样。",
     privacyDeleteHistoryValuesStay: "现在的值不变",
+    privacyDeleteShorterHeading: "没有被删、但会少掉几天的值",
+    privacyDeleteShorterNote:
+      "这些值不在这次删除的范围内，但删除之后，下面标出的日子里读不到它们了。",
+    privacyDeleteShorterFirst: (shown, total) => `共 ${total} 处，下面列出前 ${shown} 处`,
+    privacyDeleteShorterLost: (period, reason) => `读不到：${period}（${reason}）`,
+    privacyDeleteShorterReasons: {
+      end_recomputed: "写入时没有给终点，现在提前结束",
+      no_required_value: "这一行必须有的字段在这几天没有值了",
+      revoked: "一次撤销延伸到了这几天",
+      covered: "另一次写入延伸到了这几天",
+      undone: "一次撤回让这几天没有值了",
+      undecided: "这次写入重新等待处理",
+      closed_with_item: "这次写入在这几天有冲突，而它的事项已经关闭",
+      constant_deleted: "这个值是表结构补的常量，随它所依附的内容一起删除",
+      judged_again: "这次写入在这几天不再生效",
+    },
+    privacyDeleteShorterLeft: (periods) => `仍能读到：${periods}`,
+    privacyDeleteShorterNoneLeft: "之后哪一天都读不到",
+    privacyDeleteShorterConstant: "表结构补的常量",
     privacyDeleteOverriddenHeading: "将被之前的冲突处理结果盖住的时段",
     privacyDeleteOverriddenNote:
       "这些时段现在的内容本身没有被删除：可能是一个值，也可能是有人撤销后没有值。删除这些源数据后，之前处理冲突时选定的值会延伸到这里，盖住它们。",
@@ -1891,6 +1919,25 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     privacyDeleteHistoryNote:
       "Once the deletion is carried out, what these rows were from the operation shown to the confirmation can no longer be read, fields not deleted included.",
     privacyDeleteHistoryValuesStay: "Its values do not change",
+    privacyDeleteShorterHeading: "Values not deleted that will be read on fewer days",
+    privacyDeleteShorterNote:
+      "These values are not part of this deletion, but on the days shown below they can no longer be read after it.",
+    privacyDeleteShorterFirst: (shown, total) => `${total} in all; the first ${shown} are listed`,
+    privacyDeleteShorterLost: (period, reason) => `Not read: ${period} (${reason})`,
+    privacyDeleteShorterReasons: {
+      end_recomputed: "written without an end, and now ends earlier",
+      no_required_value: "a field this row needs has no value there any more",
+      revoked: "a revoke now reaches these days",
+      covered: "another write now reaches these days",
+      undone: "an undo leaves no value on these days",
+      undecided: "this write waits for a decision again",
+      closed_with_item: "this write conflicts there, and its item is closed already",
+      constant_deleted: "the schema's constant goes with the values it was filled beside",
+      judged_again: "this write no longer applies on these days",
+    },
+    privacyDeleteShorterLeft: (periods) => `Still read: ${periods}`,
+    privacyDeleteShorterNoneLeft: "Read on no day any more",
+    privacyDeleteShorterConstant: "the schema's constant",
     privacyDeleteOverriddenHeading: "Periods an earlier conflict decision will cover",
     privacyDeleteOverriddenNote:
       "What stands in these periods is not deleted itself: a value, or none where somebody revoked it. After these sources are deleted, the value chosen in an earlier conflict extends over them.",

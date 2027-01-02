@@ -1070,6 +1070,12 @@ describe("Viewer React rendering contracts", () => {
     // Plain-language impact sections (`now_removes_others`, `now_effective`, `now_awaiting`, `group_keys_cleared`).
     expect(enHtml).toContain("Removes data written by other writers");
     expect(enHtml).toContain("Health sync connector");
+    expect(enHtml).toContain("Values not deleted that will be read on fewer days");
+    expect(enHtml).toContain("note: team lunch · owner: Alex");
+    expect(enHtml).toContain("(a field this row needs has no value there any more)");
+    expect(enHtml).toContain("(written without an end, and now ends earlier)");
+    expect(enHtml).toContain("Read on no day any more");
+    expect(enHtml).not.toMatch(/no_required_value|end_recomputed/);
     expect(enHtml).toContain("Periods an earlier conflict decision will cover");
     expect(enHtml).toContain("amount: 2500 → 1000");
     expect(enHtml).toContain("Pending writes that will now take effect");
@@ -1120,6 +1126,18 @@ describe("Viewer React rendering contracts", () => {
     expect(zhHtml).toContain("7天 0小时 00分 00秒");
     expect(zhHtml).toContain("仅显示前 50 条（共 64 条）");
     expect(zhHtml).toContain("将移除其他写者写入的数据");
+    expect(zhHtml).toContain("没有被删、但会少掉几天的值");
+    expect(zhHtml).toContain("（写入时没有给终点，现在提前结束）");
+    expect(zhHtml).not.toContain("下面列出前");
+    const manyHtml = renderToStaticMarkup(
+      createElement(PrivacyDeletionPreviewBody, {
+        sources: [MOCK_SOURCE_BULK_ID],
+        preview: { ...preview, now_shorter_total: 70 },
+        locale: "zh-CN",
+        nowMs: Date.parse("2026-12-22T08:00:00.000Z"),
+      }),
+    );
+    expect(manyHtml).toContain("共 70 处，下面列出前 1 处");
     expect(zhHtml).toContain("将清空的派生汇总分组");
     expect(zhHtml).not.toContain("style=");
   });

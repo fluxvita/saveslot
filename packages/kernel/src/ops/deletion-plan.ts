@@ -79,7 +79,7 @@ import {
   replaySteps,
 } from "../judge/replay-deletion.ts";
 import { overlay } from "../judge/restate.ts";
-import { endGivers, gapGivers } from "../judge/results.ts";
+import { clearedFields, endGivers, gapGivers } from "../judge/results.ts";
 import { undoEntries, withWriteBackSources } from "../judge/revert.ts";
 import { EVERYTHING, type Item, type RowState } from "../judge/state.ts";
 import { type BaseCitations, takenAway } from "../judge/taken.ts";
@@ -120,6 +120,7 @@ import { crossingsOf, withFills } from "../write/switched.ts";
 import { type NowOverridden, nowOverridden } from "./choice-covers.ts";
 import { type DaysInput, leftAt, type OtherDeletion, unsaidAt } from "./deletion-days.ts";
 import { type ItemEventsOut, itemEventsOf, itemsFromLog, type LogItem } from "./deletion-items.ts";
+import { type NowShorter, nowShorter } from "./now-shorter.ts";
 import { gapsClosed, type RevertedTo, revertedTo } from "./reverted-to.ts";
 import { listingsNow, misreadFields, storedThere } from "./wrong-rows.ts";
 
@@ -187,6 +188,8 @@ export interface RowPlan {
   readonly overridden: readonly NowOverridden[];
   /** The stretches of its fields that go back to an earlier value. */
   readonly reverted: readonly RevertedTo[];
+  /** The values of writes not deleted that are read on fewer days after it. */
+  readonly shorter: readonly NowShorter[];
 }
 
 /**
@@ -1548,6 +1551,21 @@ export async function planDeletionOf(
         ),
         overridden,
       ),
+      shorter:
+        result.outcome === "deleted"
+          ? []
+          : nowShorter(
+              table.fields.map((f) => f.id),
+              result.before,
+              result.replay.state,
+              deleted,
+              overridden,
+              new Set(
+                [...result.items.fates].flatMap(([key, x]) =>
+                  x.kind === "returned" && x.into !== "merged" ? [key] : [],
+                ),
+              ),
+            ),
     });
   }
 
@@ -1700,6 +1718,8 @@ export interface PreviewRow {
       readonly values: Readonly<Record<string, FieldValue>> | null;
     })[];
   };
+  /** With `kept_fields_cleared`: the fields left without a value. */
+  readonly cleared?: readonly string[];
   /**
    * State tables: the stretches that had a value before the deletion and have none after, with
    * why (04-contract-types §4.7 `DeletionRowResult.gaps_opened`).
@@ -1850,6 +1870,12 @@ export function previewRows(plan: DeletionPlan): PreviewRow[] {
       out.push({ target, result: outcome, basis });
       continue;
     }
+    const cleared =
+      outcome === "kept_fields_cleared"
+        ? clearedFields(r.result.before, state)
+            .filter((f) => nameOf.has(f))
+            .map(name)
+        : [];
     let after: PreviewRow["after"];
     let gapsOut: Pick<PreviewRow, "gaps_opened" | "gaps_closed" | "gaps_closed_total"> = {};
     if (!r.isState) {
@@ -1911,6 +1937,7 @@ export function previewRows(plan: DeletionPlan): PreviewRow[] {
       result: outcome,
       ...back,
       after,
+      ...(cleared.length > 0 ? { cleared } : {}),
       ...gapsOut,
       ...revertedOut(r, name),
       basis,

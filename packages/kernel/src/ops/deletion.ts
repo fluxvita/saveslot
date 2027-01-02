@@ -108,6 +108,7 @@ import { deletionStatesOf, type PlaceState } from "./deletion-states.ts";
 import { advanceToEnd } from "./high-water.ts";
 import { randomCrockford } from "./ids.ts";
 import { placesWith } from "./listed-events.ts";
+import type { ShorterReason } from "./now-shorter.ts";
 import { residueStatus } from "./purge-residue.ts";
 
 /** The grace period of a privacy deletion (03-deletion «Cancelling a deletion and the grace period»: 24 hours). */
@@ -273,6 +274,12 @@ export interface DeletionPreview extends Omit<CancelLimit, "uncancellable"> {
    */
   readonly now_overridden?: readonly NowOverriddenOut[];
   /**
+   * Values of writes not deleted that are read on fewer days after the deletion, or on none
+   * (04-contract-types `DeletionPreviewResult.now_shorter`). Absent when none.
+   */
+  readonly now_shorter?: readonly NowShorterOut[];
+  readonly now_shorter_total?: number;
+  /**
    * The rows that lose a stretch of their history when the deletion is carried out (04-contract-types
    * `DeletionPreviewResult.history_erased`). Absent when none.
    */
@@ -304,6 +311,20 @@ export interface NowRemovesOthers {
   readonly item?: string;
   readonly decision?: string;
   readonly writers: readonly unknown[];
+}
+
+/** One entry of `now_shorter`: values of one write, and the stretches they are read on. */
+export interface NowShorterOut {
+  readonly from_seq?: Seq;
+  readonly schema_const?: { readonly sv: number };
+  readonly target: DeletionTarget;
+  readonly fields: Readonly<Record<string, unknown>>;
+  readonly before: readonly ReturnType<typeof intervalOut>[];
+  readonly after: readonly ReturnType<typeof intervalOut>[];
+  readonly lost: readonly {
+    readonly valid: ReturnType<typeof intervalOut>;
+    readonly reason: ShorterReason;
+  }[];
 }
 
 /** One entry of `now_overridden`: a stretch of one field, its value now and the one it gets. */
@@ -410,6 +431,7 @@ function previewOf(
   const superseded: SupersededItem[] = [];
   const removesOthers: NowRemovesOthers[] = [];
   const overridden: NowOverriddenOut[] = [];
+  const shorter: NowShorterOut[] = [];
   plan.rows.forEach((r, n) => {
     const out = items[n];
     if (out === undefined) return;
@@ -492,6 +514,18 @@ function previewOf(
         ...(r.isState ? { valid: intervalOut(valid, byDate) } : {}),
       });
     }
+    for (const x of r.shorter) {
+      const byDate = r.table.time.type === "state" && r.table.time.granularity === "date";
+      const at = (v: Parameters<typeof intervalOut>[0]) => intervalOut(v, byDate);
+      shorter.push({
+        ...("sv" in x.from ? { schema_const: { sv: x.from.sv } } : { from_seq: x.from.seq }),
+        target,
+        fields: Object.fromEntries([...x.fields].map(([f, v]) => [nameOf.get(f) ?? f, v])),
+        before: x.before.map(at),
+        after: x.after.map(at),
+        lost: x.lost.map((l) => ({ valid: at(l.valid), reason: l.reason })),
+      });
+    }
     for (const x of r.removesOthersNow) {
       const ids = [...new Set(x.ops.flatMap((o) => writers.byOp.get(o) ?? []))].sort();
       removesOthers.push({
@@ -540,6 +574,9 @@ function previewOf(
         }
       : {}),
     ...(overridden.length > 0 ? { now_overridden: overridden } : {}),
+    ...(shorter.length > 0
+      ? { now_shorter: shorter.slice(0, LIST_LIMIT), now_shorter_total: shorter.length }
+      : {}),
     ...historyErasedOf(plan),
     not_deleted: notDeleted,
     ...(plan.premiseAffected !== undefined ? { premise_affected: plan.premiseAffected } : {}),
