@@ -5,7 +5,7 @@ import type { Block } from "@fluxvita/saveslot-artifact";
 import type { ArtifactColumn } from "@fluxvita/saveslot-contract";
 import { useMemo } from "react";
 import { formatValue, getStrings, labelText, type ViewerLocale } from "../i18n.ts";
-import { highlightColor, otherColor, rankedBarColor, type ThemeMode } from "./chart-theme.ts";
+import { highlightColor, rankedBarColor, type ThemeMode } from "./chart-theme.ts";
 import { type CellValue, type QueryRow, rowKey } from "./StateParts.tsx";
 
 type ChartBlockType = Extract<Block, { type: "chart" }>;
@@ -25,13 +25,15 @@ function toFiniteOrNull(raw: CellValue | undefined): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
+/** As many as are drawn; the rest are counted and never added up (02-blocks «Too many categories»). */
+const HBAR_MAX = 6;
+
 interface HbarEntry {
   readonly key: string;
   readonly label: string;
   readonly rawValue: CellValue;
   readonly numValue: number | null;
   readonly highlighted: boolean;
-  readonly isOther: boolean;
 }
 
 export function HbarBlockView({
@@ -82,7 +84,7 @@ export function HbarBlockView({
       return `${base}:${n}`;
     };
 
-    const capped: HbarEntry[] = withNum.slice(0, 6).map((item) => {
+    return withNum.slice(0, HBAR_MAX).map((item): HbarEntry => {
       const label = labelText(item.row[block.x], xMeta, s.untitled, locale);
       return {
         key: makeKey(label, "row"),
@@ -90,25 +92,8 @@ export function HbarBlockView({
         rawValue: item.rawValue,
         numValue: item.numValue,
         highlighted: highlightCol !== undefined && Boolean(item.row[highlightCol]),
-        isOther: false,
       };
     });
-
-    if (withNum.length > 6) {
-      const rest = withNum.slice(6);
-      const numericRest = rest.map((item) => item.numValue).filter((n): n is number => n !== null);
-      const otherNum = numericRest.length > 0 ? numericRest.reduce((sum, n) => sum + n, 0) : null;
-      const label = s.otherN(rest.length);
-      capped.push({
-        key: makeKey(label, "other"),
-        label,
-        rawValue: otherNum,
-        numValue: otherNum,
-        highlighted: false,
-        isOther: true,
-      });
-    }
-    return capped;
   }, [rows, block.x, xMeta, yKey, highlightCol, s, locale]);
 
   const maxVal = Math.max(
@@ -116,42 +101,45 @@ export function HbarBlockView({
     ...entries.map((e) => (e.numValue !== null && e.numValue > 0 ? e.numValue : 0)),
   );
   const hlColor = highlightColor(mode);
-  const mutedOther = otherColor(mode);
 
   return (
-    <div className="ss-hbar-list">
-      {entries.map((entry, idx) => {
-        // Clamp ONLY the visual bar width; format the original value (keeping negatives and null).
-        const pct =
-          entry.numValue !== null && entry.numValue > 0 && maxVal > 0
-            ? Math.max(3, Math.min(100, Math.round((entry.numValue / maxVal) * 100)))
-            : 0;
-        const fillColor = entry.highlighted
-          ? hlColor
-          : entry.isOther
-            ? mutedOther
-            : rankedBarColor(mode, idx);
-        const isNull = entry.rawValue === null || entry.rawValue === undefined;
-        const valText = formatValue(entry.rawValue, valMeta, { compact: false, locale });
-        return (
-          <div key={entry.key} className="ss-hbar-row" title={`${entry.label}${sep}${valText}`}>
-            <div className="ss-hbar-meta">
-              <span className="ss-hbar-name">{entry.label}</span>
-              <span
-                className={`ss-hbar-val num ${entry.highlighted ? "is-highlight" : ""} ${entry.isOther ? "is-other" : ""} ${isNull ? "td-null" : ""}`}
-              >
-                {valText}
-              </span>
+    <>
+      <div className="ss-hbar-list">
+        {entries.map((entry, idx) => {
+          // Clamp ONLY the visual bar width; format the original value (keeping negatives and null).
+          const pct =
+            entry.numValue !== null && entry.numValue > 0 && maxVal > 0
+              ? Math.max(3, Math.min(100, Math.round((entry.numValue / maxVal) * 100)))
+              : 0;
+          const fillColor = entry.highlighted ? hlColor : rankedBarColor(mode, idx);
+          const isNull = entry.rawValue === null || entry.rawValue === undefined;
+          const valText = formatValue(entry.rawValue, valMeta, { compact: false, locale });
+          return (
+            <div key={entry.key} className="ss-hbar-row" title={`${entry.label}${sep}${valText}`}>
+              <div className="ss-hbar-meta">
+                <span className="ss-hbar-name">{entry.label}</span>
+                <span
+                  className={`ss-hbar-val num ${entry.highlighted ? "is-highlight" : ""} ${isNull ? "td-null" : ""}`}
+                >
+                  {valText}
+                </span>
+              </div>
+              <div className="ss-hbar-track">
+                {pct > 0 && (
+                  <div
+                    className="ss-hbar-fill"
+                    style={{ width: `${pct}%`, background: fillColor }}
+                  />
+                )}
+              </div>
             </div>
-            <div className="ss-hbar-track">
-              {pct > 0 && (
-                <div className="ss-hbar-fill" style={{ width: `${pct}%`, background: fillColor }} />
-              )}
-            </div>
-          </div>
-        );
-      })}
-    </div>
+          );
+        })}
+      </div>
+      {rows.length > HBAR_MAX && (
+        <div className="ss-note-foot">{s.chartLargestBars(HBAR_MAX, rows.length)}</div>
+      )}
+    </>
   );
 }
 
