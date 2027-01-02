@@ -761,15 +761,15 @@ async function rowCancellation(
 ) {
   const shape = ctx.shape;
   // With the deletion still pending (the state before), and without it (the cancellation's).
-  const withIt = rowInputs(ctx, events, prior);
-  const without = rowInputs(ctx, events, prior, d.id);
+  const withIt = rowInputs(ctx, events, prior, undefined, true);
+  const without = rowInputs(ctx, events, prior, d.id, true);
   for (const x of [withIt, without]) {
     if ("kind" in x) {
       throw refuse(
         x.kind,
         x.kind === "ops_after_deletion"
           ? "on a row written or decided on after a deletion"
-          : "on a row a deletion carried out touched",
+          : "on a row where a deletion carried out cleared what cancelling this one reads",
         { row: id, ...x },
       );
     }
