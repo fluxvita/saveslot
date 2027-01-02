@@ -236,6 +236,7 @@ export async function compare(cases: Case[], file: string, verbose = true) {
       if (k.startsWith("DIFF") && diff.every((d) => bare(a[d]) === bare(b[d]))) k = "ONLY src_k";
       const x1 = (c.orders[o] ?? []).filter((x) => x[0] === 'x').map((x) => x.slice(1)); const D: Any = Object.fromEntries(c.dels);
       if ((c.steps as Any[]).some((z) => (z.ev ?? []).length > 1 && z.ev.some((e: string) => D.B?.includes(e)) && z.ev.some((e: string) => x1.some((y) => D[y]?.includes(e))))) { const w = `SHARED ${k}`; tallyOut[w] = (tallyOut[w] ?? 0) + 1; }
+      say(`@OUT ${c.name} ${k}${k === "REFUSED" ? ` ${finB.map((x: string) => x.replace(/^.* -> /, "").slice(0, 60)).join(";")}` : ""}`);
       const key = `${k} | ${beyond}`; tallyOut[key] = (tallyOut[key] ?? 0) + 1;
       if (verbose || (k !== "same" && k !== "reference refused" && k !== "void") || (heldMore.length > 0 && k === "same")) {
         say(`\n## ${c.name} | order ${c.orders[o].join(",")} | ${k} | ${beyond}`);

@@ -550,6 +550,7 @@ async function rowsTakenFrom(
         .map(([path]) => (head?.blocks[path.replace("target", "outcome")] ?? "listed"));
     process.stderr.write(`@ROWS ${JSON.stringify({ gone, more: more.map((y) => [y, has(y)]), less, rows: found.size })}\n`);
   } else process.stderr.write(`@ROWS same ${gone}\n`);
+  if (process.env["OLDROWS"]) return new Map([...found].filter(([y]) => before.has(y)));
   return found;
 }
 
