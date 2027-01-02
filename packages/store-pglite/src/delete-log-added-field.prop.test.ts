@@ -26,7 +26,7 @@ describe.each(both)("%s table", (_, schema, isState) => {
       ),
       {
         numRuns: runs,
-        ...(SEED !== undefined ? { seed: SEED } : {}),
+        seed: SEED,
         ...(process.env["PROP_PATH"] ? { path: process.env["PROP_PATH"], endOnFailure: true } : {}),
       },
     );

@@ -35,6 +35,8 @@ export interface Block {
   readonly item: string;
   readonly b: GivenBlock;
   readonly r?: Restatement;
+  /** A restatement's: what each item carries on the replay right after the event that gave it. */
+  readonly after?: ReadonlyMap<string, readonly ItemRef[]>;
 }
 
 /** The log of one row: its records, and its deletion and cancellation events in turn. */
@@ -117,7 +119,9 @@ export class BlockModel {
    * Deletion `id` confirmed: its event worked out with the deletions still pending, rule 2 told
    * what its own list clears; its list of positions from its replay alone (09 §3.5 rule 1): a block
    * as written of a contribution it deletes, a restatement of an item it deletes or restates, and
-   * any block one of whose deps, or a carried item of which, it deletes or restates.
+   * any block one of whose deps, or a carried item of which, it deletes or restates; and a
+   * restatement an earlier deletion or cancellation gave, cancelled since or not, whose value is
+   * followed to such an item (`reaches`).
    */
   confirm(id: string, deleted: ReadonlySet<string>): void {
     const before = this.pending();
@@ -172,7 +176,8 @@ export class BlockModel {
         (blk.kind === "written" && deleted.has(blk.item.slice(0, blk.item.lastIndexOf("/")))) ||
         restates ||
         blk.b.deps.some(dep) ||
-        (blk.b.carried ?? []).some(dep)
+        (blk.b.carried ?? []).some(dep) ||
+        this.reaches(blk, dep)
       )
         positions.add(blk);
     }
@@ -200,8 +205,26 @@ export class BlockModel {
       alone: new Set(alone.map((r) => etOf(r.item))),
     });
     this.trace.push(`confirm ${id}`);
-    this.push("confirm", id, res.replay.restated);
     this.live = res.replay.records;
+    this.push("confirm", id, res.replay.restated);
+  }
+
+  /**
+   * Whether the value a restatement gave comes from an item `dep` names, followed from the items it
+   * names, from item to item carried, on the replay right after its event (09 §3.5, "A value is
+   * followed to its source in the same way"). Not on a state table, where the `deps` of a
+   * contribution name the sources of a carried value in full.
+   */
+  reaches(blk: Block, dep: (d: ItemRef) => boolean): boolean {
+    if (blk.after === undefined || this.table.kind === "state") return false;
+    const seen = new Set<string>();
+    let next = [...blk.b.deps, ...(blk.b.carried ?? [])];
+    while (next.length > 0) {
+      if (next.some(dep)) return true;
+      for (const d of next) seen.add(ref(d));
+      next = next.flatMap((d) => blk.after?.get(ref(d)) ?? []).filter((d) => !seen.has(ref(d)));
+    }
+    return false;
   }
 
   /**
@@ -282,12 +305,15 @@ export class BlockModel {
     );
     this.deletions.set(id, { ...d, cancelled: true });
     this.trace.push(`cancel ${id}`);
-    this.push("cancel", id, back.replay.restated);
     this.live = back.replay.records;
+    this.push("cancel", id, back.replay.restated);
   }
 
   push(kind: "confirm" | "cancel", id: string, restated: readonly Restatement[]): void {
     this.log.push({ kind, id, restated });
+    const after = new Map(
+      new RowState(this.table, this.live).items.map((x) => [ref(x), x.carried ?? []] as const),
+    );
     for (const r of restated) {
       const laid = overlay(new Map(), [r], new Set(), this.records).get(etOf(r.item))?.[0];
       const b: GivenBlock = laid ?? {
@@ -296,7 +322,7 @@ export class BlockModel {
         valid: r.valid ?? [],
         deps: restatedDeps(r),
       };
-      this.blocks.push({ from: id, kind, item: ref(r.item), b, r });
+      this.blocks.push({ from: id, kind, item: ref(r.item), b, r, after });
     }
   }
 

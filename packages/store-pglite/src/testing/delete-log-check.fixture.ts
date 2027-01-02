@@ -67,7 +67,14 @@ import {
   type Op,
   type TableSchema,
 } from "@fluxvita/saveslot-reference";
-import { DAYS, EVENT, enoughSamples, propRuns, STATE } from "@fluxvita/saveslot-reference/testing";
+import {
+  DAYS,
+  EVENT,
+  enoughSamples,
+  propRuns,
+  STATE,
+  soaking,
+} from "@fluxvita/saveslot-reference/testing";
 import fc from "fast-check";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import type { PgliteTenantStore } from "../backend.ts";
@@ -105,14 +112,25 @@ vi.setConfig({ testTimeout: 1_200_000 });
 fc.configureGlobal({ interruptAfterTimeLimit: 1_100_000, markInterruptAsFailure: true });
 
 export const RUNS = propRuns(60);
-// A fixed seed by default, so that a run says the same as the last one; the soak runs
-// (`PROP_COVERAGE` set) keep fast-check's fresh random seed, `PROP_SEED` replays one.
+/** The seed by default, so that a run says the same as the last one. */
+const DEFAULT_SEED = 20261127;
+// The soak runs (`PROP_COVERAGE` set) take a new one each time, drawn here rather than by fast-check so
+// that every message has it; `PROP_SEED` replays one.
 export const SEED =
   process.env["PROP_SEED"] !== undefined
     ? Number(process.env["PROP_SEED"])
-    : process.env["PROP_COVERAGE"] === undefined
-      ? 20261127
-      : undefined;
+    : soaking()
+      ? Math.floor(Math.random() * 2 ** 31)
+      : DEFAULT_SEED;
+/**
+ * Beside the soak's coverage of this run (`PROP_COVERAGE`), which it keeps of every run: what a passing
+ * run prints is not kept. The seed as the file starts, so that it is known of a run stopped too.
+ */
+const note = (x: Record<string, unknown>) => {
+  const beside = process.env["PROP_COVERAGE"];
+  if (beside) appendFileSync(`${beside}.seeds`, `${JSON.stringify({ seed: SEED, ...x })}\n`);
+};
+note({ runs: RUNS });
 /** The deletions' IDs, in turn. */
 // The property takes at most three; the fixed samples, up to six.
 const DELETIONS = [7, 8, 9, 6, 5, 4].map((d) => `pi_${String(d).repeat(16)}`);
@@ -1723,7 +1741,7 @@ export function agreesThreeWays(schema: TableSchema, isState: boolean): void {
         ),
         {
           numRuns: RUNS,
-          ...(SEED !== undefined ? { seed: SEED } : {}),
+          seed: SEED,
           ...(process.env["PROP_PATH"]
             ? { path: process.env["PROP_PATH"], endOnFailure: true }
             : {}),
@@ -1734,6 +1752,8 @@ export function agreesThreeWays(schema: TableSchema, isState: boolean): void {
       stats();
     }
     const counts = JSON.stringify({ ...seen, said, refused, unknownPaths: [...unknownPaths] });
+    // For the spread of the counts below over the seeds, which are held to them at the default one only.
+    note({ test: expect.getState().currentTestName, counts: { ...seen, said, refused } });
     expect({ unknownPaths: [...unknownPaths], counts }).toEqual({ unknownPaths: [], counts });
     // Every item ref the stale writes' item events name is the reference's (rerun with
     // ITEM_REFS_OUT=<file> for each one that is not, with its history).
@@ -1757,8 +1777,18 @@ export function agreesThreeWays(schema: TableSchema, isState: boolean): void {
     // The stale writes reached, by what they came to . Each guard is the least
     // count over 21 seeds (101, 202, ..., 1010, 1111, ..., 2020 and 20261127, at the default 60 runs),
     // divided by 1.5 and rounded down: state table, at least 31 stale writes, 22 with a candidate,
-    // 8 applied, 13 revokes; event table, 26, 19, 6 and 11.
-    if (enoughSamples({ check: "stale writes", needs: 60, runs: RUNS })) {
+    // 8 applied, 13 revokes; event table, 26, 19, 6 and 11. Asked at the default seed only: how often a
+    // random history comes to one is chance, and other seeds fall short with every comparison right
+    // (21432019 has 2 applied on the event table). A stale write applied is a fixed case on both
+    // tables ("a write that missed a deletion away from its change is applied").
+    if (
+      enoughSamples({
+        check: "stale writes",
+        needs: 60,
+        runs: RUNS,
+        seed: { at: DEFAULT_SEED, used: SEED },
+      })
+    ) {
       const least = isState
         ? { stale: 20, staleCandidate: 14, staleApplied: 5, staleRevoke: 8 }
         : { stale: 17, staleCandidate: 12, staleApplied: 4, staleRevoke: 7 };
@@ -1787,7 +1817,7 @@ export function agreesThreeWays(schema: TableSchema, isState: boolean): void {
       check: "rows whose replay answers",
       needs: 60,
       runs: RUNS,
-      seed: { at: 20261127, used: SEED },
+      seed: { at: DEFAULT_SEED, used: SEED },
     })
       ? 2
       : 0;

@@ -39,7 +39,7 @@ describe("state table", () => {
         ),
         {
           numRuns: Math.ceil(RUNS / 3),
-          ...(SEED !== undefined ? { seed: SEED } : {}),
+          seed: SEED,
           ...(process.env["PROP_PATH"]
             ? { path: process.env["PROP_PATH"], endOnFailure: true }
             : {}),
