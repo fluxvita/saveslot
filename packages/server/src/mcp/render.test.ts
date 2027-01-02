@@ -1833,7 +1833,7 @@ describe("what 05 §6 asks for", () => {
     const refused = { ...open, decisions: ["reject"] };
     const undo = renderResult(
       "pending_show",
-      { ...refused, confirm_refused: { reason: "first_creation" } },
+      { ...refused, decisions_refused: [{ decision: "confirm", reason: "first_creation" }] },
       at,
       { scoped: false, schema: true, write: true },
     );
@@ -1841,11 +1841,11 @@ describe("what 05 §6 asks for", () => {
     expect(undo).toContain("Choices: reject");
     const later = renderResult(
       "pending_show",
-      { ...refused, confirm_refused: { reason: "later" } },
+      { ...refused, decisions_refused: [{ decision: "confirm", reason: "later" }] },
       at,
       { scoped: false, schema: true, write: true },
     );
-    expect(later).toContain("Cannot be confirmed now.");
+    expect(later).toContain("Cannot be done now: confirm.");
     const change = of("pending-schema-change-open");
     const noSchema = renderResult("pending_show", change, at, {
       scoped: false,

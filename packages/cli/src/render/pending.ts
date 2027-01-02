@@ -224,7 +224,10 @@ export function pendingList(r: PendingListResult, now: Date): Line[] {
   return [...out, ...warningsAndNotices(r)];
 }
 
-/** An undo that waited, of what a deletion made the first creation since (04-contract `confirm_refused`). */
+/** The decisions nobody can take on the item now, each with why. */
+const refusedNow = (x: R): R[] => arr(x["decisions_refused"]).map(obj);
+
+/** An undo that waited, of what a deletion made the first creation since (04-contract `decisions_refused`). */
 const creationNotUndone = (): Line =>
   t`cannot be confirmed: after a deletion, what it would undo is the write that creates this row or entity, which cannot be undone. Reject it, and revoke the row or entity if it is to go`;
 
@@ -317,7 +320,7 @@ export function pendingDetail(r: PendingDetailResult, now: Date): Line[] {
     out.push(t`  in effect now: ${sideOf(current)}${sideDeleted(current)}`);
     const impact = impactOf(x["impact"], false);
     if (impact.length > 0) out.push(t`  what taking effect would change:`, ...impact);
-    if (x["status"] === "open" && x["confirm_refused"] === undefined)
+    if (x["status"] === "open" && !refusedNow(x).some((d) => d["decision"] === "confirm"))
       out.push(t`  the value in effect does not change until it is confirmed`);
   }
   if (type === "conflict") {
@@ -441,12 +444,14 @@ export function pendingDetail(r: PendingDetailResult, now: Date): Line[] {
         : t`  no decision for now: ${blockedBy(t`its target`, b["deletions"], b["expires_at"])}`,
     );
   }
-  if (x["status"] === "open" && isObj(x["confirm_refused"]))
-    out.push(
-      obj(x["confirm_refused"])["reason"] !== "first_creation"
-        ? t`  cannot be confirmed now`
-        : t`  ${creationNotUndone()}`,
-    );
+  // Each with its reason; of one not known here, only that it cannot be done now (04-contract §6).
+  if (x["status"] === "open")
+    for (const d of refusedNow(x))
+      out.push(
+        d["decision"] === "confirm" && d["reason"] === "first_creation"
+          ? t`  ${creationNotUndone()}`
+          : t`  cannot be done now: ${codeOf(d["decision"], DECISION)}`,
+      );
   const decisions = arr(x["decisions"]).map((d) => [codeOf(d, DECISION)]);
   if (decisions.length > 0) out.push(t`  choices: ${join(decisions, t` / `)}`);
   return [...out, ...warningsAndNotices(r)];

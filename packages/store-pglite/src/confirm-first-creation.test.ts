@@ -86,7 +86,7 @@ describe.each(["none", "event", "state"] as Kind[])("on a table of kind %s", (ki
     "confirmed while the creation is another write: carried out",
     async () => {
       expect(await detail()).toMatchObject({ decisions: ["confirm", "reject"] });
-      expect(await detail()).not.toHaveProperty("confirm_refused");
+      expect(await detail()).not.toHaveProperty("decisions_refused");
       await decide("confirm");
       expect(await amount()).toBe("a1");
     },
@@ -99,12 +99,12 @@ describe.each(["none", "event", "state"] as Kind[])("on a table of kind %s", (ki
       const d = await drop("said one");
       const held = await detail();
       expect(held).toMatchObject({ decisions: [], blocked: { reason: "pending_deletion" } });
-      expect(held).not.toHaveProperty("confirm_refused");
+      expect(held).not.toHaveProperty("decisions_refused");
       await expect(decide("confirm")).rejects.toMatchObject({
         detail: { reason: "pending_deletion_target" },
       });
       await end("cancelled", d.id);
-      expect(await detail()).not.toHaveProperty("confirm_refused");
+      expect(await detail()).not.toHaveProperty("decisions_refused");
       await decide("confirm");
       expect(await amount()).toBe("a1");
       await same();
@@ -121,7 +121,7 @@ describe.each(["none", "event", "state"] as Kind[])("on a table of kind %s", (ki
         expect(x).toMatchObject({
           status: "open",
           decisions: ["reject"],
-          confirm_refused: { reason: "first_creation" },
+          decisions_refused: [{ decision: "confirm", reason: "first_creation" }],
         });
         expect(x).not.toHaveProperty("user_session_only");
       }

@@ -2465,7 +2465,7 @@ function cancelling(ids: readonly unknown[], mayCancel = true): Part[] {
     : t` Cancelling ${one ? t`it` : t`them`} brings back what ${one ? t`it` : t`they`} removed and is only for the user to ask for; this connection cannot cancel ${one ? t`it` : t`them`} (needs saveslot.delete): tell the user that they, or a connection allowed to, do it.`;
 }
 
-/** An undo that waited, of what a deletion made the first creation since (04-contract `confirm_refused`). */
+/** An undo that waited, of what a deletion made the first creation since (04-contract `decisions_refused`). */
 const CREATION_NOT_UNDONE = (): Part[] =>
   t`Cannot be confirmed: after a deletion, what it would undo is the write that creates this row or entity, which cannot be undone. Tell the user; if they want the row or entity gone, reject this and revoke it.`;
 
@@ -2493,13 +2493,14 @@ function choicesOf(r: R, who?: RenderFor): Line[] {
       t`  No decision for now: ${blockedBy(t`its target`, b["deletions"], b["expires_at"], mayCancel)}`,
     ];
   }
-  const refused: Line[] = isObj(r["confirm_refused"])
-    ? [
-        obj(r["confirm_refused"])["reason"] !== "first_creation"
-          ? t`  Cannot be confirmed now.`
-          : t`  ${CREATION_NOT_UNDONE()}`,
-      ]
-    : [];
+  // Each with its reason; of one not known here, only that it cannot be done now.
+  const refused: Line[] = arr(r["decisions_refused"])
+    .map(obj)
+    .map((d) =>
+      d["decision"] === "confirm" && d["reason"] === "first_creation"
+        ? t`  ${CREATION_NOT_UNDONE()}`
+        : t`  Cannot be done now: ${codeIn(d["decision"], DECISIONS)}.`,
+    );
   const decisions = arr(r["decisions"]);
   if (decisions.length === 0) {
     const need = DECISION_SCOPE.get(String(r["type"]));

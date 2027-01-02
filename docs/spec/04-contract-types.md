@@ -1220,8 +1220,9 @@ interface ItemBase {
   /** The target is affected by a deletion that is still waiting to be executed (items other than deletion and schema_change): decisions is empty then, and any way of handling it reports
    *  invalid_argument (pending_deletion_target). schema_change: the switch would leave these deletions with no way to be cancelled; confirm reports the same error, reject goes as usual. deletions is ordered by operation number; expires_at is the latest expiry time among them. */
   blocked?: { reason: "pending_deletion"; deletions: ItemId[]; expires_at: Instant };
-  /** An undo awaiting confirmation that nobody can confirm now: what it undoes is the first creation by now, after a deletion. decisions keeps reject; confirm reports invalid_argument (undo_target). Not given with blocked. By the state when viewed; resolve judges again. */
-  confirm_refused?: { reason: "first_creation" };
+  /** Decisions an item of this kind takes and nobody can take now, each with why; decisions has only the others. first_creation: confirm of an undo awaiting confirmation, as what it undoes is the first creation by now, after a deletion; it reports invalid_argument (undo_target).
+   *  Not given when there are none, nor with blocked. By the state when viewed; resolve judges again. */
+  decisions_refused?: Array<{ decision: Decision; reason: "first_creation" }>;
   /** Decisions accepted only from a user session: derived from the judgement when the slot policy undo_revoke_others is user_confirms (contract §6), not recorded on their own; and the confirm of a schema_change item that takes something away or changes it, when the slot policy's user_session_only holds it.
    *  confirm of awaiting_confirmation and of schema_change; take_candidate and take_previous of conflict; revoke of flagged. reject, keep_effective and keep are never here.
    *  Listed by the state when viewed and the current policy, for reference only: the judgement can change between viewing and resolve, and the judgement at resolve is what counts. It does not change with the viewer: take_candidate, take_previous and revoke are listed only when no connection instance can do them (contract §6). The decisions a connection sees do not list them, nor decisions only another connection instance can do. Not given when there are none. */

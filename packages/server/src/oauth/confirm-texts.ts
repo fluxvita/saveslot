@@ -60,8 +60,10 @@ export interface ConfirmTexts {
     readonly done: (decision: string) => string;
     readonly onlyYou: string;
     readonly nothingToChoose: string;
-    /** Before the choices: an undo that can no longer be confirmed (04-contract `confirm_refused`). */
-    readonly confirmRefused: string;
+    /** Before the choices: an undo that can no longer be confirmed (04-contract `decisions_refused`). */
+    readonly creationNotUndone: string;
+    /** The same of a decision or reason not known here. */
+    readonly notNow: (decision: string) => string;
     readonly decision: Readonly<Record<string, string>>;
   };
 }
@@ -121,7 +123,8 @@ const EN: ConfirmTexts = {
       "The item changed since this page was shown, so nothing was done. Here it is as it is now.",
     done: (d) => `Done: ${d}.`,
     onlyYou: "Only you can choose these",
-    confirmRefused:
+    notNow: (decision) => `This cannot be done now: ${decision}.`,
+    creationNotUndone:
       "This can no longer be confirmed: after a deletion, what it would undo is the write that creates the row or entity, which cannot be undone. You can reject it, and revoke the row or entity if it is to go.",
     nothingToChoose: "There is nothing left for you to decide here.",
     decision: {
@@ -187,7 +190,8 @@ const ZH: ConfirmTexts = {
     mismatch: "页面显示之后事项变了，所以什么也没做。下面是它现在的样子。",
     done: (d) => `已完成：${d}。`,
     onlyYou: "只有你能选这些",
-    confirmRefused:
+    notNow: (decision) => `现在不能这样处理：${decision}。`,
+    creationNotUndone:
       "这一项已不能确认：一次删除之后，它要撤回的是创建这一行或实体的写入，不能撤回。可以拒绝；整行或整个实体不要了，请改用撤销。",
     nothingToChoose: "这里已经没有需要你决定的了。",
     decision: {

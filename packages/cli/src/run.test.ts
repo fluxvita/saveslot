@@ -1549,7 +1549,7 @@ describe("pending resolve", () => {
     const refused = {
       ...awaiting("iv_A1B2C3D4E5F6G7H8.4.0"),
       decisions: ["reject"],
-      confirm_refused: { reason: "first_creation" },
+      decisions_refused: [{ decision: "confirm", reason: "first_creation" }],
     };
     queue([refused], []);
     seen.length = 0;
@@ -1567,10 +1567,10 @@ describe("pending resolve", () => {
     expect(rejected.code).toBe(0);
     expect(seen.map((x) => x.method)).toEqual(["GET", "POST"]);
     // A reason not known here: that it cannot be, and no why.
-    queue([{ ...refused, confirm_refused: { reason: "later" } }], []);
+    queue([{ ...refused, decisions_refused: [{ decision: "confirm", reason: "later" }] }], []);
     const later = await cli(["pending", "resolve", ID, "confirm"], { answers: ["y"] });
     expect(later.code).toBe(5);
-    expect(later.err).toContain("cannot be confirmed now");
+    expect(later.err).toContain("cannot be done now: confirm");
   });
 
   it("changed between the question and the answer: shown again, asked again, sent with the new version", async () => {

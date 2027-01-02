@@ -10,6 +10,7 @@ import type {
   NOT_DELETED_KINDS,
   PrincipalVia,
   ReadOperation,
+  RefusedDecision,
   SHORTER_REASONS,
   WhereOp,
 } from "@fluxvita/saveslot-contract";
@@ -357,7 +358,7 @@ export interface ViewerStrings extends UiStrings {
   pendingTargetLabel: string;
   pendingUnitLabel: string;
   pendingBlockedBanner: (expiresAt: string) => string;
-  pendingConfirmRefusedBanner: (reason: string) => string;
+  pendingRefusedBanner: (r: RefusedDecision) => string;
   pendingSwitchBlockedBanner: (expiresAt: string) => string;
   pendingSourceDeletionLost: (tables: string) => string;
   pendingResolveSourceDeletionLost: (tables: string) => string;
@@ -997,9 +998,9 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     pendingOpenedAtLabel: "提出时间",
     pendingTargetLabel: "哪条记录",
     pendingUnitLabel: "涉及的字段",
-    pendingConfirmRefusedBanner: (reason) =>
-      reason !== "first_creation"
-        ? "现在不能确认。"
+    pendingRefusedBanner: ({ decision, reason }) =>
+      decision !== "confirm" || reason !== "first_creation"
+        ? `现在不能这样处理：${decision}。`
         : "不能确认：一次删除之后，它要撤回的那次写入成了创建这一行或实体的写入，不能撤回。可以拒绝；如果整行或整个实体都不要了，请改用撤销。",
     pendingBlockedBanner: (expiresAt) =>
       `有一次还没执行的删除涉及这里，现在不能处理。要等那次删除执行完或被撤回，最晚的撤回期限是 ${expiresAt}。`,
@@ -1715,9 +1716,9 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     pendingOpenedAtLabel: "Opened at",
     pendingTargetLabel: "Target",
     pendingUnitLabel: "Conflict unit",
-    pendingConfirmRefusedBanner: (reason) =>
-      reason !== "first_creation"
-        ? "Cannot be confirmed now."
+    pendingRefusedBanner: ({ decision, reason }) =>
+      decision !== "confirm" || reason !== "first_creation"
+        ? `This cannot be done now: ${decision}.`
         : "Cannot be confirmed: after a deletion, what it would undo is the write that creates this row or entity, which cannot be undone. You can reject it, and revoke the row or entity if it is to go.",
     pendingBlockedBanner: (expiresAt) =>
       `Target is affected by a pending deletion and cannot be resolved now. Latest grace deadline: ${expiresAt}.`,

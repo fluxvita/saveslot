@@ -701,7 +701,7 @@ function hypotheticalOp(state: RowState, upTo: number): OpNumber {
  * （undo）»), so that the item shows what confirming it does (05-time «High-impact writes»). Undefined for any
  * other item, or where the confirmation would be refused now; but for the one refused because its
  * target is the first creation by now, whose item stays open with its interval and its version as
- * they are (judged as a recorded one): that is told by `confirm_refused` (`usersOnlyDecisions`).
+ * they are (judged as a recorded one): that is told by `decisions_refused` (`usersOnlyDecisions`).
  */
 function confirmNow(state: RowState, t: TrackedItem, upTo?: OpNumber): Judgement | undefined {
   if (t.type !== "awaiting_confirmation") return undefined;

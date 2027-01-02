@@ -1222,8 +1222,9 @@ interface ItemBase {
   /** 目标受一项仍待执行的删除影响（deletion、schema_change 之外的事项）：此时 decisions 为空，任何处理方式都报
    *  invalid_argument（pending_deletion_target）。schema_change：切换会让这些删除不能再撤回，confirm 报同一个错，reject 照常。deletions 按操作号排序；expires_at 是其中最晚的到期时刻。 */
   blocked?: { reason: "pending_deletion"; deletions: ItemId[]; expires_at: Instant };
-  /** 待确认的 undo，此刻谁都不能确认：一次删除之后，它要撤回的写入成了首次创建。decisions 里仍有 reject；confirm 报 invalid_argument（undo_target）。带 blocked 时不给。按查看时的状态给，resolve 时再判。 */
-  confirm_refused?: { reason: "first_creation" };
+  /** 这一类事项本来有、此刻谁都不能选的处理方式，各为什么；decisions 只列其余的。first_creation：待确认的 undo 的 confirm，一次删除之后，它要撤回的写入成了首次创建；报 invalid_argument（undo_target）。
+   *  没有时不给，带 blocked 时也不给。按查看时的状态给，resolve 时再判。 */
+  decisions_refused?: Array<{ decision: Decision; reason: "first_creation" }>;
   /** 只接受用户会话的处理方式：slot 策略 undo_revoke_others 为 user_confirms 时由判定推出（contract §6），不另记；以及 slot 策略的 user_session_only 含它时，拿掉或改掉东西的 schema_change 事项的 confirm。
    *  awaiting_confirmation 与 schema_change 的 confirm；conflict 的 take_candidate、take_previous；flagged 的 revoke。reject、keep_effective、keep 不会在这里。
    *  按查看时的状态与当前策略列出，只供参考：查看之后、resolve 之前判定可能变，以 resolve 时的判定为准。不随查看者变：take_candidate、take_previous、revoke 只在任何连接实例都做不了时列出（contract §6）。连接实例看到的 decisions 不列它们，也不列只有别的连接实例做得了的处理。没有时不给。 */

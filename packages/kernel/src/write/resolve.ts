@@ -1357,10 +1357,14 @@ export interface UsersOnly {
    */
   readonly notCaller: ResolveDecision[];
   /**
-   * 04-contract-types `confirm_refused`: `confirm` of an undo that waits would be refused now, as
-   * what it undoes is the first creation by now (04-write-and-read «What write n is»).
+   * 04-contract-types `decisions_refused`: what would be refused now, whoever asks. `confirm` of an
+   * undo that waits, as what it undoes is the first creation by now (04-write-and-read «What write
+   * n is»).
    */
-  readonly confirmRefused?: "first_creation";
+  readonly refused?: readonly {
+    readonly decision: "confirm";
+    readonly reason: "first_creation";
+  }[];
 }
 
 /**
@@ -1417,7 +1421,7 @@ export async function usersOnlyDecisions(
   const tracked = work.items.find((x) => x.item === item.id);
   if (item.type === "awaiting_confirmation") {
     if (undone !== undefined && undoesFirstCreation(work.state, undone as OpNumber))
-      return { ...none, confirmRefused: "first_creation" };
+      return { ...none, refused: [{ decision: "confirm", reason: "first_creation" }] };
     return tracked !== undefined &&
       (await confirmIsUsersOnly(tx, work.state, tracked, tail, slot.confirmsOthers))
       ? { only: ["confirm"], notCaller: [] }

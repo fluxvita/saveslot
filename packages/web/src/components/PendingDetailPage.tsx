@@ -901,11 +901,11 @@ export function PendingDetailContent({
           </div>
         )}
 
-        {detail.confirm_refused !== undefined && (
-          <div className="wv-banner wv-banner-warn" role="status">
-            <span>{s.pendingConfirmRefusedBanner(detail.confirm_refused.reason)}</span>
+        {detail.decisions_refused?.map((r) => (
+          <div key={r.decision} className="wv-banner wv-banner-warn" role="status">
+            <span>{s.pendingRefusedBanner(r)}</span>
           </div>
-        )}
+        ))}
 
         {detail.type === "deletion" && detail.overdue === true && (
           <div className="wv-banner wv-banner-bad" role="status">
