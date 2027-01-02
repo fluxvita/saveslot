@@ -18,6 +18,7 @@ export const OWN_ERROR_CLASSES: ReadonlySet<string> = new Set([
   "ArtifactRegisterError",
   "ApplyError",
   "ClientError",
+  "Compared",
   "ConfigFingerprintMismatch",
   "ConfigFingerprintNotRecorded",
   "ConnectionStateError",

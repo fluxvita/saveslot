@@ -1,8 +1,9 @@
 // What a row is put back to where its tables are damaged (the kernel's `settleFromLog`) is what they
 // hold where they are not: on a sound store none of its rows is told as damaged, writing each anew
-// from the log changes nothing, and one that lost all its tables hold of it comes back the same.
+// from the log changes nothing, and one that lost all its tables hold of it comes back the same. And
+// every cell of it, the closed ones and those of retired tables too, is the one the log gives.
 
-import { rowsFromLog, settleFromLog } from "@fluxvita/saveslot-kernel/testing";
+import { compareRowsIn, rowsFromLog, settleFromLog } from "@fluxvita/saveslot-kernel/testing";
 import { expect } from "vitest";
 import type { PgliteTenantStore } from "../backend.ts";
 
@@ -29,16 +30,34 @@ async function held(tx: Tx, tables: readonly string[]) {
   return out;
 }
 
+/** The rows written to of each slot there is. */
+async function rowsWritten(tx: Tx) {
+  const written = await tx.query<{ slot: string; t: string; r: string }>(
+    `SELECT DISTINCT e.slot, e.target_table AS t, e.target_row AS r FROM log_events e
+     JOIN slots s ON s.id = e.slot WHERE e.type = 'write.base' ORDER BY 1, 2, 3`,
+  );
+  const slots = new Map<string, { table: string; id: string }[]>();
+  for (const x of written.rows)
+    slots.set(x.slot, [...(slots.get(x.slot) ?? []), { table: x.t, id: x.r }]);
+  return slots;
+}
+
+/** Every row of `store` is what the log gives, whole (the kernel's `compareRowsIn`). */
+export async function sameAsLogged(store: PgliteTenantStore): Promise<void> {
+  await store.write(async (tx) => {
+    for (const [slot, rows] of await rowsWritten(tx)) {
+      await tx.query("SAVEPOINT as_logged");
+      const found = await compareRowsIn(tx, slot, rows);
+      await tx.query("ROLLBACK TO SAVEPOINT as_logged");
+      await tx.query("RELEASE SAVEPOINT as_logged");
+      expect(found.filter((x) => x.verdict !== "same")).toEqual([]);
+    }
+  });
+}
+
 export async function settlesFromLog(live: PgliteTenantStore): Promise<void> {
   await live.write(async (tx) => {
-    const written = await tx.query<{ slot: string; t: string; r: string }>(
-      `SELECT DISTINCT e.slot, e.target_table AS t, e.target_row AS r FROM log_events e
-       JOIN slots s ON s.id = e.slot WHERE e.type = 'write.base' ORDER BY 1, 2, 3`,
-    );
-    const slots = new Map<string, { table: string; id: string }[]>();
-    for (const x of written.rows)
-      slots.set(x.slot, [...(slots.get(x.slot) ?? []), { table: x.t, id: x.r }]);
-    for (const [slot, rows] of slots) {
+    for (const [slot, rows] of await rowsWritten(tx)) {
       const found = await rowsFromLog(tx, slot, rows);
       expect(found.filter((x) => x.damaged).map((x) => `${x.table}/${x.id}`)).toEqual([]);
       const tables = [...new Set(found.map((x) => x.row.table.physical.table))].sort();

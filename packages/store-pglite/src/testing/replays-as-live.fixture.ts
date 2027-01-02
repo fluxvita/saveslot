@@ -16,7 +16,7 @@ import type { PgliteTenantStore } from "../backend.ts";
 import { activityFilled, stepGivesTheSame } from "./activity-step.fixture.ts";
 import { bodyOf, replicated } from "./export-file.fixture.ts";
 import type { ReusableStore } from "./reusable-store.fixture.ts";
-import { settlesFromLog } from "./settles-from-log.fixture.ts";
+import { sameAsLogged, settlesFromLog } from "./settles-from-log.fixture.ts";
 
 const IMPORTER = `u_${"2".repeat(26)}`;
 const TARGET = `tn_${"8".repeat(26)}`;
@@ -56,6 +56,7 @@ export async function replaysAsLive(
     }).toEqual({ step, mismatches: [], unlisted: 0 });
   };
   await settlesFromLog(live);
+  await sameAsLogged(live);
   await a.reset();
   agrees("replayed from empty", await reconcileLog({ live, scratch: a.store, ...heard }));
   // The replay taken back to format 7 and given the step's activity part: what it fills from the
@@ -99,4 +100,5 @@ export async function replaysAsLive(
     "imported, then replayed from empty",
     await reconcileLog({ live: a.store, scratch: b.store, ...heard }),
   );
+  await sameAsLogged(a.store);
 }

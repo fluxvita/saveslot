@@ -7,6 +7,8 @@ export { matchPath } from "@fluxvita/saveslot-contract-core";
 // `keymatch@1`, for models that work out the keys written alike on their own.
 export { matchKey } from "@fluxvita/saveslot-schema-core";
 export { writeChangeForTests } from "./apply/apply.ts";
+// Rows held to the log, whole (store-pglite compare-with-log.test).
+export { compareRowsIn, type RowCompared } from "./apply/compare.ts";
 export { withConfirmations } from "./apply/confirmation.fixture.ts";
 // A deletion's replay of one row, and which blocks are data blocks (09 §5), for the positions'
 // checks on a real log.
@@ -70,6 +72,7 @@ export { unsupportedProvider } from "./linked/provider.fixture.ts";
 // The paths every event of a type has (09 §5): a block not among them is optional, and verify
 // cannot tell it went missing (store-pglite format-6-log-tables.test).
 export { requiredPaths } from "./log/verify.ts";
+export { changedSince, compareWithLog, type RowFound } from "./ops/compare-with-log.ts";
 export { versionsAt } from "./ops/deletion.ts";
 export { DAY_BLOCKS, unsaidDaysOffForTests } from "./ops/deletion-days.ts";
 // A deletion plan's rows as a preview gives them (04-contract-types `DeletionRowResult`).
