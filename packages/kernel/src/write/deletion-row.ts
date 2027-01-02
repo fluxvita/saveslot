@@ -41,8 +41,8 @@ import {
   type Clearing,
   clearingBoth,
   clearingOf,
+  firstInTheWay,
   takenBeside,
-  unreadBeside,
 } from "./beside-executed.ts";
 import { readCitations } from "./citations.ts";
 import { actorsOf, proposalPolicies } from "./reads.ts";
@@ -292,9 +292,7 @@ export const executedOn = (
 
 /**
  * What the deletions carried out on the row cleared, together, where a cancellation can do without
- * it; else the deletion it is refused for, the first that leaves it without a block it reads.
- * Refused too: a row with a schema switch of its table since it was first written, and one whose
- * items `values.resettled` gave again, neither tried beside a deletion carried out.
+ * it; else the deletion it is refused for (`firstInTheWay`).
  */
 function clearedOn(
   ctx: RowContext,
@@ -304,28 +302,25 @@ function clearedOn(
 ): Clearing | { readonly refusedFor: string } {
   const idOf = (e: StoredEvent | undefined) =>
     (e?.blocks["target"] as { deletion?: string } | undefined)?.deletion ?? "";
-  const written = Math.min(...events.map((e) => e.header.seq as number));
   const rowSeqs = new Set(events.map((e) => e.header.seq as number));
-  if (
-    (ctx.crossings ?? []).some((x) => x.event > written) ||
-    prior.events.some(
-      (e) =>
-        e.header.type === "values.resettled" &&
-        restatementBlocks(ctx, e.blocks).some((x) => rowSeqs.has(x.restatement.item.event)),
-    )
-  )
-    return { refusedFor: idOf(executed[0]) };
   const confirmed = new Map(
     prior.events.filter((e) => e.header.type === "deletion.confirmed").map((e) => [idOf(e), e]),
   );
-  let cleared: Clearing = { sources: new Set(), blocks: new Set() };
-  for (const e of executed) {
+  const inOrder = executed.map((e) => {
     const of = confirmed.get(idOf(e));
-    if (of === undefined) return { refusedFor: idOf(e) };
-    cleared = clearingBoth(cleared, clearingOf(of));
-    if (unreadBeside(events, cleared) !== undefined) return { refusedFor: idOf(e) };
-  }
-  return cleared;
+    if (of === undefined) throw new Error(`no confirmation of the deletion ${idOf(e)} carried out`);
+    return clearingOf(of.blocks);
+  });
+  const past = {
+    switches: (ctx.crossings ?? []).map((x) => x.event),
+    resettled: prior.events.some(
+      (e) =>
+        e.header.type === "values.resettled" &&
+        restatementBlocks(ctx, e.blocks).some((x) => rowSeqs.has(x.restatement.item.event)),
+    ),
+  };
+  const first = firstInTheWay(events, past, inOrder);
+  return first === undefined ? inOrder.reduce(clearingBoth) : { refusedFor: idOf(executed[first]) };
 }
 
 /**

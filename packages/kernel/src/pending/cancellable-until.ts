@@ -1,13 +1,22 @@
 // Until when a deletion can be cancelled (03-deletion «Cancelling a deletion and the grace period»):
-// its own grace period, or the end of that of another deletion of one of its rows, if sooner. Once
-// a deletion is carried out on a row, no other deletion of that row is cancelled
-// (write/deletion-row.ts `executedOn`, `executed_deletion_on_row`). Rows are told as that refusal
-// tells them: by the events a deletion's `positions` point at.
+// its own grace period, or the end of that of another deletion of one of its rows, if sooner and if
+// carrying that one out clears what the cancellation reads (write/beside-executed.ts, which the
+// refusal `executed_deletion_on_row` goes by too). Rows are told as that refusal tells them: by the
+// events a deletion's `positions` point at.
 
 import type { Instant, ItemId, Seq } from "@fluxvita/saveslot-contract-core";
 import { deletionsMetadata, rowsTouched, rowsTouchedByEach } from "../apply/deletion-version.ts";
+import { partingSwitches, slotVersions } from "../apply/shapes.ts";
 import type { ReadTx } from "../store/ports.ts";
 import { rawContentOf } from "../store/readable-content.ts";
+import {
+  type Clearing,
+  clearingOf,
+  firstInTheWay,
+  type RowPast,
+} from "../write/beside-executed.ts";
+import { rowEvents } from "../write/reads.ts";
+import type { StoredEvent } from "../write/record.ts";
 
 /** Until when, and the other deletion that ends it sooner than the grace period does, if one does. */
 export interface CancellableUntil {
@@ -56,6 +65,75 @@ async function touching(
 }
 
 /**
+ * Tells the first of some deletions after which another one of the same rows can no longer be
+ * cancelled. `inOrder`: each with its event and its rows (`touching`), in the order they were or will be
+ * carried out. Each row and deletion read once, whatever is asked.
+ */
+function besideOf(tx: ReadTx, slotOf: (row: string) => Promise<{ slot: string; table: string }>) {
+  const rowsRead = new Map<string, { events: StoredEvent[]; past: RowPast }>();
+  const clearings = new Map<number, Clearing>();
+  const versions = new Map<string, Awaited<ReturnType<typeof slotVersions>>>();
+  const rowOf = async (id: string) => {
+    const known = rowsRead.get(id);
+    if (known !== undefined) return known;
+    const { slot, table } = await slotOf(id);
+    const of = versions.get(slot) ?? (await slotVersions(tx, slot));
+    versions.set(slot, of);
+    const events = await rowEvents(tx, table, id, { includePendingDeletionBlocks: true });
+    const again = await tx.query<{ n: unknown }>(
+      `SELECT 1 AS n FROM log_events e JOIN log_content c ON c.seq = e.seq
+         WHERE e.slot = $1 AND e.type = 'values.resettled' AND c.path LIKE 'results/%/target'
+           AND c.body IS NOT NULL AND $2 IN (c.body::jsonb ->> 'row', c.body::jsonb ->> 'entity')
+         LIMIT 1`,
+      [slot, id],
+    );
+    const row = {
+      events,
+      past: {
+        switches: partingSwitches(of, table).map((x) => x.at.switchedSeq),
+        resettled: again.rows.length > 0,
+      },
+    };
+    rowsRead.set(id, row);
+    return row;
+  };
+  return async <T extends { readonly seq: number }>(
+    rows: Iterable<string>,
+    inOrder: readonly T[],
+    on: ReadonlyMap<number, ReadonlySet<string>>,
+  ): Promise<T | undefined> => {
+    let first = inOrder.length;
+    for (const row of rows) {
+      const meets = inOrder.flatMap((x, i) => (on.get(x.seq)?.has(row) ? [i] : []));
+      if (meets.length === 0 || (meets[0] as number) >= first) continue;
+      const unread = meets.map((i) => (inOrder[i] as T).seq).filter((seq) => !clearings.has(seq));
+      const read = await deletionsMetadata(tx, unread as Seq[]);
+      for (const [i, seq] of unread.entries()) clearings.set(seq, clearingOf(read[i] as never));
+      const { events, past } = await rowOf(row);
+      const at = firstInTheWay(
+        events,
+        past,
+        meets.map((i) => clearings.get((inOrder[i] as T).seq) as Clearing),
+      );
+      if (at !== undefined) first = Math.min(first, meets[at] as number);
+    }
+    return inOrder[first];
+  };
+}
+
+/** The slot and the table of a row or an entity, by its first write. */
+const placeOf = (tx: ReadTx) => async (row: string) => {
+  const r = await tx.query<{ slot: string; table: string }>(
+    `SELECT slot, target_table AS table FROM log_events
+       WHERE target_row = $1 AND type = 'write.base' ORDER BY seq LIMIT 1`,
+    [row],
+  );
+  const at = r.rows[0];
+  if (at === undefined) throw new Error("a row a deletion touches has no write");
+  return at;
+};
+
+/**
  * Until when a deletion that touches `rows` (IDs of rows and entities) and is carried out at
  * `dueAt` can be cancelled, as things stand: a deletion cancelled since no longer counts. `except`:
  * the deletion itself, once confirmed.
@@ -86,12 +164,16 @@ export async function cancellableUntil(
   const others = pending.rows
     .filter((x) => on.has(Number(x.seq)))
     .sort((a, b) => Date.parse(a.due_at) - Date.parse(b.due_at));
-  const first = others[0];
+  const first = await besideOf(tx, placeOf(tx))(
+    rows,
+    others
+      .filter((x) => Date.parse(x.due_at) < Date.parse(d.dueAt))
+      .map((x) => ({ ...x, seq: Number(x.seq) })),
+    on,
+  );
   return {
     until: d.dueAt,
-    ...(first !== undefined && Date.parse(first.due_at) < Date.parse(d.dueAt)
-      ? { until: first.due_at as Instant, by: first.id as ItemId }
-      : {}),
+    ...(first !== undefined ? { until: first.due_at as Instant, by: first.id as ItemId } : {}),
     others: others.map((x) => x.id as ItemId),
   };
 }
@@ -156,8 +238,8 @@ export async function cancelLimit(tx: ReadTx, id: string, now: string): Promise<
  * (left out, or empty) for one that is not pending or whose own grace period is over at `now`, carried
  * out or not yet, and where only its own grace period does. Told as the
  * cancellation refuses (write/deletion-row.ts `rowInputs`): a deletion carried out on one of its
- * rows, or an operation on one, since it was confirmed. What was there before needs no look: its
- * confirmation would have been refused.
+ * rows that cleared what the cancellation reads, or an operation on one, since it was confirmed.
+ * What was there before needs no look: its confirmation would have been refused.
  */
 export async function cancelLimits(
   tx: ReadTx,
@@ -185,14 +267,16 @@ export async function cancelLimits(
       asked.map((x) => x.seq),
     ),
   );
+  // `seq`: of its confirmation, whose positions are those it cleared; `at`: of its tombstone.
   const executed = (
-    await tx.query<{ seq: unknown; id: string }>(
-      `SELECT e.seq, t.body::jsonb ->> 'deletion' AS id FROM log_events e
+    await tx.query<{ at: unknown; id: string; seq: unknown }>(
+      `SELECT e.seq AS at, d.id, d.confirmed_seq AS seq FROM log_events e
          JOIN log_content t ON t.seq = e.seq AND t.path = 'target' AND t.body IS NOT NULL
+         JOIN deletions d ON d.id = t.body::jsonb ->> 'deletion' AND d.kind = 'privacy'
          WHERE e.seq = e.op AND e.type = 'deletion.executed' AND e.seq > $1 ORDER BY e.seq`,
       [Math.min(...asked.map((x) => x.seq))],
     )
-  ).rows.map((x) => ({ id: x.id, seq: Number(x.seq) }));
+  ).rows.map((x) => ({ id: x.id, at: Number(x.at), seq: Number(x.seq) }));
   const on = await touching(
     tx,
     [...pending, ...executed].map((x) => x.seq),
@@ -202,17 +286,22 @@ export async function cancelLimits(
     tx,
     asked.map((x, i) => ({ confirmed: x.seq, rows: touched[i] as ReadonlyMap<string, string> })),
   );
+  const beside = besideOf(tx, placeOf(tx));
   for (const [i, d] of asked.entries()) {
     const rows = [...(touched[i] as ReadonlyMap<string, string>).keys()];
-    const meets = (x: { readonly seq: number }) => rows.some((r) => on.get(x.seq)?.has(r));
-    const by = executed.find((x) => x.seq > d.seq && meets(x));
+    const gone = executed.filter((x) => x.at > d.seq);
+    const sooner = pending.filter((x) => x.id !== d.id && Date.parse(x.due) < Date.parse(d.due));
+    // The first that is in the way: one carried out, else one due before this one.
+    const first = await beside(
+      rows,
+      [...gone.map((x) => ({ ...x, due: undefined })), ...sooner],
+      on,
+    );
     const op = written.get(d.seq);
-    // The first due of the others, where it is due before this one.
-    const first = pending.find((x) => x.id !== d.id && meets(x));
-    if (by !== undefined)
-      out.set(d.id, { uncancellable: { reason: "row_erased", deletion: by.id as ItemId } });
+    if (first !== undefined && first.due === undefined)
+      out.set(d.id, { uncancellable: { reason: "row_erased", deletion: first.id as ItemId } });
     else if (op !== undefined) out.set(d.id, { uncancellable: { reason: "row_written", op } });
-    else if (first !== undefined && Date.parse(first.due) < Date.parse(d.due))
+    else if (first?.due !== undefined)
       out.set(d.id, { cancellable_until: first.due, cancellable_until_by: first.id as ItemId });
   }
   return out;

@@ -26,10 +26,10 @@ export interface Clearing {
   readonly blocks: ReadonlySet<string>;
 }
 
-/** What the deletion with this `deletion.confirmed` deletes, and clears. */
-export function clearingOf(confirmed: StoredEvent): Clearing {
-  const target = confirmed.blocks["target"] as { sources?: number[] } | undefined;
-  const positions = (confirmed.blocks["positions"] ?? []) as { seq: number; path: string }[];
+/** What the deletion with these blocks in its `deletion.confirmed` deletes, and clears. */
+export function clearingOf(confirmed: Readonly<Record<string, unknown>>): Clearing {
+  const target = confirmed["target"] as { sources?: number[] } | undefined;
+  const positions = (confirmed["positions"] ?? []) as { seq: number; path: string }[];
   return {
     sources: new Set(target?.sources ?? []),
     blocks: new Set(positions.map((p) => `${p.seq} ${p.path}`)),
@@ -121,6 +121,37 @@ export function unreadBeside(events: readonly StoredEvent[], by: Clearing): Unre
       found.add("candidate");
   }
   return (["content", "candidate", "interval"] as const).find((k) => found.has(k));
+}
+
+/** What is known of a row besides its events. */
+export interface RowPast {
+  /** The switches that part what is written on its table (`partingSwitches`). */
+  readonly switches: readonly Seq[];
+  /** Whether a `values.resettled` gave items of the row again. */
+  readonly resettled: boolean;
+}
+
+/**
+ * Of deletions carried out on the row one after the other (`inOrder`), the first after which another
+ * deletion of the row can no longer be cancelled, by its place; undefined: none. Judged together up
+ * to each, as what one of them took away is not read where another cleared it. The first of them
+ * where the table was switched since the row was written, or the row's items were given again by
+ * `values.resettled`: neither is tried beside a deletion carried out.
+ */
+export function firstInTheWay(
+  events: readonly StoredEvent[],
+  past: RowPast,
+  inOrder: readonly Clearing[],
+): number | undefined {
+  if (inOrder.length === 0) return undefined;
+  const written = Math.min(...events.map((e) => e.header.seq as number));
+  if (past.resettled || past.switches.some((x) => x > written)) return 0;
+  let all: Clearing | undefined;
+  for (const [i, x] of inOrder.entries()) {
+    all = all === undefined ? x : clearingBoth(all, x);
+    if (unreadBeside(events, all) !== undefined) return i;
+  }
+  return undefined;
 }
 
 /** Whether candidate `k` of the item of `e` is of a write that stays, and not given again after `e`. */
