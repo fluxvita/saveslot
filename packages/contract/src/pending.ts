@@ -146,6 +146,12 @@ export interface PendingListResult extends CommonResult, PageResult {
   items: PendingListItem[];
 }
 
+/** 04-contract-types §4.8 `RefusedDecision`: a decision nobody can take on the item now, and why. */
+export interface RefusedDecision {
+  decision: Decision;
+  reason: "first_creation";
+}
+
 /** 04-contract-types §4.8 `ItemBase`. */
 export interface ItemBase {
   id: ItemId;
@@ -193,6 +199,14 @@ export interface ItemBase {
    * with no way to be cancelled, and only `confirm` is refused. `deletions` by operation; `expires_at` the latest due.
    */
   blocked?: { reason: "pending_deletion"; deletions: ItemId[]; expires_at: Instant };
+  /**
+   * Decisions an item of this kind takes and nobody can take now, each with why; `decisions` has
+   * only the others. `first_creation`: `confirm` of an `undo` that waited, as what it undoes is the
+   * first creation by now, after a deletion; it is `invalid_argument` (`undo_target`). Not given when
+   * there are none, nor with `blocked`. As the item is when viewed: `resolve` judges again. Of a
+   * decision or reason not known here: say that it cannot be done now, and go by `decisions`.
+   */
+  decisions_refused?: RefusedDecision[];
   /** status `resolved`. */
   resolution?: ItemResolution;
   /** status `superseded`. */

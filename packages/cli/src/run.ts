@@ -745,6 +745,12 @@ async function resolveCommand(
     ) {
       return { json: detail, lines: [], exit: 5 };
     }
+    // It would be refused, as the detail said: 5, as that refusal.
+    if (
+      Array.isArray(d["decisions_refused"]) &&
+      d["decisions_refused"].some((x) => (x as { decision?: unknown }).decision === decision)
+    )
+      return { json: detail, lines: [], exit: 5 };
     if (given !== undefined && given !== d["item_ver"] && round === 0)
       say([[words(TEXTS.changedSince)]]);
     if (decision === "take_candidate" && candidate === undefined) {

@@ -622,6 +622,24 @@ export function undoneOp(state: RowState, m: OpNumber): OpNumber {
   return only?.op ?? m;
 }
 
+/** Whether operation `m` cannot be undone as it made the first creation (04-write-and-read «What write n is»). */
+export function undoesFirstCreation(state: RowState, m: OpNumber): boolean {
+  const creation = state.creation();
+  return creation !== undefined && state.records.some((x) => x.op === m && x.event === creation);
+}
+
+/**
+ * The first creation cannot be undone: revoke instead. Asked of an `undo` when it is written and of
+ * the confirmation of one that waited: a deletion may have made its target the first creation since.
+ */
+export function refuseFirstCreation(state: RowState, m: OpNumber): void {
+  if (undoesFirstCreation(state, m))
+    throw new JudgeError("invalid_argument", "the first creation cannot be undone; revoke it", {
+      reason: "undo_target",
+      param: "revert/undo",
+    });
+}
+
 export function judgeUndo(state: RowState, u: UndoInput): RevertOutcome & { before: OpNumber } {
   const m = undoneOp(state, u.target);
   const targets = state.records.filter((x) => x.op === m);
@@ -643,14 +661,7 @@ export function judgeUndo(state: RowState, u: UndoInput): RevertOutcome & { befo
       },
     );
   }
-  // The first creation cannot be undone: revoke instead (04-write-and-read «What write n is»).
-  const creation = state.creation();
-  if (creation !== undefined && targets.some((x) => x.event === creation)) {
-    throw new JudgeError("invalid_argument", "the first creation cannot be undone; revoke it", {
-      reason: "undo_target",
-      param: "revert/undo",
-    });
-  }
+  refuseFirstCreation(state, m);
   // Nothing applied on this row (a candidate, an awaiting write, only corroborations or no-ops,
   // a revert with no write-back, only the row's key added, only fields dropped since): no change to
   // undo.

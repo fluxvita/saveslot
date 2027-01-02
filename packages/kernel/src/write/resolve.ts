@@ -49,6 +49,7 @@ import {
   removedByChange,
   type UndoInput,
   type Unit,
+  undoesFirstCreation,
   writersOf,
 } from "../judge/index.ts";
 import {
@@ -841,11 +842,15 @@ export async function resolveInTx(tx: Tx, input: WriteInput): Promise<ResolveRec
 
   // `confirm` of an undo or revoke a connection proposed that would remove what another principal
   // wrote, under `undo_revoke_others: user_confirms`: a user session's only (decision record
-  // undo-of-another-writer-by-policy.md §3), judged on the state now, in this transaction.
+  // undo-of-another-writer-by-policy.md §3), judged on the state now, in this transaction. Not an
+  // undo of what is the first creation by now: nobody can confirm that, and the judgement below
+  // says so, as the item's details do (`usersOnlyDecisions`).
+  const undone = req.decision === "confirm" ? await undoneByItem(tx, item.id) : undefined;
   if (
     req.decision === "confirm" &&
     tracked !== undefined &&
     isRestricted(actor) &&
+    !(undone !== undefined && undoesFirstCreation(work.state, undone as OpNumber)) &&
     (await confirmIsUsersOnly(
       tx,
       work.state,
@@ -974,6 +979,13 @@ export async function resolveInTx(tx: Tx, input: WriteInput): Promise<ResolveRec
         const told = gapsByRevoke(work.state, gaps, now, (n) => undoable.has(n));
         throw decisionGap(req.decision, gapDetails(told, at));
       }
+      // An undo that waited, of what a deletion made the first creation since: the item stays open.
+      if (req.decision === "confirm" && e.detail["reason"] === "undo_target")
+        throw new WriteError(
+          "invalid_argument",
+          "what this would undo is now the first creation, which cannot be undone: reject the item; to change a value, write it, and to have the row or entity gone, revoke it",
+          { ...e.detail, param: "decision" },
+        );
       throw judgeFailure(e, at);
     }
     throw e;
@@ -1348,6 +1360,15 @@ export interface UsersOnly {
    * writer is another connection (that connection may take them). Left out of its `decisions`.
    */
   readonly notCaller: ResolveDecision[];
+  /**
+   * 04-contract-types `decisions_refused`: what would be refused now, whoever asks. `confirm` of an
+   * undo that waits, as what it undoes is the first creation by now (04-write-and-read «What write
+   * n is»).
+   */
+  readonly refused?: readonly {
+    readonly decision: "confirm";
+    readonly reason: "first_creation";
+  }[];
 }
 
 /**
@@ -1382,12 +1403,13 @@ export async function usersOnlyDecisions(
   if (slot === undefined || table === undefined) return none;
   // Only a slot whose policy has had the key loads the row (`apply`, the default, never does): a
   // resolution is reserved under the current policy, a confirmation under the proposing write's too.
-  if (
-    item.type === "awaiting_confirmation"
-      ? !slot.confirmsOthers && !(await everConfirmsOthers(tx, slot.slot))
-      : !slot.confirmsOthers
-  )
-    return none;
+  // An undo that waits loads it too: whether it can be confirmed at all follows the row.
+  const undone =
+    item.type === "awaiting_confirmation" ? await undoneByItem(tx, item.id) : undefined;
+  const byPolicy =
+    slot.confirmsOthers ||
+    (item.type === "awaiting_confirmation" && (await everConfirmsOthers(tx, slot.slot)));
+  if (undone === undefined && !byPolicy) return none;
   const shape = tableShape(table);
   const isState = shape.kind === "state";
   const ctx: RowContext = {
@@ -1396,10 +1418,20 @@ export async function usersOnlyDecisions(
     shape,
     granularity: table.time.type === "state" ? table.time.granularity : "date",
   };
-  const work = await loadRow(tx, ctx, "id");
+  let work: RowWork;
+  try {
+    work = await loadRow(tx, ctx, "id");
+  } catch (e) {
+    // The policy asks nothing of this row: one that cannot be judged now does not take the item's
+    // details with it. `confirm` is refused on it as before.
+    if (!byPolicy && (e instanceof WriteError || e instanceof JudgeError)) return none;
+    throw e;
+  }
   const tail = ((await readTail(tx))?.seq ?? 0) as OpNumber;
   const tracked = work.items.find((x) => x.item === item.id);
   if (item.type === "awaiting_confirmation") {
+    if (undone !== undefined && undoesFirstCreation(work.state, undone as OpNumber))
+      return { ...none, refused: [{ decision: "confirm", reason: "first_creation" }] };
     return tracked !== undefined &&
       (await confirmIsUsersOnly(tx, work.state, tracked, tail, slot.confirmsOthers))
       ? { only: ["confirm"], notCaller: [] }

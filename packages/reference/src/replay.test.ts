@@ -307,6 +307,34 @@ it("undoing the write that counts as the first creation is rejected: revoke inst
   expect(ev.reverts).toEqual([{ op: 40, event: 41, status: "rejected", record: [] }]);
 });
 
+it("confirming an undo that waited is rejected where its target is the first creation by then", () => {
+  // The undo of #21 takes #31 back too, so it waits. With #11 deleted, #21 is the first creation.
+  const write = (op: number, value: string, source: string): Op => ({
+    kind: "write",
+    op,
+    event: op + 1,
+    fields: { f2: { value, sources: [source], explicit: true } },
+  });
+  const ops: Op[] = [
+    write(10, "1", "S1"),
+    write(20, "2", "S2"),
+    write(30, "3", "S3"),
+    { kind: "undo", op: 40, event: 41, target: 20, includeLater: true },
+  ];
+  const confirm: Op = { kind: "confirm", op: 60, event: 61, target: 41 };
+  const after = evaluateLog(EVENT, [
+    ...ops,
+    { kind: "deletion", op: 50, id: "pi_x", sources: ["S1"] },
+    { kind: "execute", op: 55, id: "pi_x" },
+    confirm,
+  ]);
+  expect(after.final.created).toBe(21);
+  expect(after.steps.at(-1)).toMatchObject({ refused: true, rejected: "first_creation" });
+  // With #11 there, it is carried out.
+  const before = evaluateLog(EVENT, [...ops, confirm]);
+  expect(before.steps.at(-1)?.refused).not.toBe(true);
+});
+
 describe("an undo on a revoked row of an event table", () => {
   // 04-write-and-read «Undoing a write (undo)»: an undo passes the checks on the current state; the
   // row still revoked once the undo is written is `revoked`. Undoing the revoke itself, or taking
