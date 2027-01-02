@@ -1168,6 +1168,9 @@ export async function readDeletion(
     const addedSince = new Set<string>(
       was === undefined ? [] : table.fields.flatMap((f) => (before.has(f.id) ? [] : [f.id])),
     );
+    // Nor one a `values.resettled` lists: it opened the field's cells again, an empty one too.
+    if (addedSince.size > 0)
+      for (const f of await resettledFields(tx, tableId, rowId, ev.seq)) addedSince.delete(f);
     const read = await cellsOf(tx, table, rowId);
     const { openCells, count } = read;
     const openValues =
@@ -3132,6 +3135,28 @@ const sameRows = (
 ) =>
   "rows" in r &&
   canonicalize(given as unknown as JsonValue) === canonicalize(r.rows as unknown as JsonValue);
+
+/** The fields of a row the `values.resettled` before `seq` list. */
+async function resettledFields(
+  tx: ReadTx,
+  table: string,
+  rowId: string,
+  seq: Seq,
+): Promise<Set<string>> {
+  const r = await tx.query<{ body: string }>(
+    `SELECT c.body FROM log_events e JOIN log_content c ON c.seq = e.seq
+     WHERE e.type = 'values.resettled' AND e.seq < $1 AND c.path LIKE 'rows/%' AND c.body IS NOT NULL`,
+    [seq],
+  );
+  return new Set(
+    r.rows.flatMap((x) => {
+      const b = JSON.parse(x.body) as Obj;
+      return b["table"] === table && (b["row"] ?? b["entity"]) === rowId
+        ? (b["fields"] as readonly string[])
+        : [];
+    }),
+  );
+}
 
 /** `present` with every backfill address of `paths` (a cleared block's as `null`). */
 function withBackfillAddresses(present: Obj, paths: readonly string[]): Obj {
