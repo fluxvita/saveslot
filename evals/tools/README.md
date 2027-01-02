@@ -41,7 +41,7 @@ node --conditions=source evals/tools/host-claude-code.ts evals/5e.yaml $R/5e-con
   --config control --claude-config-dir $C
 ```
 
-Options: `--model <model>` (default `claude-opus-5-5`; what the host reports is recorded too), `--today YYYY-MM-DD` (run as on that day: only to check a date shift, the host still goes by the machine's date), `--step-timeout <minutes>` (default 15), `--claude <program>`, `--with-artifact` (adds `saveslot.artifact` to the connection of every agent step, so the host is also given the six Artifact tools; the connections only seed and script steps use stay as the variant gives them; 10-evals §17.6). `fixture.ts` takes `--with-artifact` too, and `run.json` says whether it was given (`with_artifact`).
+Options: `--model <model>` (default `claude-opus-5-5`; what the host reports is recorded too), `--today YYYY-MM-DD` (the day to run as; the host goes by the machine's date, so a run with a host refuses any day but the machine's date in the variant's time zone, and only `--dry-run` takes another day, to check a date shift), `--step-timeout <minutes>` (default 15), `--claude <program>`, `--with-artifact` (adds `saveslot.artifact` to the connection of every agent step, so the host is also given the six Artifact tools; the connections only seed and script steps use stay as the variant gives them; 10-evals §17.6). `fixture.ts` takes `--with-artifact` too, and `run.json` says whether it was given (`with_artifact`).
 
 Each run directory must not exist yet: every run starts from a new one. Repeat a variant (10-evals §2.3 asks for 10 runs per host) by giving each run its own directory (`5e-main-1` … `5e-main-10`).
 

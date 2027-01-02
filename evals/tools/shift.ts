@@ -84,6 +84,16 @@ export function todayIn(timezone: string, now: Date = new Date()): string {
   }).format(now);
 }
 
+/**
+ * Why a host that goes by the machine's date cannot run as `today`, or undefined when it can: the
+ * system prompt's "today" must be the machine's date in the variant's time zone (10-evals §2.1),
+ * so a run is moved onto that day and no other.
+ */
+export function todayRefusal(today: string, machine: string, timezone: string): string | undefined {
+  if (today === machine) return undefined;
+  return `--today ${today} is not the machine's date in ${timezone} (${machine}): the host goes by the machine's date, and the system prompt's "today" must agree with it (10-evals §2.1). Leave --today out, or give it with --dry-run to check a shift`;
+}
+
 export const monthIndex = (n: number) => {
   const p = parts(n);
   return p.y * 12 + p.m - 1;
