@@ -14,7 +14,8 @@
 
 import type { CompiledBaseTable, Seq, TableId } from "@fluxvita/saveslot-contract-core";
 import { deletionMetadata, PREMISE_TIME, rowsTouched } from "../apply/deletion-version.ts";
-import { type PremiseScope, premiseDelta, stateAt } from "../delta/index.ts";
+import { slotVersions } from "../apply/shapes.ts";
+import { type PremiseScope, premiseDelta, stateAt, type TargetState } from "../delta/index.ts";
 import type { NewEvent } from "../log/index.ts";
 import { decodeColumns } from "../request/index.ts";
 import { inErasedStretch } from "../store/erased.ts";
@@ -23,13 +24,39 @@ import { restoreAt, restoreHistory, seenOfVer } from "../store/restore-point.ts"
 import { comparable, holds, meets } from "./comparable-premise.ts";
 import { fieldDropped, inForce, type StoredDecl, scopeOf } from "./detect-premises.ts";
 import { stretchesOf } from "./erased-versions.ts";
+import { replayedReader, targetStateOf } from "./replayed-state.ts";
 import { seenThroughSwitches } from "./seen-state.ts";
+
+class NotReplayed extends Error {}
+
+/** Whether operation `op` is a write on the target: a deletion or a resettlement is none. */
+export async function writesOn(tx: ReadTx, id: string, op: number): Promise<boolean> {
+  const r = await tx.query(
+    "SELECT 1 FROM log_events WHERE op = $1 AND type = 'write.base' AND target_row = $2 LIMIT 1",
+    [op, id],
+  );
+  return r.rows.length > 0;
+}
 
 type Ref = { readonly op: number; readonly i: number; readonly j: number };
 
 /**
- * Whether the mark's `since`, a write, changes nothing on the scope any more: nothing of it is in
- * effect there, or only as a corroboration of the value it found. A mark since a deletion, or since a resettlement, which write no contribution, is not one of these.
+ * Whether operation `since` leaves the scope as it was: `after` gives the target after an operation,
+ * the deletions that count left out (`replayedReader`'s `upTo`).
+ */
+export async function repeats(
+  since: number,
+  scope: PremiseScope,
+  after: (op: number) => Promise<TargetState>,
+): Promise<boolean> {
+  return premiseDelta(await after(since - 1), await after(since), scope).length === 0;
+}
+
+/**
+ * Whether the mark's `since`, a write, has nothing in effect on the scope any more, or only as a
+ * corroboration of the value it found. One that has may still change nothing there (`repeats`): a
+ * write that took effect keeps its whole interval, the days it only repeats included. A mark since a
+ * deletion, or since a resettlement, which write no contribution, is not one of these.
  */
 export async function sinceGone(
   tx: ReadTx,
@@ -114,6 +141,26 @@ export async function premisesOfConfirmation(
     const stretches = await stretchesOf(tx, t.id, id);
     const before = await read(seq - 1);
     const after = await read(seq);
+    let reader: ReturnType<typeof replayedReader> | undefined;
+    /** Whether the write at `since` changes nothing on the scope any more, this deletion counting. */
+    const changesNothing = async (since: number, scope: PremiseScope): Promise<boolean> => {
+      if (await sinceGone(tx, id, since, scope)) return true;
+      if (!(await writesOn(tx, id, since))) return false;
+      reader ??= slotVersions(tx, slot).then((versions) =>
+        replayedReader(tx, slot, t, id, versions, restores),
+      );
+      const replayed = await reader;
+      // A row this version does not replay: the mark stays with the write, which has a value there.
+      const after = async (op: number) => {
+        const state = await replayed(seq, new Set(), op);
+        if (state === undefined) throw new NotReplayed();
+        return targetStateOf(state);
+      };
+      return repeats(since, scope, after).catch((e: unknown) => {
+        if (e instanceof NotReplayed) return false;
+        throw e;
+      });
+    };
     const changed: (Ref & { readonly reason: string })[] = [];
     const matched: Ref[] = [];
     const repointed: Ref[] = [];
@@ -136,7 +183,7 @@ export async function premisesOfConfirmation(
       if (d.state === "current") {
         if (widened ? !(await asSeen()) : moved) changed.push({ ...ref, reason: "deleted" });
       } else if (await asSeen()) matched.push(ref);
-      else if (moved || (d.since !== null && (await sinceGone(tx, id, d.since, scope))))
+      else if (moved || (d.since !== null && (await changesNothing(d.since, scope))))
         repointed.push(ref);
     }
     if (changed.length + matched.length + repointed.length === 0) continue;

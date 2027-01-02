@@ -56,6 +56,7 @@ export const OWN_ERROR_CLASSES: ReadonlySet<string> = new Set([
   "MigrationFailed",
   "NeedsTrial",
   "NothingKept",
+  "NotReplayed",
   "OpsContextError",
   "PasswordChecksBusy",
   "PgliteStoreError",

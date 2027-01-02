@@ -1245,12 +1245,11 @@ it(
   T,
 );
 
-const wrote = (word: string | null, span: readonly [number, number] = [0, END]): Step => ({
-  do: "write",
-  word,
-  span,
-  points: false,
-});
+const wrote = (
+  word: string | null,
+  span: readonly [number, number] = [0, END],
+  points = false,
+): Step => ({ do: "write", word, span, points });
 const declares = (back: number, span: readonly [number, number] = [2, 3], also?: string): Step => ({
   do: "declare",
   span,
@@ -1592,5 +1591,37 @@ it(
       { do: "declare", span: [1, 2], given: true, back: 1 },
       ...[deletes(55), deletes(60)],
     ]).then((marks) => expect(marks.at(-1)).toMatchObject({ state: "current" })),
+  T,
+);
+
+// With the deletion in between, the write a mark is since may only say again what is there on the
+// declaration's days, whatever it changes on others: then the mark is since the deletion
+// (02-integrity-and-records «Re-pointing»). Each also cancelled: as it was.
+it.each<readonly [string, "deletion" | "write", Step, readonly [number, number]]>([
+  ["says it again on all its days, pointed at", "deletion", wrote("a", [2, 4], true), [2, 3]],
+  ["on all its days, and not pointed at", "deletion", wrote("a", [2, 4]), [2, 3]],
+  [
+    "on the days declared, and changes others, pointed at",
+    "deletion",
+    wrote("a", [0, 5], true),
+    [2, 3],
+  ],
+  ["on the days declared, and changes others", "deletion", wrote("a"), [2, 3]],
+  ["on some of the days declared, and changes one", "write", wrote("a"), [2, 5]],
+  ["changes the days declared", "write", wrote("b"), [2, 3]],
+])(
+  "the write a mark is since, after a deletion: %s: since the %s",
+  async (_, since, third, span) => {
+    did.refused = 0;
+    const steps = [wrote("a", [2, 4]), wrote("c"), declares(0, span), third];
+    const was = (await run(true, steps)).at(-1);
+    expect(was).toMatchObject({ state: "changed" });
+    expect(was?.reason).not.toBe("deleted");
+    const after = (await run(true, [...steps, deletes(1)])).at(-1);
+    if (since === "write") expect(after).toEqual(was);
+    else expect(after).toMatchObject({ state: "changed", reason: "deleted" });
+    expect((await run(true, [...steps, deletes(1), cancels(0)])).at(-1)).toEqual(was);
+    expect(did.refused).toBe(0);
+  },
   T,
 );
