@@ -14,6 +14,7 @@ import {
   applyEvents,
   eventsOf,
   importIntoStaging,
+  logVerify,
   pending,
   repairValues,
   resolve,
@@ -31,14 +32,17 @@ import {
   drop,
   end,
   entity,
+  goOn,
   HOW,
   type Kind,
   now,
+  nowSeen,
   type Op,
   rows,
   s,
   same,
   say,
+  seenNow,
   start,
   T,
   TENANT,
@@ -68,6 +72,7 @@ const load = async (x: Any) => {
     now: now(),
   } as never);
 };
+const madeOptional = (kind: Kind) => defined(kind);
 /** The rows of the one table, each whole. */
 const table = async () => {
   const [c] = await rows(
@@ -78,7 +83,11 @@ const table = async () => {
     (await rows(`SELECT to_jsonb(x)::text AS r FROM "${name}" x`)).map((x) => x.r).sort(),
   );
 };
-const madeOptional = async (kind: Kind) => {
+/** The table with `amount` as `o` says, and `more` where it has it; optional, in g, without `more`. */
+const defined = async (
+  kind: Kind,
+  o: { readonly required?: true; readonly unit?: string; readonly more?: true } = {},
+) => {
   const [slot] = await rows("SELECT current_sv FROM slots");
   const d: Any = await schemaDraft(s.store, ctx(), {
     document: {
@@ -96,10 +105,12 @@ const madeOptional = async (kind: Kind) => {
               type: "quantity",
               scale: 3,
               rounding: "half_up",
-              unit: "g",
+              unit: o.unit ?? "g",
               description: "amount",
+              ...(o.required ? { required: true } : {}),
             },
             text("note"),
+            ...(o.more ? [text("more")] : []),
           ],
         },
       ],
@@ -139,6 +150,255 @@ describe("wrong values 0.6.0 left, put right", () => {
     },
     T,
   );
+
+  // The change of definition settles no row (05-time «Intervals without a value»): a value that
+  // shows only once the row is settled again is not wrong before.
+  it.each(Object.keys(OLD).filter((name) => name.endsWith("required")))(
+    "%s: put right, the write of the field carried out, then made optional: nothing is wrong",
+    async (name) => {
+      await load(OLD[name]);
+      const { confirm } = await repairValues(s.store, ctx());
+      await repairValues(s.store, ctx(), { confirm: confirm as string });
+      const { id } = await drop("said one");
+      await end("executed", id);
+      const found = async () => ((await logVerify(s.store, ctx())) as Any).values;
+      expect(await found()).toEqual({ wrong: [], wrong_total: 0 });
+      const before = await table();
+      await madeOptional(name.split(" ")[0] as Kind);
+      expect(await table()).toBe(before);
+      expect(await found()).toEqual({ wrong: [], wrong_total: 0 });
+      expect(await repairValues(s.store, ctx())).toEqual({ wrong: [] });
+      await same();
+    },
+    T,
+  );
+
+  // The entity has `amount` and `note` from 2026-03-25; before it, `note` alone: what 2026-01-01 on
+  // shows is by the later definition only. On the stretch it has by both, a wrong value is told as
+  // ever. Put right, the row is settled whole, and the other stretch shows.
+  describe("a value wrong beside what only the later definition gives", () => {
+    /** `over`: the note from 2026-01-01 is one from there on, not one up to 2026-02-01. */
+    const beside = async (o: { readonly over?: true; readonly more?: true } = {}) => {
+      await load(OLD["state 2026-03-25 required"]);
+      const { confirm } = await repairValues(s.store, ctx());
+      await repairValues(s.store, ctx(), { confirm: confirm as string });
+      if (o.more) await defined("state", { required: true, more: true });
+      await goOn();
+      const settled = async (words: string, op: Op) => {
+        await say(words, op);
+        for (const { id } of await rows("SELECT id FROM pending_items WHERE state = 'open'")) {
+          const item: Any = await pending(s.store, ctx(), { id } as never);
+          const { item_ver } = item;
+          await resolve(s.store, ctx(), { id, item_ver, decision: "confirm" } as never);
+        }
+        nowSeen(await seenNow());
+      };
+      await settled("said before", {
+        valid_from: "2026-01-01",
+        valid_to: "2026-03-25",
+        set: { amount: { value: "7", unit: "g" } },
+      });
+      await settled("said beside", {
+        valid_from: "2026-01-01",
+        valid_to: o.over ? "open" : "2026-02-01",
+        set: { note: "n0" },
+      });
+      if (o.more) await settled("said more", { valid_from: "2026-03-25", set: { more: "m1" } });
+      const [one] = await rows(
+        "SELECT e.op FROM log_content c JOIN log_events e ON e.seq = c.seq WHERE c.path = 'text' AND c.body LIKE '%said before%'",
+      );
+      await settled("undone", {
+        intent: undefined,
+        ver: undefined,
+        revert: { undo: Number(one.op) },
+      });
+    };
+    const found = async () =>
+      ((await logVerify(s.store, ctx())) as Any).values.wrong.map((x: Any) => x.fields);
+    const named = async (field: string) => {
+      const [c] = await rows(
+        "SELECT body FROM log_content WHERE path = 'compiled' ORDER BY seq DESC LIMIT 1",
+      );
+      const [t] = JSON.parse(c.body).tables;
+      const { id } = t.fields.find((f: Any) => f.name === field);
+      return { table: t.physical.table as string, id: id as string, column: `f_${id}` };
+    };
+    /** `field` reads `is` where it read `was`, by hand: in the row, in its open cells, or in both. */
+    const damaged = async (where: "row" | "cells" | "both", field: string, was: string) => {
+      const { table: name, column } = await named(field);
+      const set = `SET ${column} = 'other' WHERE ${column} = $1`;
+      await s.store.write(async (tx) => {
+        if (where !== "cells") await tx.query(`UPDATE "${name}" ${set}`, [was]);
+        if (where !== "row")
+          await tx.query(`UPDATE "${name}__ver" ${set} AND rec_to IS NULL`, [was]);
+      });
+      // What is put right keeps what was done by hand in the history, and no log has it.
+      return () =>
+        s.store.write((tx) =>
+          tx.query(`UPDATE "${name}__ver" SET ${column} = $1 WHERE ${column} = 'other'`, [was]),
+        );
+    };
+    /** Puts right what is listed; the fields the event lists. */
+    const putRight = async () => {
+      const list = await repairValues(s.store, ctx());
+      await repairValues(s.store, ctx(), { confirm: list.confirm as string });
+      expect(await found()).toEqual([]);
+      const [e] = await rows(
+        `SELECT c.body FROM log_content c JOIN log_events e ON e.seq = c.seq
+         WHERE e.type = 'values.resettled' AND c.path = 'rows/0' ORDER BY c.seq DESC LIMIT 1`,
+      );
+      return { wrong: list.wrong, listed: JSON.parse(e.body).fields as string[] };
+    };
+    const EARLIER = {
+      field: "note",
+      valid: { from: "2026-01-01", to: "2026-02-01" },
+      before: null,
+      after: "n0",
+    };
+
+    it.each(["row", "both"] as const)(
+      "is found and put right: %s",
+      async (where) => {
+        await beside();
+        await madeOptional("state");
+        expect(await found()).toEqual([]);
+        const undamaged = await damaged(where, "note", "n2");
+        expect(await found()).toEqual([["note"]]);
+        const { wrong } = await putRight();
+        expect(wrong[0]?.values).toEqual([
+          EARLIER,
+          { field: "note", valid: { from: "2026-03-25", to: null }, before: "other", after: "n2" },
+        ]);
+        await undamaged();
+        await same();
+      },
+      T,
+    );
+
+    it(
+      "is found where the row lacks a stretch its cells have",
+      async () => {
+        await beside();
+        await madeOptional("state");
+        const { table: name } = await named("note");
+        await s.store.write((tx) =>
+          tx.query(`DELETE FROM "${name}" WHERE valid_from = '2026-03-25'`),
+        );
+        expect(await found()).toEqual([["amount", "note"]]);
+        // Taken out by hand, the stretch is still in the count of the rows: no replay to compare.
+        await putRight();
+      },
+      T,
+    );
+
+    it(
+      "is found on the stretch itself, where the row has a value no cell gives",
+      async () => {
+        await beside();
+        await madeOptional("state");
+        const { table: name, column } = await named("note");
+        const other = JSON.stringify({
+          valid_from: "2026-01-01",
+          valid_to: "2026-02-01",
+          [column]: "other",
+        });
+        await s.store.write((tx) =>
+          tx.query(
+            `INSERT INTO "${name}" SELECT (jsonb_populate_record(NULL::"${name}", to_jsonb(x) || $1::jsonb)).*
+             FROM "${name}" x WHERE valid_from = '2026-03-25'`,
+            [other],
+          ),
+        );
+        // The amount too, copied with the row.
+        expect(await found()).toEqual([["amount", "note"]]);
+        await putRight();
+      },
+      T,
+    );
+
+    // The row reads right and its cell does not, and the cell's stretch begins elsewhere by the
+    // later definition: it is compared where both have it. A rebuild stops on such a cell.
+    it(
+      "is found where only the cell has it, and a rebuild goes through once it is put right",
+      async () => {
+        await beside({ over: true });
+        const undamaged = await damaged("cells", "note", "n0");
+        expect(await found()).toEqual([["note"]]);
+        await madeOptional("state");
+        expect(await found()).toEqual([["note"]]);
+        const version = async () => (await rows("SELECT current_sv AS sv FROM slots"))[0]?.sv;
+        const before = await version();
+        await defined("state", { unit: "kg" });
+        expect(await version()).toEqual(before);
+        expect(await found()).toEqual([["note"]]);
+        await putRight();
+        await undamaged();
+        // Another unit: the same draft again is taken for the one that failed.
+        await defined("state", { unit: "mg" });
+        expect(await version()).not.toEqual(before);
+        expect(await found()).toEqual([]);
+        await same();
+      },
+      T,
+    );
+
+    it(
+      "is named with every field that is wrong, and the event lists one that only shows later too",
+      async () => {
+        await beside({ over: true, more: true });
+        await defined("state", { more: true });
+        expect(await found()).toEqual([]);
+        const first = await damaged("both", "more", "m1");
+        expect(await found()).toEqual([["more"]]);
+        const { listed } = await putRight();
+        // The amount too: what its cell there says, no value, is no longer why the entity has none.
+        const all = await Promise.all(["amount", "note", "more"].map(named));
+        expect(listed).toEqual(all.map((x) => x.id).sort());
+        await first();
+        await same();
+      },
+      T,
+    );
+
+    it(
+      "is named with every field that is wrong, one of them in its cell alone",
+      async () => {
+        await beside({ over: true, more: true });
+        await defined("state", { more: true });
+        const first = await damaged("both", "more", "m1");
+        const second = await damaged("cells", "note", "n0");
+        expect(await found()).toEqual([["note", "more"]]);
+        await putRight();
+        await first();
+        await second();
+        await same();
+      },
+      T,
+    );
+
+    // Settled by the later definition, the row shows the stretch: gone again, it is missing.
+    it(
+      "the stretch itself is missed once the row was settled by the later definition",
+      async () => {
+        await beside();
+        await madeOptional("state");
+        await say("said later", { valid_from: "2027-01-01", set: { note: "n9" } });
+        expect(await found()).toEqual([]);
+        const { table: name } = await named("note");
+        await s.store.write(async (tx) => {
+          await tx.query(`DELETE FROM "${name}" WHERE valid_from = '2026-01-01'`);
+          await tx.query(
+            `DELETE FROM "${name}__ver" WHERE valid_from = '2026-01-01' AND rec_to IS NULL`,
+          );
+        });
+        // The amount by its cell, which says that it is empty there.
+        expect(await found()).toEqual([["amount", "note"]]);
+        const { wrong } = await putRight();
+        expect(wrong[0]?.values).toEqual([EARLIER]);
+      },
+      T,
+    );
+  });
 
   it.each(Object.keys(EXPORTED))(
     "exported by a version that could not import it, %s: imports, and reads the same",
