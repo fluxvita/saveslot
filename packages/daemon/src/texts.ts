@@ -747,14 +747,16 @@ export const TEXTS = {
     ) =>
       [
         `Content deletions of earlier versions left in tenant ${tenant}: ${left.length}`,
-        ...(["group_key", "decision"] as const).flatMap((kind) => {
+        ...(["group_key", "decision", "summary"] as const).flatMap((kind) => {
           const of = left.filter((b) => b.kind === kind);
           return of.length === 0
             ? []
             : [
                 kind === "group_key"
                   ? "  group keys of derived tables, the deleted text itself:"
-                  : "  hashes of decisions, from which something short can be found by trying:",
+                  : kind === "decision"
+                    ? "  hashes of decisions, from which something short can be found by trying:"
+                    : "  hashes of cancelled deletions, from which something short can be found by trying:",
                 ...of.map((b) => `    #${b.seq} ${b.path}`),
               ];
         }),

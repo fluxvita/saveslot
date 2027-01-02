@@ -10,11 +10,13 @@ import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
 import {
   appendImportEvent,
+  cancelDeletion,
   confirmDeletion,
   createOpsContext,
   executeDeletion,
   importIntoStaging,
   logVerify,
+  pending,
   previewDeletion,
   query,
   type ReadTx,
@@ -441,6 +443,101 @@ describe("a backup from before the clearing", () => {
       await load("overlap");
       expect((await restore()).leftBlocks).toBe((LEFT["overlap"] as string[]).length);
       expect(await listed()).toEqual(LEFT["overlap"]);
+    },
+    T,
+  );
+});
+
+describe("the hash of a cancelled deletion", () => {
+  /** The sentence `said`, by its source. */
+  const source = async (said: string): Promise<string> =>
+    (
+      await rows(
+        "SELECT s.source_id AS id FROM sources s JOIN log_content c ON c.seq = s.seq WHERE c.path = 'text' AND c.body LIKE $1",
+        [`%said ${said}%`],
+      )
+    )[0].id;
+  const confirm = async (said: string): Promise<string> => {
+    const { binding } = await previewDeletion(s.store, { sources: [await source(said)] } as never);
+    const r: Any = await confirmDeletion(s.store, anchor, ctx(), {
+      binding,
+      handle: `dc_${said}`,
+    } as never);
+    return r.deletion.id;
+  };
+  const clear = async () => {
+    const { confirm: c } = await repair({ left: true });
+    return repair({ left: true, confirm: c as string });
+  };
+  const kept = async () => {
+    const r = await logVerify(s.store, ctx());
+    if (r.left_blocks === undefined || "failed" in r.left_blocks) throw new Error("not worked out");
+    return r.left_blocks.kept;
+  };
+  const replays = async () => {
+    await scratch.reset();
+    expect((await reconcileLog({ live: s.store, scratch: scratch.store })).mismatches).toEqual([]);
+  };
+
+  it(
+    "cleared: a pending deletion on its row can be cancelled as before, and the row deleted from",
+    async () => {
+      await load("cancelled");
+      await reconcileAnchor();
+      const id = await confirm("three");
+      const shown = async () => (await pending(s.store, ctx(), { id } as never)) as Any;
+      const { age_days: _, ...before } = await shown();
+      expect(await listed()).toEqual(LEFT["cancelled"]);
+      await clear();
+      expect(await listed()).toEqual([]);
+      const { age_days: __, ...after } = await shown();
+      expect(after).toEqual(before);
+      expect(JSON.stringify(after)).not.toContain("uncancellable");
+      await cancelDeletion(s.store, anchor, ctx(), { id, request: { content: "cancel" } } as never);
+      const again = await confirm("one");
+      await executeDeletion(s.store, anchor, { tenant: TENANT, id: again, now: now() } as never);
+      // This version's own cancelled deletion is not listed.
+      expect(await listed()).toEqual([]);
+      expect(await kept()).toBeUndefined();
+      await replays();
+    },
+    T,
+  );
+
+  it(
+    "kept where it had opened an item on a row nothing was deleted from; cleared once something was",
+    async () => {
+      await load("item-opened");
+      await reconcileAnchor();
+      expect(await listed()).toEqual([]);
+      const [at, ...more] = (await kept()) ?? [];
+      expect(more).toEqual([]);
+      expect(at).toMatchObject({ path: "summary", why: "row_deletable" });
+      expect(await repair({ left: true })).toEqual({ wrong: [] });
+      const id = await confirm("four");
+      // Pending is not carried out: still kept.
+      expect(await kept()).toEqual([at]);
+      await executeDeletion(s.store, anchor, { tenant: TENANT, id, now: now() } as never);
+      expect(await kept()).toBeUndefined();
+      expect(await listed()).toEqual([`${at?.seq} summary`]);
+      await clear();
+      expect(await listed()).toEqual([]);
+      await replays();
+      // A backup of before all that: the row is deleted from first, then the hash is cleared again.
+      for (let i = 0; i < 2; i++) {
+        await s.reset();
+        await load("item-opened");
+        const r = await restoreTenant({
+          store: s.store,
+          anchor,
+          tenant: TENANT as never,
+          now: now() as never,
+        });
+        expect(r.leftBlocks).toBe(0);
+        expect(await listed()).toEqual([]);
+        expect(await kept()).toBeUndefined();
+        await replays();
+      }
     },
     T,
   );

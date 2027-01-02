@@ -102,7 +102,14 @@ export interface LogVerifyResult {
         readonly left: readonly {
           readonly seq: Seq;
           readonly path: string;
-          readonly kind: "group_key" | "decision";
+          readonly kind: "group_key" | "decision" | "summary";
+          readonly deletion: string;
+        }[];
+        /** Those not to be cleared, and why (../delete/left-summaries.ts); not given when there are none. */
+        readonly kept?: readonly {
+          readonly seq: Seq;
+          readonly path: string;
+          readonly why: "row_deletable" | "untold";
           readonly deletion: string;
         }[];
       };

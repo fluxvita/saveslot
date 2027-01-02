@@ -2764,10 +2764,14 @@ interface LogVerifyResult {
         untold: Array<{ seq: number; path: string; copy: "carried" | "results" | "restated" | "entries" }>;
       };
   /** Blocks that deletions carried out by earlier versions had to clear and did not (03-deletion "Clearing what earlier versions left"). Not problems of the log, but the content is still in it and goes into exports and backups; values.repair (8.12) clears them.
-   *  kind: group_key, the group key of a derived table, the text itself; decision, the confirmation of a decided item, a hash, from which something short can be found by trying. deletion: the one that left it. Positions only, never content. In server mode, per tenant. */
+   *  kind: group_key, the group key of a derived table, the text itself; decision, the confirmation of a decided item, and summary, that of a cancelled deletion, are hashes, from which something short can be found by trying. deletion: the one that left it; of a summary, the first one carried out after it. Positions only, never content. In server mode, per tenant.
+   *  kept: the summaries not cleared, not given when there are none. why: row_deletable, once it is cleared nothing could be deleted any more from a row it opened an item on; values.repair clears it once a deletion was carried out on that row; untold, it cannot be told whether it covers deleted content; if it does, something short can be found from it by trying, and it still goes into exports and backups; it is never cleared, as clearing a wrong one cannot be undone. */
   left_blocks?:         // given from 0.7.4; earlier services do not have it
     | { failed: true }    // could not be worked out; the rest of the result stands
-    | { left: Array<{ seq: number; path: string; kind: "group_key" | "decision"; deletion: ItemId }> };
+    | {
+        left: Array<{ seq: number; path: string; kind: "group_key" | "decision" | "summary"; deletion: ItemId }>;
+        kept?: Array<{ seq: number; path: string; why: "row_deletable" | "untold"; deletion: ItemId }>;
+      };
   /** Values that read as something other than what the log gives, left by an older version; not a problem of the log. IDs and names only, never a value. values.repair (8.12) shows the values and puts them right.
    *  Base rows: those a cancelled deletion touched whose table a schema switch rebuilt while that deletion was pending. Derived groups: those of every stored derived table, against its rule on the current base data; a group worked out from a wrong base row agrees with it and is not listed. */
   values?:              // given from 0.7.0; earlier services do not have it
@@ -3134,7 +3138,7 @@ interface ValuesRepairResult {
     rule_of?: TableName;        // rule_failed: the derived table whose rule fails on the data with this put right
   }>;
   unchecked?: Array<{ slot: SlotName; table: TableName; reason?: "took_too_long" }>;   // the stored derived tables whose own values could not be checked, their rule failing on the data, and not because of a row put right here; took_too_long: what they come to with the rows right took too long to work out, and is worked out when they are put right
-  left?: Array<{ slot: SlotName; seq: Seq; path: string; kind: "group_key" | "decision"; deletion: ItemId }>;   // the blocks deletions of earlier versions left, as left_blocks of log.verify; given only when asked for with left, and when there are any
+  left?: Array<{ slot: SlotName; seq: Seq; path: string; kind: "group_key" | "decision" | "summary"; deletion: ItemId }>;   // the blocks deletions of earlier versions left, as left_blocks of log.verify; given only when asked for with left, and when there are any
   confirm?: string;             // without confirm, when there is something to put right or to clear
   repaired?: Array<{ slot: SlotName; op: Seq }>;            // with confirm: the operation of each slot
   cleared?: Array<{ slot: SlotName; deletion: ItemId; op: Seq }>;   // with confirm, when blocks left were cleared: for which deletion, and the operation that carried it out

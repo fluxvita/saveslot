@@ -49,6 +49,7 @@ import {
 import { deletionVersion, rowsTouched } from "../apply/deletion-version.ts";
 import { applyEvents, eventsOf } from "../apply/index.ts";
 import { lastTable, type NamedTable, slotVersions, tableNaming } from "../apply/shapes.ts";
+import { affectedHash, recordedHash } from "../delete/affected-set.ts";
 import { encodeDeletion } from "../delete/index.ts";
 import type { DerivedWrite } from "../derive/index.ts";
 import type { NewEvent } from "../log/build.ts";
@@ -95,13 +96,11 @@ import { sourceIdsOf } from "./deleted-sources.ts";
 import { derivedPositions, derivedReads, refreshDerivedAround } from "./deletion-derived.ts";
 import type { ItemEventsOut } from "./deletion-items.ts";
 import {
-  affectedHash,
   type DeletionPlan,
   type DeletionTarget,
   type PreviewRow,
   planDeletion,
   previewRows,
-  recordedHash,
   targetOf,
 } from "./deletion-plan.ts";
 import { type RegistryRefusal, registerIntent } from "./deletion-registry.ts";

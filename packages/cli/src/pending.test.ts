@@ -743,6 +743,29 @@ describe("verify (06 §4.8)", () => {
     ]);
     expect(verifyFound(both)).toBe(true);
   });
+  it("hashes of cancelled deletions: those to clear, and those kept with the reason; not problems", () => {
+    const left: LogVerifyResult = {
+      ...VERIFY,
+      left_blocks: {
+        left: [{ seq: 20, path: "summary", kind: "summary", deletion: "pi_1" }],
+        kept: [
+          { seq: 26, path: "summary", why: "row_deletable", deletion: "pi_2" },
+          { seq: 40, path: "summary", why: "untold", deletion: "pi_2" },
+        ],
+      },
+    };
+    expect(render(logVerified(left), terminal).split("\n").slice(2)).toEqual([
+      "  content deletions of earlier versions left: 1; it still goes into exports and backups; to clear it: saveslot verify --repair",
+      "    hashes of cancelled deletions, from which something short can be found by trying:",
+      "      #20 at 「summary」 (deletion 「pi_1」)",
+      "  hashes of cancelled deletions of earlier versions, not cleared: 1; from one, something short can be found by trying",
+      "    #26 at 「summary」: once it is cleared, nothing could be deleted any more from a row it opened an item on; once a deletion was carried out on that row, saveslot verify --repair clears it",
+      "  hashes of cancelled deletions of which it cannot be told whether they cover deleted content: 1; from one that does, something short can be found by trying, and it still goes into exports and backups; saveslot verify --repair does not clear them, as clearing a wrong one cannot be undone",
+      "    #40 at 「summary」",
+      "no problems found",
+    ]);
+    expect(verifyFound(left)).toBe(false);
+  });
   it("values that differ from what the log gives: by ID and name, not problems", () => {
     const wrong: LogVerifyResult = {
       ...VERIFY,
