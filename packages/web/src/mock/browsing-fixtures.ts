@@ -1711,6 +1711,27 @@ export function buildMockPrivacyDeletionPreview(
             },
           ],
           now_removes_others_total: 1,
+          now_shorter: [
+            {
+              from_seq: 93,
+              target: { table: "ledger.budgets", entity: padId("e", 3) as EntityId },
+              fields: { note: "team lunch", owner: "Alex" },
+              before: [{ valid_from: "2026-03-05", valid_to: null }],
+              after: [],
+              lost: [
+                {
+                  valid: {
+                    valid_from: "2026-03-05",
+                    valid_to: "2026-03-10",
+                    valid_to_inclusive: "2026-03-09",
+                  },
+                  reason: "no_required_value",
+                },
+                { valid: { valid_from: "2026-03-10", valid_to: null }, reason: "end_recomputed" },
+              ],
+            },
+          ],
+          now_shorter_total: 1,
           now_overridden: [
             {
               by: 95,

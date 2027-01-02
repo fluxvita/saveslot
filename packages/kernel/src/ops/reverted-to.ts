@@ -30,7 +30,7 @@ const keyOf = (x: { event: Seq; target: Item["target"]; k: number }): string =>
   `${contributionKey(x.event, x.target)}/${x.k}`;
 
 /** An item and those its value was written back from, the one that said it last. */
-function chain(byKey: ReadonlyMap<string, Item>, x: Item): Item[] {
+export function chain(byKey: ReadonlyMap<string, Item>, x: Item): Item[] {
   const out = [x];
   for (;;) {
     const from = out.at(-1)?.carried?.[0];
@@ -40,19 +40,25 @@ function chain(byKey: ReadonlyMap<string, Item>, x: Item): Item[] {
   }
 }
 
-const itemsOf = (s: RowState) => new Map(s.items.map((x) => [keyOf(refOf(x)), x]));
+/** Who said a value: the write `said`, or the switch whose constant it is, one an undo wrote back too. */
+export function fromOf(s: RowState, said: Item): RevertedTo["from"] {
+  const constant = s.constantOf(said);
+  return constant !== undefined ? { sv: constant.sv } : { seq: said.event };
+}
+
+export const itemsOf = (s: RowState) => new Map(s.items.map((x) => [keyOf(refOf(x)), x]));
 
 /** The pieces on which neither state changes. */
-const piecesOf = (before: RowState, after: RowState) =>
+export const piecesOf = (before: RowState, after: RowState) =>
   after.pieces([...before.items.map((x) => x.valid), ...after.items.map((x) => x.valid)]);
 
 const joins = (a: Interval, b: Interval): boolean => a.to !== null && a.to === b.from;
 
-const same = (a: unknown, b: unknown): boolean =>
+export const same = (a: unknown, b: unknown): boolean =>
   canonicalize(a as JsonValue) === canonicalize(b as JsonValue);
 
 /** The value a read gives of a field on a piece; undefined for none. */
-function shown(
+export function shown(
   s: RowState,
   f: FieldId,
   seg: Interval,
@@ -113,8 +119,7 @@ export function revertedTo(
         field: f,
         valid,
         value: now.value,
-        from:
-          said.schemaConst !== undefined ? { sv: said.schemaConst.sv } : { seq: said.event as Seq },
+        from: fromOf(after, said),
         reason:
           lay !== undefined && undos.has(lay.event)
             ? "revert_source_removed"

@@ -401,6 +401,13 @@ function valuesOf(state: RowState, f: FieldId): string {
   return JSON.stringify(out.map((x) => [canonical(x.valid), x.value]));
 }
 
+/** The fields with a value before that have none anywhere after. */
+export function clearedFields(before: RowState, after: RowState): FieldId[] {
+  const [vb, va] = [view(before).fields, view(after).fields];
+  const hasValue = (v: typeof vb, f: FieldId) => (v[f] ?? []).some((x) => x.value !== null);
+  return (Object.keys(vb) as FieldId[]).filter((f) => hasValue(vb, f) && !hasValue(va, f));
+}
+
 /**
  * The outcome of a listed row (09 §5.9 `outcome`), the first that holds: `deleted` (it existed
  * before, not after); `kept_fields_cleared` (a field with a value before has none anywhere after);
@@ -422,8 +429,7 @@ export function outcomeOf(
   if (r.goneAsStored) return "sources_changed";
   const va = view(after);
   const fields = [...new Set([...Object.keys(vb.fields), ...Object.keys(va.fields)])] as FieldId[];
-  const hasValue = (v: typeof vb, f: FieldId) => (v.fields[f] ?? []).some((x) => x.value !== null);
-  if (fields.some((f) => hasValue(vb, f) && !hasValue(va, f))) return "kept_fields_cleared";
+  if (clearedFields(before, after).length > 0) return "kept_fields_cleared";
   const valuesChanged =
     fields.some((f) => misread.has(f) || valuesOf(before, f) !== valuesOf(after, f)) ||
     JSON.stringify(vb.gaps) !== JSON.stringify(va.gaps);
