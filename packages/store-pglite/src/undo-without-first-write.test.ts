@@ -2,7 +2,7 @@
 // caller's own later write is taken back by `undo`, as on any row (04-write-and-read.md «Undoing a
 // write (`undo`)»): once the deletion is over, not while it is pending. Fictional values.
 
-import { query } from "@fluxvita/saveslot-kernel";
+import { pending, query, resolve } from "@fluxvita/saveslot-kernel";
 import { expect, it } from "vitest";
 import {
   AMOUNT,
@@ -74,7 +74,18 @@ it.each(CASES)(
       await end("cancelled", d.id);
       ver = (await at()).ver;
     }
-    expect((await back()).ops[0].undo.of).toBe(noted.seq);
+    const op = (await back()).ops[0];
+    expect(op.undo.of).toBe(noted.seq);
+    // With the first write there again, a state table has a change of the note for the undo to take
+    // away: high-impact, it waits for a person, as on a row nothing was ever deleted from.
+    const note = [op.fields.note].flat()[0];
+    const waits = kind === "state" && how === "pending";
+    expect(note.result).toBe(waits ? "awaiting" : "applied");
+    if (waits) {
+      expect((await at()).values).toMatchObject({ note: "tea" });
+      const { item_ver }: Any = await pending(s.store, ctx(), { id: note.item } as never);
+      await resolve(s.store, ctx(), { id: note.item, decision: "confirm", item_ver } as never);
+    }
     expect((await at()).values).toMatchObject({ amount: "3", owner: "ann", note: null });
     await same();
   },
