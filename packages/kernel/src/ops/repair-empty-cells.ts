@@ -9,6 +9,8 @@
 // deletion's or cancellation's own cells are found by the row's `deletion_versions`; looked for at
 // every opening by a plain read, and again under the write lock where there is one. No event is
 // written. A cell moved to a later write gives the row that write's version, as a replay does.
+// Not where the row had no other cell then: one whose every field was dropped has such a cell on
+// each field added since (../apply/deletion.ts, `onlyBlanks`), in a replay too.
 
 import type { CompiledSchema, Seq } from "@fluxvita/saveslot-contract-core";
 import { physicalTablesOf } from "../apply/apply.ts";
@@ -87,6 +89,14 @@ async function emptyCells(tx: ReadTx): Promise<EmptyCell[]> {
            AND NOT EXISTS (SELECT 1 FROM log_events e WHERE e.target_table = $1
              AND e.target_row = v.row_id AND e.type = 'write.base'
              AND e.seq > a.at AND e.op < v.rec_from)
+           AND EXISTS (SELECT 1 FROM "${t.name}__ver" o
+             WHERE o.row_id = v.row_id AND o.field_id <> 'existence' AND o.rec_from <= v.rec_from
+               AND (o.rec_to IS NULL OR o.rec_to > v.rec_from)
+               AND (o.src_event IS NOT NULL OR o.no_value IS TRUE OR o.revoked IS TRUE
+                 OR NOT EXISTS (SELECT 1 FROM unnest($2::text[], $3::bigint[]) AS b (field, at)
+                   WHERE b.field = o.field_id AND NOT EXISTS (SELECT 1 FROM log_events e
+                     WHERE e.target_table = $1 AND e.target_row = v.row_id
+                       AND e.type = 'write.base' AND e.seq > b.at AND e.op < v.rec_from))))
          ORDER BY v.row_id, v.field_id, v.rec_from`,
         [table, fields.map(([f]) => f), fields.map(([, at]) => at), t.retired ?? null] as never,
       );

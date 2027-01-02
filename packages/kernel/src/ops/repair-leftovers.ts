@@ -6,6 +6,7 @@ import { repairEmptyCells } from "./repair-empty-cells.ts";
 import { repairLastRead } from "./repair-last-read.ts";
 import { repairRetired } from "./repair-retired.ts";
 import { repairSources, type SourcesRepaired } from "./repair-sources.ts";
+import { repairUnheldRows } from "./repair-unheld-rows.ts";
 
 /**
  * After the deletion registry is reconciled and before the deletions that fell due are carried out.
@@ -14,7 +15,13 @@ import { repairSources, type SourcesRepaired } from "./repair-sources.ts";
 export async function repairLeftovers(store: TenantStore): Promise<SourcesRepaired> {
   const repaired: string[] = [];
   const failed: SourcesRepaired["failed"][number][] = [];
-  for (const repair of [repairSources, repairRetired, repairEmptyCells, repairLastRead]) {
+  for (const repair of [
+    repairSources,
+    repairRetired,
+    repairEmptyCells,
+    repairUnheldRows,
+    repairLastRead,
+  ]) {
     const r = await repair(store).catch(
       (error: unknown): SourcesRepaired => ({ repaired: [], failed: [{ id: "", error }] }),
     );

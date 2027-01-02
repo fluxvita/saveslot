@@ -86,11 +86,35 @@ export function deletionVerSql(physical: string, row: string, upTo?: string): st
  * A row's `ver` operation, as an aggregate over its cells, alias `v` of version table `physical`
  * filtered by `versionOps(...).where` (grouped by row where many rows are read, from
  * `eachRowsCells`): the latest version its cells give and its deletions give (`deletionVerSql`),
- * whichever is later. `row` is the row as an SQL expression the aggregate may name (`u.id` when
+ * whichever is later; with no cell giving one, what a switch's cells hold it at (`heldVerSql`).
+ * `row` is the row as an SQL expression the aggregate may name (`u.id` when
  * grouped by it, else the parameter the query is filtered by).
  */
 export function rowVer(v: string, physical: string, row: string, upTo?: string): string {
-  return `GREATEST(max(${versionOps(v, physical, upTo).op}), ${deletionVerSql(physical, row, upTo)})`;
+  return `GREATEST(COALESCE(max(${versionOps(v, physical, upTo).op}), ${heldVerSql(physical, row, upTo)}), ${deletionVerSql(physical, row, upTo)})`;
+}
+
+/**
+ * The version of row `row` when none of its cells gives one and a schema switch's hold it: the
+ * switch dropped every field the row had a cell on, or only its constants are left. A switch does
+ * not change a row's `ver` (01-objects «The version mark ver»), so it is the last write in effect
+ * on the row, by the source table. As of an operation, a write a deletion took away since is no
+ * longer there: then the row's last write up to it. NULL when no switch's cell holds the row.
+ */
+function heldVerSql(physical: string, row: string, upTo?: string): string {
+  const name = physical.replaceAll('"', "").replace(/__ver$/, "");
+  const table = tableIdOf(physical);
+  const until = (op: string) => (upTo === undefined ? "" : ` AND ${op} <= ${upTo}`);
+  // Aliases of their own: `row` can name a column of the outer statement's `b` or `e`.
+  const applied = `(SELECT max(held_e.op) FROM base_sources held_b
+     JOIN log_events held_e ON held_e.seq = held_b.event_seq
+     WHERE held_b.row_id = ${row} AND held_b.status = 'applied'
+       AND held_e.type = 'write.base'${until("held_e.op")})`;
+  const written = `(SELECT max(held_w.op) FROM log_events held_w WHERE held_w.target_table = '${table}'
+     AND held_w.target_row = ${row} AND held_w.type = 'write.base'${until("held_w.op")})`;
+  return `CASE WHEN EXISTS (SELECT 1 FROM "${name}__ver" held_v WHERE held_v.row_id = ${row}
+       AND held_v.intent = 'schema_switch'${until("held_v.rec_from")})
+     THEN ${upTo === undefined ? applied : `COALESCE(${applied}, ${written})`} END`;
 }
 
 /**

@@ -22,7 +22,7 @@ import { physical } from "../store/layout.ts";
 import type { ReadTx, Tx } from "../store/ports.ts";
 import { rawContentOf } from "../store/readable-content.ts";
 import { readDeletion, write } from "./apply.ts";
-import { cellsFromLog, type DeletionRow, planRowFromLog } from "./deletion.ts";
+import { cellsFromLog, type DeletionRow, onlyBlanks, planRowFromLog } from "./deletion.ts";
 import { keyedTable } from "./key-fields.ts";
 import { ApplyError, type Change } from "./model.ts";
 import { withValues } from "./resettle.ts";
@@ -295,6 +295,36 @@ export async function settleFromLog(
   return failed === undefined ? { put } : { put, failed };
 }
 
+/**
+ * Adds to the version table the empty cells row `row` had since the last switch that rebuilt its
+ * table and no longer has: those it was left with when every field it was written in was dropped
+ * (`onlyBlanks`), and that an operation closed since. Those open are `settleFromLog`'s. Only for a
+ * row a switch of an earlier version gave none (../ops/repair-unheld-rows.ts).
+ */
+export async function addClosedBlanks(tx: Tx, slot: string, row: RowOf): Promise<void> {
+  const [d] = await rowsFromLog(tx, slot, [row]);
+  if (d === undefined) return;
+  const history = await historyOf(tx, slot, d);
+  const { versions } = physical(d.row.table);
+  const state = d.row.table.time.type === "state";
+  const since = d.settlers.findLastIndex((s) => s.intent === SWITCH);
+  for (let i = Math.max(since, 0); i < d.settlers.length; i++) {
+    const s = d.settlers[i] as Settler;
+    for (const key of await history.blanksOpenedBy(i)) {
+      const closed = await history.closing(key, s.op);
+      if (typeof closed !== "number" || closed === s.op) continue;
+      const [field, from, to] = JSON.parse(key) as [string, string | null, string | null];
+      await tx.query(
+        `INSERT INTO ${versions} (row_id, field_id, rec_from, rec_to, intent${state ? ", valid_from, valid_to" : ""})
+         SELECT $1, $2, $3, $4, $5${state ? ", $6, $7" : ""} WHERE NOT EXISTS (
+           SELECT 1 FROM ${versions} v WHERE v.row_id = $1 AND v.field_id = $2 AND v.rec_from = $3
+           ${state ? "AND v.valid_from IS NOT DISTINCT FROM $6" : ""})`,
+        [d.id, field, s.op, closed, s.intent, ...(state ? [from, to] : [])],
+      );
+    }
+  }
+}
+
 /** Puts row `d` back to what the log gives. */
 async function putBack(tx: Tx, slot: string, d: RowFromLog): Promise<void> {
   const last = lastOf(d);
@@ -367,6 +397,8 @@ interface History {
    * no such cell was opened then, its end cannot be told, or a deletion carried out erased it.
    */
   closing(key: string, from: Seq): Promise<Seq | "open" | "gone">;
+  /** The cells that say nothing (`saysNothing`) which settler `i` opened. */
+  blanksOpenedBy(i: number): Promise<readonly string[]>;
 }
 
 async function historyOf(tx: Tx, slot: string, d: RowFromLog): Promise<History> {
@@ -403,13 +435,24 @@ async function historyOf(tx: Tx, slot: string, d: RowFromLog): Promise<History> 
   // Nor does a deletion or a cancellation on a field added since the row was last written to
   // (./deletion.ts, `withoutAddedFields`): the next write opens it. A `values.resettled` opens those
   // of the fields it lists (./resettle.ts, `withoutBlanks`).
-  const passes = (s: Settler, key: string) => {
+  // Either does on a row left with no other cell (./deletion.ts, `onlyBlanks`).
+  const passes = async (i: number, key: string): Promise<boolean> => {
     if (!saysNothing(key)) return false;
-    if (s.intent === SWITCH) return true;
-    const [field] = JSON.parse(key) as [string];
+    const s = at(i);
+    const fieldOf = (k: string) => (JSON.parse(k) as [string])[0];
+    const field = fieldOf(key);
     if (s.fields?.includes(field) === true) return false;
     const wrote = settlers.findLast((x) => x.seq <= s.seq && writes.has(x.seq));
-    return !writes.has(s.seq) && wrote?.by.fields.some((f) => f.id === field) === false;
+    const added = { has: (f: string) => wrote?.by.fields.some((x) => x.id === f) === false };
+    if (s.intent !== SWITCH && (writes.has(s.seq) || !added.has(field))) return false;
+    // While a deletion has all of the row away it has no cell: as it was when it last had one.
+    let cells: readonly string[] = [];
+    for (let j = i; j >= 0 && cells.every((k) => fieldOf(k) === "existence"); j--)
+      cells = [...((await after(j))?.keys() ?? [])];
+    return !onlyBlanks(
+      cells.map((k) => ({ field: fieldOf(k), blank: saysNothing(k) })),
+      added,
+    );
   };
   /**
    * Whether settler `i` is a deletion or a cancellation that left the row's cells alone: it settles
@@ -421,22 +464,28 @@ async function historyOf(tx: Tx, slot: string, d: RowFromLog): Promise<History> 
     if (i === 0 || s.intent === SWITCH || s.fields !== undefined || writes.has(s.seq)) return false;
     const [was, is] = [await after(i - 1), await after(i)];
     if (was === undefined || is === undefined) return false;
-    return (
-      [...is].every(([key, value]) => was.get(key) === value || passes(s, key)) &&
-      [...was.keys()].every((key) => is.has(key) || saysNothing(key))
-    );
+    if (is.size === 0 && was.size > 0) return false; // all of the row is away
+    for (const [key, value] of is)
+      if (was.get(key) !== value && !(await passes(i, key))) return false;
+    return [...was.keys()].every((key) => is.has(key) || saysNothing(key));
   };
   return {
+    async blanksOpenedBy(i) {
+      const was = i === 0 || at(i).intent === SWITCH ? undefined : await after(i - 1);
+      const out: string[] = [];
+      for (const key of (await after(i))?.keys() ?? [])
+        if (saysNothing(key) && was?.has(key) !== true && !(await passes(i, key))) out.push(key);
+      return out;
+    },
     async opener(key) {
       const now = (await after(end))?.get(key);
       let by = at(end);
       for (let i = end; i > 0 && !anew(at(i), key); i--) {
-        const before = at(i - 1);
         const then = await after(i - 1);
         if (then === undefined) return { by, sure: false };
-        if (passes(before, key)) continue;
+        if (await passes(i - 1, key)) continue;
         if (now === undefined || then.get(key) !== now) break;
-        by = before;
+        by = at(i - 1);
       }
       return { by, sure: true };
     },
@@ -447,7 +496,7 @@ async function historyOf(tx: Tx, slot: string, d: RowFromLog): Promise<History> 
       if (opened === undefined) return "gone";
       while (++i <= end) {
         const s = at(i);
-        if (passes(s, key)) continue;
+        if (await passes(i, key)) continue;
         const then = await after(i);
         if (then === undefined) return "gone";
         const closes = then.get(key) !== opened && !(saysNothing(key) && (await leaves(i)));

@@ -754,14 +754,22 @@ export function planDeletionCancelled(seq: Seq, present: Obj, input: Cancellatio
  * `changes` of a row without the cells no item gives on fields `added` by a switch since it was
  * last written to. A switch gives such a field no cell (./rebuild.ts carries those there were); one
  * a deletion gave, with no value and no giver, would make the deletion the row's last change where
- * it changed nothing. A constant the switch filled has a giver, and its cell stays. Told from the
- * log, not from the cells there are, so that a replay does the same.
+ * it changed nothing. A constant the switch filled has a giver, and its cell stays. So do they on a
+ * row that has no other (`onlyBlanks`): a switch gives it those, as a row that exists has a cell.
+ * Told from the log, not from the cells there are, so that a replay does the same.
  */
 function withoutAddedFields(
-  changes: readonly Change[],
+  { settled, changes }: { readonly settled: Settled; readonly changes: readonly Change[] },
   added: ReadonlySet<string> | undefined,
 ): readonly Change[] {
   if (added === undefined || added.size === 0) return changes;
+  if (
+    onlyBlanks(
+      settled.cells.map((c) => ({ ...c, blank: saysNothing(c) })),
+      added,
+    )
+  )
+    return changes;
   return changes.map((c) => {
     if (c.kind !== "cells") return c;
     const field = c.columns.indexOf("field_id");
@@ -771,6 +779,22 @@ function withoutAddedFields(
       rows: c.rows.filter((x) => x[giver] !== null || !added.has(x[field] as string)),
     };
   });
+}
+
+/** Whether a cell of a field is one without a value that no item gives. */
+const saysNothing = (c: Settled["cells"][number]): boolean =>
+  c.by === null && c.noValue !== true && c.revoked !== true;
+
+/**
+ * Whether the cells of a row on its fields are all empty ones of fields `added` since it was last
+ * written to: every field it was written in was dropped (./rebuild.ts, `unheld`).
+ */
+export function onlyBlanks(
+  cells: readonly { readonly field: string; readonly blank: boolean }[],
+  added: { has(field: string): boolean },
+): boolean {
+  const own = cells.filter((c) => c.field !== "existence");
+  return own.length > 0 && own.every((c) => c.blank && added.has(c.field));
 }
 
 type Given = { readonly from: string | null; readonly to: string | null; readonly giver: string };
@@ -957,7 +981,7 @@ function planRows(
         canonical(renewed.filter((c) => c.field === field).map((c) => c.valid ?? WHOLE)),
       );
     };
-    const settledChanges = withoutAddedFields(settling, row.addedSince);
+    const settledChanges = withoutAddedFields({ settled, changes: settling }, row.addedSince);
     // A deletion D' confirmed after this event touches the row (only in a replay from empty
     // storage, ./apply.ts `clearedLater`): what this event recorded may rest on what D' removed, so
     // the row is not held to it; it settles as the replay gives it. D' lists a contribution block
@@ -1159,9 +1183,7 @@ export function planRowFromLog(
       columns: BASE_SOURCE_COLUMNS,
       rows: items.flatMap((x) => after.rows(x, regsJson(x.reverted))),
     },
-    ...withoutAddedFields(by(last.by).changes, row.addedSince).filter(
-      (c) => c.kind !== "counts_add",
-    ),
+    ...withoutAddedFields(by(last.by), row.addedSince).filter((c) => c.kind !== "counts_add"),
   ];
   const settledBy = may.filter(isOpen);
   const miscounts = (t: CompiledBaseTable) => by(t).changes.some((c) => c.kind === "counts_add");

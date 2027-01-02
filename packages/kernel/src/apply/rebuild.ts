@@ -449,9 +449,12 @@ export async function planRebuildRow(
   // A field empty where nothing gives it a value, with no converted cell (a field a version added,
   // never written on this row): the switch opens no cell for it, so that a switch makes no version
   // but its constants' (09 §6.2 `schema_switch`); the row's next operation opens it, as for any
-  // field. The cells change lists the columns of `settleRowChanges`.
+  // field. The cells change lists the columns of `settleRowChanges`. Not so for a row left with no
+  // open cell on a field, every field it had one on being dropped (`unheld`): it exists still, and
+  // what shows where it does are these empty cells. They give no version (../store/version-ops.ts).
+  const unheld = !openCells.some((c) => c.field !== "existence");
   const withoutEmpty = (c: Change): Change => {
-    if (c.kind !== "cells") return c;
+    if (c.kind !== "cells" || unheld) return c;
     const at = (name: string) => c.columns.indexOf(name);
     const [iField, iFrom, iTo, iSrc, iNoValue] = [
       "field_id",
@@ -535,6 +538,25 @@ const emptyOf = (c: {
 }) => c.by === null && c.value === null && c.noValue !== true;
 
 /**
+ * The rows a release up to 0.7.4 can have left out of rebuilding `from`: a row whose every field
+ * was dropped in one switch had no cell after it, and that release's next rebuild went by the
+ * cells. Here every cell of such a row is one a switch opened, with no value. As sets to leave out,
+ * the largest first: a store an earlier release left some rows out of can have been rebuilt since
+ * by one that leaves out none, so those held by a later switch are there again.
+ */
+export async function leftOutBefore(
+  tx: ReadTx,
+  from: CompiledBaseTable,
+): Promise<ReadonlySet<string>[]> {
+  const r = await tx.query<{ row_id: string; at: unknown }>(
+    `SELECT row_id, max(rec_from) AS at FROM ${physical(from).versions} GROUP BY row_id
+     HAVING bool_and(intent = 'schema_switch' AND src_event IS NULL)`,
+  );
+  const ops = [...new Set(r.rows.map((x) => Number(x.at)))].sort((a, b) => b - a);
+  return ops.map((op) => new Set(r.rows.filter((x) => Number(x.at) <= op).map((x) => x.row_id)));
+}
+
+/**
  * A table's logical rows counted, and their checksum (09 §5.13): each row not revoked as
  * `{"id", "valid" (state tables), "fields": {<field ID>: <value>}}`, every field of the version,
  * ordered by `id` then `valid.from`, each row's JCS joined by a newline, SHA-256 of the whole.
@@ -542,6 +564,8 @@ const emptyOf = (c: {
 export async function tableChecksum(
   tx: ReadTx,
   t: CompiledBaseTable,
+  /** Rows left out. */
+  without: ReadonlySet<string> = new Set(),
 ): Promise<{ rows: number; checksum: string }> {
   const state = isState(t);
   const instant = isInstant(t);
@@ -552,7 +576,8 @@ export async function tableChecksum(
        ${selects.length > 0 ? `, ${selects.join(", ")}` : ""}
      FROM ${business}${state ? "" : " WHERE NOT revoked"}`,
   );
-  const lines = r.rows.map((x) => {
+  const counted = r.rows.filter((x) => !without.has(x["id"] as string));
+  const lines = counted.map((x) => {
     const fields: Record<string, JsonValue> = {};
     for (const f of t.fields)
       fields[f.id] = decodeStored(
