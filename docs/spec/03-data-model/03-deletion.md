@@ -300,7 +300,8 @@ Revert(record R, value position pos, this operation's number n, contribution set
          For each place p in T:
              S = state(pos, t, p)
                  # Uses only contributions whose operation numbers satisfy pos, counts only registrations made by reverts whose operation numbers satisfy pos, and takes values by the ordinary rules of replay:
-                 # field  : the last item or revoke of field t at that place that is in effect and not registered as reverted at that place;
+                 # field  : the last item or revoke of field t at that place that is in effect and not registered as reverted at that place
+                 #         (on event tables and timeless tables, a revoke after which there is another restoration of existence in effect and not registered as reverted does not count);
                  #         if it is a field item → its content; if it is a revoke → inside a revoke; if there is none → no contribution at all
                  # "existence": whether that place is inside a revoke that is in effect, not registered as reverted at that place, and not restored or filled in afterwards
              field t  : S has a value → write back this value, the value source being a reference to the item that gives it
