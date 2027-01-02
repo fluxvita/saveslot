@@ -205,7 +205,7 @@ export function logVerified(r: LogVerifyResult): Line[] {
     );
   if (uncheckable.length > 0)
     out.push(
-      t`  hashes of cancelled deletions that could not be checked: ${num(uncheckable.length)}; this does not mean that anything is left, and there is nothing to do: saveslot verify --repair does not clear them`,
+      t`  hashes of cancelled deletions of which it cannot be told whether they cover deleted content: ${num(uncheckable.length)}; from one that does, something short can be found by trying, and it still goes into exports and backups; saveslot verify --repair does not clear them, as clearing a wrong one cannot be undone`,
       ...uncheckable.map((b) => t`    ${op(b["seq"])} at ${untrusted(String(b["path"] ?? ""))}`),
     );
   // Values that are not what the log gives: not problems of the log (06 §4.8), by ID and name only.

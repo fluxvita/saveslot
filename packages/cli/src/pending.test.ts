@@ -760,7 +760,7 @@ describe("verify (06 §4.8)", () => {
       "      #20 at 「summary」 (deletion 「pi_1」)",
       "  hashes of cancelled deletions of earlier versions, not cleared: 1; from one, something short can be found by trying",
       "    #26 at 「summary」: once it is cleared, nothing could be deleted any more from a row it opened an item on; once a deletion was carried out on that row, saveslot verify --repair clears it",
-      "  hashes of cancelled deletions that could not be checked: 1; this does not mean that anything is left, and there is nothing to do: saveslot verify --repair does not clear them",
+      "  hashes of cancelled deletions of which it cannot be told whether they cover deleted content: 1; from one that does, something short can be found by trying, and it still goes into exports and backups; saveslot verify --repair does not clear them, as clearing a wrong one cannot be undone",
       "    #40 at 「summary」",
       "no problems found",
     ]);
