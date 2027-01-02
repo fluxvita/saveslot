@@ -125,6 +125,20 @@ export interface UiStrings {
   totalLabel: string;
   untitled: string;
   otherN: (n: number) => string;
+  /** On a picture to share. */
+  pictureAsOf: (at: string) => string;
+  pictureScan: readonly [string, string];
+  pictureMore: (n: number) => string;
+  /** `from` and `to` as `MM-DD`; `monthly`: of whole months. */
+  pictureAddedUp: (name: string, from: string, to: string, monthly: boolean) => string;
+  pictureAgainst: (
+    year: number,
+    monthly: boolean,
+    by: string | undefined,
+    more: boolean,
+    percent?: number,
+  ) => string;
+  pictureDay: (monthDay: string, monthly: boolean) => string;
   targetPrefix: (val: string) => string;
   /** By how much a ceiling is passed: the amount, with its unit. */
   goalOver: (amount: string) => string;
@@ -246,6 +260,18 @@ const STRINGS: Record<ViewerLocale, UiStrings> = {
     totalLabel: "总计",
     untitled: "未命名",
     otherN: (n) => `其他（${n} 项）`,
+    pictureAsOf: (at) => `数据截至 ${at}`,
+    pictureScan: ["扫码看", "最新数据"],
+    pictureMore: (n) => `另有 ${n} 项`,
+    pictureAddedUp: (name, from, to, monthly) =>
+      monthly
+        ? `${name}，${Number(from.slice(0, 2))}–${Number(to.slice(0, 2))} 月合计`
+        : `${name}，${monthDay(from, "zh-CN")}至${monthDay(to, "zh-CN")}合计`,
+    pictureAgainst: (year, _monthly, by, more, percent) =>
+      by === undefined
+        ? `和 ${year} 年同期一样`
+        : `比 ${year} 年同期${more ? "多" : "少"} ${by}${percent === undefined ? "" : `（${percent > 0 ? "+" : ""}${percent}%）`}`,
+    pictureDay: (day, monthly) => monthDay(day, "zh-CN", monthly),
     targetPrefix: (val) => `目标 ${val}`,
     goalOver: (amount) => `超出 ${amount}`,
     goalLeft: (amount) => `还差 ${amount}`,
@@ -365,6 +391,16 @@ const STRINGS: Record<ViewerLocale, UiStrings> = {
     totalLabel: "Total",
     untitled: "Untitled",
     otherN: (n) => `Other (${n})`,
+    pictureAsOf: (at) => `Data as of ${at}`,
+    pictureScan: ["Scan for the", "latest data"],
+    pictureMore: (n) => `${n} more`,
+    pictureAddedUp: (name, from, to, monthly) =>
+      `${name}, total ${monthDay(from, "en", monthly)} – ${monthDay(to, "en", monthly)}`,
+    pictureAgainst: (year, monthly, by, more, percent) =>
+      by === undefined
+        ? `As much as ${monthly ? "in the same months" : "over the same days"} of ${year}`
+        : `${by} ${more ? "more" : "less"} than ${monthly ? "in the same months" : "over the same days"} of ${year}${percent === undefined ? "" : ` (${percent > 0 ? "+" : ""}${percent}%)`}`,
+    pictureDay: (day, monthly) => monthDay(day, "en", monthly),
     targetPrefix: (val) => `Target ${val}`,
     goalOver: (amount) => `Over by ${amount}`,
     goalLeft: (amount) => `${amount} to go`,
@@ -551,6 +587,15 @@ export function toLocalDateKey(
   const mo = String(dt.getMonth() + 1).padStart(2, "0");
   const d = String(dt.getDate()).padStart(2, "0");
   return `${y}-${mo}-${d}`;
+}
+
+/** `MM-DD` as a day of any year. */
+function monthDay(day: string, locale: ViewerLocale, month = false): string {
+  return new Intl.DateTimeFormat(locale === "en" ? "en-US" : "zh-CN", {
+    month: "short",
+    ...(month ? {} : { day: "numeric" }),
+    timeZone: "UTC",
+  }).format(new Date(`2024-${day}T00:00:00Z`));
 }
 
 /** A calendar date (`YYYY-MM-DD`) written out in the reader's language, with its year. */

@@ -100,7 +100,7 @@ export const bandColors = (mode: ThemeMode) =>
 /** About what the labels of the vertical axis take of a chart's width, in pixels. */
 const AXIS_ROOM = 60;
 /** About how wide a label of the horizontal axis is, in pixels. */
-const textWidth = (text: string): number =>
+export const textWidth = (text: string): number =>
   [...text].reduce((sum, c) => sum + (c > "\u2e7f" ? 12 : 7), 0);
 
 /** What ECharts draws a chart from. `even`: over time, one step for each row instead of the real distances. */

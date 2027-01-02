@@ -49,7 +49,16 @@ export { echarts };
  * set no HTML (web-parts-for-host-consoles.md §4). `host` gets an `innerHTML` of its own that empties
  * it through the DOM instead, and refuses anything but the empty string.
  */
-export function initChart(host: HTMLElement, theme: string): echarts.ECharts {
+export function initChart(
+  host: HTMLElement,
+  theme: string,
+  /** For a `host` that is not on the page. */
+  size: {
+    readonly width?: number;
+    readonly height?: number;
+    readonly devicePixelRatio?: number;
+  } = {},
+): echarts.ECharts {
   if (!Object.hasOwn(host, "innerHTML")) {
     Object.defineProperty(host, "innerHTML", {
       configurable: true,
@@ -60,5 +69,5 @@ export function initChart(host: HTMLElement, theme: string): echarts.ECharts {
       },
     });
   }
-  return echarts.init(host, theme, { renderer: "canvas" });
+  return echarts.init(host, theme, { renderer: "canvas", ...size });
 }
