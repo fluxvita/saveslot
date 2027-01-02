@@ -8,6 +8,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
+import { deadlineOf } from "./prop-deadline.ts";
 import {
   cannotListGroups,
   failingTests,
@@ -61,6 +62,21 @@ describe("replayLines", () => {
       'Counterexample: [{"st":[]}]',
       "     × «Cancelling restores» 1087ms",
     ]);
+  });
+
+  it("keeps the seed of a property cut short, which has neither a path nor a counterexample", () => {
+    const cut = [
+      " FAIL  packages/a/src/x.prop.test.ts > a property",
+      "Error: Property interrupted after 57 tests",
+      "{ seed: -364759999 }",
+      "Hint: Enable verbose mode",
+    ].join("\n");
+    const lines = ["Error: Property interrupted after 57 tests", "{ seed: -364759999 }"];
+    expect(replayLines(cut)).toEqual([
+      " FAIL  packages/a/src/x.prop.test.ts > a property",
+      ...lines,
+    ]);
+    expect(failingTests(cut)).toEqual([{ test: "a property", lines }]);
   });
 
   it("finds nothing in a passing run", () => {
@@ -313,6 +329,23 @@ describe("the soak, with stand-in runs", () => {
         ],
       },
     ]);
+  });
+
+  it("a run is told a time before its limit, for its properties to stop at and print their seed", async () => {
+    const told = join(root, "told");
+    const tells = script(
+      "tells",
+      `import { writeFileSync } from "node:fs";
+      writeFileSync(${JSON.stringify(told)}, process.env.PROP_DEADLINE);`,
+    );
+    const before = Date.now();
+    const r = await run([tells], { limitMs: 900_000 });
+    expect(r.code).toBe(0);
+    const text = readFileSync(told, "utf8");
+    // As prop-deadline.ts reads it: any other text would be no deadline.
+    expect(deadlineOf(text)).toBe(Number(text));
+    expect(Number(text)).toBeGreaterThanOrEqual(before + 840_000);
+    expect(Number(text)).toBeLessThanOrEqual(Date.now() + 840_000);
   });
 
   it("a run that does not end, nor when asked to: stalled at its limit, killed with what it started; exit 1", async () => {

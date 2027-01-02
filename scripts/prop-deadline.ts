@@ -1,10 +1,12 @@
-// A property's time limit held to what is left of its CI job (vitest.config.ts, `setupFiles`). A job
+// A property's time limit held to what is left of its CI job, or of its run in a soak
+// (vitest.config.ts, `setupFiles`). A job
 // stopped at its timeout prints no seed; fast-check, stopped at its limit, fails the property and
 // prints it ("Property interrupted after N tests", its seed and no counterexample; one that found a
 // counterexample says "Property failed", with it). A file's own limit knows nothing of when in the
 // job the property begins.
 //
-// scripts/doc-tests.ts gives the time in PROP_DEADLINE, for test:prop in CI only. Without it, or
+// scripts/doc-tests.ts gives the time in PROP_DEADLINE for test:prop in CI, and scripts/soak-props.ts
+// for each run of a soak. Without it, or
 // with one that is no time, nothing here changes: each file keeps its own limit. A limit given to
 // `fc.assert` itself is not held to it either (a few properties of minutes have one).
 
@@ -38,7 +40,7 @@ export function holdTo(
       const limit = limitAt(own, deadline, Date.now());
       if (limit !== own)
         console.log(
-          `This property may take ${Math.round(limit / 1000)} s: that is what is left of the CI job for it.`,
+          `This property may take ${Math.round(limit / 1000)} s: that is what is left of the CI job, or of the soak's run, for it.`,
         );
       return limit;
     },
