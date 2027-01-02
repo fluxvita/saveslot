@@ -993,9 +993,12 @@ describe("the page that confirms it, server mode", () => {
     expect(await statusOf(id)).toBe("executed");
   });
 
-  it("signing in again that came back no newer: the command line instead, and it may still refuse", async () => {
+  it.each([
+    ["from before: the link stays, and the command line beside it", { ago: 60_000 }, true],
+    ["of a time not recorded: the command line instead", { undated: true }, false],
+  ] as const)("signing in again that came back with a sign-in %s", async (_, o, stays) => {
     const { id, page } = await ask();
-    const old = await b.login({ ago: 60_000 });
+    const old = await b.login(o);
     const link = /<a href="([^"]+)">/.exec((await b.get(page, old)).text)?.[1] as string;
     const back = new URL(
       (await b.get(link, old)).headers["location"] as string,
@@ -1003,10 +1006,11 @@ describe("the page that confirms it, server mode", () => {
     ).searchParams.get("return_to") as string;
     // A mark made up says nothing.
     await b.get(back.replace(/again=.*/, `again=${"A".repeat(22)}`), old);
-    expect((await b.get(page, old)).text).toContain(AGAIN);
+    expect((await b.get(page, old)).text).not.toContain(`saveslot approve ${id}`);
     await b.get(back, old);
     const shown = await b.get(page, old);
-    expect(shown.text).not.toContain(AGAIN);
+    expect(shown.text.includes(AGAIN)).toBe(stays);
+    expect(shown.text).not.toContain(ISSUE);
     expect(shown.text).toContain(`saveslot approve ${id}`);
     expect((await press(page, old, "decline")).status).toBe(200);
   });

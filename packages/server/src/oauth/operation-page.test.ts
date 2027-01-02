@@ -239,9 +239,23 @@ it("a platform that does not ask again: its new login is the same signing in, an
   expect((await get(back)).to).toBe(y.page);
   const page = (await get(y.page)).text;
   expect(page).not.toContain(DO);
-  // Nor is the link given for ever: the command line instead.
-  expect(page).not.toContain("<a href");
+  // Why not, the link to do it in full, and the command line beside it.
+  expect(page).toContain("a sign-in from before");
+  expect(/<a href="([^"]+)">/.exec(page)?.[1]).toBe(link);
   expect(page).toContain(`saveslot approve ${y.id}`);
+  expect(await statusOf(y.id)).toBe("waiting");
+  // The link once more, and the same signing in again: still not, nor by a form made to offer it.
+  const again = (await get(link)).to;
+  who = external("l2b", signedIn);
+  const twice = (await get((await get(again)).to)).text;
+  expect(twice).not.toContain(DO);
+  expect((await press(twice, "do")).status).toBe(400);
+  const made = (await get(y.page)).text.replace(
+    'name="offered" value="decline"',
+    'name="offered" value="do decline"',
+  );
+  expect(made).toContain('value="do decline"');
+  expect((await press(made, "do")).status).toBe(403);
   expect(await statusOf(y.id)).toBe("waiting");
   // Signed in for it after all.
   who = external("l3", newSignIn());
@@ -357,6 +371,18 @@ describe("an export", () => {
       expect.any(Object),
     ]);
     expect(await statusOf(id)).toBe("executed");
+  });
+
+  it("signing in again that came back no newer: the command it gives writes to a file", async () => {
+    const { id, page } = await ask("", true);
+    who = external("e0", new Date(Date.now() - 3_600_000).toISOString());
+    const link = /<a href="([^"]+)">/.exec((await get(page)).text)?.[1] as string;
+    await get((await get(link)).to);
+    const { text } = await get(page);
+    expect(text).toContain(`saveslot approve ${id} -o &lt;file&gt; [--encrypt]`);
+    // Once, not beside the words of a page that can carry it out.
+    expect(text.split(`saveslot approve ${id}`)).toHaveLength(2);
+    expect(text).not.toContain(DO);
   });
 
   it("failed before its first line: the page says that no file was given", async () => {
