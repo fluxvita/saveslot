@@ -368,6 +368,8 @@ class Replay {
   readonly mergedChanges = new Set<FieldId>();
   readonly takeFilled = new Map<OpNumber, Set<string>>();
   readonly decidedItems = new Map<OpNumber, Set<string>>();
+  /** By the operation of a revert: the last operation its value position has. */
+  readonly positions = new Map<OpNumber, OpNumber>();
   /** Candidate fields judged in this replay: whether the conflict met a revoke (see `Recorded`). */
   readonly metRevoke = new Map<string, boolean>();
   /** Decisions rejected: a take_candidate or confirm without a required field where there is no value. */
@@ -1581,8 +1583,8 @@ class Replay {
         }),
       );
       // Inside the interval it was resolved to at the version it saw, only what cut it gives the
-      // day: a write in effect since that version (09 §5.7 `deps`). One it saw that ends there, with
-      // the value the others gave, cut nothing.
+      // day: a write in effect since that version, on the field itself or on existence (09 §5.7
+      // `deps`). One it saw that ends there, with the value the others gave, cut nothing.
       const inside = seen !== cur && !endpoints([res.valid]).includes(p);
       const by = this.items.filter(
         (x) =>
@@ -1600,6 +1602,7 @@ class Replay {
             x.target === f ||
             x.target === "existence" ||
             (edge &&
+              (x.constant === true || x.op <= seen) &&
               (required.length === 0 ||
                 x.constant === true ||
                 [...required, ...constant].includes(x.target as FieldId)))),
@@ -1671,6 +1674,20 @@ class Replay {
           containsPoint(r.valid, p) &&
           !endsAt(r, p),
       );
+    // What a revert wrote back is the state at its value position (09 §5.7 `deps`): a write made
+    // since gives an end only where the revert listed it, or where it lies on what was listed and so
+    // masks a part of it.
+    const position = this.positions.get(n) ?? n - 1;
+    const listed = new Set((this.revertRecords.get(n) ?? []).map((e) => etKey(e.event, e.target)));
+    const reverted = union(
+      ...this.items.filter((x) => listed.has(etKey(x.event, x.target))).map((x) => x.valid),
+    );
+    const hadPart = (x: Item) =>
+      x.op <= position ||
+      x.constant === true ||
+      listed.has(etKey(x.event, x.target)) ||
+      decided?.has(etKey(x.event, x.target)) === true ||
+      !isEmpty(intersect(x.valid, reverted));
     for (const p of endpoints(back.map((x) => x.valid))) {
       // Where the entity began or stopped having a value before it, the fields that decide that give
       // the end too, as in `linesOf`.
@@ -1681,6 +1698,7 @@ class Replay {
       const by = this.items.filter(
         (x) =>
           x.op < n &&
+          hadPart(x) &&
           // Who gives the state there: a write that only repeated the value gives none.
           (x.status === "applied" || decided?.has(etKey(x.event, x.target)) === true) &&
           endsAt(x, p) &&
@@ -2835,6 +2853,7 @@ class Replay {
 
     // Steps 5 and 6, built first so that step 4 can judge the result.
     const limit = "before" in pos ? pos.before - 1 : pos.asOf;
+    this.positions.set(n, limit);
     const fresh: Item[] = [];
     for (const t of targets) {
       const T = tOf(t);
@@ -3345,7 +3364,10 @@ class Replay {
     return from.length > 0 && from.every((y) => y !== undefined && this.saidByNobody(y));
   }
 
-  /** Whether the row or entity would exist with no revoke counted, nor a "no value" given back. */
+  /**
+   * Whether the row or entity would exist with no revoke counted, nor a "no value" given back. On a
+   * state table a constant gives its stretch a value alone, as in `hasValue`.
+   */
   existsWithRevokesAside(): boolean {
     const values = this.items.filter((x) => x.target !== "existence" && x.content.kind === "value");
     if (!this.isState) {
@@ -3362,7 +3384,8 @@ class Replay {
         (x) => x.status === "applied" && covers(x.valid, seg) && !this.registeredOn(x, seg, INF),
       );
       return (
-        given.length > 0 && this.schema.required.every((f) => given.some((x) => x.target === f))
+        given.some((x) => x.constant === true) ||
+        (given.length > 0 && this.schema.required.every((f) => given.some((x) => x.target === f)))
       );
     });
   }

@@ -12,13 +12,14 @@ import { deletedContributions, shape, toInput } from "./scenarios.fixture.ts";
 const STATE: TableSchema = { kind: "state", required: [] };
 
 const day = (md: string) => ({ mode: "given" as const, value: `2026-${md}` });
-/** `f2` = `value` by the source `S<op>`; without `days` a correction, made on `now`. */
+/** `field` = `value` by the source `S<op>`; without `days` a correction, made on `now`. */
 const write = (
   op: number,
   seen: number,
   value: string,
   days: readonly [string, string?] | { readonly now: string },
   ack = false,
+  field = "f2",
 ): Op =>
   ({
     kind: "write",
@@ -33,7 +34,7 @@ const write = (
             to: days[1] === undefined ? { mode: "open" } : day(days[1]),
           },
         }),
-    fields: { f2: { value, sources: [`S${op}`], explicit: true } },
+    fields: { [field]: { value, sources: [`S${op}`], explicit: true } },
     ...(ack ? { acknowledge: ["overwrite"] } : {}),
   }) as unknown as Op;
 const undo = (op: number, target: number): Op =>
@@ -139,12 +140,42 @@ describe.each([
     expect(landed(state.items)).toEqual([{ from: "2026-10-01", to: null }]);
   });
 
-  // Known: the evaluator takes every write before the undo for a giver. Remove `fails` with its fix.
-  it.fails("the reference evaluator has the same", () => {
+  it("the reference evaluator has the same", () => {
     const { final } = evaluateLog(STATE, [
       ...ops,
       { kind: "deletion", op: 120, id: "d", sources: ["S20"] },
     ]);
     expect(landed(final.items)).toEqual([{ from: "2026-10-01", to: null }]);
   });
+});
+
+// The write of #60 is on another field and was made after the version the correction of #90 saw: a
+// correction names the writes since that version on its own field or on existence only
+// (09-event-format §5.7), so #60, where the entity begins to have a value, states no day of it. With
+// S40 deleted nobody states 11-07, and the value taken lands from where the write over it begins.
+it("a write on another field since the version seen states no day of a correction", () => {
+  const ops = [
+    write(10, 0, "1", ["11-03"], true),
+    write(20, 10, "3", { now: "11-10" }, true),
+    write(40, 20, "1", ["11-07", "11-09"], true),
+    write(60, 40, "1", ["11-03", "11-07"], true, "f3"),
+    write(90, 20, "3", { now: "11-06" }),
+    write(100, 90, "6", ["11-05", "11-09"], true),
+    take(120, 90),
+  ];
+  const landed = (items: readonly { event: number; status: string; valid: unknown }[]) =>
+    items.filter((y) => y.event === 121 && y.status === "applied").flatMap((y) => y.valid);
+  const on = [{ from: "2026-11-05", to: "2026-11-09" }];
+  const { table, records } = kernel(ops);
+  const { state } = replayDeletion(
+    table,
+    records,
+    deletedContributions(ops, new Set(["S40"]), true),
+  );
+  expect(landed(state.items)).toEqual(on);
+  const last = evaluateLog(STATE, [
+    ...ops,
+    { kind: "deletion", op: 130, id: "d", sources: ["S40"] },
+  ]).final;
+  expect(landed(last.items)).toEqual(on);
 });
