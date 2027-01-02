@@ -341,7 +341,11 @@ export function useArrivingRows(
         else if (item.state === "going") {
           is = undefined;
           moves = true;
-        } else is = { id: item.id, row: item.row, state: item.state };
+        } else {
+          // The mark only: one that waits is still to go, and where to.
+          const { at: _at, was: _was, ...rest } = item;
+          is = rest;
+        }
       }
       changed ||= is !== item;
       if (is !== undefined) left.push(is);

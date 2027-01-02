@@ -696,6 +696,37 @@ it.each([
   T,
 );
 
+it.each([
+  ["up", ["Market", "Fruit", "Dinner", "Train"], ["Train", "Market", "Fruit", "Dinner"]],
+  ["down", ["Train", "Market", "Fruit", "Dinner"], ["Market", "Fruit", "Dinner", "Train"]],
+] as const)(
+  "a row just come that waits to move %s is there while it waits, and moves once its mark is over",
+  async (_, was, is) => {
+    if (skip) return;
+    const page = await open({}, "stats,table");
+    const named = (names: readonly string[]) =>
+      names.map((n) => ROWS.find((r) => r[1] === n) as Row);
+    await arrive(page, { rows: named(was.filter((n) => n !== "Train")) });
+    await expect.poll(() => rowsOf(page)).toEqual(["Market", "Fruit", "Dinner"]);
+    await arrive(page, { rows: named(was) });
+    await expect.poll(() => rowsOf(page)).toEqual(was);
+    await page.waitForTimeout(600);
+    await page.locator("tbody tr", { hasText: "Fruit" }).hover();
+    await arrive(page, { rows: named(is) });
+    await page.getByRole("button", { name: "Show 1 changed row" }).waitFor();
+    await expect.poll(() => marks(page), { timeout: 8_000 }).toBe(0);
+    expect(await rowsOf(page)).toEqual(was);
+    await page.mouse.move(5, 5);
+    await expect.poll(() => rowsOf(page)).toEqual(is);
+    // No second one of it stays behind, and it is no news.
+    await page.waitForTimeout(600);
+    expect(await rowsOf(page)).toEqual(is);
+    expect(await marked(page)).toEqual([]);
+    await page.close();
+  },
+  T,
+);
+
 it(
   "on a touch screen the row touched last is where the person is, for a while",
   async (ctx) => {
