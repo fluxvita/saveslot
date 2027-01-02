@@ -46,6 +46,7 @@ export {
   DeletionSessionForTests,
   deletionReplayForTests,
   ListedUnknownForTests,
+  restatedAloneForTests,
 } from "./delete/replay.fixture.ts";
 export { premiseDelta, stateAt, targetDelta } from "./delta/index.ts";
 // One judgement on a state, for a test asking what a decision would do now.
