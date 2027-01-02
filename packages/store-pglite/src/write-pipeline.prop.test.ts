@@ -431,7 +431,7 @@ function nothingLeft(
     try {
       return judgeOp(state, input as never).judgement;
     } catch (e) {
-      if ((e as Error).name !== "JudgeError") throw e;
+      if (!["JudgeError", "LostError"].includes((e as Error).name)) throw e;
       return undefined;
     }
   };
