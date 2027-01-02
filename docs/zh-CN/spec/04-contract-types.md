@@ -2764,10 +2764,14 @@ interface LogVerifyResult {
         untold: Array<{ seq: number; path: string; copy: "carried" | "results" | "restated" | "entries" }>;
       };
   /** 更早版本执行的删除该清而没清的块（03-deletion「清掉旧版本漏下的」）。不算日志有问题，但内容还在日志里，会进入导出和备份；values.repair（8.12）清掉它们。
-   *  kind：group_key 是派生表的分组键，原文；decision 是已决事项的 confirmation，是哈希，内容短时能试出原文。deletion：漏下它的那项删除。只给位置，不含内容。服务器模式按租户给。 */
+   *  kind：group_key 是派生表的分组键，原文；decision 是已决事项的 confirmation，summary 是已撤回的删除的 summary，这两种是哈希，内容短时能试出原文。deletion：漏下它的那项删除；summary 的是之后第一项执行了的删除。只给位置，不含内容。服务器模式按租户给。
+   *  kept：留着不清的 summary，没有就不给。why：row_deletable，清掉后它开过事项的某一行就再也删不掉内容，那一行执行过删除后再运行 values.repair 就会清掉；untold，分不出它有没有算进已删的内容；算进了的，短的内容能逐个试出来，它也仍会进导出和备份；不会清，因为清错了找不回来。 */
   left_blocks?:         // 0.7.4 起给；更早的服务没有这一节
     | { failed: true }    // 算不出来；结果的其余部分照常
-    | { left: Array<{ seq: number; path: string; kind: "group_key" | "decision"; deletion: ItemId }> };
+    | {
+        left: Array<{ seq: number; path: string; kind: "group_key" | "decision" | "summary"; deletion: ItemId }>;
+        kept?: Array<{ seq: number; path: string; why: "row_deletable" | "untold"; deletion: ItemId }>;
+      };
   /** 旧版本留下的、读出来与日志给出的不一致的值；不算日志有问题。只给 ID 与名字，不给值。values.repair（8.12）给出值并修好它们。
    *  基础行：撤回过的删除碰过、而那次删除待执行期间有 schema 切换重建过它的表的行。派生分组：每张存下来的派生表按规则在当前基础数据上求值，逐组比；由错的基础行算出的分组与它一致，不列。 */
   values?:              // 0.7.0 起给；更早的服务没有这一节
@@ -3134,7 +3138,7 @@ interface ValuesRepairResult {
     rule_of?: TableName;        // rule_failed：修好它之后，规则在数据上求值失败的那张派生表
   }>;
   unchecked?: Array<{ slot: SlotName; table: TableName; reason?: "took_too_long" }>;   // 自身的值没能检查的、存下来的派生表：规则在数据上求值失败，且原因不是这里要修的行；took_too_long：行改对之后的结果算得太久，没有先给出，修好各行时再算
-  left?: Array<{ slot: SlotName; seq: Seq; path: string; kind: "group_key" | "decision"; deletion: ItemId }>;   // 更早版本的删除漏下的块，同 log.verify 的 left_blocks；要了 left 且有时才给
+  left?: Array<{ slot: SlotName; seq: Seq; path: string; kind: "group_key" | "decision" | "summary"; deletion: ItemId }>;   // 更早版本的删除漏下的块，同 log.verify 的 left_blocks；要了 left 且有时才给
   confirm?: string;             // 不带 confirm、且有可修或可清的时给
   repaired?: Array<{ slot: SlotName; op: Seq }>;            // 带 confirm：各 slot 的那次操作
   cleared?: Array<{ slot: SlotName; deletion: ItemId; op: Seq }>;   // 带 confirm、且清了漏下的块：为哪项删除补的，那次执行的操作号

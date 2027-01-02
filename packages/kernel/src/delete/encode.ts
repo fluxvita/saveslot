@@ -154,7 +154,7 @@ export interface DeletionContent {
   readonly origin: string;
   /** Sorted and without duplicates; the event's own `summary` among them (./positions.ts). */
   readonly positions: readonly BlockAddress[];
-  /** The hash the log keeps of the impact summary (`summary`; ../ops/deletion-plan.ts `recordedHash`). */
+  /** The hash the log keeps of the impact summary (`summary`; ./affected-set.ts `recordedHash`). */
   readonly summaryHash: string;
   readonly results: readonly ResultRow[];
   readonly restated: readonly Restatement[];

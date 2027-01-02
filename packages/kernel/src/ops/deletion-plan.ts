@@ -44,7 +44,6 @@
 //   that could be referred to when it was written, an awaiting revoke whose item lists no referrer that would take
 //   effect (high impact ② is other rows'), naming its item.
 
-import { createHash } from "node:crypto";
 import {
   type BizPoint,
   type CompiledBaseTable,
@@ -61,6 +60,7 @@ import {
 } from "@fluxvita/saveslot-contract-core";
 import { decisionsOver } from "../apply/confirmation.ts";
 import { lastTable, type NamedTable, slotVersions as shapesOf } from "../apply/shapes.ts";
+import { type AffectedSet, affectedHash } from "../delete/affected-set.ts";
 import { itemsResting, oldPlanNow, positionsOf, readPositionIndex } from "../delete/positions.ts";
 import type { DerivedWrite } from "../derive/index.ts";
 import { fillsLeft } from "../judge/across.ts";
@@ -204,41 +204,6 @@ export interface RemovesOthersNow {
   readonly ops: readonly number[];
 }
 
-/** The affected set, canonical: what the impact summary's hash is of. */
-export interface AffectedSet {
-  /**
-   * The slot's schema version: a switch may fill a constant into a row, or change what the plan does
-   * to a field, without an event of the row's own, so each voids a preview of before it.
-   */
-  readonly sv: number;
-  readonly rows: readonly { readonly table: string; readonly id: string; readonly last: Seq }[];
-  readonly sources: readonly { readonly seq: Seq; readonly state: string }[];
-  /** The pending items on the affected rows, with their versions and how they stand. */
-  readonly items: readonly {
-    readonly id: string;
-    readonly version: number;
-    readonly standing: string;
-  }[];
-  /**
-   * The derived partitions the deletion writes, as its trial worked them out (./deletion.ts
-   * `planWithDerived`): by group key (JCS), not partition ID, which a new partition gets at random.
-   * Absent when no derived table reads an affected row: the hash is then as before.
-   */
-  readonly derived?: readonly {
-    readonly table: string;
-    readonly key: string;
-    readonly emptied: boolean;
-    readonly checksum: string | null;
-  }[];
-  /**
-   * The declarations of a premise whose state the deletion changes (`<op>/<op index>/<index>`), as
-   * its trial worked them out. Absent when there are none: the hash is then as before.
-   */
-  readonly premises?: readonly string[];
-  /** The rows those declarations are of, which the preview tells of, with their versions. */
-  readonly dependents?: readonly { readonly id: string; readonly last: number }[];
-}
-
 export interface DeletionPlan {
   readonly slot: string;
   /** The slot's current definition, the one the plan was worked out in. */
@@ -278,21 +243,6 @@ export interface DeletionPlan {
   /** The tail of the log the plan was worked out on. */
   readonly tail: Seq;
 }
-
-/** The impact summary's hash: SHA-256 over the JCS of the affected set. */
-export const affectedHash = (a: Partial<AffectedSet>): string =>
-  createHash("sha256")
-    .update(canonicalize(a as unknown as JsonValue))
-    .digest("hex");
-
-/**
- * The hash the log keeps of the impact summary (09 §5.9 `summary`): of the affected set without the
- * derived groups, whose keys and checksums come from content, and the schema version, which only
- * tells whether a preview still holds. The block stays when the deletion is
- * cancelled, and content deleted later could be guessed from a hash that covers them. What is left
- * is IDs, event numbers, versions and states.
- */
-export const recordedHash = ({ derived: _, sv: _sv, ...a }: AffectedSet): string => affectedHash(a);
 
 /**
  * The sources by their external IDs: one slot, none deleted or pending deletion, all in a slot the

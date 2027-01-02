@@ -402,7 +402,7 @@ export class ExportFileReader {
    *   in the file is refused (`replay_failed`, kind `pending_deletion_placeholder`, at its
    *   confirmation), the content its placeholders stand for never coming, unless every one of
    *   those blocks is listed by another deletion that leaves a tombstone (one executed in the file,
-   *   or one needing a tombstone here); a cancelled one needs none;
+   *   or one needing a tombstone here), its own `summary` by none; a cancelled one needs none;
    * - every whole slot's deletion listed as pending that the file neither executes nor cancels.
    * A whole slot's deletion here stops the import at its event (step ③): its tombstone is not in
    * this version.
@@ -443,7 +443,11 @@ export class ExportFileReader {
     for (const d of bySource) {
       if (this.sourceExecuted.has(d.deletion)) continue;
       if (this.cancelled.has(d.deletion)) {
-        if (d.held.every((b) => covered(d, b))) continue;
+        // Its own `summary` is listed by no other deletion but one that clears a hash an earlier
+        // version left (03-deletion «Clearing what earlier versions left»), which stands for none of
+        // the rest: the derived writes after its cancellation hold results of content not here.
+        const own = `${d.confirmed}/summary`;
+        if (d.held.every((b) => b !== own && covered(d, b))) continue;
         // As for any placeholder this version cannot import (04-contract `import_rejected`): the
         // file is whole, but the content the placeholders stand for is not in it.
         throw new ImportRejected(

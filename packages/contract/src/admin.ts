@@ -277,7 +277,7 @@ export interface LogVerifyResult {
    * log, but still in it. `deletion`: the one that left it. `values.repair` with `left` clears them.
    * Given from 0.7.4.
    */
-  left_blocks?: { failed: true } | { left: LeftBlock[] };
+  left_blocks?: { failed: true } | { left: LeftBlock[]; kept?: KeptBlock[] };
   /**
    * Values that read as something other than what the log gives (decision record
    * put-wrong-values-right.md), not problems of the log: at most 100, `wrong_total` counts all. One
@@ -389,13 +389,27 @@ export interface CoveredPeriod {
 
 /**
  * A block a deletion of an earlier version left: where it is, never what it holds. `group_key`: a
- * derived table's group key, the text itself; `decision`: a hash, from which something short can be
- * found by trying.
+ * derived table's group key, the text itself; `decision`, a decided item's, and `summary`, a
+ * cancelled deletion's: a hash, from which something short can be found by trying.
  */
 export interface LeftBlock {
   seq: number;
   path: string;
-  kind: "group_key" | "decision";
+  kind: "group_key" | "decision" | "summary";
+  deletion: string;
+}
+
+/**
+ * A `summary` an earlier version left that is not cleared. `row_deletable`: once it is, nothing could
+ * be deleted any more from a row the cancelled deletion opened an item on; `values.repair` clears it
+ * once a deletion was carried out on that row. `untold`: it cannot be told whether it covers deleted
+ * content; if it does, something short can be found from it by trying, and it still goes into exports
+ * and backups. Never cleared: clearing a wrong one cannot be undone.
+ */
+export interface KeptBlock {
+  seq: number;
+  path: string;
+  why: "row_deletable" | "untold";
   deletion: string;
 }
 

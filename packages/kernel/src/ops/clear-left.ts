@@ -108,7 +108,7 @@ export async function registerCleared(
 }
 
 /** The blocks left in a tenant, for the operator's commands and a restore's result. */
-export const leftInTenant = (store: TenantStore): Promise<LeftBlock[]> =>
+export const leftInTenant = (store: TenantStore): Promise<readonly LeftBlock[]> =>
   store.read((tx) => blocksLeftBehind(tx));
 
 /** Whether any are, reading only, for at most `limitMs` where the store enforces it. */
