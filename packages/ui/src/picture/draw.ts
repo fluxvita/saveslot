@@ -15,6 +15,7 @@ import { chartImage, NAMED } from "./chart-image.ts";
 import type { Layout, PictureChart, PictureNumber } from "./content.ts";
 
 export type Shape = "portrait" | "landscape";
+/** In a chat both are shown about as wide, so the texts of the wide one are the larger for it. */
 export const SIZES: Record<Shape, readonly [number, number]> = {
   portrait: [1080, 1440],
   landscape: [1600, 1000],
@@ -305,10 +306,11 @@ export function drawPicture(canvas: HTMLCanvasElement, input: PictureInput): Dra
         align: "center",
       });
     const apart = size * 2.4;
-    const lw = beside ? w - across - size * 2 : (w - (columns - 1) * apart) / columns;
+    const aside = size * (wide ? 1.3 : 2);
+    const lw = beside ? w - across - aside : (w - (columns - 1) * apart) / columns;
     const ly = beside ? y + (h - lines * row) / 2 + row * 0.7 : y + across + size * 1.5 + row * 0.5;
     parts.forEach((p, i) => {
-      const lx = beside ? x + across + size * 2 : x + Math.floor(i / lines) * (lw + apart);
+      const lx = beside ? x + across + aside : x + Math.floor(i / lines) * (lw + apart);
       const at = ly + (i % lines) * row;
       box(lx, at - size * 0.62, size * 0.62, size * 0.62, 5, p.color);
       const share = `${Math.round((p.value / total) * 100)}%`;
@@ -401,7 +403,7 @@ export function drawPicture(canvas: HTMLCanvasElement, input: PictureInput): Dra
   ) => {
     numbers.slice(first, first + count).forEach((n, i) => {
       const at = x + i * col;
-      text(n.name, at, y, { size: small, color: ink.soft, max: col - 40 });
+      text(n.name, at, y, { size: small, color: ink.soft, max: col - (wide ? 24 : 40) });
       font(size, 650);
       const fit = Math.min(size, (size * (col - 40)) / c.measureText(n.value).width);
       text(n.value, at, y + size * 1.12, { size: fit, weight: 650 });
@@ -415,7 +417,7 @@ export function drawPicture(canvas: HTMLCanvasElement, input: PictureInput): Dra
     });
   };
   if (layout === "number" && n !== undefined) {
-    const small = wide ? 25 : 30;
+    const small = wide ? 28 : 30;
     const room = W - 2 * P;
     // A chart of the same name as the number does not say it again.
     const again = ch !== undefined && ch.name === n.name;
@@ -445,7 +447,7 @@ export function drawPicture(canvas: HTMLCanvasElement, input: PictureInput): Dra
       const x = P + col + 70;
       const from = again ? 66 : 136;
       if (!again) text(ch.name, x, 106, { size: small, color: ink.soft, max: W - P - x });
-      chartIn(ch, x, from, W - P - x, bottom - from - 52, 23);
+      chartIn(ch, x, from, W - P - x, bottom - from - 52, 28);
       slot("chart", 0, x - 20, 56, W - P - x + 40, bottom - 56 - 36);
     } else {
       const from = base + (again ? 60 : 98);
@@ -463,7 +465,7 @@ export function drawPicture(canvas: HTMLCanvasElement, input: PictureInput): Dra
     const { now, before, year, percent } = compared;
     const [is, was] = [now.at(-1)?.[1] ?? 0, before.at(-1)?.[1] ?? 0];
     const whole = formatValueParts(is, meta, locale);
-    const size = wide ? 23 : 26;
+    const size = wide ? 28 : 26;
     font(size * 1.1, 600);
     const side = Math.max(
       ...[`${year - 1}`, show(is), show(was)].map((t) => c.measureText(t).width),
@@ -472,7 +474,7 @@ export function drawPicture(canvas: HTMLCanvasElement, input: PictureInput): Dra
     const y0 = paragraph(title, P, wide ? 102 : 118, head, wide ? 1 : 2, heading);
     // It is a sum, and no value there is at this moment: the words say of what.
     const said = s.pictureAddedUp(ch.name, compared.from, compared.to, compared.monthly);
-    text(said, P, y0 + (wide ? 50 : 74), { size: wide ? 25 : 30, color: ink.soft, max: head });
+    text(said, P, y0 + (wide ? 50 : 74), { size: wide ? 28 : 30, color: ink.soft, max: head });
     const base = y0 + (wide ? 160 : 204);
     const w = large({ value: whole.main, unit: whole.unit ?? "" }, P, base, head, wide ? 112 : 140);
     const d = is - was;
@@ -486,7 +488,7 @@ export function drawPicture(canvas: HTMLCanvasElement, input: PictureInput): Dra
       ),
       P,
       base + (wide ? 48 : 56),
-      { size: wide ? 25 : 30, color: ink.soft, max: head },
+      { size: wide ? 28 : 30, color: ink.soft, max: head },
     );
     const [left, right] = [P, W - P - side - 22];
     const [top, floor] = [base + (wide ? 96 : 130), bottom - size * 2.6];
@@ -542,13 +544,13 @@ export function drawPicture(canvas: HTMLCanvasElement, input: PictureInput): Dra
   }
 
   if (layout === "overview") {
-    const small = wide ? 22 : 25;
+    const small = wide ? 27 : 25;
     const card = (i: number, x: number, y: number, w: number, h: number) => {
       const ch = charts[i];
       if (ch === undefined) return;
       box(x, y, w, h, 14, ink.card, ink.line);
       text(ch.name, x + 34, y + 56, { size: small + 1, weight: 600, max: w - 110 });
-      chartIn(ch, x + 34, y + 76, w - 68, h - 76 - 26, wide ? 22 : 23);
+      chartIn(ch, x + 34, y + 76, w - 68, h - 76 - 26, wide ? 28 : 23);
       slot("chart", i, x, y, w, h);
     };
     // A page can have charts and no number.
@@ -560,7 +562,7 @@ export function drawPicture(canvas: HTMLCanvasElement, input: PictureInput): Dra
       row(0, 3, x, 82, col, 58, small);
       const from = bare ? y + 44 : 236;
       const high = bottom - from - 44;
-      const first = charts.length > 1 ? (bare ? (W - 2 * P - 28) / 2 : 910) : W - 2 * P;
+      const first = charts.length > 1 ? (bare ? (W - 2 * P - 28) / 2 : 820) : W - 2 * P;
       card(0, P, from, first, high);
       card(1, P + first + 28, from, W - 2 * P - first - 28, high);
     } else {
@@ -589,8 +591,11 @@ export function drawPicture(canvas: HTMLCanvasElement, input: PictureInput): Dra
   ] as const)
     box(P + x * m, my + y * m, w * m, h * m, 2 * m, fill);
   const tx = P + 23 * m + 20;
-  text("SaveSlot", tx, bottom + FOOT / 2 - 6, { size: wide ? 26 : 30, weight: 600 });
-  text(s.pictureAsOf(asOf), tx, bottom + FOOT / 2 + 28, { size: wide ? 20 : 23, color: ink.soft });
+  text("SaveSlot", tx, bottom + FOOT / 2 - 6, { size: wide ? 34 : 30, weight: 600 });
+  text(s.pictureAsOf(asOf), tx, bottom + FOOT / 2 + (wide ? 34 : 28), {
+    size: wide ? 28 : 23,
+    color: ink.soft,
+  });
   if (link !== undefined) {
     const code = encode(link, { ecc: "M", border: 0 }).data;
     // Whole pixels for each module and a white border of 4: both are what a reader needs.
@@ -604,9 +609,9 @@ export function drawPicture(canvas: HTMLCanvasElement, input: PictureInput): Dra
         if (on) c.fillRect(x + (k + 4) * px, y + (r + 4) * px, px, px);
       });
     });
-    const say = { size: wide ? 19 : 22, color: ink.soft, align: "right" } as const;
+    const say = { size: wide ? 28 : 22, color: ink.soft, align: "right" } as const;
     text(s.pictureScan[0], x - 16, bottom + FOOT / 2 - 6, say);
-    text(s.pictureScan[1], x - 16, bottom + FOOT / 2 + 26, say);
+    text(s.pictureScan[1], x - 16, bottom + FOOT / 2 + (wide ? 32 : 26), say);
   }
   return { width: W, height: H, slots, texts };
 }

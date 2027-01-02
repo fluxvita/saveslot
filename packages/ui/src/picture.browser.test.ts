@@ -151,6 +151,9 @@ describe("a picture of an Artifact (12-artifacts/06-sharing «A picture to share
             );
             expect(drawn.texts.length).toBeGreaterThan(3);
             expect(faults(drawn), `${locale} ${shape} long=${long}`).toEqual([]);
+            // A chat shows the wide one as wide as the upright one: its texts are not the smaller for it.
+            if (shape === "landscape")
+              expect(Math.min(...drawn.texts.map((t) => t.h / 0.8))).toBeGreaterThanOrEqual(24);
           }
     },
     T,
