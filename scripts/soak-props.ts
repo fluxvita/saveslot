@@ -12,6 +12,11 @@
 // - stopped at the end: stopped because the budget ran out, with no failure in its output. Not a
 //   result either way, and never counted as passed.
 //
+// A run stopped by the soak prints no seed. So each run is told (`PROP_DEADLINE`, prop-deadline.ts) a
+// time shortly before its limit, at which its properties stop themselves, failed, with their seed: a
+// run is then stalled only where what goes on is no property, or one sample goes on past the limit.
+// At the budget's end they are not told: a property only cut short there is no failure.
+//
 // A run is a process group of its own: when it is stopped, or when it ends, whatever it started
 // and left running is stopped with it, and counted.
 //
@@ -56,9 +61,13 @@ export const plain = (output: string): string =>
   // biome-ignore lint/suspicious/noControlCharactersInRegex: the escape is what is removed
   output.replace(/\u001b\[[0-9;]*m/g, "");
 
+/** What fast-check prints to replay a property by: one cut short has a seed alone, and no path. */
+const REPLAY =
+  /\{ seed: -?\d+(, path: "[^"]*"| \})|Counterexample: |Property (failed|interrupted) after/;
+
 /** The lines of a failed run that let it be replayed: seed and path, counterexample, the failure. */
 export function replayLines(output: string): string[] {
-  const keep = /\{ seed: -?\d+, path: "[^"]*"|Counterexample: |Property failed after|^\s*(FAIL|×) /;
+  const keep = new RegExp(`${REPLAY.source}|^\\s*(FAIL|×) `);
   return plain(output)
     .split("\n")
     .filter((l) => keep.test(l))
@@ -80,7 +89,6 @@ export interface FailingTest {
  */
 export function failingTests(output: string): FailingTest[] {
   const header = /^\s*FAIL\s+\S+(?: > (.+?)|\s+\[ .* \])?\s*$/;
-  const keep = /\{ seed: -?\d+, path: "[^"]*"|Counterexample: |Property failed after/;
   const found = new Map<string, { test: string | undefined; lines: string[] }>();
   let current: { test: string | undefined; lines: string[] } | undefined;
   for (const raw of plain(output).split("\n")) {
@@ -94,7 +102,12 @@ export function failingTests(output: string): FailingTest[] {
       continue;
     }
     if (/^\s*⎯{3,}/.test(line)) current = undefined;
-    else if (current && !line.startsWith("::") && keep.test(line) && !current.lines.includes(line))
+    else if (
+      current &&
+      !line.startsWith("::") &&
+      REPLAY.test(line) &&
+      !current.lines.includes(line)
+    )
       current.lines.push(line);
   }
   return [...found.values()];
@@ -349,6 +362,9 @@ const median = (xs: readonly number[]): number | undefined => {
 };
 const sec = (ms: number | undefined) => (ms === undefined ? "–" : (ms / 1000).toFixed(1));
 
+/** How long before a run's limit its properties stop: time for the sample they are at, and to print. */
+const tellBefore = (runLimitMs: number) => Math.round(Math.min(60_000, runLimitMs / 10));
+
 /** The soak: rounds of every file until the budget is spent. Returns the exit code. */
 export async function soak(o: SoakOptions): Promise<number> {
   const log = o.log ?? ((l: string) => console.log(l));
@@ -372,7 +388,12 @@ export async function soak(o: SoakOptions): Promise<number> {
       if (left <= 0) break outer;
       const coverage = join(o.dir, "coverage", `${runs.length + 1}.jsonl`);
       const r = await runGroup(o.argvOf(file), {
-        env: { ...o.env, CI: "true", PROP_COVERAGE: coverage },
+        env: {
+          ...o.env,
+          CI: "true",
+          PROP_COVERAGE: coverage,
+          PROP_DEADLINE: String(Date.now() + o.runLimitMs - tellBefore(o.runLimitMs)),
+        },
         limitMs: o.runLimitMs,
         budgetMs: left,
         graceMs: o.graceMs ?? 5_000,
