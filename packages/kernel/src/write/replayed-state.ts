@@ -81,6 +81,9 @@ export function targetStateOf(state: RowState): TargetState {
  * Reads row `id` of `t` after operation `v` with only the deletions confirmed up to there that are
  * not cancelled by now, and those of `counted` (their confirmations' `seq`), cancelled since, which
  * the caller takes to be pending at `v`. `undefined`: this version does not replay the row.
+ *
+ * `upTo`: the row's operations up to that one only, with the same deletions, those confirmed after
+ * it included: what it would have been after that operation without what they take away.
  */
 export async function replayedReader(
   tx: ReadTx,
@@ -89,7 +92,9 @@ export async function replayedReader(
   id: string,
   versions: readonly SlotVersion[],
   restores: readonly RestorePoint[],
-): Promise<(v: number, counted?: ReadonlySet<number>) => Promise<RowState | undefined>> {
+): Promise<
+  (v: number, counted?: ReadonlySet<number>, upTo?: number) => Promise<RowState | undefined>
+> {
   const compiled = versions.map((x) => x.compiled);
   const shape = replayShape(t, versions);
   const ctx: RowContext = {
@@ -118,9 +123,9 @@ export async function replayedReader(
     deleted: await takenBy(tx, slot, prior.events.find((e) => e.header.seq === d.seq)?.blocks),
   });
   let filled: ReturnType<typeof withFills> | undefined;
-  return async (v, counted = new Set()) => {
+  return async (v, counted = new Set(), upTo = v) => {
     if (erased) return undefined;
-    const until = events.filter((e) => (e.header.op ?? e.header.seq) <= v);
+    const until = events.filter((e) => (e.header.op ?? e.header.seq) <= upTo);
     // The states of the deletions are those of now, but for the ones counted: any other cancelled
     // since does not count.
     const then: PriorLog = {
@@ -133,11 +138,11 @@ export async function replayedReader(
     };
     filled ??= withFills(tx, ctx, ctx.crossings ?? [], versions, slot, id, events, prior);
     const crossings = await filled;
-    // A constant a switch after `v` filled in was not there yet; its other changes are read back.
+    // A constant a switch after `upTo` filled in was not there yet; its other changes are read back.
     const inputs = rowInputs(
       {
         ...ctx,
-        crossings: crossings.map((x) => ((x.event as number) <= v ? x : { ...x, fills: [] })),
+        crossings: crossings.map((x) => ((x.event as number) <= upTo ? x : { ...x, fills: [] })),
       },
       until,
       then,

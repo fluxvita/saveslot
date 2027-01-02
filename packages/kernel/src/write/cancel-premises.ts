@@ -50,7 +50,7 @@ import { inErasedStretch } from "../store/erased.ts";
 import type { ReadTx } from "../store/ports.ts";
 import { restoreAt, restoreHistory, seenOfVer } from "../store/restore-point.ts";
 import { comparable, holds, meets } from "./comparable-premise.ts";
-import { sinceGone } from "./confirm-premises.ts";
+import { repeats, sinceGone, writesOn } from "./confirm-premises.ts";
 import { inForce, type StoredDecl, scopeOf } from "./detect-premises.ts";
 import { stretchesOf } from "./erased-versions.ts";
 import { changedSince, reasonOf } from "./premises.ts";
@@ -402,8 +402,9 @@ async function targetWalk(
     v: number,
     counted: readonly number[],
     n = versions.length,
+    upTo = v,
   ): Promise<RowState> => {
-    const key = `${v} ${counted.join()} ${n}`;
+    const key = `${v} ${counted.join()} ${n} ${upTo}`;
     const known =
       replays.get(key) ??
       (async () => {
@@ -413,7 +414,7 @@ async function targetWalk(
         if (def?.kind !== "base") throw new Untold();
         const reader = readers.get(n) ?? replayedReader(tx, slot, def, id, then, restores);
         readers.set(n, reader);
-        const state = await (await reader)(v, new Set(counted));
+        const state = await (await reader)(v, new Set(counted), upTo);
         if (state === undefined) throw new Untold();
         return state;
       })();
@@ -458,18 +459,32 @@ async function targetWalk(
       : targetStateOf(await replayed(v, counted));
   };
   /** Whether the write at `since` changes nothing on the scope any more after operation `v`. */
-  const changesNothing = async (since: number, scope: PremiseScope, v: number, world: World) => {
+  const changesNothing = async (
+    since: number,
+    scope: PremiseScope,
+    v: number,
+    world: World,
+    n?: number,
+  ) => {
+    if (!(await writesOn(tx, id, since))) return false;
+    if (await nothingInEffect(since, scope, v, world)) return true;
+    return repeats(since, scope, async (op) =>
+      targetStateOf(await replayed(v, inEffect(v, world), n, op)),
+    );
+  };
+  /** Whether it has nothing in effect there, or only as a corroboration (`sinceGone`). */
+  const nothingInEffect = async (
+    since: number,
+    scope: PremiseScope,
+    v: number,
+    world: World,
+  ): Promise<boolean> => {
     // The sources table is as it is now: of a deletion or a cancellation since, it is not `v`'s.
     const after = [
       ...others.filter((x) => x.rows.has(id)).map((x) => x.confirmed),
       ...onRow.flatMap((x) => [x.confirmed, x.cancelled]),
     ].some((x) => x > v);
     if (!after && inEffect(v).length === 0) return sinceGone(tx, id, since, scope);
-    const write = await tx.query(
-      "SELECT 1 FROM log_events WHERE op = $1 AND type = 'write.base' AND target_row = $2 LIMIT 1",
-      [since, id],
-    );
-    if (write.rows.length === 0) return false;
     const state = await replayed(v, inEffect(v, world));
     return !state.items.some(
       (x) =>
@@ -696,7 +711,9 @@ async function targetWalk(
       if (mark === null) return (widened ? !(await asSeen()) : moved) ? here : null;
       // Changed, and its values as they were: they are not those seen now either.
       if (moved && (await asSeen())) return null;
-      return moved || (await changesNothing(mark.since, scope, step.op, world)) ? here : mark;
+      return moved || (await changesNothing(mark.since, scope, step.op, world, asOf(step.op)))
+        ? here
+        : mark;
     };
 
     /** What the operations that stand make of what it saw, up to `to`. */
