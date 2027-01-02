@@ -70,7 +70,7 @@ describe("a ref target read from the store", () => {
         tableOf: (id: TableId) => (id === "t3" ? NOTES : id === "t2" ? PAYMENTS : undefined),
         items: [giving(TARGET)],
         known: () => undefined,
-        visible: () => true,
+        inRange: [{ tables: [NOTES, PAYMENTS] }],
         stored,
         at: { upTo: 10 as never },
       });

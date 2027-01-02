@@ -49,7 +49,8 @@ import {
   touchedIn,
 } from "./erased-versions.ts";
 import { locateByKey, type WrittenHere } from "./keys.ts";
-import { deletionChanges, rowTable, rowVersions, rowVersionsEver } from "./reads.ts";
+import { namedRow } from "./named-row.ts";
+import { deletionChanges, rowVersions, rowVersionsEver } from "./reads.ts";
 import { seenThroughSwitches } from "./seen-state.ts";
 
 /** How many declarations in force may point at one target (02-integrity «Limits»). */
@@ -181,7 +182,7 @@ async function targetOf(
   } else if (p.target.kind === "name") id = undefined;
   else id = p.target.kind === "row" ? p.target.row : p.target.entity;
   // Not there, or a row of another table: the same answer (04-contract «Nonexistent and invisible report the same error»).
-  if (id === undefined || (await rowTable(tx, id)) !== t.id)
+  if (id === undefined || (await namedRow(tx, id, [t]))?.table !== t.id)
     return { code: "not_found", reason: t.time.type === "state" ? "entity" : "row", param: at };
   return id;
 }

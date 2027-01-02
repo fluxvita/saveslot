@@ -111,6 +111,7 @@ import {
   isObj,
   type NormalizedField,
   type NormalizedOp,
+  type NormalizedPremise,
   type NormalizedWrite,
   nearest,
   normalizeWrite,
@@ -128,6 +129,7 @@ import { executedTouching } from "../store/erased.ts";
 import type { ReadTx, Tx } from "../store/ports.ts";
 import { READABLE_CONTENT, rawContentOf, readableContentOf } from "../store/readable-content.ts";
 import { restoreAt, restoreHistory, seenOfVer } from "../store/restore-point.ts";
+import { tableIdOf } from "../store/version-ops.ts";
 import type { ValueOut } from "../time/index.ts";
 import { canonical, type IntervalSet, meet, unionOf, WHOLE } from "../time/index.ts";
 import { affectedReadsOf } from "./affected-reads.ts";
@@ -190,7 +192,6 @@ import {
   registeredRow,
   resettledOn,
   rowEvents,
-  rowTable,
   rowVersions,
   rowVersionsEver,
   type SeenSlot,
@@ -223,7 +224,7 @@ import {
   type StoredEvent,
 } from "./record.ts";
 import { type Referrer, referrersOf } from "./referrers.ts";
-import { givenItems, refProblems, type StoredTargets, tableInRange } from "./refs.ts";
+import { givenItems, refProblems, type StoredTargets } from "./refs.ts";
 import { findWriteRequest, requestKeyOf } from "./request-key.ts";
 import { exemptions, type RowRead, readRowRecords, recordsWithoutPending } from "./row-as-given.ts";
 import { evidenceSource, placeEvidence } from "./sources.ts";
@@ -278,7 +279,10 @@ async function fallback(
   tx: Tx,
   input: WriteInput,
   task: string | null,
-  q: { readonly kind: "ver" | "sv"; readonly target: string },
+  /** `table`: the one the row or entity is in, by which its erased stretches are told. */
+  q:
+    | { readonly kind: "ver"; readonly target: string; readonly table: string }
+    | { readonly kind: "sv"; readonly target: string },
   fromWrite: () => Promise<Fallback<number>>,
 ): Promise<
   | { readonly found: number; readonly restoreCount?: number; readonly origin: FallbackOrigin }
@@ -287,13 +291,18 @@ async function fallback(
 > {
   // Nothing looked up for a caller whose reads are not recorded (WriteInput `readsUnrecorded`).
   if (input.readsUnrecorded === true) return { reason: "no_read" };
-  const read = await lastRead(tx, input.reads, { actor: input.actor, task, ...q });
+  const read = await lastRead(tx, input.reads, {
+    actor: input.actor,
+    task,
+    kind: q.kind,
+    target: q.target,
+  });
   const own = await fromWrite();
   // The caller wrote the row in one of its erased stretches, later than what it read and than its
   // own writes outside them: what that write saw is not guessed (the decision on the version table
   // after erasure, §7, fourth point), the caller reads first.
   if (q.kind === "ver") {
-    const erased = await ownWriteInStretch(tx, q.target, input.actor, task);
+    const erased = await ownWriteInStretch(tx, q.table, q.target, input.actor, task);
     if (
       erased !== undefined &&
       erased > (read?.op ?? -1) &&
@@ -2251,8 +2260,12 @@ async function writeIn(
       | CompiledBaseTable
       | undefined;
   const premiseFallback = async (target: string, verTable: string) => {
-    const f = await fallback(tx, input, task ?? null, { kind: "ver", target }, () =>
-      verFromWrite(tx, verTable, target, actor, task ?? null),
+    const f = await fallback(
+      tx,
+      input,
+      task ?? null,
+      { kind: "ver", target, table: tableIdOf(verTable) },
+      () => verFromWrite(tx, verTable, target, actor, task ?? null),
     );
     // The ver as it was given: a read's own count, or the count at the caller's write.
     return "found" in f
@@ -2632,11 +2645,15 @@ async function writeIn(
         now: now as Instant,
         today: today as DateStr,
         fallback: async (target, verTable, j) => {
-          const f = await fallback(tx, input, task, { kind: "ver", target }, () =>
-            verFromWrite(tx, verTable, target, actor, task),
+          const f = await fallback(
+            tx,
+            input,
+            task,
+            { kind: "ver", target, table: tableIdOf(verTable) },
+            () => verFromWrite(tx, verTable, target, actor, task),
           );
           if ("found" in f) return f;
-          const t = tableOf((await rowTable(tx, target)) as TableId);
+          const t = tableOf((premises[j] as NormalizedPremise).table);
           const ref = {
             table: `${slot.name}.${t.name}`,
             ...(t.time.type === "state" ? { entity: target } : { row: target }),
@@ -3061,7 +3078,7 @@ async function writeIn(
       if (o.ver.restoreCount !== restore) verToken = o.ver;
     } else if (o.kind === "undo") seen = (op - 1) as OpNumber;
     else {
-      const f = await fallback(tx, input, task, { kind: "ver", target: id }, () =>
+      const f = await fallback(tx, input, task, { kind: "ver", target: id, table: table.id }, () =>
         verFromWrite(tx, verTable, id, actor, task),
       );
       const ref = {
@@ -3554,7 +3571,7 @@ async function writeIn(
         const w = rows.get(id);
         return w === undefined ? undefined : { table: w.ctx.table, state: w.state };
       },
-      visible: tableInRange(visible),
+      inRange: visible,
       stored: storedTargets,
       at: { upTo: (op - 1) as OpNumber, request: { op, below: o.index } },
     });
