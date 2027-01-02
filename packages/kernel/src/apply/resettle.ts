@@ -221,17 +221,19 @@ export async function withValues<T extends { readonly openCells: readonly OpenCe
   const instant = t.time.type === "state" && t.time.granularity === "instant";
   const selects = t.fields.flatMap((f) => selectOf(f).map((s, i) => `${s} AS "v_${f.id}_${i}"`));
   const r = await tx.query<Record<string, unknown>>(
-    `SELECT ${["field_id", `${t.time.type === "state" ? asText("valid_from", instant) : "NULL"} AS valid_from`, ...selects].join(", ")}
+    `SELECT ${["field_id", `${t.time.type === "state" ? asText("valid_from", instant) : "NULL"} AS valid_from`, "rec_from", ...selects].join(", ")}
      FROM ${physical(t).versions} WHERE row_id = $1 AND rec_to IS NULL`,
     [rowId],
   );
-  // A row has at most one open cell of a field at one start.
-  const at = (field: unknown, from: unknown) => JSON.stringify([field, from ?? null]);
-  const stored = new Map(r.rows.map((c) => [at(c["field_id"], c["valid_from"]), c]));
+  // By all that names a cell, the version table's key: an empty cell and the constant a switch filled
+  // over it are open at one start, and the database gives them in any order.
+  const at = (field: unknown, from: unknown, rec: unknown) =>
+    JSON.stringify([field, from ?? null, Number(rec)]);
+  const stored = new Map(r.rows.map((c) => [at(c["field_id"], c["valid_from"], c["rec_from"]), c]));
   const openValues = new Map<string, FieldValue>();
   for (const c of read.openCells) {
     const f = t.fields.find((x) => x.id === c.field);
-    const own = stored.get(at(c.field, c.valid_from));
+    const own = stored.get(at(c.field, c.valid_from, c.rec_from));
     openValues.set(
       cellKey(c),
       f === undefined || own === undefined

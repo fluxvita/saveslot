@@ -66,6 +66,64 @@ it.each(CASES)(
   T,
 );
 
+// The constant's cell and the empty one under it are open at one start, and nothing says which the
+// database returns first. The version table's rows are laid down in either order, and read in it.
+it.each([true, false])(
+  "settled again, whichever open cell of the field is returned first (the constant's: %s)",
+  async (constantFirst) => {
+    const id = await filledAndSettled("state", "given by the second", ["note"]);
+    const scans = async (on: boolean) => {
+      await s.store.write(async (tx) => {
+        for (const x of ["indexscan", "bitmapscan", "indexonlyscan"])
+          await tx.query(`SET enable_${x} = ${on ? "on" : "off"}`);
+      });
+    };
+    const { owner } = await fieldIds();
+    const [{ t }] = await rows(
+      `SELECT table_name AS t FROM information_schema.tables
+       WHERE table_schema = current_schema() AND table_name ~ '^t_t1_v[0-9]+__ver$'
+       ORDER BY length(table_name) DESC, table_name DESC LIMIT 1`,
+    );
+    await s.store.write(async (tx) => {
+      await tx.query(`CREATE TEMP TABLE laid AS SELECT * FROM "${t}"`);
+      await tx.query(`DELETE FROM "${t}"`);
+      await tx.query(
+        `INSERT INTO "${t}" SELECT * FROM laid ORDER BY rec_from ${constantFirst ? "DESC" : "ASC"}`,
+      );
+      await tx.query("DROP TABLE laid");
+    });
+    await scans(false);
+    try {
+      const open = await rows(
+        `SELECT valid_from::text AS at, src_event IS NOT NULL AS given FROM "${t}"
+         WHERE field_id = '${owner}' AND rec_to IS NULL`,
+      );
+      const both = open.filter((x) => x.at === "2026-10-01").map((x) => x.given);
+      expect(both).toEqual(constantFirst ? [true, false] : [false, true]);
+      await settleAgain("state", id, ["amount"]);
+    } finally {
+      await scans(true);
+    }
+    await same();
+  },
+  T,
+);
+
+// Each of them opened the cells of the fields it lists: the last one alone does not say which.
+it.each([
+  ["before the other", [["owner"], ["amount"]]],
+  ["after the other", [["amount"], ["owner"]]],
+] as const)(
+  "the field added, listed by one of two events that settle the row again, %s",
+  async (_, lists) => {
+    const id = await filledAndSettled("state", "added", lists[0]);
+    await settleAgain("state", id, lists[1]);
+    await same();
+    await deleted("said one", "cancelled", "executed");
+  },
+  T,
+);
+
 // The deleted request had been undone. In a replay with it cleared, the entity's stretches are others
 // than they were when the event was made, and so are the empty cells of a field nobody ever gave.
 it.each(ENDS)(
