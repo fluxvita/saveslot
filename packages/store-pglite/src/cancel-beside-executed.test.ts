@@ -194,6 +194,14 @@ describe("cancelled as if it had been first", () => {
   const two = { amount: "m", note: "n" };
   const K = { w: "k", from: "2026-10-10", to: "2026-12-01", ack: true } as const;
   const P = { w: "p", from: "2026-10-15", to: "2026-11-20" } as const;
+  const corrected = [
+    C,
+    { w: "a", from: "2026-10-10", to: "2026-10-20" },
+    { w: "d", from: "2026-11-01" },
+    { w: "x", ev: ["x", "y"], from: "2026-10-10", seen: "a" },
+    { w: "l", intent: "correct" },
+    { w: "m", intent: "correct" },
+  ] as const;
   const cases: readonly (readonly [string, RegExp | undefined, Case])[] = [
     ["writes one over the other", content("a"), { steps: [C, A, D], deletions: of(["a"], ["d"]) }],
     [
@@ -279,6 +287,18 @@ describe("cancelled as if it had been first", () => {
         deletions: of(["v"], ["d"]),
       },
     ],
+    // The row is found though no block left cites what B deletes, and the corrections are given
+    // again: what gave them went with A, with E and with the cancellation.
+    [
+      "a write on words of B and of E, corrected twice since",
+      span("m"),
+      { steps: corrected, deletions: { A: ["a"], B: ["x"], E: ["y"] } },
+    ],
+    [
+      "the same, a correction deleted by B",
+      span("m"),
+      { steps: corrected, deletions: { A: ["a"], B: ["m"], E: ["x", "y"] } },
+    ],
     [
       "two fields of one write, each on words of its own",
       content("m"),
@@ -297,8 +317,11 @@ describe("cancelled as if it had been first", () => {
     ],
   ];
   it.each(cases)("%s", async (_, block, c) => {
-    const first = await h.play(c, ["c B", "x A"]);
-    const after = await h.play(c, ["x A", "c B"]);
+    const others = Object.keys(c.deletions)
+      .filter((x) => x !== "B")
+      .map((x) => `x ${x}` as const);
+    const first = await h.play(c, ["c B", ...others]);
+    const after = await h.play(c, [...others, "c B"]);
     clears(after.cleared["A"], block);
     expect([first.refused, after.refused]).toEqual([{}, {}]);
     expect(after.state).toEqual(first.state);

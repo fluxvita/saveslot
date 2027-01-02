@@ -71,7 +71,6 @@ import { takingTurns } from "../store/turns.ts";
 import { canonical } from "../time/index.ts";
 import { baseTargetsOf, compareMarks, liftedTargets } from "../write/affected-reads.ts";
 import { premisesOfCancellation } from "../write/cancel-premises.ts";
-import { readCitations } from "../write/citations.ts";
 import { othersOf, type PriorLog, priorDeletions, rowInputs } from "../write/deletion-row.ts";
 import { WriteError } from "../write/errors.ts";
 import { type SameKey, sameKeysOf } from "../write/keys.ts";
@@ -333,7 +332,7 @@ export async function planCancellation(
       reason: "inconsistent",
     });
   }
-  const byRow = await rowsTakenFrom(tx, d.slot, prior, mine);
+  const byRow = await rowsTakenFrom(tx, prior, mine);
   const slotShapes = await slotVersions(tx, d.slot);
   const versions = slotShapes.map((v) => v.compiled);
   await onRows?.(
@@ -494,7 +493,7 @@ export async function planCancellation(
   }
   if (held !== undefined) {
     const order = await laterOnEveryRow(prior, d.id, {
-      rowsOf: (x) => rowsTakenFrom(tx, d.slot, prior, x),
+      rowsOf: (x) => rowsTakenFrom(tx, prior, x),
       later: async (x, tableId, id) => {
         const { ctx, events } = await cancelledRow(tableId, id);
         const of = { id: x.id, confirmed: x.seq };
@@ -516,21 +515,18 @@ export async function planCancellation(
   };
 }
 
-/** The rows and entities deletion `x` took a contribution away from (the rows it touched): their tables. */
+/**
+ * The rows and entities deletion `x` touched, with their tables: by the positions it lists, as what
+ * limits its cancellation reads them (../pending/cancellable-until.ts). Not by who cites its sources: a
+ * write on two pieces of evidence no longer does once the deletion of the other was carried out.
+ */
 async function rowsTakenFrom(
   tx: ReadTx,
-  slot: string,
   prior: PriorLog,
   x: PriorLog["deletions"][number],
-): Promise<Map<string, string>> {
+): Promise<ReadonlyMap<string, string>> {
   const head = prior.events.find((e) => e.header.seq === x.seq);
-  const sources = ((head?.blocks["target"] as { sources?: Seq[] } | undefined)?.sources ??
-    []) as Seq[];
-  const byRow = new Map<string, string>();
-  for (const b of await readCitations(tx, slot, sources)) {
-    if (b.targets.some((t) => x.deleted.has(`${b.event}/${t}`))) byRow.set(b.row, b.table);
-  }
-  return byRow;
+  return rowsTouched(tx, head === undefined ? [] : [head.blocks as never]);
 }
 
 /**
