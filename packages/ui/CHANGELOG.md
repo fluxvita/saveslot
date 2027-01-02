@@ -1,5 +1,19 @@
 # @fluxvita/saveslot-ui
 
+## 0.7.3
+
+### Patch Changes
+
+- d9f2cc8: On a phone, a table of an Artifact whose columns fit once their labels take two lines is no longer scrolled sideways where the browser's font is a wide one.
+- Updated dependencies [ae972cd]
+- Updated dependencies [213162f]
+- Updated dependencies [b01ef47]
+- Updated dependencies [d093e92]
+- Updated dependencies [ebe2f90]
+- Updated dependencies [49c3b37]
+  - @fluxvita/saveslot-contract@0.7.3
+  - @fluxvita/saveslot-artifact@0.7.3
+
 ## 0.7.2
 
 ### Patch Changes

@@ -1,5 +1,16 @@
 # @fluxvita/saveslot-cli
 
+## 0.7.3
+
+### Patch Changes
+
+- ae972cd: After a deletion took a row as a whole and the required field it lacks was then made optional, deleting something more on it, or cancelling another deletion, makes the row show again with what was never deleted. The preview and the receipt called it kept. They now say that it comes back and what it shows, and the receipt of a cancellation names the fields (`came_back`). Nothing that was deleted comes back.
+- b01ef47: A source can now be deleted when another write named one of the rows it gave as a premise, or when it gave the date of a premise; such a deletion was refused as a whole (`not_in_this_version`, `kind: "premise"`). The preview, the receipt and the receipt of a cancellation list the rows whose premises change (`premise_affected`). Those rows are not deleted: they carry "premise changed", and cancelling the deletion puts each mark back to what it would be without it. Where that can no longer be told, because another deletion has erased what it goes by or a schema change has dropped the field, the cancellation goes through all the same, and the row may be left marked as changed since the cancellation though its premise is as it was. The date of a premise the source gave is erased with it. Naming a row as a premise in the grace period no longer stops the deletion from being cancelled, so a write that only does so is not warned of it. A premise declared after a deletion was cancelled is no longer marked as changed since that deletion, but since the change that still counts.
+- ada4460: `saveslot server user disable` now ends every sign-in of the account: its sessions in the web viewer, the command line's and the console's, and what they asked to be confirmed. It says how many it ended. Before, they were only refused while the account was disabled, and good again once it was enabled, which since web sessions last up to 180 days could be weeks later. After `saveslot server user enable` the person signs in again, on the web and with `saveslot login`; a script that used a user session needs a new one. Connections are as before: refused while the account is disabled, good again after. Enabling an account that an earlier version disabled ends the sign-ins it still had.
+- a4da1bd: An error on the command line now says what it is about: the parameter refused, by its path (`ops/0/evidence`), a table or field that does not exist and the nearest names there are, and the option that the command does not take. The error for a file given to `saveslot import` that is not an export writes the product's name, SaveSlot.
+- Updated dependencies [d093e92]
+  - @fluxvita/saveslot-client@0.7.3
+
 ## 0.7.2
 
 ### Patch Changes
