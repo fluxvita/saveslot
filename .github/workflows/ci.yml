@@ -49,11 +49,11 @@ jobs:
           FILE: ${{ matrix.version == 'head' && 'packages/store-pglite/src/delete-op.prop.test.ts' || 'packages/store-pglite/src/zz-search.prop.test.ts' }}
         run: |
           git log -1 --format='%h %s'; failed=0
-          commits() { psql "$SAVESLOT_TEST_POSTGRES_URL" -At -c "SELECT sum(xact_commit) FROM pg_stat_database"; }
+          commits() { psql "$SAVESLOT_TEST_POSTGRES_URL" -At -c "SELECT pg_current_xact_id()"; }
           for batch in 1 2 3; do
             before=$(commits)
             PROP_RUNS=72 node scripts/test-postgres.ts "$FILE" -t "nowhere once both" > out.log 2>&1 || failed=1
-            sleep 2; echo "batch $batch failed=$failed, commits on the server $before -> $(commits)"
+            sleep 2; echo "batch $batch failed=$failed, transaction number of the server $before -> $(commits)"
             sed 's/\x1b\[[0-9;]*m//g' out.log | grep -E "delete-op marks|Tests |Duration|seed:|Counterexample|Caused by|Error|^[-+] " | cut -c1-3000 | head -60
           done
           exit $failed
