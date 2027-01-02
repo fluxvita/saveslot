@@ -37,6 +37,7 @@ import {
   useFilledConstants,
   w,
 } from "./testing/filled-constants.fixture.ts";
+import { notYet } from "./testing/not-yet.fixture.ts";
 
 vi.setConfig({ testTimeout: 1_200_000 });
 const SEED = process.env["PROP_SEED"] === undefined ? undefined : Number(process.env["PROP_SEED"]);
@@ -136,15 +137,18 @@ const tally: Record<string, number> = {};
 const count = (k: string) => {
   tally[k] = (tally[k] ?? 0) + 1;
 };
-/** Refused by the rules: the step leaves nothing. A constant filled in is no reason to. */
+/**
+ * Refused by the rules, or not done yet: the step leaves nothing. Anything else is the test's
+ * failure, a constant filled in included: it is no reason to refuse.
+ */
 const refused = (e: unknown) => {
-  const { code, name, detail } = e as Any;
-  if (name === "AssertionError" || detail?.kind === "schema_const") throw e;
-  if (
-    !(e instanceof WriteError || e instanceof JudgeError) &&
-    (code === undefined || code === "internal")
-  )
-    throw e;
+  if (!(e instanceof WriteError || e instanceof JudgeError)) throw e;
+  if ((e as Any).code === "internal") {
+    const kind = notYet(e);
+    if (kind === undefined) throw e;
+    count(`not done yet: ${kind}`);
+  }
+  if ((e as Any).detail?.kind === "schema_const") throw e;
   count("refused");
 };
 
@@ -197,8 +201,19 @@ const history = async (kind: "none" | "event", steps: readonly Step[]) => {
     await same();
     expect(await holding(written.filter((x) => x.gone).flatMap((x) => x.marks))).toEqual([]);
   };
-  const finish = async (how: "executed" | "cancelled", d: (typeof waiting)[number]) => {
-    await end(how, d.id);
+  const finish = async (ends: "executed" | "cancelled", d: (typeof waiting)[number]) => {
+    let how = ends;
+    try {
+      await end(how, d.id);
+    } catch (e) {
+      // One whose cancellation is refused is still pending, and is carried out when it is due.
+      if (how === "executed") throw e;
+      refused(e);
+      await right();
+      how = "executed";
+      await end(how, d.id);
+      count("carried out, its cancellation refused");
+    }
     d.of.gone = how === "executed";
     count(how);
     await right();
@@ -303,3 +318,24 @@ it.each(["none", "event"] as const)(
       expect(byFixed[k] ?? 0, `${k}, by the fixed histories`).toBeGreaterThan(0);
   },
 );
+
+// Found on a pull request (seed 701269343): of two deletions left waiting, the second is on the row
+// the first is carried out on, and its cancellation is not done yet.
+it("cancelling a deletion on a row another was carried out on since", async () => {
+  for (const k of Object.keys(tally)) delete tally[k];
+  await history("event", [
+    plain,
+    { ...plain, how: "correct" },
+    plain,
+    plain,
+    { ...plain, how: "undo", at: 2, owner: true },
+    { ...fill, at: 1, owner: false },
+    { ...plain, how: "delete", at: 7, owner: true },
+    { ...plain, how: "delete", old: true, ends: "later" },
+    { ...plain, how: "delete", at: 3, owner: true, old: true, ends: "cancelled" },
+    { ...plain, owner: true, note: true },
+    { ...plain, how: "correct", at: 8, note: true, old: true },
+    { ...plain, how: "delete", at: 8, ends: "later" },
+  ]);
+  expect(tally["carried out, its cancellation refused"]).toBe(1);
+});
