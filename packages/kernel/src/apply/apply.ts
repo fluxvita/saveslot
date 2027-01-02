@@ -3348,9 +3348,11 @@ async function severalSlotShapes(
  * The read records of a wholly deleted slot (09 «Deleting a whole slot»; 03-data-model «Read record»,
  * "When a whole slot is deleted, only what belongs to it goes"): a read of this slot only goes
  * whole, with its rows and its impact query's marks; a read of other slots too keeps all but this
- * slot's rows, and loses its marks on this slot's tables. Last-read entries go by what they name, the slot (`sv`), its rows or entities, or its
- * items, never by the read that gave them: the latest read of another slot's `sv` may be a read of
- * both. Run first: the slot's rows and items are known from the materialized state still.
+ * slot's rows, and loses its marks on this slot's tables. Last-read entries go by what they name, the
+ * slot (`sv`), its rows or entities, or its items, never by the read that gave them: the latest read
+ * of another slot's `sv` may be a read of both. Its rows are those its log's headers name, as
+ * `row_origins` is without a row whose first write a deletion took. Run first: its items are known
+ * from the materialized state still.
  *
  * Which slots a read read is its record's `slot_id`, not its rows: every read that covered one slot
  * only records it, whether the slot was asked for or was all the caller's range held (`pending`'s
@@ -3374,7 +3376,7 @@ async function purgeReads(tx: Tx, slot: string, tables: readonly string[]): Prom
     ["DELETE FROM affected_marks WHERE read_id = ANY($1) OR table_id = ANY($2)", [only, t]],
     [
       `DELETE FROM last_read WHERE (kind = 'sv' AND target = $1)
-         OR (kind = 'ver' AND target IN (SELECT row_id FROM row_origins WHERE table_id = ANY($2)))
+         OR (kind = 'ver' AND target IN (SELECT target_row FROM log_events WHERE target_table = ANY($2)))
          OR (kind = 'item' AND target IN (SELECT id FROM pending_items WHERE slot_id = $1))`,
       [slot, t],
     ],
