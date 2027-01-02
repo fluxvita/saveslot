@@ -429,6 +429,72 @@ describe.each(["none", "event", "state"] as const)(
       },
       T,
     );
+    // 0.6.1 marked, once a schema switch had filled a constant, a later write besides the one that
+    // created the row, and registered it. A deletion that takes the first leaves the register as it
+    // is, and the later is the creation.
+    it(
+      "a row marked twice, the first write deleted: undo goes by the other mark",
+      async () => {
+        const row = async () =>
+          ((await query(s.store, ctx(), { table: "budget" } as never)) as Any).rows[0];
+        await draft([budget([AMOUNT, NOTE], kind as Kind)]);
+        const one = await w("said one", [
+          { ...op({}, "amount", "a1"), intent: "insert", evidence_by_field: undefined },
+        ]);
+        const { target } = one.ops[0];
+        const say = async (words: string, field: string, value: string) =>
+          w(words, [op({ ...target, ver: (await row()).ver, intent: "update" }, field, value)]);
+        const two = await say("said two", "note", "n2");
+        const owner = text("owner", { required: true });
+        const filled = { ...owner, backfill: { const: "o0" } };
+        await draft([budget([AMOUNT, NOTE, filled], kind as Kind)]);
+        const both = op({ ...target, ver: (await row()).ver, intent: "update" }, "amount", "a3");
+        const three = await w("said three", [
+          {
+            ...both,
+            set: { ...both.set, owner: "o3" },
+            ...(kind === "event"
+              ? { evidence_by_field: { on: [0], amount: [0], owner: [0] } }
+              : {}),
+          },
+        ]);
+        // The event of `three`, marked and registered as 0.6.1 did.
+        const [e] = await rows<{ seq: number; body: string }>(
+          `SELECT e.seq, c.body FROM log_events e
+           JOIN log_content c ON c.seq = e.seq AND c.path = 'target'
+           WHERE e.op = $1 AND e.type = 'write.base'`,
+          [three.seq],
+        );
+        if (e === undefined) throw new Error("no event of the write");
+        const body = JSON.stringify({ ...JSON.parse(e.body), created: true });
+        await s.store.write(async (tx) => {
+          await tx.query("UPDATE log_content SET body = $1 WHERE path = 'target' AND seq = $2", [
+            body,
+            e.seq,
+          ]);
+          await tx.query("UPDATE row_origins SET origin_seq = $1", [e.seq]);
+        });
+        await end("executed", (await drop("said one")).id);
+        expect(
+          await rows(
+            "SELECT seq, body FROM log_content WHERE path LIKE 'recreated/%' AND body IS NOT NULL",
+          ),
+        ).toEqual([]);
+        expect(await rows("SELECT origin_seq FROM row_origins")).toEqual([{ origin_seq: e.seq }]);
+
+        await draft([budget([LOOSE, NOTE, owner], kind as Kind)]);
+        const undo = async (undone: Any) =>
+          w("said undo", [
+            { table: "budget", ...target, ver: (await row()).ver, revert: { undo: undone.seq } },
+          ]);
+        await expect(undo(three)).rejects.toMatchObject({
+          code: "invalid_argument",
+          detail: { reason: "undo_target" },
+        });
+        expect((await undo(two)).ops[0].undo.of).toBe(two.seq);
+      },
+      T,
+    );
     // A deletion by a release before 0.7.2 could leave the register on the write it took: nothing of
     // that write is in effect, so the definition of now tells which write is refused.
     it(
@@ -467,9 +533,9 @@ describe.each(["none", "event", "state"] as const)(
       },
       T,
     );
-    it(
-      "an undo that waits, of a write the mark is not on, still says what it takes back",
-      async () => {
+    it.each(["in effect itself", "put in effect by a decision"])(
+      "an undo that waits, of a write the mark is not on, still says what it takes back: the mark on a write %s",
+      async (how) => {
         const row = async () =>
           ((await query(s.store, ctx(), { table: "budget" } as never)) as Any).rows[0];
         await draft([budget([AMOUNT, NOTE, text("more")], kind as Kind)]);
@@ -477,12 +543,27 @@ describe.each(["none", "event", "state"] as const)(
         const one = await w("said one", [
           { ...op({}, "amount", "a1"), intent: "insert", evidence_by_field: undefined },
         ]);
-        const { target } = one.ops[0];
+        const { target, ver } = one.ops[0];
         const say = async (words: string, field: string, value: string) =>
           w(words, [op({ ...target, ver: (await row()).ver, intent: "update" }, field, value)]);
         const two = await say("said two", "note", "n2");
-        await say("said three", "amount", "a3");
-        await end("executed", (await drop("said one")).id);
+        if (how === "in effect itself") {
+          await say("said three", "amount", "a3");
+          await end("executed", (await drop("said one")).id);
+        } else {
+          await say("said other", "amount", "ax");
+          const three = await w("said three", [
+            op({ ...target, ver, intent: "correct" }, "amount", "a3"),
+          ]);
+          expect(three.pending).toHaveLength(1);
+          await resolve(s.store, ctx(), {
+            id: three.pending[0].id,
+            item_ver: three.pending[0].item_ver,
+            decision: "take_candidate",
+            candidate: 0,
+          } as never);
+          await end("executed", (await drop("said one", "said other")).id);
+        }
         await w(
           "said undo",
           [{ table: "budget", ...target, ver: (await row()).ver, revert: { undo: two.seq } }],

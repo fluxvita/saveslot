@@ -1543,7 +1543,8 @@ export async function loadRow(tx: Tx, given: RowContext, param: string): Promise
     asWritten.filter(
       (e) => (e.blocks["target"] as { created?: boolean } | undefined)?.created === true,
     ).length > 1;
-  state.marked = twice ? (await recordedCreation(tx, ctx.table, id)).held : registered?.creation;
+  const held = twice ? (await recordedCreation(tx, ctx.table, id)).held : undefined;
+  state.marked = [held, registered?.creation].filter((x) => x !== undefined);
   if (replayed !== undefined || (read.given?.touchedBy.length ?? 0) > 0)
     await heldToSource(tx, ctx, id, asWritten, state, param);
   // The replay's first creation and the register of first creations agree (03-deletion
