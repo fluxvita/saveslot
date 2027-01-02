@@ -1099,7 +1099,11 @@ export async function reapplyDeletions(o: {
   };
   await followLog(o);
   for (const row of rows) {
-    // Listed by a whole slot's tombstone made here, which writes its entry.
+    // Listed by a whole slot's tombstone made here, which writes its entry. Not that of one withdrawn:
+    // it may keep the mark of an earlier restore. Only an opening looks at the mark of a `cancelled`
+    // entry, where the log has nothing of its deletion. This log has it, listed `cancelled` by the
+    // tombstone; and one put back to before this restore, but after the one the mark names, had
+    // nothing of it, as the mark says.
     if (row.coveredBy !== undefined) continue;
     const stored = (await o.anchor.read(o.tenant)).deletions.find(
       (e) => e.deletion === row.deletion,
