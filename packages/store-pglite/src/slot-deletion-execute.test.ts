@@ -345,6 +345,32 @@ describe('due execution (03-deletion «Deleting a whole slot», "Due execution")
   );
 
   it(
+    "a held privacy deletion of the slot is carried out with it, before its heldUntil; the key gone",
+    async () => {
+      const diary = await slotId("diary");
+      await note("rain", "it rained all day");
+      const p = await privacy("it rained all day");
+      const r = await deleteWhole(diary);
+      const due = r.deletion.expires_at;
+      const entryOf = async () =>
+        (await anchor.read(TENANT as never)).deletions.find((e) => e.deletion === p.deletion.id);
+      const entry = await entryOf();
+      if (entry === undefined) throw new Error("no registry entry");
+      await anchor.putDeletion(TENANT as never, { ...entry, heldUntil: at(due, DAY) as never });
+      // The privacy deletion is due long before the slot's, and waits.
+      expect(await run(p.deletion.expires_at)).toEqual({ executed: [], failed: [] });
+      const done = await run(due);
+      expect(done.failed).toEqual([]);
+      expect(done.executed.map((x) => x.id)).toEqual([r.deletion.id]);
+      expect(await stateOf(p.deletion.id)).toBe("executed");
+      const after = await entryOf();
+      expect(after?.state).toBe("executed");
+      expect(after).not.toHaveProperty("heldUntil");
+    },
+    T,
+  );
+
+  it(
     "a privacy deletion of the slot still pending is carried out with it: listed executed, no tombstone of its own, executed in the table and the register; a cancelled one listed cancelled",
     async () => {
       const diary = await slotId("diary");

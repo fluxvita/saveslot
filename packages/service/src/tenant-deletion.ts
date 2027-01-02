@@ -14,6 +14,7 @@
 
 import { createHash } from "node:crypto";
 import {
+  isHeld,
   META_KEYS,
   type ReadTx,
   randomCrockford,
@@ -630,13 +631,19 @@ export class TenantDeletions {
     let privacyDeletions = 0;
     let slotDeletions = 0;
     for (const a of anchors.rows) {
-      let e: { kind?: unknown; state?: unknown; dueAt?: unknown };
+      let e: { kind?: unknown; state?: unknown; dueAt?: unknown; heldUntil?: unknown };
       try {
         e = JSON.parse(a.entry) as typeof e;
       } catch {
         continue;
       }
       if (e.state !== "pending" || typeof e.dueAt !== "string" || e.dueAt > dueAt) continue;
+      // Held past it: not carried out in the grace period (03-deletion «A held deletion»).
+      if (
+        typeof e.heldUntil === "string" &&
+        isHeld({ dueAt: e.dueAt, heldUntil: e.heldUntil }, dueAt)
+      )
+        continue;
       if (e.kind === "slot") slotDeletions++;
       else privacyDeletions++;
     }

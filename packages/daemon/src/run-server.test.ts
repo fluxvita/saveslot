@@ -6547,15 +6547,17 @@ describe("runServer: the scan for deletions that fell due", () => {
           }),
         )) as ControlDatabase["read"],
     };
-    const s = await runServer({
-      config: cfg,
-      version: "0.0.0-test",
-      openControl: async () => db,
-      backend: t.backend,
-      now: () => clock.at,
-      warn: (event, fields) => warned.push([event, fields]),
-      testing,
-    });
+    const again = () =>
+      runServer({
+        config: cfg,
+        version: "0.0.0-test",
+        openControl: async () => db,
+        backend: t.backend,
+        now: () => clock.at,
+        warn: (event, fields) => warned.push([event, fields]),
+        testing,
+      });
+    const s = await again();
     const call = httpDriver(() => s.address);
     const result = async (op: string, params: unknown) => {
       const r = (await call(session, op as never, params as never)) as {
@@ -6602,7 +6604,23 @@ describe("runServer: the scan for deletions that fell due", () => {
         return 0;
       }
     };
-    return { s, clock, warned, states, residueProgress };
+    /** The register's entry of the deletion, with `patch` written over it by hand when given. */
+    const entry = async (patch?: Record<string, unknown>) => {
+      if (patch !== undefined)
+        await c.db.write((tx: Tx) =>
+          tx.query(
+            "UPDATE anchor_deletions SET entry = (entry::jsonb || $2::jsonb)::text WHERE tenant = $1",
+            [tenant, JSON.stringify(patch)],
+          ),
+        );
+      const r = await c.store.read((tx) =>
+        tx.query<{ entry: string }>("SELECT entry FROM anchor_deletions WHERE tenant = $1", [
+          tenant,
+        ]),
+      );
+      return JSON.parse(r.rows[0]?.entry ?? "{}") as Record<string, unknown>;
+    };
+    return { s, clock, warned, states, residueProgress, entry, session, again };
   }
   const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
   const DUE = "2026-11-22T08:00:00.000Z";
@@ -6622,6 +6640,59 @@ describe("runServer: the scan for deletions that fell due", () => {
         expect(warned.map(([e]) => e).filter((e) => e.startsWith("deletion_"))).toEqual([]);
       } finally {
         await s.close();
+      }
+    },
+    T,
+  );
+
+  // 03-deletion «A held deletion»: the key as a later release writes it, by hand into the register.
+  it(
+    "a held deletion past its due time: the tenant takes reads and writes and it is left alone, before a restart and after; carried out at heldUntil",
+    async () => {
+      const held = "2026-11-28T08:00:00.000Z";
+      const { s, clock, warned, entry, session, again } = await serverWithDeletion({
+        dueScanMs: 50,
+      });
+      const serves = async (server: RunningServer, date: string) => {
+        const call = httpDriver(() => server.address);
+        const w = (await call(
+          session,
+          "write" as never,
+          {
+            sv: 1,
+            evidence: [{ kind: "user_message", text: `a bus ride on ${date}` }],
+            ops: [{ intent: "insert", table: "ledger.expenses", set: { date } }],
+          } as never,
+        )) as { result?: unknown };
+        expect(w.result).toBeDefined();
+        const read = (await call(session, "sources" as never, { slot: "ledger" } as never)) as {
+          result?: unknown;
+        };
+        expect(read.result).toBeDefined();
+      };
+      try {
+        await entry({ heldUntil: held });
+        clock.at = DUE;
+        await wait(400);
+        await serves(s, "2026-11-17");
+        expect(await entry()).toMatchObject({ state: "pending", heldUntil: held });
+      } finally {
+        await s.close();
+      }
+      const second = await again();
+      try {
+        await serves(second, "2026-11-18");
+        clock.at = "2026-11-28T07:59:59.000Z";
+        await wait(400);
+        expect(await entry()).toMatchObject({ state: "pending", heldUntil: held });
+        clock.at = held;
+        for (let i = 0; i < 200 && (await entry())["state"] !== "executed"; i++) await wait(50);
+        const after = await entry();
+        expect(after["state"]).toBe("executed");
+        expect(after).not.toHaveProperty("heldUntil");
+        expect(warned.map(([e]) => e).filter((e) => e.startsWith("deletion_"))).toEqual([]);
+      } finally {
+        await second.close();
       }
     },
     T,

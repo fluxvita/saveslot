@@ -25,6 +25,7 @@
 
 import type { TenantId } from "@fluxvita/saveslot-contract-core";
 import type { AnchorStore, DeletionEntry } from "../store/anchor.ts";
+import { isHeld } from "../store/anchor-check.ts";
 import type { ReadTx, TenantStore } from "../store/ports.ts";
 import { WriteError } from "../write/errors.ts";
 import { executeDeletion } from "./deletion-execute.ts";
@@ -104,7 +105,11 @@ export async function runDueDeletions(
   const failed: DueRun["failed"][number][] = [];
   const inLog = new Set(due.map((d) => d.id));
   const stray = registry.filter(
-    (e) => e.state === "pending" && Date.parse(e.dueAt) <= at && !inLog.has(e.deletion),
+    (e) =>
+      e.state === "pending" &&
+      Date.parse(e.dueAt) <= at &&
+      !isHeld(e, input.now) &&
+      !inLog.has(e.deletion),
   );
   if (differs || stray.length > 0) {
     const r = await store
@@ -120,10 +125,11 @@ export async function runDueDeletions(
         });
   }
   if (due.length === 0) return { executed, failed };
-  const entries = new Map(registry.map((e) => [e.deletion as string, e.state]));
+  const entries = new Map(registry.map((e) => [e.deletion as string, e]));
   let highWater: Pick<DueRun, "highWaterError"> = {};
   for (const d of due) {
-    const state = entries.get(d.id);
+    const entry = entries.get(d.id);
+    const state = entry?.state;
     // Its confirmation committed, its entry not yet moved to pending by the process that confirmed
     // it (it writes the move after its commit): an immediate deletion is due at that very instant.
     // Left alone and not reported for `INTENT_LIMIT_MS` after its confirmation (no overdue for what
@@ -137,6 +143,9 @@ export async function runDueDeletions(
       if (await stillPending(store, d.id)) failed.push({ id: d.id, reason: "registry_mismatch" });
       continue;
     }
+    // Held: neither carried out nor reported (03-deletion «A held deletion»). Looked at again under
+    // the write lock (`executeDeletion`).
+    if (entry !== undefined && isHeld(entry, input.now)) continue;
     const run = {
       tenant: input.tenant,
       id: d.id,

@@ -1034,6 +1034,27 @@ describe("tenantsWithDueDeletions", () => {
       expect(await cp.tenantsWithDueDeletions("2026-11-11T04:30:00.000Z")).toEqual(
         [TENANT, LATER].sort(),
       );
+      // A held one counts from its `heldUntil`, not from its due time.
+      await cp.anchors.putDeletion(
+        TENANT,
+        deletionEntry(1, {
+          dueAt: "2026-11-11T04:00:00.000Z",
+          heldUntil: "2026-11-18T04:00:00.000Z",
+        }),
+      );
+      expect(await cp.tenantsWithDueDeletions("2026-11-11T04:30:00.000Z")).toEqual([LATER]);
+      expect(await cp.tenantsWithDueDeletions("2026-11-18T03:59:59.999Z")).not.toContain(TENANT);
+      expect(await cp.tenantsWithDueDeletions("2026-11-18T04:00:00.000Z")).toContain(TENANT);
+      // A wrong one, far later: at most 7 days after its due time.
+      await cp.anchors.putDeletion(
+        TENANT,
+        deletionEntry(1, {
+          dueAt: "2026-11-11T04:00:00.000Z",
+          heldUntil: "9999-12-31T23:59:59.999Z",
+        }),
+      );
+      expect(await cp.tenantsWithDueDeletions("2026-11-18T03:59:59.999Z")).not.toContain(TENANT);
+      expect(await cp.tenantsWithDueDeletions("2026-11-18T04:00:00.000Z")).toContain(TENANT);
       // The index is there, on the pending entries' due time.
       const ix = await db.read((tx) =>
         tx.query<{ indexdef: string }>(

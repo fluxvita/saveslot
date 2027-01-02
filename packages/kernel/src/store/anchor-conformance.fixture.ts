@@ -240,6 +240,37 @@ export function anchorStoreConformance(
         expect(first).not.toHaveProperty("confirmedAtRestore");
       });
 
+      it("keeps until when a held deletion waits, across a reopen and another entry's write, and drops it when replaced without", async () => {
+        const subject = await make();
+        let { store } = subject;
+        const held = deletionEntry(1, { heldUntil: "2026-11-18T04:00:00.000Z" });
+        await store.putDeletion(TENANT, held);
+        await store.putDeletion(TENANT, deletionEntry(2));
+        expect((await store.read(TENANT)).deletions).toEqual([held, deletionEntry(2)]);
+        if (subject.reopen !== undefined) {
+          store = await subject.reopen();
+          expect((await store.read(TENANT)).deletions).toEqual([held, deletionEntry(2)]);
+        }
+        await store.putDeletion(TENANT, deletionEntry(1));
+        expect((await store.read(TENANT)).deletions[0]).not.toHaveProperty("heldUntil");
+      });
+
+      it.each<[string, DeletionEntry]>([
+        ["not an instant", deletionEntry(1, { heldUntil: "tomorrow" })],
+        [
+          "on an entry not pending",
+          deletionEntry(1, { state: "executed", heldUntil: "2026-11-18T04:00:00.000Z" }),
+        ],
+        [
+          "on a whole slot's entry",
+          slotDeletionEntry(1, { heldUntil: "2026-11-18T04:00:00.000Z" }),
+        ],
+      ])("refuses a heldUntil %s and stores nothing", async (_, bad) => {
+        const { store } = await make();
+        await refuses(store.putDeletion(TENANT, bad), "invalid_entry");
+        expect((await store.read(TENANT)).deletions).toEqual([]);
+      });
+
       describe("a whole slot's entry (03-deletion «An entry for a whole-slot deletion»)", () => {
         it("refuses a privacy deletion's entry carrying a whole slot's keys", async () => {
           const { store } = await make();

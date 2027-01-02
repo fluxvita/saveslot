@@ -57,7 +57,7 @@ import type {
   ListedDeletionRef,
   TenantId,
 } from "../store/anchor.ts";
-import { copyEntry } from "../store/anchor-check.ts";
+import { copyEntry, inState } from "../store/anchor-check.ts";
 import type { ReadTx, TenantStore, Tx } from "../store/ports.ts";
 import { rawContentOf } from "../store/readable-content.ts";
 import { WriteError } from "../write/errors.ts";
@@ -352,8 +352,7 @@ export async function reapplySlotDeletion(
   switch (step.kind) {
     case "mark":
       await o.anchor.putDeletion(o.tenant, {
-        ...unmarked(entry),
-        state: step.state,
+        ...inState(unmarked(entry), step.state),
         absentAtRestore: o.restoreCount,
       });
       return made({
@@ -386,7 +385,7 @@ export async function reapplySlotDeletion(
       // Committed: an `intent` entry is pending now; a failure here is left to the re-entry, which
       // finds `intent` × pending.
       if (written.state === "intent") {
-        await o.anchor.putDeletion(o.tenant, unmarked({ ...written, state: "pending" }));
+        await o.anchor.putDeletion(o.tenant, unmarked(inState(written, "pending")));
       }
       return made({ did: "confirmed", slotInLog: true, dueAt: dueAt as Instant });
     }
@@ -428,8 +427,7 @@ export async function reapplySlotDeletion(
       const now = (await o.anchor.read(o.tenant)).deletions.find((e) => e.deletion === id);
       if (now !== undefined && now.state !== "executed")
         await o.anchor.putDeletion(o.tenant, {
-          ...unmarked(now),
-          state: "executed",
+          ...inState(unmarked(now), "executed"),
           ...(absent ? { absentAtRestore: o.restoreCount } : {}),
         });
       await listedExecuted(o, done.alsoExecuted, absent);
@@ -614,8 +612,7 @@ async function listedExecuted(
     const e = entries.find((x) => x.deletion === id);
     if (e !== undefined && notCarriedOut(e))
       await o.anchor.putDeletion(o.tenant, {
-        ...unmarked(e),
-        state: "executed",
+        ...inState(unmarked(e), "executed"),
         ...(absent ? { absentAtRestore: o.restoreCount } : {}),
       });
   }
@@ -1135,8 +1132,7 @@ export async function reapplyDeletions(o: {
         break;
       case "set_state":
         await o.anchor.putDeletion(o.tenant, {
-          ...unmarked(entry as DeletionEntry),
-          state: step.to,
+          ...inState(unmarked(entry as DeletionEntry), step.to),
           ...(row.madeUpAbsent !== undefined ? { absentAtRestore: o.restoreCount } : {}),
         });
         out.corrected.push(row.deletion);
@@ -1152,8 +1148,7 @@ export async function reapplyDeletions(o: {
       }
       case "mark":
         await o.anchor.putDeletion(o.tenant, {
-          ...unmarked(entry as DeletionEntry),
-          state: step.state,
+          ...inState(unmarked(entry as DeletionEntry), step.state),
           absentAtRestore: o.restoreCount,
         });
         out.marked.push(row.deletion);
@@ -1451,7 +1446,7 @@ async function confirmAgain(
   // Committed: the entry is pending now, without the restore that gave its due time. A failure here is
   // left to the re-entry (`intent` × pending), or leaves that mark, which no later restore reads.
   if (written?.next.confirmedAtRestore !== undefined) {
-    await o.anchor.putDeletion(o.tenant, unmarked({ ...written.next, state: "pending" }));
+    await o.anchor.putDeletion(o.tenant, unmarked(inState(written.next, "pending")));
   }
 }
 

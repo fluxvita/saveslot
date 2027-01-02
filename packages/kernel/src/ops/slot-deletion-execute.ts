@@ -24,6 +24,7 @@ import { applyEvents, eventsOf } from "../apply/index.ts";
 import type { NewEvent } from "../log/build.ts";
 import { appendOperation, readMetaBlocks } from "../log/log.ts";
 import type { AnchorStore } from "../store/anchor.ts";
+import { inState } from "../store/anchor-check.ts";
 import { type ReadTx, sqlStateOf, type TenantStore, type Tx } from "../store/ports.ts";
 import { WriteError } from "../write/errors.ts";
 import type { ExecutionReason } from "./deletion-execute.ts";
@@ -119,7 +120,7 @@ export async function executeSlotDeletion(
     for (const id of [input.id, ...done.alsoExecuted]) {
       const entry = entries.find((x) => x.deletion === id);
       if (entry !== undefined && entry.state !== "executed")
-        await anchor.putDeletion(input.tenant, { ...entry, state: "executed" });
+        await anchor.putDeletion(input.tenant, inState(entry, "executed"));
     }
   } catch {
     // Normal opening's reconciliation moves pending to executed (the log has the tombstone).

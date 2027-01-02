@@ -3,7 +3,7 @@
 // `dueDeletionsMs`) while it runs, and on opening, before it serves, for what fell due while it was
 // not running. "Now" is the service's clock. A deletion carried out adds its tombstone to the log.
 
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { initLocalHome, sessionFile } from "@fluxvita/saveslot-service";
@@ -145,6 +145,64 @@ describe("the local service carries out the deletions that fell due", () => {
       await until(async () => (await residueProgress(second)) === confirmedEnd + 1);
     } finally {
       await second.stop();
+    }
+  });
+
+  // 03-deletion «A held deletion»: the key as a later release writes it, by hand into the file.
+  it("a held deletion past its due time: the service opens, takes writes and leaves it alone, by the timer and on opening; carried out at heldUntil", async () => {
+    const { home, session } = await newHome();
+    let at = CONFIRMED;
+    const first = await start(home, () => iso(at), 3_600_000);
+    try {
+      await confirmDeletion(home, session);
+    } finally {
+      await first.stop();
+    }
+    const file = join(home, "control", "anchor.json");
+    type File = { tenants: Record<string, { deletions: Record<string, unknown>[] }> };
+    const entry = (change?: (e: Record<string, unknown>) => void) => {
+      const v = JSON.parse(readFileSync(file, "utf8")) as File;
+      const e = Object.values(v.tenants)[0]?.deletions[0];
+      if (e === undefined) throw new Error("no registry entry");
+      if (change !== undefined) {
+        change(e);
+        writeFileSync(file, `${JSON.stringify(v)}\n`);
+      }
+      return e;
+    };
+    const held = CONFIRMED + 8 * 24 * HOUR;
+    entry((e) => {
+      e["heldUntil"] = iso(held);
+    });
+    at = CONFIRMED + 30 * HOUR;
+    const lines: string[] = [];
+    const call = httpDriver(() => home);
+    for (const time of [CONFIRMED + 30 * HOUR, held - 1_000]) {
+      at = time;
+      const s = await start(home, () => iso(at), 100, lines);
+      try {
+        expect(s.state).toBe("ready");
+        const w = (await call(session, "write", {
+          sv: 1,
+          evidence: [{ kind: "user_message", text: `a bus ride at ${iso(time)}` }],
+          ops: [{ intent: "insert", table: "ledger.expenses", set: { date: "2026-11-17" } }],
+        } as never)) as { result?: unknown };
+        expect(w.result).toBeDefined();
+        await sleep(500);
+        expect(entry()).toMatchObject({ state: "pending", heldUntil: iso(held) });
+      } finally {
+        await s.stop();
+      }
+    }
+    expect(lines.filter((l) => l.includes(" deletion_overdue"))).toEqual([]);
+    at = held;
+    const last = await start(home, () => iso(at), 3_600_000);
+    try {
+      expect(last.state).toBe("ready");
+      expect(entry()["state"]).toBe("executed");
+      expect(entry()).not.toHaveProperty("heldUntil");
+    } finally {
+      await last.stop();
     }
   });
 
