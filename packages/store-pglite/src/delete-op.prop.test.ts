@@ -50,6 +50,7 @@ import {
   takenAway,
   view,
   WriteError,
+  writeExport,
 } from "@fluxvita/saveslot-kernel";
 import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
 import {
@@ -82,6 +83,22 @@ fc.configureGlobal({ interruptAfterTimeLimit: 550_000, markInterruptAsFailure: t
 
 const RUNS = propRuns(40);
 const SEED = process.env["PROP_SEED"] === undefined ? undefined : Number(process.env["PROP_SEED"]);
+
+/** What a history searched for what only the deleted requests said may hold besides its writes. */
+const DECIDED = [
+  "take_previous",
+  "undo",
+  "take_candidate",
+  "keep_effective",
+  "confirm",
+  "reject",
+  "revoke",
+];
+/** The histories so searched: one with each of these in turn, then one that restates; each twice. */
+const MARKED_KINDS = DECIDED.length + 1;
+const MARKED_RUNS = Math.max(2 * MARKED_KINDS, propRuns(2 * MARKED_KINDS));
+/** One whose later deletion, its list cut, leaves a mark (the check of the search). */
+const CUT_SEED = 1731;
 
 const TENANT = `tn_${"8".repeat(26)}`;
 const USER = `u_${"1".repeat(26)}`;
@@ -2394,6 +2411,290 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
       const earlier = seen.earlier;
       await checkSample(ops, decisions, 2147483634);
       expect(seen.earlier).toBe(earlier + 1);
+    },
+  );
+
+  /**
+   * A history of a state row, and two of its requests to delete, drawn from `seed`: each request
+   * says a value and days of its own, some days and values another has said too.
+   */
+  const markedHistory = (seed: number) => {
+    let h = seed >>> 0;
+    const rnd = (n: number) => {
+      h = (h + 0x6d2b79f5) >>> 0;
+      let t = Math.imul(h ^ (h >>> 15), h | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) % n;
+    };
+    const day = (d: number) => new Date(Date.UTC(2027, 0, 1 + d)).toISOString().slice(0, 10);
+    const used: number[] = [];
+    const pickDay = (lo: number, hi: number) => {
+      const near = used.filter((d) => d >= lo && d <= hi);
+      const d =
+        near.length > 0 && rnd(100) < 35
+          ? (near[rnd(near.length)] as number)
+          : lo + rnd(hi - lo + 1);
+      used.push(d);
+      return d;
+    };
+    const ops: { op: number; kind: string; said: string[]; value?: string; as: Op }[] = [];
+    const n = 4 + rnd(4);
+    for (let i = 0; i < n; i++) {
+      const op = (i + 1) * 10;
+      const from = pickDay(0, 60);
+      const to = rnd(100) < 70 ? pickDay(from + 1, 90) : undefined;
+      const valid = {
+        from: { mode: "given", value: day(from) },
+        to:
+          to === undefined
+            ? { mode: rnd(4) === 0 ? "next_change" : "open" }
+            : { mode: "given", value: day(to) },
+      };
+      const days = [day(from), ...(to === undefined ? [] : [day(to)])];
+      if (i > 0 && rnd(100) < 22) {
+        const as = { kind: "revoke", op, event: op + 1, seen: op - 10, valid } as unknown as Op;
+        ops.push({ op, kind: "revoke", said: days, as });
+        continue;
+      }
+      const before = i > 0 && rnd(100) < 30 ? ops.filter((o) => o.kind === "write") : [];
+      const value = before.length > 0 ? (before[rnd(before.length)]?.value as string) : `said${op}`;
+      const stale = i > 1 && rnd(100) < 35;
+      const as = {
+        kind: "write",
+        op,
+        event: op + 1,
+        seen: stale ? Math.max(0, op - 10 * (2 + rnd(i))) : op - 10,
+        valid,
+        fields: {
+          f2: { value, sources: [`S${op}`], ...(rnd(2) === 0 ? { explicit: true } : {}) },
+        },
+        ...(stale ? {} : { acknowledge: ["overwrite"] }),
+      } as unknown as Op;
+      ops.push({ op, kind: "write", said: [...days, value], value, as });
+    }
+    const kinds: readonly Decision["kind"][] = [
+      "previous",
+      "previous",
+      "undo",
+      "undo",
+      "take",
+      "keep",
+      "confirm",
+      "reject",
+    ];
+    const decisions = Array.from(
+      { length: 1 + rnd(3) },
+      (): Decision => ({
+        after: rnd(40),
+        pick: rnd(3),
+        kind: kinds[rnd(kinds.length)] as Decision["kind"],
+        flag: rnd(2),
+        focus: rnd(2) === 0,
+      }),
+    );
+    const writes = ops.filter((o) => o.kind === "write").map((o) => o.op);
+    const a = writes[rnd(writes.length)] as number;
+    const left = writes.filter((x) => x !== a);
+    return { ops, decisions, a, b: left[rnd(Math.max(1, left.length))], swap: rnd(2) === 0 };
+  };
+
+  const skipped: Record<string, number> = {};
+  /**
+   * The history of `seed` written, both deletions confirmed and carried out, and every table and
+   * the export searched for what only their requests said. Undefined for one not searched: it
+   * cannot be written so, one of the deletions is refused, what `taken` names is not in it, or
+   * (`restating`) a replay with nothing deleted restates none of its items. `cut`: the later
+   * deletion's list leaves out what the earlier gave, for the check of the search itself.
+   */
+  const searchLeft = async (
+    seed: number,
+    o: { restating?: boolean; cut?: boolean; taken?: string } = {},
+  ) => {
+    const { ops, decisions, a, b, swap } = markedHistory(seed);
+    /** Not searched, and why: told with the counts, so that none is passed over unseen. */
+    const skip = (why: string): undefined => {
+      skipped[why] = (skipped[why] ?? 0) + 1;
+    };
+    const refusal = (at: string, e: JudgeError | WriteError) =>
+      skip(`${at}: ${(e.detail as { kind?: string } | undefined)?.kind ?? e.message}`);
+    if (b === undefined) return skip("one write only");
+    const ctx = {
+      table: "t2" as never,
+      target: { entity: ENTITY as never },
+      shape: shape(schema),
+      granularity: "date" as const,
+    };
+    let perStep: ReturnType<typeof eventsOfSteps>;
+    let taken: readonly string[];
+    try {
+      const { steps } = judged(
+        schema,
+        ops.map((x, i) => asWritten(x.as, i)),
+        decisions,
+      );
+      // What the history came to besides its writes: a decision drawn may find no item to decide.
+      taken = steps.flatMap(({ judgement: { record } }) =>
+        record.kind === "write" ? [] : [record.kind],
+      );
+      if (o.taken !== undefined && !taken.includes(o.taken)) return skip("without the decision");
+      const records = steps.map((x) => x.judgement.record);
+      const idle = deletionReplayForTests(shape(schema), records, new Set()).replay.restated;
+      if (o.restating === true && idle.length === 0) return skip("restates nothing");
+      perStep = eventsOfSteps(ctx, steps, (after, k) => after + 1 + k);
+    } catch (e) {
+      if (e instanceof JudgeError) return refusal("written", e);
+      throw e;
+    }
+    // A request that changed nothing has no base write to name its evidence: as a real one, it has
+    // the evidence in an event of its own, which is what a deletion of it deletes.
+    const evidence = new Map<number, number>();
+    const written = perStep.map((evs) => {
+      const head = evs[0];
+      const events = evs.map((e) => ({ type: e.type, blocks: e.blocks as object }));
+      const last = evs.at(-1)?.seq ?? 0;
+      if (head?.type !== "write.head" || evs.some((e) => e.type === "write.base"))
+        return { head: head?.seq ?? 0, last, events };
+      evidence.set(head.seq, last + 1);
+      const target = {
+        kind: "user_message",
+        level: "user_stated",
+        source_id: `s_${String(head.seq).padStart(16, "0")}`,
+      };
+      const words = { target, text: { text: `words of ${head.seq}` } };
+      events.push({ type: "source.recorded", blocks: words });
+      return { head: head.seq, last: last + 1, events };
+    });
+    if (written.some((x, k) => x.last >= (written[k + 1]?.head ?? Number.POSITIVE_INFINITY)))
+      return skip("numbers that meet");
+    await main.reset();
+    const store = main.store;
+    await createTenant(
+      store,
+      createOpsContext({
+        tenant: TENANT,
+        actor: USER,
+        trigger: null,
+        task: null,
+        visibility: { kind: "all" },
+        idempotency_key_window: 86_400_000,
+        idempotency_window: 86_400_000,
+        now: "2026-11-10T04:00:00.000Z",
+        confirmation: null,
+      }),
+    );
+    await run(store, createSlotEvents({ compiled: COMPILED as never, changes: CHANGES as never }));
+    await run(store, decoy(isState));
+    for (const x of written) {
+      for (let tail = (await store.read(readTail))?.seq ?? 0; tail < x.head - 1; tail++)
+        await run(store, [filler]);
+      await run(
+        store,
+        x.events.map((e) => ({ type: e.type as never, slot: SLOT, blocks: e.blocks as never })),
+      );
+    }
+    for (const [op, id] of [
+      [a, EARLIER],
+      [b, DELETION],
+    ] as const) {
+      try {
+        await store.write(async (tx) => {
+          const made = await planDeletionOf(tx, { slot: SLOT, sources: [evidence.get(op) ?? op] });
+          const given = await tx.query<{ seq: unknown }>(
+            "SELECT seq FROM log_events WHERE type = 'deletion.confirmed'",
+          );
+          const first = Number(given.rows[0]?.seq);
+          const positions = made.positions.filter(
+            (p) => !(o.cut === true && p.seq === first && /^(restated|results)\//.test(p.path)),
+          );
+          await appendDeletion(
+            tx,
+            { ...made, positions },
+            {
+              id,
+              dueAt: DUE,
+              newId: () => `pi_YY${String(++newItems).padStart(14, "0")}`,
+              actor: USER as never,
+              now: CTX_DELETE.now as never,
+            },
+          );
+        });
+      } catch (e) {
+        if (e instanceof JudgeError || e instanceof WriteError) return refusal("deleted", e);
+        throw e;
+      }
+    }
+    const gone = (x: { op: number }) => x.op === a || x.op === b;
+    const kept = new Set(ops.filter((x) => !gone(x)).flatMap((x) => x.said));
+    const marks = [...new Set(ops.filter(gone).flatMap((x) => x.said))].filter((m) => !kept.has(m));
+    const holding = async () => {
+      const lines: string[] = [];
+      await store.read((tx) =>
+        writeExport(
+          tx,
+          { exportedAt: CTX_DELETE.now as never, includePendingDeletion: true },
+          async (l) => {
+            lines.push(l);
+          },
+        ),
+      );
+      const places = { ...(await store.read(snapshot)), export: lines };
+      return Object.entries(places).flatMap(([place, rows]) =>
+        marks.filter((m) => rows.some((x) => x.includes(m))).map((m) => `${place}: ${m}`),
+      );
+    };
+    const before = await holding();
+    for (const id of swap ? [DELETION, EARLIER] : [EARLIER, DELETION])
+      await executeDeletion(store, anchor, {
+        tenant: TENANT as never,
+        id,
+        now: CTX_DELETE.now as never,
+      });
+    return { marks, taken, before, left: await holding() };
+  };
+
+  it.runIf(isState)(
+    "what only two deleted requests said is nowhere once both are carried out",
+    async () => {
+      // The search finds what a list leaves out: with the list cut the same history leaves marks.
+      const whole = await searchLeft(CUT_SEED, { restating: true });
+      expect(whole?.left).toEqual([]);
+      const cut = await searchLeft(CUT_SEED, { restating: true, cut: true });
+      expect(cut?.left).not.toEqual([]);
+      // Each of these in turn, in a history that came to it: none is left to chance.
+      const taken: Record<string, number> = {};
+      const count = { searched: 0, marked: 0, restating: 0 };
+      // The history is its seed's alone: a smaller seed is no smaller history, so none is shrunk.
+      await fc.assert(
+        fc.asyncProperty(fc.noShrink(fc.nat(1_000_000_000)), async (from) => {
+          const kind = DECIDED[count.searched % MARKED_KINDS];
+          const restating = kind === undefined;
+          for (let seed = from; seed < from + 20_000; seed++) {
+            const found = await searchLeft(seed, {
+              restating,
+              ...(restating ? {} : { taken: kind }),
+            });
+            if (found === undefined) continue;
+            count.searched++;
+            if (restating) count.restating++;
+            for (const k of new Set(found.taken)) taken[k] = (taken[k] ?? 0) + 1;
+            if (found.marks.length > 0) {
+              count.marked++;
+              // The marks are where the search looks, the log and the export, before.
+              for (const place of ["log_content", "export"])
+                for (const m of found.marks) expect(found.before).toContain(`${place}: ${m}`);
+            }
+            const history = found.left.length > 0 ? markedHistory(seed) : undefined;
+            expect({ seed, left: found.left, history }).toEqual({ seed, left: [] });
+            return;
+          }
+          throw new Error(`no history with ${kind ?? "a restatement"} from seed ${from} on`);
+        }),
+        { numRuns: MARKED_RUNS, ...(SEED !== undefined ? { seed: SEED } : {}) },
+      );
+      process.stderr.write(`delete-op marks: ${JSON.stringify({ ...count, taken, skipped })}\n`);
+      expect(count.marked).toBeGreaterThan(MARKED_RUNS / 2);
+      expect(count.restating).toBeGreaterThan(0);
+      for (const kind of DECIDED) expect({ kind, n: taken[kind] ?? 0 }).not.toEqual({ kind, n: 0 });
     },
   );
 });
