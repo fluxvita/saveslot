@@ -58,6 +58,7 @@ import { onlyCancelledGave } from "../judge/restate.ts";
 import type { NewEvent } from "../log/build.ts";
 import { type CallEffect, noteEffect, restoresAt } from "../log/effect.ts";
 import { appendOperation, continueOperation, readEvents, readTail } from "../log/log.ts";
+import type { InTheWay } from "../pending/beside-executed.ts";
 import { othersFirstUntil } from "../pending/cancellable-until.ts";
 import { type PendingDeletionRef, stillPending } from "../read/deletion-order.ts";
 import { privacyDeletionSeen } from "../read/sources.ts";
@@ -219,6 +220,13 @@ const refuse = (kind: string, message: string, detail: Record<string, unknown> =
     ...detail,
   });
 
+/** What keeps a row from being read beside a deletion carried out on it, as the refusal says it. */
+const BESIDE: Readonly<Record<InTheWay, string>> = {
+  cleared: ", clearing what this cancellation has to read,",
+  switched: ", its table changed by a schema switch since the row was written,",
+  resettled: ", its values settled again before,",
+};
+
 /**
  * What the caller is told of a cancellation that did not go through, whatever stopped it: the
  * deletion is still pending and is carried out at `expires_at`. `others`, where cancelling one of
@@ -261,7 +269,7 @@ async function withUncancelled(store: TenantStore, e: unknown, d: DeletionRow): 
       const rows = await rowsTouched(tx, [await deletionMetadata(tx, d.confirmed)]);
       const { until, others } = await othersFirstUntil(tx, {
         slot: d.slot,
-        rows: rows.keys(),
+        rows,
         dueAt: d.dueAt as Instant,
         except: d.id,
       });
@@ -294,6 +302,8 @@ export interface CancellationPlan {
   readonly restated: readonly Restatement[];
   /** The cancellation event's own seq, if it were appended now. */
   readonly self: Seq;
+  /** Why rows were left out that only the positions the deletion lists name (`planCancellation`). */
+  readonly leftOut?: WriteError;
 }
 
 /** Told of the rows a cancellation touches, each with its table's last definition. */
@@ -303,10 +313,58 @@ type OnRows = (rows: readonly (RowOf & { readonly of: CompiledBaseTable })[]) =>
  * Works out the cancellation of pending deletion `d` on the state `tx` reads. Refuses
  * (`WriteError`) what this version does not do.
  * `onRows`: told of the rows it touches before their tables are read.
+ *
+ * A row that only the positions the deletion lists name may be one the cancellation changes: a write
+ * on two pieces of evidence no longer cites its own once the deletion of the other was carried out.
+ * It may as well be one it changes nothing of, the other deletion having taken the same. So where
+ * it is refused with those rows, it is worked out without them (`leftOut`): applying it stops at a
+ * row that changes and is not listed.
  */
 export async function planCancellation(
   tx: ReadTx,
   d: DeletionRow,
+  onRows?: OnRows,
+): Promise<CancellationPlan> {
+  const prior = await priorDeletions(tx, d.slot);
+  const mine = prior.deletions.find((x) => x.id === d.id);
+  const head = prior.events.find((e) => e.header.seq === d.confirmed);
+  if (mine === undefined || mine.state !== "pending" || head === undefined) {
+    throw new WriteError("internal", "the deletion to cancel is not pending in the log", {
+      reason: "inconsistent",
+    });
+  }
+  const citing = await rowsTakenFrom(tx, d.slot, prior, mine);
+  const all = new Map([...(await rowsTouched(tx, [head.blocks as never])), ...citing]);
+  return orWithout(
+    () => planOn(tx, d, prior, mine, all, onRows),
+    all.size === citing.size ? undefined : () => planOn(tx, d, prior, mine, citing),
+  );
+}
+
+/**
+ * The plan `first` works out or, where this version refuses it, the one `without` the rows added,
+ * with that refusal as `leftOut`. Any other error is a defect and stands.
+ */
+export async function orWithout(
+  first: () => Promise<CancellationPlan>,
+  without: (() => Promise<CancellationPlan>) | undefined,
+): Promise<CancellationPlan> {
+  try {
+    return await first();
+  } catch (e) {
+    const refused = e instanceof WriteError && e.detail["reason"] === "not_implemented";
+    if (!refused || without === undefined) throw e;
+    return { ...(await without()), leftOut: e };
+  }
+}
+
+/** `planCancellation` on the rows `byRow`, with their tables. */
+async function planOn(
+  tx: ReadTx,
+  d: DeletionRow,
+  prior: PriorLog,
+  mine: PriorLog["deletions"][number],
+  byRow: ReadonlyMap<string, string>,
   onRows?: OnRows,
 ): Promise<CancellationPlan> {
   const slotRow = (await readSlots(tx)).find((s) => s.slot === d.slot);
@@ -317,15 +375,6 @@ export async function planCancellation(
   }
   const compiled = slotRow.compiled;
   const self = (((await readTail(tx))?.seq ?? 0) + 1) as Seq;
-  const prior = await priorDeletions(tx, d.slot);
-  const mine = prior.deletions.find((x) => x.id === d.id);
-  const head = prior.events.find((e) => e.header.seq === d.confirmed);
-  if (mine === undefined || mine.state !== "pending" || head === undefined) {
-    throw new WriteError("internal", "the deletion to cancel is not pending in the log", {
-      reason: "inconsistent",
-    });
-  }
-  const byRow = await rowsTakenFrom(tx, d.slot, prior, mine);
   const slotShapes = await slotVersions(tx, d.slot);
   const versions = slotShapes.map((v) => v.compiled);
   await onRows?.(
@@ -401,7 +450,9 @@ export async function planCancellation(
       const at = cancelledAt.get(x.id);
       if (x.state !== "cancelled" || x.seq <= d.confirmed || at === undefined) continue;
       if (!withIt.touchedBy.includes(x.seq) && !withIt.touchedBy.includes(at as Seq)) continue;
-      if (await leftInNoItem(tx, ctx, id, d.slot, x, at as Seq, withIt.touchedBy, everOthers)) {
+      if (
+        await leftInNoItem(tx, ctx, id, d.slot, x, at as Seq, withIt.touchedBy, everOthers, prior)
+      ) {
         throw refuse(
           "cancellation_opens_item",
           "before a later one whose cancellation left a write awaiting in no item",
@@ -508,7 +559,7 @@ export async function planCancellation(
   };
 }
 
-/** The rows and entities deletion `x` took a contribution away from (the rows it touched): their tables. */
+/** The rows and entities deletion `x` took a contribution away from, as what cites its sources tells: their tables. */
 async function rowsTakenFrom(
   tx: ReadTx,
   slot: string,
@@ -758,21 +809,23 @@ async function rowCancellation(
   everOthers: boolean,
   /** Whether the row is there as its table has it (`storedThere`), for a cancellation made now. */
   there?: boolean,
+  /** The slot's deletions now, where `events` and `prior` are those of an earlier time. */
+  now?: PriorLog,
 ) {
   const shape = ctx.shape;
   // With the deletion still pending (the state before), and without it (the cancellation's).
-  const withIt = rowInputs(ctx, events, prior);
-  const without = rowInputs(ctx, events, prior, d.id);
+  const withIt = rowInputs(ctx, events, prior, undefined, true, now);
+  const without = rowInputs(ctx, events, prior, d.id, true, now);
   for (const x of [withIt, without]) {
-    if ("kind" in x) {
-      throw refuse(
-        x.kind,
-        x.kind === "ops_after_deletion"
-          ? "on a row written or decided on after a deletion"
-          : "on a row a deletion carried out touched",
-        { row: id, ...x },
-      );
-    }
+    if (!("kind" in x)) continue;
+    if (x.kind === "ops_after_deletion")
+      throw refuse(x.kind, "on a row written or decided on after a deletion", { row: id, ...x });
+    const { kind, deletion, why } = x;
+    throw refuse(kind, `on a row a deletion carried out touched${BESIDE[why ?? "cleared"]}`, {
+      row: id,
+      kind,
+      deletion,
+    });
   }
   if ("kind" in withIt || "kind" in without || without.cancelling === undefined) return undefined;
   const cancelling = without.cancelling;
@@ -858,6 +911,7 @@ async function leftInNoItem(
   at: Seq,
   touchedBy: readonly Seq[],
   everOthers: boolean,
+  now: PriorLog,
 ): Promise<boolean> {
   const then = await priorDeletions(tx, slot, at);
   const d = { id: x.id, confirmed: x.seq };
@@ -874,7 +928,20 @@ async function leftInNoItem(
   const events = (
     await rowEvents(tx, ctx.table, id, { includePendingDeletionBlocks: true })
   ).filter((e) => e.header.seq < at);
-  const worked = await rowCancellation(tx, ctx, id, events, then, d, mine.deleted, everOthers);
+  // What a deletion carried out since took away was pending then, and is taken as gone; its blocks
+  // are cleared now.
+  const worked = await rowCancellation(
+    tx,
+    ctx,
+    id,
+    events,
+    then,
+    d,
+    mine.deleted,
+    everOthers,
+    undefined,
+    now,
+  );
   return worked !== undefined && worked.result.items.opened.length > 0;
 }
 
@@ -916,7 +983,7 @@ interface AppendedCancellation {
  * before it is worked out: nothing would stop it at one, and what it records goes by whether the row
  * was there. Where applying it stops at a row that changes and is not listed, what was done is taken
  * back, the damaged ones of all the rows are put right, and it is worked out and appended once more.
- * With none put right, or stopped again, the first error stands. `settledAgain`: how many were.
+ * With none put right, or stopped again, the first error stands; why a row was left out is its cause. `settledAgain`: how many were.
  * `planned`: tests only, another way to work it out.
  */
 export async function appendCancellation(
@@ -933,12 +1000,14 @@ export async function appendCancellation(
     notedBefore();
   };
   const append = async (plan: CancellationPlan, settledAgain: number) => {
+    leftOut = plan.leftOut;
     const appended = await appendOnce(tx, plan, head);
     await tx.query("RELEASE SAVEPOINT cancellation");
     return { ...appended, plan, settledAgain };
   };
   let touched: readonly RowOf[] = [];
   let lost = 0;
+  let leftOut: WriteError | undefined;
   await tx.query("SAVEPOINT cancellation");
   try {
     const plan = await planned(tx, d, async (rows) => {
@@ -950,6 +1019,7 @@ export async function appendCancellation(
     return await append(plan, lost);
   } catch (e) {
     if (!(e instanceof RowChangesUnlisted)) throw e;
+    e.cause ??= leftOut;
     await back();
     try {
       const { put, failed } = await settleFromLog(tx, d.slot, touched, "either");

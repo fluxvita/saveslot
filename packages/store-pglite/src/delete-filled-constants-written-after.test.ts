@@ -538,9 +538,11 @@ describe.each([
       ] as const;
       for (const [how, d] of order === "in order" ? ends : [...ends].reverse()) {
         await same();
-        // Not in this version: cancelling on a row a deletion carried out has touched.
+        // Not in this version: the table was switched since the row was written (07-scope-v1 §7).
         if (how === "cancelled" && one === "executed" && d === b && order === "in order")
-          await expect(end(how, d.id)).rejects.toThrow(/a deletion carried out touched/);
+          await expect(end(how, d.id)).rejects.toThrow(
+            /a deletion carried out touched, its table changed by a schema switch/,
+          );
         else await end(how, d.id);
       }
       await same();

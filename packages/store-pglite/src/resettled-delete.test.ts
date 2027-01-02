@@ -21,6 +21,7 @@ import {
   eventsOf,
   executeDeletion,
   history,
+  pending,
   previewDeletion,
   query,
   reconcileLog,
@@ -607,3 +608,58 @@ it.each(KINDS)(
     expect((await reconcileLog({ live: s.store, scratch: scratch.store })).mismatches).toEqual([]);
   },
 );
+
+// Two deletions of the row, the first carried out, the second cancelled.
+const carryOutNow = (id: string) =>
+  executeDeletion(s.store, anchor, { tenant: TENANT, id, now: nextNow() } as never);
+
+it.each(KINDS)(
+  "on a table of kind %s: settled again before, no deletion is cancelled beside one carried out, and it says so beforehand",
+  async (kind) => {
+    await settledAgain(kind);
+    const one = await remove("one");
+    const two = await remove("mid");
+    const limit = async () => {
+      const x: Any = await pending(s.store, ctx(), { id: two } as never);
+      return [x.cancellable_until_by, x.uncancellable];
+    };
+    expect(await limit()).toEqual([one, undefined]);
+    await carryOutNow(one);
+    expect(await limit()).toEqual([undefined, { reason: "row_erased", deletion: one }]);
+    const at = await sql("SELECT max(seq) AS m FROM log_events");
+    const e: Any = await cancel(two).catch((x: unknown) => x);
+    expect(e.detail).toMatchObject({ kind: "executed_deletion_on_row", deletion: one });
+    expect(e.message).toContain("its values settled again before");
+    expect(await sql("SELECT max(seq) AS m FROM log_events")).toEqual(at);
+  },
+);
+
+it("damaged after the first was carried out: the cancellation puts the row right, as without the first", async () => {
+  const r = await w("kept", { table: "none", intent: "insert", set: { title: "a" } });
+  const on = r.ops[0].target;
+  let ver = r.ops[0].ver;
+  for (const [said, word] of [
+    ["one", "quince"],
+    ["two", "sorrel"],
+  ] as const) {
+    const x = await w(said, { table: "none", intent: "correct", ...on, ver, set: { word } });
+    ver = x.ops[0].ver;
+  }
+  const one = await remove("one");
+  const two = await remove("two");
+  await carryOutNow(one);
+  const [t] = await sql(
+    `SELECT table_name AS name FROM information_schema.columns
+     WHERE table_schema = current_schema() AND table_name LIKE 't\\_%' AND column_name = 'row_id'
+       AND table_name NOT LIKE '%\\_\\_ver' ORDER BY 1`,
+  );
+  const lost = await s.store.write((tx) =>
+    tx.query(`DELETE FROM "${t.name}" WHERE row_id = $1 RETURNING row_id`, [on.row] as never),
+  );
+  expect(lost.rows).toHaveLength(1);
+  await cancel(two);
+  const back: Any = await query(s.store, ctx(), { table: "none", ...on } as never);
+  expect(back.rows[0].values).toMatchObject({ title: "a", word: "sorrel" });
+  await scratch.reset();
+  expect((await reconcileLog({ live: s.store, scratch: scratch.store })).mismatches).toEqual([]);
+});

@@ -8,13 +8,15 @@ import {
   appendCancellation,
   deletionRow,
   importIntoStaging,
+  orWithout,
   planCancellation,
   query,
   reconcileLog,
   type Tx,
+  WriteError,
   writeExport,
 } from "@fluxvita/saveslot-kernel";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { bodyOf } from "./testing/export-file.fixture.ts";
 import {
   AMOUNT,
@@ -655,3 +657,49 @@ it.each([
   },
   T,
 );
+
+// A row that only the positions the deletion lists name is left out where the cancellation is
+// refused with it (`planCancellation`). That hides nothing else.
+describe("worked out again without the rows added", () => {
+  const plan = (rows: number) => ({ rows: new Array(rows) }) as never;
+  const refusal = new WriteError("internal", "not in this version", { reason: "not_implemented" });
+  const defect = new WriteError("internal", "not as the log has it", { reason: "inconsistent" });
+  const fails = (e: unknown) => () => Promise.reject(e);
+
+  it("where it is refused with them, and only then", async () => {
+    const without = vi.fn(async () => plan(1));
+    expect(await orWithout(async () => plan(2), without)).toEqual(plan(2));
+    expect(without).not.toHaveBeenCalled();
+    expect(await orWithout(fails(refusal), without)).toMatchObject({ leftOut: refusal });
+    await expect(orWithout(fails(refusal), undefined)).rejects.toBe(refusal);
+  });
+
+  it("an error of any other kind stands", async () => {
+    const without = vi.fn(async () => plan(1));
+    for (const e of [defect, new TypeError("a defect")])
+      await expect(orWithout(fails(e), without)).rejects.toBe(e);
+    expect(without).not.toHaveBeenCalled();
+    await expect(orWithout(fails(refusal), fails(defect))).rejects.toBe(defect);
+  });
+
+  it(
+    "a row left out that does change: stopped as unlisted, why it was left out as the cause, nothing written",
+    async () => {
+      const { id } = await pendingOn("none");
+      const before = await s.store.read((tx) => everything(tx as Tx));
+      const e = await append(id, async (tx, d, onRows) => {
+        const whole = await planCancellation(tx, d, onRows);
+        expect(whole.rows.length).toBeGreaterThan(0);
+        return { ...whole, rows: [], restated: [], leftOut: refusal };
+      }).then(
+        () => undefined,
+        (x: unknown) => x,
+      );
+      expect(e).toBeInstanceOf(ApplyError);
+      expect(e).toMatchObject({ reason: "inconsistent" });
+      expect((e as Error).cause).toBe(refusal);
+      expect(await s.store.read((tx) => everything(tx as Tx))).toEqual(before);
+    },
+    T,
+  );
+});

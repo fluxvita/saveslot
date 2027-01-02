@@ -663,7 +663,7 @@ async function limitIfConfirmed(tx: ReadTx, plan: DeletionPlan, now: string): Pr
   const listed = await rowsTouched(tx, [{ positions: plan.positions as never }]);
   return limitByOthers(tx, {
     slot: plan.slot,
-    rows: [...listed.keys(), ...plan.rows.map((r) => r.id)],
+    rows: new Map([...listed, ...plan.rows.map((r) => [r.id, r.table.id] as const)]),
     dueAt: new Date(Date.parse(now) + GRACE_MS).toISOString() as Instant,
   });
 }

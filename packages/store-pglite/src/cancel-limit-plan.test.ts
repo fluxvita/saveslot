@@ -6,6 +6,7 @@ import { cancelLimits } from "@fluxvita/saveslot-kernel/testing";
 import { expect, it } from "vitest";
 import {
   type Any,
+  BACK,
   ctx,
   remove,
   requests,
@@ -22,6 +23,8 @@ it("scans neither the log's events nor its content", async () => {
   const r = await row("none");
   await r.set("quince");
   const a = requests();
+  // It gives back what the first one deletes, and stays: what limits the second.
+  await BACK.undo(r);
   await r.set("medlar");
   const b = requests();
   const one = await remove(a);

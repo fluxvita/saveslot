@@ -137,7 +137,7 @@ describe("deletion_preview: grace_until", () => {
   );
 
   it(
-    "another deletion of the row due before that: until then, given again by the handle too, gone once that one is cancelled, the handle still taken",
+    "another deletion of the row due before that, clearing what an undo that stays gave back: until then, given again by the handle too, gone once that one is cancelled, the handle still taken",
     async () => {
       const write = (now: string, op: object) =>
         run(
@@ -150,25 +150,37 @@ describe("deletion_preview: grace_until", () => {
           now,
         );
       const w = (await write(later(2_000), { intent: "insert", set: { b: "7" } })).ops[0];
-      await write(later(3_000), {
+      const row = w.target.row;
+      const over = await write(later(3_000), {
         intent: "update",
-        row: w.target.row,
+        row,
         ver: w.ver,
-        set: { c: "x" },
+        set: { b: "8" },
       });
-      const [first, second] = (
+      const back = await write(later(4_000), {
+        row,
+        ver: over.ops[0].ver,
+        revert: { undo: over.seq },
+      });
+      await write(later(5_000), {
+        intent: "update",
+        row,
+        ver: back.ops[0].ver,
+        set: { b: "9" },
+      });
+      const [first, , , last] = (
         await store.read((tx) =>
           tx.query<{ source_id: string }>("SELECT source_id FROM sources ORDER BY seq"),
         )
       ).rows.map((x) => x.source_id);
       const preview = (source: unknown, at: string) =>
         run("deletion_preview", { kind: "privacy", sources: [source] }, at);
-      const c = await preview(second, later(60_000));
+      const c = await preview(first, later(60_000));
       expect(c).not.toHaveProperty("cancellable_until");
       const one = (await run("delete", { confirm: c.confirm }, later(61_000))).deletion;
       expect(one).not.toHaveProperty("cancellable_until");
       const limit = { cancellable_until: one.expires_at, cancellable_until_by: one.id };
-      const p = await preview(first, later(3_600_000));
+      const p = await preview(last, later(3_600_000));
       expect(p).toMatchObject(limit);
       const again = await run("deletion_preview", { confirm: p.confirm }, later(3_601_000));
       expect(again).toMatchObject({ ...limit, confirm: p.confirm });

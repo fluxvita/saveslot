@@ -1191,13 +1191,12 @@ describe("the shapes this version refuses", () => {
     T,
   );
 
-  // The budget (a state table): one write's words deleted and carried out, its tombstone clearing
-  // blocks of the entity's own (a value, an interval); another's deletion then cancelled.
+  // The budget (a state table): the words of the ten days deleted and carried out, its tombstone
+  // clearing what the candidate "3000" was in conflict with; another's deletion then cancelled. One
+  // carried out that clears nothing the cancellation reads: cancel-beside-executed.test.ts.
   const REVOKE = "no budget in the first week of november";
-  const WORDS = ["budget is 5000 from october", "4000 for ten days", "3000 from september", REVOKE];
-  for (const [done, undone] of WORDS.flatMap((a) =>
-    WORDS.filter((b) => b !== a).map((b) => [a, b] as const),
-  ))
+  const done = "4000 for ten days";
+  for (const undone of ["budget is 5000 from october", "3000 from september", REVOKE])
     it(
       `another deletion carried out on the entity (${done}), then "${undone}" cancelled: executed_deletion_on_row, nothing appended`,
       async () => {

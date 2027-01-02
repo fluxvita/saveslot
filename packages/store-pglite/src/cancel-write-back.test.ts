@@ -161,12 +161,13 @@ describe("a cancellation that does not go through", () => {
 });
 
 describe.each(KINDS)("until when, against the refusal it foretells, a table of kind %s", (kind) => {
-  it("another deletion of the row is due first: cancelled before then, refused once it is carried out", async () => {
+  it("another deletion of the row is due first, clearing what an undo that stays gave back: cancelled before then, refused once it is carried out", async () => {
     for (const carried of [false, true]) {
       await restart();
       const r = await row(kind);
       await r.set("quince");
       const a = requests();
+      await BACK.undo(r);
       await r.set("medlar");
       const b = requests();
       const one = await remove(a);
@@ -188,7 +189,7 @@ describe.each(KINDS)("until when, against the refusal it foretells, a table of k
   }, 240_000);
 });
 
-it("two rows of one request, each value with a source of its own: the deletion of one's counts for the other as the refusal counts it", async () => {
+it("two rows of one request, each value with a source of its own: the deletion of one's limits cancelling the other's neither as foretold nor once carried out", async () => {
   await row("none");
   const said = (text: string) => ({ kind: "user_message", text });
   const sent: Any = await write(
@@ -210,13 +211,13 @@ it("two rows of one request, each value with a source of its own: the deletion o
   wait(3600);
   const two = await remove("b" as never);
   const { uncancelled } = await failure(two, true);
-  const foretold = uncancelled.others?.includes(one) ?? false;
+  const foretold = uncancelled.cancellable_until !== (await dueOf(two));
   wait(86_400 - 1800);
   await carryOutNow(one);
   const refused = await cancel(two).then(
     () => false,
     (e: Any) => e.detail?.kind === "executed_deletion_on_row",
   );
-  // One request's head event is read with both rows, so the refusal counts it for both.
-  expect({ foretold, refused }).toEqual({ foretold: true, refused: true });
+  // One request's head event is read with both rows; no block of the other row's own is cleared.
+  expect({ foretold, refused }).toEqual({ foretold: false, refused: false });
 }, 240_000);

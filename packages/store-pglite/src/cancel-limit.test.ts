@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 import {
   type Any,
   anchorNow,
+  BACK,
   carryOutNow,
   ctx,
   KINDS,
@@ -65,11 +66,12 @@ const refusal = (id: string): Promise<string | undefined> =>
 
 describe.each(KINDS)("a table of kind %s", (kind) => {
   it(
-    "another deletion of the row due first: until then; carried out: no longer, and the cancellation is refused",
+    "another deletion of the row due first, clearing what an undo that stays gave back: until then; carried out: no longer, and the cancellation is refused",
     async () => {
       const r = await row(kind);
       await r.set("quince");
       const a = requests();
+      await BACK.undo(r);
       await r.set("medlar");
       const b = requests();
       const alone = await previewDeletion(store(), { sources: [await sourceOf(a)] }, {
@@ -104,6 +106,7 @@ describe.each(KINDS)("a table of kind %s", (kind) => {
       const r = await row(kind);
       await r.set("quince");
       const a = requests();
+      await BACK.undo(r);
       await r.set("medlar");
       const b = requests();
       const one = await remove(a);
@@ -132,6 +135,31 @@ describe.each(KINDS)("a table of kind %s", (kind) => {
           expires_at: await dueOf(two),
           overdue: true,
         });
+    },
+    T,
+  );
+
+  it(
+    "another deletion of the row due first, clearing nothing the cancellation reads: not limited, before it is carried out and after",
+    async () => {
+      const r = await row(kind);
+      await r.set("quince");
+      const a = requests();
+      await r.set("medlar");
+      const b = requests();
+      const one = await remove(a);
+      wait(3600);
+      const before = await previewDeletion(store(), { sources: [await sourceOf(b)] }, {
+        now: ctx().now,
+      } as never);
+      expect(limitIn(before.preview)).toEqual({});
+      const two = await remove(b);
+      expect(await told(two, b)).toEqual({});
+      wait(86_400 - 1800);
+      await carryOutNow(one);
+      expect(await told(two, b)).toEqual({});
+      expect(await refusal(two)).toBeUndefined();
+      expect((await r.read()).values.word).toBe("medlar");
     },
     T,
   );
@@ -205,6 +233,7 @@ describe.each(KINDS)("a table of kind %s", (kind) => {
       const r = await row(kind);
       await r.set("quince");
       const a = requests();
+      await BACK.undo(r);
       await r.set("medlar");
       const b = requests();
       await r.set("sloe");
@@ -223,6 +252,8 @@ describe.each(KINDS)("a table of kind %s", (kind) => {
       const other = { row: undefined, entity: undefined, ...beside };
       await r.set("damson", other);
       const e = requests();
+      const o = await r.set("otherx", other);
+      await r.step({ ...other, revert: { undo: o.seq } });
       await r.set("bullace", other);
       const f = requests();
       const z = await remove(e);

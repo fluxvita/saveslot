@@ -35,7 +35,7 @@ const BY_LIST_ALLOWED: readonly string[] = [
   // The events on a row's items: `events.seq IN (SELECT c.seq FROM log_content c WHERE c.path =
   // 'target' …)`, a search of the target blocks for the items (a scan, its TODO(index)), not
   // blocks read by a list.
-  "write/reads.ts rowEvents",
+  "log/row-events.ts rowEvents",
 ];
 
 /**
@@ -65,11 +65,14 @@ const SCHEMA_TEXT =
   "schema text of a slot (draft, compiled): read only after visibleSlots/readSlots, or for a slot known not frozen";
 
 /**
- * The calls passing `includePendingDeletionBlocks: true` (write/reads.ts `rowEvents`), by package
+ * The calls passing `includePendingDeletionBlocks: true` (log/row-events.ts `rowEvents`), by package
  * file and top-level declaration, one entry a call. Each replays a row as a deletion or a
  * cancellation does: from every contribution, those pending deletions list included.
  */
 const PENDING_REPLAYS: readonly string[] = [
+  // Until when a deletion can be cancelled: it foretells the refusal below, so it reads what that
+  // reads; which blocks are there, and metadata, never a value.
+  "kernel/src/pending/cancellable-until.ts besideOf",
   // The deletion fixture's confirmation: its replay of the row, other pending deletions' blocks included.
   "store-pglite/src/testing/deletion.fixture.ts confirmDeletion",
   // Its cancellation: the replay needs the blocks of the deletion it cancels, still pending.
@@ -85,7 +88,7 @@ const PENDING_REPLAYS: readonly string[] = [
   "kernel/src/ops/deletion-plan.ts planDeletionOf",
   // The cancellation's plan: it replays each row the deletion touched with that deletion still
   // pending (the state before) and without it, other pending deletions' blocks included.
-  "kernel/src/ops/deletion-cancel.ts planCancellation",
+  "kernel/src/ops/deletion-cancel.ts planOn",
   // Whether a later deletion's cancellation left a write awaiting in no item: that cancellation
   // worked out again on the log before it, the deletion it cancelled then still pending.
   "kernel/src/ops/deletion-cancel.ts leftInNoItem",
@@ -156,8 +159,8 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
       },
     },
     "pending/cancellable-until.ts": {
-      why: "which of a slot's pending deletions touch given rows: their own `positions` (the `seq` of each entry, never a value) and the `target` of an item's event they point at (the item's ID), metadata both; a block a deletion lists has to count, as the refusal it foretells counts it (write/deletion-row.ts `executedOn`)",
-      readers: { touching: 2, cancelLimits: 1, writtenSince: 1 },
+      why: "which of a slot's pending deletions touch given rows: their own `positions` (the `seq` of each entry, never a value) and the `target` of an item's event they point at (the item's ID), metadata both; a block a deletion lists has to count, as the refusal it foretells counts it (write/deletion-row.ts `executedOn`); and resettlements: the `rows/<k>` of `values.resettled` (the row named), metadata",
+      readers: { touching: 2, resettlements: 1, cancelLimits: 1, writtenSince: 1 },
     },
     "write/row-as-given.ts": {
       why: "whether any deletion's confirmation or cancellation before the read lists the row, to skip decoding the slot's deletions when none does (listedByDeletion): their `positions` (the `seq` of each entry), `results/<k>/target` (the row named) and the `event` of `restated/<k>`, never a value; looked up by `log_content`'s key for the deletion events `log_events` gives by type (rawContentOf), as deletionChanges reads them; a block a later deletion lists may be read, which only lets more rows through to the reading that hides it",
@@ -461,13 +464,15 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
     },
     "write/premise-affected.ts": { why: META, readers: { inForceAt: 3 } },
     "write/premises.ts": { why: META, readers: { premisesStand: 1, reasonOf: 1 } },
+    "log/row-events.ts": {
+      why: `${META}; and eventsAt's read when a deletion's or a cancellation's replay, or what tells until when one can be cancelled, asks for pending blocks (includePendingDeletionBlocks, its callers listed below)`,
+      readers: { eventsAt: 1, rowEvents: 1 },
+    },
     "write/reads.ts": {
-      why: `${META}; and ${SCHEMA_TEXT} (readSlots: its own \`frozen_by IS NULL\`); and eventsAt's read when a deletion's or a cancellation's replay asks for pending blocks (includePendingDeletionBlocks, its callers listed below); deletionChanges: deletion events' \`results/*/target\` and \`target\`, metadata, as they are in a frozen slot; resettledOn: the \`rows/<k>\` of \`values.resettled\`, metadata; recordedCreation: the \`target\` of a row's writes and the \`recreated/<k>\` of deletions and cancellations, metadata`,
+      why: `${META}; and ${SCHEMA_TEXT} (readSlots: its own \`frozen_by IS NULL\`); deletionChanges: deletion events' \`results/*/target\` and \`target\`, metadata, as they are in a frozen slot; resettledOn: the \`rows/<k>\` of \`values.resettled\`, metadata; recordedCreation: the \`target\` of a row's writes and the \`recreated/<k>\` of deletions and cancellations, metadata`,
       readers: {
         recordedCreation: 2,
         readSlots: 1,
-        eventsAt: 1,
-        rowEvents: 1,
         svFromWrite: 1,
         deletionChanges: 2,
         resettledOn: 1,
