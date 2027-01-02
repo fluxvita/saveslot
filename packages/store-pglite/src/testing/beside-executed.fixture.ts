@@ -32,8 +32,8 @@ interface Marks {
 /**
  * The marks that `after`, a deletion cancelled once another was carried out on the row, has not as
  * `first`, cancelled before that, and may not: a mark may be there for nothing (03-deletion «After
- * deletion»), one that is needed is never missing, and what a mark is since is told or is the
- * cancellation.
+ * deletion»), one that is needed is never missing, and a declaration marked both times may give
+ * another reason. One marked only after is so for the cancellation: `deleted`.
  */
 export function marksMissing(first: Marks, after: Marks): string[] {
   return [
@@ -42,7 +42,8 @@ export function marksMissing(first: Marks, after: Marks): string[] {
         const is = after.premises[which];
         if (is === was) return false;
         const x = JSON.parse(is ?? "{}");
-        return x.state !== "changed" || x.reason !== "deleted";
+        const marked = JSON.parse(was).state === "changed";
+        return x.state !== "changed" || (!marked && x.reason !== "deleted");
       })
       .map(([which, was]) => `${which}: ${was}, then ${after.premises[which]}`),
     ...first.affected.filter((x) => !after.affected.includes(x)),
@@ -88,6 +89,13 @@ const TABLES: Any[] = [
     time: { type: "state", granularity: "date" },
     fields: [text("amount", { required: true }), text("note"), text("name", { required: true })],
     entity_key: ["name"],
+  },
+  {
+    name: "pair",
+    kind: "base",
+    description: "two values",
+    time: { type: "none" },
+    fields: [text("amount", { required: true }), text("note"), text("owner", { required: true })],
   },
   {
     name: "trip",
@@ -165,7 +173,7 @@ export type Step =
   | { readonly change: "loosen" | "fill" };
 
 export interface Case {
-  readonly table?: "plan" | "line" | "meal" | "deal";
+  readonly table?: "plan" | "line" | "meal" | "deal" | "pair";
   readonly steps: readonly Step[];
   /** The words each deletion deletes, in the order they are confirmed. */
   readonly deletions: Readonly<Record<string, readonly string[]>>;

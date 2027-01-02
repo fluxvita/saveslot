@@ -191,6 +191,13 @@ it(
         }
         const after = await h.play(c, [...others, "c B"]);
         expect([first.left, after.left]).toEqual([[], []]);
+        // The third one's own cancellation may depend on what is pending (07-scope-v1 «Cancellations
+        // in this version»): then it is refused as well where nothing was carried out.
+        if (after.refused["c E"]?.kind === "cancellation_opens_item") {
+          expect((await h.play(c, ["c E"])).refused).toEqual({ "c E": after.refused["c E"] });
+          seen.otherwise++;
+          return;
+        }
         expect({ ...after.refused, "c B": undefined }).toEqual({ "c B": undefined });
         const no = after.refused["c B"];
         if (no === undefined) {

@@ -520,6 +520,64 @@ it("the whole row taken by the two together: a read affected before is still mar
   expect(both.reads).toBe(0);
 });
 
+// The undo writes back what two writes gave that are still there, so nothing it gave is cleared;
+// without `s1`, the write it undoes is the first that gives both required fields.
+it.each(["line up", "turned round"])("an undo back to what two writes gave, %s", async (order) => {
+  const A = ["s1", "s3"];
+  const c: Case = {
+    table: "pair",
+    steps: [
+      { w: "s1", set: { amount: "s1", owner: "s1" } },
+      { w: "y" },
+      { w: "z", set: { owner: "z" } },
+      { w: "s2", set: { amount: "s2", owner: "s2" } },
+      { w: "s3" },
+      { undo: "s2", as: "u", later: true },
+      { w: "n", set: { note: "n" } },
+    ],
+    deletions: order === "line up" ? { A, B: ["n"] } : { B: ["n"], A },
+  };
+  const first = await h.play(c, ["c B", "x A"]);
+  const after = await h.play(c, ["x A", "c B"]);
+  expect([first.refused, after.refused]).toEqual([{}, {}]);
+  expect(after.state).toEqual(first.state);
+  expect(marksMissing(first.marks, after.marks)).toEqual([]);
+});
+
+it("a declaration marked both times may give another reason, and is never unmarked", async () => {
+  const c: Case = {
+    table: "meal",
+    steps: [
+      { w: "w0" },
+      { w: "a" },
+      { w: "d" },
+      { w: "x", seen: "a" },
+      { decide: "keep_effective", as: "k" },
+      { undo: "a", as: "u" },
+      { read: true },
+      { other: "rests", as: "r" },
+      { w: "e", set: { note: "e" }, intent: "correct" },
+    ],
+    deletions: { B: ["x", "r"], A: ["a", "u"], E: ["e"] },
+  };
+  const first = await h.play(c, ["c B", "x A", "c E"]);
+  const after = await h.play(c, ["x A", "c E", "c B"]);
+  expect([first.refused, after.refused]).toEqual([{}, {}]);
+  expect(after.state).toEqual(first.state);
+  for (const x of [first, after])
+    expect(Object.values(x.marks.premises).map((m) => JSON.parse(m).state)).toEqual(["changed"]);
+  expect(marksMissing(first.marks, after.marks)).toEqual([]);
+
+  const marks = (m: object) => ({ premises: { r: JSON.stringify(m) }, affected: [] });
+  const [changed, current] = [
+    marks({ state: "changed", reason: "correct" }),
+    marks({ state: "current" }),
+  ];
+  expect(marksMissing(changed, current)).toHaveLength(1);
+  expect(marksMissing(current, changed)).toHaveLength(1);
+  expect(marksMissing(current, marks({ state: "changed", reason: "deleted" }))).toEqual([]);
+});
+
 describe("a third deletion, cancelled before", () => {
   /** `x` stops where `a` begins, and its interval is cleared with `a`. */
   const steps = [
