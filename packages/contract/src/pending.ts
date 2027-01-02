@@ -149,7 +149,9 @@ export interface PendingListResult extends CommonResult, PageResult {
 /** 04-contract-types §4.8 `RefusedDecision`: a decision nobody can take on the item now, and why. */
 export interface RefusedDecision {
   decision: Decision;
-  reason: "first_creation";
+  reason: "first_creation" | "row_left_absent" | "required_left_empty";
+  /** Of `required_left_empty`: the fields that would be left without a value. */
+  fields?: FieldName[];
 }
 
 /** 04-contract-types §4.8 `ItemBase`. */
@@ -202,8 +204,10 @@ export interface ItemBase {
   /**
    * Decisions an item of this kind takes and nobody can take now, each with why; `decisions` has
    * only the others. `first_creation`: `confirm` of an `undo` that waited, as what it undoes is the
-   * first creation by now, after a deletion; it is `invalid_argument` (`undo_target`). Not given when
-   * there are none, nor with `blocked`. As the item is when viewed: `resolve` judges again. Of a
+   * first creation by now, after a deletion. `row_left_absent`, `required_left_empty`: that `confirm`,
+   * or a conflict item's `take_previous`, would leave the entity with no day it can be read on, or a
+   * required field without the value it had. Each is `invalid_argument` (`undo_target`). Not given
+   * when there are none, nor with `blocked`. As the item is when viewed: `resolve` judges again. Of a
    * decision or reason not known here: say that it cannot be done now, and go by `decisions`.
    */
   decisions_refused?: RefusedDecision[];

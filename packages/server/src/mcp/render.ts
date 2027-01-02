@@ -2469,6 +2469,29 @@ function cancelling(ids: readonly unknown[], mayCancel = true): Part[] {
 const CREATION_NOT_UNDONE = (): Part[] =>
   t`Cannot be confirmed: after a deletion, what it would undo is the write that creates this row or entity, which cannot be undone. Tell the user; reject this; to change a value, write it, and to have the row or entity gone, revoke it.`;
 
+/** Which fields, where the item says (`decisions_refused.fields`). */
+const leftEmpty = (d: R): Part[] => {
+  const fields = arr(d["fields"]);
+  return fields.length === 0 ? [] : t` (${join(fields.map(fieldOf), t`, `)})`;
+};
+
+/** Why a decision cannot be taken now, and what to do instead; none for a pair not known here. */
+function whyRefused(d: R): Part[] | undefined {
+  const { decision, reason } = d;
+  if (decision !== "confirm" && decision !== "take_previous") return undefined;
+  if (decision === "confirm" && reason === "first_creation") return CREATION_NOT_UNDONE();
+  const what =
+    reason === "row_left_absent"
+      ? t`it would leave the entity without a value on any day`
+      : reason === "required_left_empty"
+        ? t`it would leave a required field without a value${leftEmpty(d)}`
+        : undefined;
+  if (what === undefined) return undefined;
+  return decision === "confirm"
+    ? t`Cannot be confirmed: ${what}. Tell the user; reject this; to change a value, write it, and to have the row or entity gone, revoke it.`
+    : t`Cannot go back to before (take_previous): ${what}. Tell the user; another decision has to be chosen.`;
+}
+
 /**
  * An open item's choices (05 §6 `pending_list`: "Choices"): the decisions the detail lists,
  * which are those this credential may take. None listed on an open item: this connection lacks the
@@ -2496,10 +2519,8 @@ function choicesOf(r: R, who?: RenderFor): Line[] {
   // Each with its reason; of one not known here, only that it cannot be done now.
   const refused: Line[] = arr(r["decisions_refused"])
     .map(obj)
-    .map((d) =>
-      d["decision"] === "confirm" && d["reason"] === "first_creation"
-        ? t`  ${CREATION_NOT_UNDONE()}`
-        : t`  Cannot be done now: ${codeIn(d["decision"], DECISIONS)}.`,
+    .map(
+      (d) => t`  ${whyRefused(d) ?? t`Cannot be done now: ${codeIn(d["decision"], DECISIONS)}.`}`,
     );
   const decisions = arr(r["decisions"]);
   if (decisions.length === 0) {
@@ -5679,6 +5700,10 @@ function errorLines(error: R, now: Date, takes: Takes): Line[] {
     lines.push(
       t`Dropped from the schema since, so not written back: ${join(gone.map(fieldOf), t`, `)}`,
     );
+  // Going back refused: the required fields it would leave empty.
+  const empty = arr(error["empty_fields"]);
+  if (empty.length > 0)
+    lines.push(t`Would be left without a value: ${join(empty.map(fieldOf), t`, `)}`);
   const candidates = arr(error["candidates"]);
   if (candidates.length > 0) {
     lines.push(
@@ -6244,7 +6269,8 @@ function ownNext(error: R, takes: Takes): Part[] | undefined {
       return blockedBy(t`The target`, error["deletions"], error["expires_at"]);
     }
     // A confirmation, not an `undo` asked for.
-    if (reason === "undo_target" && error["param"] === "decision") return CREATION_NOT_UNDONE();
+    if (reason === "undo_target" && error["param"] === "decision")
+      return t`This decision cannot be taken now: it would undo the write that creates the row or entity, or leave the row or entity without a value it must have. Nothing was done and the item is still open: read it again with pending_show, which says why and what can be chosen.`;
     if (reason === "premise_self") {
       return t`A premise cannot rest on the op's own record: rest it on another record, or leave it out.`;
     }

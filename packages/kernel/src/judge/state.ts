@@ -771,6 +771,50 @@ export class RowState {
     return { kind: "none" };
   }
 
+  /** A field's value on a piece with the revokes set aside: the last of its own items, if a value. */
+  private givenAside(f: FieldId, seg: Interval, at: Limit): Item | undefined {
+    let best: Item | undefined;
+    for (const x of this.items)
+      if (
+        x.target === f &&
+        x.status === "applied" &&
+        (x.content.kind === "value" || x.content.kind === "no_value") &&
+        this.sees(x, at) &&
+        within(seg, x.valid) &&
+        !this.registeredOn(x, seg, at) &&
+        (best === undefined || later(x, best))
+      )
+        best = x;
+    return best?.content.kind === "value" ? best : undefined;
+  }
+
+  /**
+   * The required fields (those that decide "has a value") with a value, on a state table on any day,
+   * the revokes set aside (04-write-and-read «What write n is», a required field left empty).
+   */
+  requiredGiven(at: Limit): ReadonlySet<FieldId> {
+    const pieces = this.isState ? this.pieces() : [WHOLE];
+    return new Set(
+      this.table.valued.filter((f) => pieces.some((p) => this.givenAside(f, p, at) !== undefined)),
+    );
+  }
+
+  /** State tables: `hasValue` with the revokes set aside. */
+  hasValueAside(seg: Interval, at: Limit): boolean {
+    const given = (f: FieldId) => this.givenAside(f, seg, at);
+    if (this.table.fields.some((f) => given(f)?.schemaConst !== undefined)) return true;
+    const req = this.table.valued;
+    return req.length > 0
+      ? req.every((f) => given(f) !== undefined)
+      : this.decidingFields().some((f) => given(f) !== undefined);
+  }
+
+  /** State tables: whether the piece has no value, with a revoke over it. */
+  revokedOn(seg: Interval, at: Limit): boolean {
+    if (this.hasValue(seg, at)) return false;
+    return this.decidingFields().some((f) => this.fieldState(f, seg, at).kind === "hole");
+  }
+
   /** Registrations of an item visible at `at`. */
   registrations(x: Item, at: Limit): Registration[] {
     return (this.regs.get(refKey(x)) ?? []).filter(

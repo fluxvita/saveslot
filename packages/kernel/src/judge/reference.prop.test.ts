@@ -461,7 +461,9 @@ describe.each(both)("%s table", (_, schema, isState) => {
               ? "accepted"
               : rej === "revoked" || rej === "invalid"
                 ? rej
-                : rej === "first_creation"
+                : rej === "first_creation" ||
+                    rej === "row_left_absent" ||
+                    rej === "required_left_empty"
                   ? "invalid_argument"
                   : "validation_failed";
           expect({ op: r.op.op, reason: r.reason }).toEqual({ op: r.op.op, reason: expected });

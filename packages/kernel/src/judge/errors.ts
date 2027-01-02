@@ -28,3 +28,24 @@ export class JudgeError extends Error {
     this.detail = detail;
   }
 }
+
+/** What going back would take from a row or entity (04-contract-types `decisions_refused`). */
+export type Lost =
+  | { readonly reason: "row_left_absent" }
+  /** The fields left empty, by their IDs. */
+  | { readonly reason: "required_left_empty"; readonly fields: readonly string[] };
+
+/** Going back refused by its result (04-write-and-read «What write n is»), with what it would take. */
+export class LostError extends JudgeError {
+  readonly lost: Lost;
+
+  constructor(lost: Lost, param: string, instead: string) {
+    const what =
+      lost.reason === "row_left_absent"
+        ? "this would leave the entity without a value on any day"
+        : "this would leave a required field of the row or entity without a value";
+    super("invalid_argument", `${what}; ${instead}`, { reason: "undo_target", param });
+    this.name = "LostError";
+    this.lost = lost;
+  }
+}

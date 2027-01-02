@@ -53,6 +53,7 @@ export const OWN_ERROR_CLASSES: ReadonlySet<string> = new Set([
   "LocalTenantError",
   "LogAppendError",
   "LostConnectionOf",
+  "LostError",
   "MigrationFailed",
   "NeedsTrial",
   "NothingKept",

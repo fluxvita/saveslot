@@ -63,6 +63,11 @@ describe.each(["none", "event", "state"] as const)(
       set: { [field]: value, ...day },
       ...cited(field),
     });
+    /** The same without its day: undone, a write that gives an event its day would leave it none. */
+    const undated = ({ evidence_by_field: _, ...o }: Op): Op => ({
+      ...o,
+      set: Object.fromEntries(Object.entries(o["set"] as Op).filter(([f]) => f !== "on")),
+    });
     const taken = async () => {
       await draft([budget([AMOUNT, NOTE], kind as Kind)]);
       const one = await w("said one", [
@@ -348,7 +353,9 @@ describe.each(["none", "event", "state"] as const)(
           message: "the first creation cannot be undone; revoke it",
           detail: { reason: "undo_target" },
         };
-        const two = await say("said two", "note", "n2");
+        const two = await w("said two", [
+          undated(op({ ...target, ver: (await row()).ver, intent: "update" }, "note", "n2")),
+        ]);
         const three = await say("said three", "amount", "a3");
         await say("said four", "more", "m4");
         await end("executed", (await drop("said one")).id);
@@ -442,9 +449,9 @@ describe.each(["none", "event", "state"] as const)(
           { ...op({}, "amount", "a1"), intent: "insert", evidence_by_field: undefined },
         ]);
         const { target } = one.ops[0];
-        const say = async (words: string, field: string, value: string) =>
-          w(words, [op({ ...target, ver: (await row()).ver, intent: "update" }, field, value)]);
-        const two = await say("said two", "note", "n2");
+        const two = await w("said two", [
+          undated(op({ ...target, ver: (await row()).ver, intent: "update" }, "note", "n2")),
+        ]);
         const owner = text("owner", { required: true });
         const filled = { ...owner, backfill: { const: "o0" } };
         await draft([budget([AMOUNT, NOTE, filled], kind as Kind)]);
@@ -546,7 +553,9 @@ describe.each(["none", "event", "state"] as const)(
         const { target, ver } = one.ops[0];
         const say = async (words: string, field: string, value: string) =>
           w(words, [op({ ...target, ver: (await row()).ver, intent: "update" }, field, value)]);
-        const two = await say("said two", "note", "n2");
+        const two = await w("said two", [
+          undated(op({ ...target, ver: (await row()).ver, intent: "update" }, "note", "n2")),
+        ]);
         if (how === "in effect itself") {
           await say("said three", "amount", "a3");
           await end("executed", (await drop("said one")).id);
@@ -578,8 +587,7 @@ describe.each(["none", "event", "state"] as const)(
         const takesBack = async (id: string) =>
           (await s.store.write((tx) => revertEntriesOf(tx, id))) as Any;
         const before = await takesBack((await item()).id);
-        // On an event table the day too.
-        expect(before.undo).toHaveLength(kind === "event" ? 2 : 1);
+        expect(before.undo).toHaveLength(1);
         expect(before.confirm).toEqual(before.undo);
 
         await draft([budget([LOOSE, NOTE, text("more")], kind as Kind)]);

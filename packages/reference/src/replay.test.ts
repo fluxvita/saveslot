@@ -335,6 +335,80 @@ it("confirming an undo that waited is rejected where its target is the first cre
   expect(before.steps.at(-1)?.refused).not.toBe(true);
 });
 
+it("undoing the decision that put the first creation in effect is rejected too", () => {
+  // #31 is a candidate against #21, which it did not see; taken by #41. With #11 and #21 deleted,
+  // #31 is the first creation, in effect only by what #41 wrote.
+  const write = (op: number, value: string, source: string, seen?: number): Op => ({
+    kind: "write",
+    op,
+    event: op + 1,
+    ...(seen === undefined ? {} : { seen }),
+    fields: { f2: { value, sources: [source], explicit: true } },
+  });
+  const ops: Op[] = [
+    write(10, "1", "S1"),
+    write(20, "2", "S2", 10),
+    write(30, "3", "S3", 10),
+    {
+      kind: "resolve",
+      op: 40,
+      event: 41,
+      decision: "take_candidate",
+      candidates: [31],
+      unit: "f2",
+      take: 31,
+    },
+  ];
+  const undo: Op = { kind: "undo", op: 60, event: 61, target: 40 };
+  const ev = evaluateLog(EVENT, [
+    ...ops,
+    { kind: "deletion", op: 50, id: "pi_x", sources: ["S1", "S2"] },
+    { kind: "execute", op: 55, id: "pi_x" },
+    undo,
+  ]).final;
+  expect(ev.created).toBe(31);
+  expect(ev.reverts).toMatchObject([{ op: 60, status: "rejected" }]);
+  // With the writes before it there, it is undone as any write.
+  expect(evaluateLog(EVENT, [...ops, undo]).final.reverts).toMatchObject([
+    { op: 60, status: "applied" },
+  ]);
+});
+
+it("a take that only repeated the value there gives it once the other is deleted, and is undone", () => {
+  // #41 takes "9" where #31 says "9" already: it writes nothing. With #11 and #31 deleted, what
+  // gives "9" is #41, so an undo of it would leave the required field empty.
+  const write = (op: number, value: string, source: string, seen: number): Op => ({
+    kind: "write",
+    op,
+    event: op + 1,
+    seen,
+    fields: { f2: { value, sources: [source] } },
+  });
+  const ops: Parameters<typeof evaluateLog>[1] = [
+    write(10, "1", "S1", 0),
+    write(20, "9", "S2", 0),
+    write(30, "9", "S3", 10),
+    {
+      kind: "resolve",
+      op: 40,
+      event: 41,
+      decision: "take_candidate",
+      candidates: [21],
+      unit: "f2",
+      take: 21,
+    },
+    { kind: "deletion", op: 50, id: "pi_x", sources: ["S1", "S3"] },
+    { kind: "execute", op: 55, id: "pi_x" },
+  ];
+  const undo: Op = { kind: "undo", op: 60, event: 61, target: 40 };
+  expect(evaluateLog(EVENT, [...ops, undo]).final.reverts).toMatchObject([
+    { op: 60, status: "rejected" },
+  ]);
+  expect(evaluateLog({ ...EVENT, required: [] }, [...ops, undo]).final.reverts).toMatchObject([
+    { op: 60, status: "applied", record: [{ event: 41, target: "f2" }] },
+  ]);
+});
+
 describe("an undo on a revoked row of an event table", () => {
   // 04-write-and-read «Undoing a write (undo)»: an undo passes the checks on the current state; the
   // row still revoked once the undo is written is `revoked`. Undoing the revoke itself, or taking
@@ -776,8 +850,15 @@ it("take_candidate on existence of a candidate cut in stretches: one item per st
 
 describe("a decision closes a write's candidates in its own unit only", () => {
   // 01-objects «Targets and merging»: a write that became a candidate in two units is two items, resolved
-  // apart. #31, seeing #10, meets the take_previous #15 on both f2 and f3: an item each.
+  // apart. #31, seeing #10, meets the take_previous #15 on both f2 and f3: an item each. #15 goes back
+  // to #3, which has a value of every required field.
   const ops: Op[] = [
+    {
+      kind: "write",
+      op: 2,
+      event: 3,
+      fields: { f2: { value: "0", sources: ["S2"] }, f3: { value: "z", sources: ["S2"] } },
+    },
     {
       kind: "write",
       op: 10,

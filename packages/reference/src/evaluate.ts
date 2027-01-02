@@ -1987,6 +1987,12 @@ class Replay {
         const [ev, t] = key.split("/") as [string, Target];
         if (Number(ev) === m.event || Number(ev) === of) add({ event: m.event, target: t });
       }
+      // A take that only repeated the value there wrote nothing then, and may be what gives it once
+      // a deletion has taken the other: undone with the take.
+      if (m.kind === "resolve")
+        for (const x of this.items)
+          if (x.event === m.event && x.status === "applied")
+            add({ event: x.event, target: x.target });
     }
     if (includeLater) {
       const own = this.items.filter((x) => x.op === target && effective(x.status));
@@ -2090,6 +2096,10 @@ class Replay {
           rollback();
           if (still) return "revoked";
         }
+        // By its result: the row or entity would no longer stand, or a required field be left empty.
+        // Asked when it is written; one that has waited since is not asked again in a replay.
+        if (recStatus === undefined && this.losesBy(n, apply, rollback) !== undefined)
+          return "loses";
         // High impact ④: an item marked `later` has a non-empty range (05-time «High-impact writes»).
         // and a write-back revoke that hides later field writes.
         if (laterInRange || hides) return "awaiting";
@@ -2135,7 +2145,12 @@ class Replay {
       }
       const record =
         this.rec.revertRecords.get(o.op) ?? this.undoRecord(m, target.includeLater ?? false, o.op);
-      this.revert(o.event, o.op, record, { before: m }, null, () => "applied");
+      let loses: RejectionReason | undefined;
+      this.revert(o.event, o.op, record, { before: m }, null, (_, apply, rollback) => {
+        if (!this.rec.judged.has(o.op)) loses = this.losesBy(o.op, apply, rollback);
+        return loses === undefined ? "applied" : "loses";
+      });
+      if (loses !== undefined) this.reject(o, loses);
       return;
     }
     // Executes the proposal (05-time «High-impact writes»): every item of the write awaiting now. The
@@ -2380,6 +2395,7 @@ class Replay {
       this.mergeBases.set(n, rec);
     }
     const record = this.rec.revertRecords.get(n) ?? this.revertRecords.get(n) ?? [];
+    let loses: RejectionReason | undefined;
     this.revert(
       o.event,
       n,
@@ -2390,8 +2406,13 @@ class Replay {
       // details, which list what it takes back and what it hides (a field outside its unit written
       // after the merge base, over a stretch it leaves without a value). It writes no revoke back:
       // its record lists the field writes of its unit (09 §5.7).
-      () => "applied",
+      // Refused by its result like an undo, when the person decides.
+      (_, apply, rollback) => {
+        if (!this.rec.judged.has(n)) loses = this.losesBy(n, apply, rollback, true);
+        return loses === undefined ? "applied" : "loses";
+      },
     );
+    if (loses !== undefined) this.reject(o, loses);
   }
 
   /**
@@ -2781,7 +2802,7 @@ class Replay {
       laterInRange: boolean,
       hides: boolean,
       currentRevoke: boolean,
-    ) => RevertResult["status"] | "revoked",
+    ) => RevertResult["status"] | "revoked" | "loses",
   ): void {
     // Step 1: R' = every item of every (event, target) R lists, whatever its index (given at
     // write time or by a deletion) and whatever its status at write time.
@@ -2978,6 +2999,12 @@ class Replay {
       this.revertRecords.set(n, []);
       return;
     }
+    if (verdict === "loses") {
+      this.reverts.push({ op: n, event, status: "rejected", record: [] });
+      this.revertStatus.set(n, "rejected");
+      this.revertRecords.set(n, []);
+      return;
+    }
     const status = verdict;
     this.reverts.push({
       op: n,
@@ -3012,6 +3039,71 @@ class Replay {
     for (const { key, reg } of registrations)
       this.regs.set(key, [...(this.regs.get(key) ?? []), reg]);
     this.push(fresh);
+  }
+
+  /**
+   * What a revert would take from the row or entity (04-write-and-read «What write n is»), by the
+   * state before and after it. `row_left_absent`: a state entity had a day a reader sees a value on
+   * and has none; a day it loses only to a revoke that holds there from this revert on is not lost.
+   * `required_left_empty`: a required field had a value, on any day, and has none; revokes set aside.
+   */
+  private losesBy(
+    n: OpNumber,
+    apply: () => void,
+    rollback: () => void,
+    /** A `take_previous`: a day left under any revoke is left. */
+    previous = false,
+  ): "row_left_absent" | "required_left_empty" | undefined {
+    const { required } = this.schema;
+    // The last of the field's own items on the stretch, whatever revoke lies over it.
+    const own = (f: FieldId, seg: Iv, limit: number): Item | undefined => {
+      const last = this.items
+        .filter(
+          (x) =>
+            x.target === f &&
+            x.status === "applied" &&
+            (x.content.kind === "value" || x.content.kind === "noValue") &&
+            (x.op <= limit || x.constant === true) &&
+            covers(x.valid, seg) &&
+            !this.registeredOn(x, seg, limit),
+        )
+        .sort((a, b) => a.op - b.op || a.event - b.event)
+        .at(-1);
+      return last?.content.kind === "value" ? last : undefined;
+    };
+    const look = (segs: readonly Iv[], limit: number) => ({
+      read: segs.map((s) => this.isState && this.hasValue(s, limit)),
+      // A value lies there, read or under a revoke.
+      lies: segs.map((s) => {
+        const given = this.fieldIds.filter((f) => own(f, s, limit) !== undefined);
+        return (
+          given.some((f) => own(f, s, limit)?.constant === true) ||
+          (required.length > 0 ? required.every((f) => given.includes(f)) : given.length > 0)
+        );
+      }),
+      // No value is read there, and a revoke is what a field that decides it ends at.
+      revoked: segs.map(
+        (s) =>
+          !this.hasValue(s, limit) &&
+          (required.length > 0 ? required : this.fieldIds).some(
+            (f) => this.fieldState(f, s, limit).kind === "hole",
+          ),
+      ),
+      filled: required.filter((f) => segs.some((s) => own(f, s, limit) !== undefined)),
+    });
+    apply();
+    const segs = this.isState ? this.segments() : [ALL];
+    const after = look(segs, n);
+    rollback();
+    const before = look(segs, n - 1);
+    const kept = segs.some(
+      (_, i) =>
+        after.read[i] === true ||
+        // Under a revoke after, and not before: this revert put it there.
+        (after.lies[i] === true && (previous || before.revoked[i] !== true)),
+    );
+    if (before.read.includes(true) && !kept) return "row_left_absent";
+    return before.filled.some((f) => !after.filled.includes(f)) ? "required_left_empty" : undefined;
   }
 
   /** Step 6: the state at the value position, as content to write back and who gives it. */

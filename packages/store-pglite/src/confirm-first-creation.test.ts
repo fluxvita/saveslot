@@ -4,7 +4,7 @@
 // replayed as recorded, with a way back for the values. Fictional data.
 
 import { pending, policySet, query, resolve } from "@fluxvita/saveslot-kernel";
-import { confirmFirstCreationForTests } from "@fluxvita/saveslot-kernel/testing";
+import { goBackUnaskedForTests } from "@fluxvita/saveslot-kernel/testing";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   A,
@@ -28,7 +28,7 @@ import {
 } from "./testing/filled-constants.fixture.ts";
 
 useFilledConstants();
-afterEach(() => confirmFirstCreationForTests(false));
+afterEach(() => goBackUnaskedForTests(false));
 
 const REFUSED = { code: "invalid_argument", detail: { reason: "undo_target", param: "decision" } };
 
@@ -154,9 +154,9 @@ describe.each(["none", "event", "state"] as Kind[])("on a table of kind %s", (ki
     async () => {
       await end("executed", (await drop("said one")).id);
       const ver = (await all())[0].ver;
-      confirmFirstCreationForTests(true);
+      goBackUnaskedForTests(true);
       const done = await decide("confirm");
-      confirmFirstCreationForTests(false);
+      goBackUnaskedForTests(false);
       expect(await amount()).toBe(kind === "state" ? undefined : "null");
       await same();
       const back = () =>

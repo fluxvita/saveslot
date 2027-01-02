@@ -3177,6 +3177,8 @@ describe("a conflict resolution is recorded by operation: K by (event, unit), ta
     // met #31's change only: the revoke was no longer in effect when #41 was written. Its item is
     // the f2 item, so take_previous on it reverts #31 to the merge base: no value.
     const run = evaluateLog(STATE, [
+      // The entity's first days, which stay: an entity the decision left with none would refuse it.
+      write(10, f2("5", "S10", true), g("10-01", "11-01"), { seen: 0, ...ack }),
       {
         kind: "revoke",
         op: 20,
@@ -3200,7 +3202,7 @@ describe("a conflict resolution is recorded by operation: K by (event, unit), ta
         kind: "write",
         op: 40,
         event: 41,
-        seen: 0,
+        seen: 10,
         valid: { from: { mode: "given", value: "2026-11-01" }, to: { mode: "open" } },
         fields: { f2: { value: "3", sources: ["S6"], explicit: false } },
         acknowledge: ["overwrite"],
@@ -3232,11 +3234,12 @@ describe("a conflict resolution is recorded by operation: K by (event, unit), ta
         acknowledge: ["overwrite"],
       },
     ] as LogEntry[]);
-    expect(run.steps.map((x) => x.refused)).toEqual([false, false, false, false, false, false]);
-    expect(items(run.steps[3]?.state as Evaluation, 44)).toEqual([
+    expect(run.steps.map((x) => x.refused)).toEqual(run.steps.map(() => false));
+    expect(items(run.steps[4]?.state as Evaluation, 44)).toEqual([
       "f2/0 applied [11-01, inf) no_value",
     ]);
-    expect(run.steps[3]?.state.exists).toBe(false);
+    // Only the first days are left: nothing has a value from 11-01.
+    expect(tl(run.steps[4]?.state as Evaluation)).toEqual(['[10-01, 11-01) "5"']);
   });
 
   it("a candidate the decision closed does not take effect when a deletion removes its conflict (two property counterexamples)", () => {

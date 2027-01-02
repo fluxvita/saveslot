@@ -117,8 +117,9 @@ export interface PendingInput {
     readonly notCaller: readonly string[];
     /** What would be refused now, whoever asks (04-contract-types `decisions_refused`). */
     readonly refused?: readonly {
-      readonly decision: "confirm";
-      readonly reason: "first_creation";
+      readonly decision: "confirm" | "take_previous";
+      readonly reason: "first_creation" | "row_left_absent" | "required_left_empty";
+      readonly fields?: readonly string[];
     }[];
   }>;
   /** A `deletion` item's states (../ops/deletion-states.ts); without it such a detail is not read. */

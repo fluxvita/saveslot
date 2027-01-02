@@ -1857,6 +1857,24 @@ describe("what 05 §6 asks for", () => {
       { scoped: false, schema: true, write: true },
     );
     expect(later).toContain("Cannot be done now: confirm.");
+    const left = renderResult(
+      "pending_show",
+      {
+        ...refused,
+        decisions_refused: [
+          { decision: "confirm", reason: "required_left_empty", fields: ["on"] },
+          { decision: "take_previous", reason: "row_left_absent" },
+        ],
+      },
+      at,
+      { scoped: false, schema: true, write: true },
+    );
+    expect(left).toContain(
+      "Cannot be confirmed: it would leave a required field without a value (on)",
+    );
+    expect(left).toContain(
+      "Cannot go back to before (take_previous): it would leave the entity without a value on any day",
+    );
     const change = of("pending-schema-change-open");
     const noSchema = renderResult("pending_show", change, at, {
       scoped: false,

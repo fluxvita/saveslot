@@ -231,6 +231,29 @@ const refusedNow = (x: R): R[] => arr(x["decisions_refused"]).map(obj);
 const creationNotUndone = (): Line =>
   t`cannot be confirmed: after a deletion, what it would undo is the write that creates this row or entity, which cannot be undone. Reject it; to change a value, write it, and to have the row or entity gone, revoke it`;
 
+/** Which fields, where the item says (`decisions_refused.fields`). */
+const leftEmpty = (d: R): Line => {
+  const fields = arr(d["fields"]);
+  return fields.length === 0 ? [] : t` (${join(fields.map(fieldOf), t`, `)})`;
+};
+
+/** Why a decision cannot be taken now, and what to do instead; none for a pair not known here. */
+function whyRefused(d: R): Line | undefined {
+  const { decision, reason } = d;
+  if (decision !== "confirm" && decision !== "take_previous") return undefined;
+  if (decision === "confirm" && reason === "first_creation") return creationNotUndone();
+  const what =
+    reason === "row_left_absent"
+      ? t`it would leave the entity without a value on any day`
+      : reason === "required_left_empty"
+        ? t`it would leave a required field without a value${leftEmpty(d)}`
+        : undefined;
+  if (what === undefined) return undefined;
+  return decision === "confirm"
+    ? t`cannot be confirmed: ${what}. Reject it; to change a value, write it, and to have the row or entity gone, revoke it`
+    : t`cannot go back to before (take_previous): ${what}. Choose another decision`;
+}
+
 /**
  * What taking effect would change (06 §5.1): one line per overwritten segment, filled gap,
  * reverted write and referencing row; `deep` indents them under a candidate.
@@ -447,11 +470,7 @@ export function pendingDetail(r: PendingDetailResult, now: Date): Line[] {
   // Each with its reason; of one not known here, only that it cannot be done now (04-contract §6).
   if (x["status"] === "open")
     for (const d of refusedNow(x))
-      out.push(
-        d["decision"] === "confirm" && d["reason"] === "first_creation"
-          ? t`  ${creationNotUndone()}`
-          : t`  cannot be done now: ${codeOf(d["decision"], DECISION)}`,
-      );
+      out.push(t`  ${whyRefused(d) ?? t`cannot be done now: ${codeOf(d["decision"], DECISION)}`}`);
   const decisions = arr(x["decisions"]).map((d) => [codeOf(d, DECISION)]);
   if (decisions.length > 0) out.push(t`  choices: ${join(decisions, t` / `)}`);
   return [...out, ...warningsAndNotices(r)];
