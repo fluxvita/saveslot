@@ -367,6 +367,68 @@ describe.each(["none", "event", "state"] as const)(
       },
       T,
     );
+    // The write marked took effect only by a decision: what is in effect is the decision's item, which
+    // carries it. Only on a state table does a correction wait for confirmation: over a later change.
+    it.each(kind === "state" ? (["taken", "confirmed"] as const) : (["taken"] as const))(
+      "the mark on a write put in effect by a decision (%s): undo takes back an earlier one",
+      async (how) => {
+        const row = async () =>
+          ((await query(s.store, ctx(), { table: "budget" } as never)) as Any).rows[0];
+        await draft([budget([AMOUNT, NOTE, MORE], kind as Kind)]);
+        const one = await w("said one", [
+          { ...op({}, "amount", "a1"), intent: "insert", evidence_by_field: undefined },
+        ]);
+        const { target, ver } = one.ops[0];
+        const say = async (words: string, field: string, value: string, more: Op = {}) =>
+          w(words, [
+            {
+              ...op({ ...target, ver: (await row()).ver, intent: "correct" }, field, value),
+              ...more,
+            },
+          ]);
+        const two = await say("said two", "note", "n2");
+        await say(
+          "said other",
+          "amount",
+          "ax",
+          how === "taken" ? {} : { valid_from: "2026-04-10" },
+        );
+        const three = await say(
+          "said three",
+          "amount",
+          "a3",
+          how === "taken" ? { ver } : { valid_to: "open" },
+        );
+        const four = await say("said four", "more", "m4");
+        expect(three.pending).toHaveLength(1);
+        const { id, item_ver } = three.pending[0];
+        await resolve(s.store, ctx(), {
+          id,
+          item_ver,
+          ...(how === "taken"
+            ? { decision: "take_candidate", candidate: 0 }
+            : { decision: "confirm" }),
+        } as never);
+        await end("executed", (await drop("said one", "said other")).id);
+        const [o] = await rows<{ origin_seq: unknown }>("SELECT origin_seq FROM row_origins");
+        expect(Number(o?.origin_seq)).toBeGreaterThan(three.seq);
+        expect(Number(o?.origin_seq)).toBeLessThan(four.seq);
+
+        await draft([budget([LOOSE, NOTE, MORE], kind as Kind)]);
+        const undo = async (undone: Any) =>
+          w("said undo", [
+            { table: "budget", ...target, ver: (await row()).ver, revert: { undo: undone.seq } },
+          ]);
+        await expect(undo(three)).rejects.toMatchObject({
+          code: "invalid_argument",
+          detail: { reason: "undo_target" },
+        });
+        expect((await undo(two)).ops[0].undo.of).toBe(two.seq);
+        expect((await row()).values).toMatchObject({ amount: "a3", note: null, more: "m4" });
+        await same();
+      },
+      T,
+    );
     // A deletion by a release before 0.7.2 could leave the register on the write it took: nothing of
     // that write is in effect, so the definition of now tells which write is refused.
     it(
