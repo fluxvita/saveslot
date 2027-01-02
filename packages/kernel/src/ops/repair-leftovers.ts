@@ -3,6 +3,7 @@
 
 import type { TenantStore } from "../store/ports.ts";
 import { repairEmptyCells } from "./repair-empty-cells.ts";
+import { repairLastRead } from "./repair-last-read.ts";
 import { repairRetired } from "./repair-retired.ts";
 import { repairSources, type SourcesRepaired } from "./repair-sources.ts";
 
@@ -13,7 +14,7 @@ import { repairSources, type SourcesRepaired } from "./repair-sources.ts";
 export async function repairLeftovers(store: TenantStore): Promise<SourcesRepaired> {
   const repaired: string[] = [];
   const failed: SourcesRepaired["failed"][number][] = [];
-  for (const repair of [repairSources, repairRetired, repairEmptyCells]) {
+  for (const repair of [repairSources, repairRetired, repairEmptyCells, repairLastRead]) {
     const r = await repair(store).catch(
       (error: unknown): SourcesRepaired => ({ repaired: [], failed: [{ id: "", error }] }),
     );
