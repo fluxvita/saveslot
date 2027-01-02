@@ -44,6 +44,17 @@ const TABLES: Any[] = [
     time: { type: "none" },
     fields: [text("amount", { required: true }), text("note")],
   },
+  {
+    name: "meal",
+    kind: "base",
+    description: "a value on a day",
+    time: { type: "event", field: "on" },
+    fields: [
+      text("amount", { required: true }),
+      text("note"),
+      { name: "on", type: "date", required: true, description: "the day" },
+    ],
+  },
 ];
 
 /** One step of a history. Words (`w`, `as`) name what was said, and the value it gives. */
@@ -71,15 +82,22 @@ export type Step =
   | { readonly change: "loosen" };
 
 export interface Case {
-  readonly table?: "plan" | "line";
+  readonly table?: "plan" | "line" | "meal";
   readonly steps: readonly Step[];
   /** The words each deletion deletes, in the order they are confirmed. */
   readonly deletions: Readonly<Record<string, readonly string[]>>;
+  /**
+   * A history made at random: a step that is refused is left out, and the words a deletion names
+   * that were not said; `void` where a deletion has none left, or is refused itself.
+   */
+  readonly random?: true;
 }
 /** `"x A"` carries A out, `"c B"` cancels B; with `|` between them, at once, started in that order. */
 export type End = `x ${string}` | `c ${string}`;
 
 export interface Ended {
+  /** A random history that came to nothing (`Case.random`). */
+  readonly void?: true;
   /** The row, the version table's stretches not replaced, and the items, operations after the confirmations named alike. */
   readonly state: unknown;
   /** The blocks carrying each deletion out cleared, each as `"<word> <type> <path>"`: whose operation. */
@@ -94,6 +112,23 @@ export interface Ended {
   readonly effective: readonly string[];
 }
 
+/** A random history's step that is refused is left out; anything else thrown is a defect. */
+const ofRandom = (e: unknown): undefined => {
+  const x = e as Any;
+  if (x.message === NO_CONFLICT || (x.code !== undefined && x.detail?.reason !== "inconsistent"))
+    return undefined;
+  throw e;
+};
+const NO_CONFLICT = "no conflict to decide on";
+const VOID: Ended = {
+  void: true,
+  state: undefined,
+  cleared: {},
+  refused: {},
+  told: [],
+  left: [],
+  effective: [],
+};
 const LIMIT = ["cancellable_until", "cancellable_until_by", "uncancellable"];
 
 export async function besideExecuted() {
@@ -150,10 +185,13 @@ export async function besideExecuted() {
         evidence: ev.map((x) => ({ kind: "user_message", text: said(x) })),
         ops: [{ table, ...op }],
       } as never) as Promise<Any>;
-    for (const z of c.steps) {
+    const step = async (z: Step) => {
       if ("w" in z) {
         const values = Object.entries(z.set ?? { amount: z.w });
-        const set = Object.fromEntries(values.map(([k, v]) => [k, v === null ? v : givenBy(v)]));
+        const set = Object.fromEntries([
+          ...values.map(([k, v]) => [k, v === null ? v : givenBy(v)]),
+          ...(table === "meal" && id === "" ? [["on", "2026-11-01"]] : []),
+        ]);
         const r = await request(z.ev ?? [z.w], {
           intent: z.intent ?? (id === "" ? "insert" : "update"),
           ...(id === "" ? {} : { ...who(), ver: z.seen === undefined ? last : vers[z.seen] }),
@@ -182,7 +220,7 @@ export async function besideExecuted() {
              WHERE state = 'open' AND type = 'conflict' AND target_row = $1`,
           [id],
         );
-        if (item === undefined) throw new Error("no conflict to decide on");
+        if (item === undefined) throw new Error(NO_CONFLICT);
         await resolve(
           live.store as never,
           ctx(),
@@ -213,16 +251,26 @@ export async function besideExecuted() {
           );
         sv++;
       }
+    };
+    for (const z of c.steps) {
+      if (c.random) await step(z).catch(ofRandom);
+      else await step(z);
     }
     const byOp = new Map(Object.entries(ops).map(([word, op]) => [op, word]));
     const ids: Record<string, string> = {};
     for (const [name, words] of Object.entries(c.deletions)) {
-      const sources = await Promise.all(words.map(sourceOf));
-      const { binding } = (await previewDeletion(live.store, { sources } as never)) as Any;
-      const d: Any = await confirmDeletion(live.store, anchor, ctx(), {
-        binding,
-        handle: `dc_${name}`,
-      } as never);
+      const found = await Promise.all(words.map(sourceOf));
+      const sources = c.random ? found.filter((x) => x !== undefined) : found;
+      if (sources.length === 0) return VOID;
+      const confirmed = async () => {
+        const { binding } = (await previewDeletion(live.store, { sources } as never)) as Any;
+        return (await confirmDeletion(live.store, anchor, ctx(), {
+          binding,
+          handle: `dc_${name}`,
+        } as never)) as Any;
+      };
+      const d = c.random ? await confirmed().catch(ofRandom) : await confirmed();
+      if (d === undefined) return VOID;
       ids[name] = d.deletion.id;
     }
     const prefix = Number((await rows("SELECT max(seq) AS m FROM log_events"))[0].m);

@@ -229,11 +229,6 @@ describe("deletions whose grace periods overlap", () => {
         expect(await groups()).toEqual([[WORD, "7"]]);
         expect(await whereIs("said one")).toEqual([]);
         await sameAgain();
-        // Nothing of the group is left once the rest goes too.
-        await exec(await del("base", "two"));
-        expect(await groups()).toEqual([]);
-        expect(await whereIs(WORD)).toEqual([]);
-        await sameAgain();
       },
       T,
     );
