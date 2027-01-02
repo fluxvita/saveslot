@@ -58,6 +58,7 @@ import { onlyCancelledGave } from "../judge/restate.ts";
 import type { NewEvent } from "../log/build.ts";
 import { type CallEffect, noteEffect, restoresAt } from "../log/effect.ts";
 import { appendOperation, continueOperation, readEvents, readTail } from "../log/log.ts";
+import { readCitations } from "../write/citations.ts";
 import type { InTheWay } from "../pending/beside-executed.ts";
 import { othersFirstUntil } from "../pending/cancellable-until.ts";
 import { type PendingDeletionRef, stillPending } from "../read/deletion-order.ts";
@@ -338,7 +339,7 @@ export async function planCancellation(
       reason: "inconsistent",
     });
   }
-  const byRow = await rowsTakenFrom(tx, prior, mine);
+  const byRow = await rowsTakenFrom(tx, d.slot, prior, mine);
   const slotShapes = await slotVersions(tx, d.slot);
   const versions = slotShapes.map((v) => v.compiled);
   await onRows?.(
@@ -499,7 +500,7 @@ export async function planCancellation(
   }
   if (held !== undefined) {
     const order = await laterOnEveryRow(prior, d.id, {
-      rowsOf: (x) => rowsTakenFrom(tx, prior, x),
+      rowsOf: (x) => rowsTakenFrom(tx, d.slot, prior, x),
       later: async (x, tableId, id) => {
         const { ctx, events } = await cancelledRow(tableId, id);
         const of = { id: x.id, confirmed: x.seq };
@@ -528,11 +529,28 @@ export async function planCancellation(
  */
 async function rowsTakenFrom(
   tx: ReadTx,
+  slot: string,
   prior: PriorLog,
   x: PriorLog["deletions"][number],
 ): Promise<ReadonlyMap<string, string>> {
   const head = prior.events.find((e) => e.header.seq === x.seq);
-  return rowsTouched(tx, head === undefined ? [] : [head.blocks as never]);
+  const found = await rowsTouched(tx, head === undefined ? [] : [head.blocks as never]);
+  // Check branch only: the rows the former way finds, by who cites the sources deleted.
+  const t = head?.blocks["target"] as { sources?: Seq[] } | undefined;
+  const before = new Set<string>();
+  for (const b of await readCitations(tx, slot, t?.sources ?? []))
+    if (b.targets.some((y) => x.deleted.has(`${b.event}/${y}`))) before.add(b.row);
+  const more = [...found.keys()].filter((y) => !before.has(y));
+  const less = [...before].filter((y) => !found.has(y));
+  const gone = prior.deletions.some((y) => y.state === "executed");
+  if (more.length + less.length > 0) {
+    const has = (row: string) =>
+      Object.entries(head?.blocks ?? {})
+        .filter(([path, y]) => /^results\/\d+\/target$/.test(path) && JSON.stringify(y).includes(row))
+        .map(([path]) => (head?.blocks[path.replace("target", "outcome")] ?? "listed"));
+    process.stderr.write(`@ROWS ${JSON.stringify({ gone, more: more.map((y) => [y, has(y)]), less, rows: found.size })}\n`);
+  } else process.stderr.write(`@ROWS same ${gone}\n`);
+  return found;
 }
 
 /**
