@@ -182,7 +182,7 @@ describe("a row none of whose cells gives a version, changed by a deletion", () 
   );
 
   it(
-    "a row with neither a cell giving a version nor a deletion version: no ver, as before (the query refuses it)",
+    "a row only a switch's cells hold, with no deletion version: the last write in effect on it, as a switch does not change a row's ver",
     async () => {
       const a = await insert("tea");
       const row = a.ops[0].target.row as string;
@@ -211,8 +211,8 @@ describe("a row none of whose cells gives a version, changed by a deletion", () 
         s.store.read(async (tx) => verOf(await queryInTx(tx, input(d)), row)),
       );
       expect({ query, atMoment }).toEqual({
-        query: `no version of ${row}`,
-        atMoment: `no version of ${row}`,
+        query: `gave ${/^v(\d+)\./.exec(a.ops[0].ver)?.[1]}`,
+        atMoment: `gave ${/^v(\d+)\./.exec(a.ops[0].ver)?.[1]}`,
       });
     },
     T,

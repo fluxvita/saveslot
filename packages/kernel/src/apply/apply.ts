@@ -117,6 +117,7 @@ import {
   planPremiseChanged,
 } from "./premises.ts";
 import {
+  leftOutBefore,
   planRebuildRow,
   RebuildError,
   type RebuildSpec,
@@ -2910,8 +2911,19 @@ export async function write(tx: Tx, seq: Seq, c: Change, opts: ApplyOptions = {}
         state: c.to.time.type === "state",
       });
       if (c.verify !== undefined) {
+        const { rows, checksum } = c.verify;
+        const agrees = (x: { rows: number; checksum: string }) =>
+          x.rows === rows && x.checksum === checksum;
         const got = await tableChecksum(tx, c.to);
-        if (got.rows !== c.verify.rows || got.checksum !== c.verify.checksum) {
+        // A switch made by, or after, a release that left rows out counted the table without
+        // them. They exist, and are here; every other row is held to what it recorded.
+        let held = agrees(got);
+        if (!held)
+          for (const rows of await leftOutBefore(tx, c.from)) {
+            held = agrees(await tableChecksum(tx, c.to, rows));
+            if (held) break;
+          }
+        if (!held) {
           // Not an error where a later deletion cleared what went into the table, and an earlier
           // release did not list the checksum with it; only for a caller that hears of it.
           const cleared_by =

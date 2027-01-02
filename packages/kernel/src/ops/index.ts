@@ -49,6 +49,7 @@ export * from "./repair-last-read.ts";
 export * from "./repair-leftovers.ts";
 export * from "./repair-retired.ts";
 export * from "./repair-sources.ts";
+export * from "./repair-unheld-rows.ts";
 export * from "./repair-values.ts";
 export * from "./resolve.ts";
 export * from "./restore.ts";
