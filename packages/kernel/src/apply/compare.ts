@@ -347,11 +347,14 @@ async function besides(
       ? [by("base_sources", "row_id"), by("row_origins", "row_id"), by("entity_keys", "entity_id")]
       : []),
   ];
+  // A retired table's `last_ver` counts a later deletion of the row or not, as the row was settled
+  // again since or not, and nothing reads it: the rows of the table in use are ordered by theirs.
+  const shown = p.retired === undefined ? "to_jsonb(x)" : "(to_jsonb(x) - 'last_ver')";
   const held = async () => {
     const out: string[] = [];
     for (const { table, column } of own) {
       const r = await tx.query<{ r: string }>(
-        `SELECT to_jsonb(x)::text AS r FROM "${table}" x WHERE ${column} = $1`,
+        `SELECT ${shown}::text AS r FROM "${table}" x WHERE ${column} = $1`,
         [row.id],
       );
       out.push(
@@ -376,7 +379,9 @@ async function besides(
           c.kind === "rows_replace" || (c.kind === "base_sources_row" && p.retired === undefined),
       ),
       // `last_ver` goes by the version table.
-      ...(p.timeless ? [{ kind: "last_ver", table: p.name, row_id: row.id } as const] : []),
+      ...(p.timeless && p.retired === undefined
+        ? [{ kind: "last_ver", table: p.name, row_id: row.id } as const]
+        : []),
       ...(origin === undefined
         ? []
         : [{ kind: "row_origin", row_id: row.id, table_id: row.table, seq: origin } as const]),
@@ -501,12 +506,6 @@ async function rowIn(
   const d = await now(tx, slot, row);
   if (p.retired === undefined || d === undefined) return d;
   const at = p.retired;
-  // The row's `last_ver` there is of before the switch too.
-  await tx.query("DELETE FROM deletion_versions WHERE table_id = $1 AND row_id = $2 AND op >= $3", [
-    row.table,
-    row.id,
-    at,
-  ]);
   const settlers = d.settlers.filter((s) => s.seq < at);
   if (settlers.length === 0) return undefined;
   const then = await asOf(tx, at, () => readRows(tx, slot, [row], at));

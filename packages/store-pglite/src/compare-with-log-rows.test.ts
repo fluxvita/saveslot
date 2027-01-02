@@ -209,6 +209,55 @@ describe.each(KINDS)("a row of a table of kind %s", (kind) => {
 });
 
 it(
+  "its table retired between two deletions, the first carried out while the second waits",
+  async () => {
+    await draft([budget([AMOUNT], "none")]);
+    const one = await w("said one.", [{ table: "budget", intent: "insert", set: { amount: "a" } }]);
+    const target = one.ops[0].target;
+    // The row stays without the first write.
+    await w("said two.", [
+      {
+        table: "budget",
+        ...target,
+        ver: await seen(target),
+        intent: "update",
+        set: { amount: "b" },
+      },
+    ]);
+    const first = await drop("said one");
+    await draft([budget([AMOUNT, text("note")], "none")]);
+    const second = await drop("said two");
+    expect(await told({})).toEqual({ sound: [] });
+    // Settles the row in the retired table again, the second deletion counted in its `last_ver`.
+    await end("executed", first.id);
+    const [retired, used] = await physical();
+    expect(used).toBeDefined();
+    expect(
+      await told({
+        "the retired table's value another": `UPDATE "${retired}" SET "${await column("amount")}" = 'x'`,
+      }),
+    ).toEqual({ sound: [], "the retired table's value another": [retired] });
+    await end("executed", second.id);
+    expect(await told({})).toEqual({ sound: [] });
+    await same();
+  },
+  T,
+);
+
+it(
+  "its version mark in the table in use another",
+  async () => {
+    await draft([budget([AMOUNT], "none")]);
+    await w("said one.", [{ table: "budget", intent: "insert", set: { amount: "a" } }]);
+    const [table] = await physical();
+    expect(
+      await told({ "the version mark": `UPDATE "${table}" SET last_ver = last_ver + 1` }),
+    ).toEqual({ sound: [], "the version mark": [table] });
+  },
+  T,
+);
+
+it(
   "with an external key",
   async () => {
     await draft([
