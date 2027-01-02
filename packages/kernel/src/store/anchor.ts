@@ -83,6 +83,12 @@ export interface DeletionEntry {
   /** Due time of the physical deletion. Authoritative: restore keeps the registry's value. */
   readonly dueAt: Instant;
   /**
+   * A held deletion's: not carried out before this instant, its due time passed or not
+   * (03-deletion «A held deletion»). On a privacy deletion's `pending` entry only; gone with any
+   * change of state (`inState`). Read by this release, never set by it.
+   */
+  readonly heldUntil?: Instant;
+  /**
    * `seq` of the `deletion.confirmed` event. Every state has it: entries are written under the
    * tenant's serial write lock, so the seq the confirmation event will get is known when the
    * `intent` entry is written.

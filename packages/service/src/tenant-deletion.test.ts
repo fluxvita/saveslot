@@ -360,10 +360,13 @@ describe("starting and withdrawing", () => {
       // each, not counted; carried out already, not counted.
       for (const e of [
         entry(1, at(60_000)),
-        entry(2, at(120_000)),
+        { ...entry(2, at(120_000)), heldUntil: at(180_000) },
         slotEntry(3, at(60_000)),
         entry(4, at(2 * 3_600_000)),
         slotEntry(5, at(2 * 3_600_000)),
+        // Due in the grace period, and held past it: not counted; held within it, counted (one of
+        // the two).
+        { ...entry(7, at(60_000)), heldUntil: at(2 * 3_600_000) },
         { ...slotEntry(6, at(60_000)), state: "executed" as const },
       ])
         await cp.anchors.putDeletion(a.tenant, e as never);

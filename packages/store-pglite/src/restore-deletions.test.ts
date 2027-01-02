@@ -1495,6 +1495,38 @@ describe("re-entry: stopped at each point, the result is that of a run not stopp
   );
 });
 
+// 03-deletion «A held deletion»: the register's `heldUntil` holds after a restore too.
+describe("a held deletion, on a restore", () => {
+  const HELD = "2026-11-18T08:00:00.000Z";
+  it.each([
+    ["before its confirmation", false],
+    ["with its confirmation", true],
+  ])(
+    "to a backup %s: pending and held, carried out at heldUntil, the key gone",
+    async (_, confirmedInBackup) => {
+      const source = await said("lunch was 45");
+      const before = await backup();
+      const entry = await confirmed([source]);
+      const b = confirmedInBackup ? await backup() : before;
+      await anchor.putDeletion(TENANT, { ...entry, heldUntil: HELD as never });
+      const store = await putBack(b);
+      await restore(store);
+      const of = async () =>
+        (await anchor.read(TENANT)).deletions.find((e) => e.deletion === entry.deletion);
+      expect(await of()).toMatchObject({ state: "pending", dueAt: entry.dueAt, heldUntil: HELD });
+      await quietOpen(store);
+      const due = (now: string) => runDueDeletions(store, anchor, { tenant: TENANT, now });
+      expect(Date.parse(LATER)).toBeGreaterThan(Date.parse(entry.dueAt));
+      expect(await due("2026-11-18T07:59:59.999Z")).toEqual({ executed: [], failed: [] });
+      expect((await due(HELD)).executed.map((x) => x.id)).toEqual([entry.deletion]);
+      const after = await of();
+      expect(after?.state).toBe("executed");
+      expect(after).not.toHaveProperty("heldUntil");
+    },
+    T,
+  );
+});
+
 // A deletion a restore marked "absent at restore" was only written `executed`: nothing was carried
 // out. Put back later on a log that has its source data, before it is due, it is `pending` again
 // (03-deletion «Absent at restore»).
