@@ -2,12 +2,14 @@
 // carried out (03-deletion «Cancelling a deletion and the grace period»).
 //
 // The cancellation replays the row without the cancelled deletion, the writes the other one took
-// away marked as deleted. It can do so unless a block it reads was cleared by the other deletion,
-// belongs to a write that stays, and was not given again since. Such blocks are of three kinds:
-// - a write-back's own content: it carries what the other deletion deleted;
+// away marked as deleted. It goes through only where every block the other deletion clears is one
+// known to be no loss to that replay (`unreadBeside`, block by block). Any other refuses it, a kind
+// of block added later too, until it is shown to be none. Those known to be a loss:
+// - the content of a write that stays: what a write-back or a confirmed write gives is carried from
+//   what the other deletion deleted, and the replay knows it by that;
 // - the candidate of a write that stays, in an item closed since: it names what it was in conflict with;
-// - the interval of a write that stays, on a row where a candidate or the values before were taken:
-//   only such a decision reads the interval as it was recorded.
+// - the interval of a write that stays, where the replay goes by it as it was recorded: of a
+//   confirmed write, or on a row where a candidate or the values before were taken.
 //
 // Told from the positions the deletion lists and from metadata alone, which no deletion clears, so
 // that the answer is the same before the deletion is carried out and after: the limit told of a
@@ -57,6 +59,15 @@ const writesBack = (e: StoredEvent) =>
   e.blocks["revert"] !== undefined || e.blocks["take"] !== undefined;
 
 /**
+ * A write an item's decision made that is none of the two taking a side of a conflict: a confirmed
+ * write or undo. It cites no source of its own; what it gives is carried from what was confirmed.
+ */
+const confirmed = (e: StoredEvent) =>
+  (e.blocks["target"] as { cause?: string } | undefined)?.cause !== "request" &&
+  e.blocks["take"] === undefined &&
+  (e.blocks["revert"] as { as_of_op?: number } | undefined)?.as_of_op === undefined;
+
+/**
  * The contributions of the row's writes that the deletion takes away, as `takenAway`
  * (judge/taken.ts) tells them, but without the `sources` blocks, which are gone once it is carried
  * out: of a write that is no write-back, every value source is source data, so its content is
@@ -87,7 +98,7 @@ export function takenBeside(
       }
       continue;
     }
-    if (writesBack(e)) continue;
+    if (writesBack(e) || confirmed(e)) continue;
     for (const path of listed.get(e.header.seq) ?? []) {
       const m = CONTENT.exec(path);
       if (m !== null && m[1] !== "span") add(e.header.seq, m[2] as string);
@@ -96,14 +107,52 @@ export function takenBeside(
   return out;
 }
 
-/** The kind of block that is missing, see the file's head. */
-type Unread = "content" | "candidate" | "interval";
+/** The kind of block that is missing (the file's head); `unknown`: one not known to be no loss. */
+type Unread = "content" | "candidate" | "interval" | "unknown";
 
 /**
  * Why a row is not read beside a deletion carried out: a block is missing (`cleared`), or its table
  * was switched since it was written, or `values.resettled` gave its items again.
  */
 export type InTheWay = "cleared" | "switched" | "resettled";
+
+/** Who made the request and how, by its caller (09-event-format §5.1): no replay reads them. */
+const REQUEST_ID = /^(task|request_key|idempotency)$/;
+
+/**
+ * Blocks no cancellation reads from the events of a row, by the type of the event. What a closed
+ * item showed is not read again; an open one's is given again whole where a block of it is gone.
+ */
+const NOT_READ: readonly (readonly [RegExp, RegExp])[] = [
+  [/^write\.head$/, /^ops\/\d+\/(set\/f\d+|refs|premise_valid\/\d+)$/],
+  [/^write\.base$/, /^(ack\/\d+|duplicate)$/],
+  [/^item\.(created|merged|refreshed)$/, /^(scope_valid|(current|previous|proposed|impact)\/\d+)$/],
+  [/^item\.resolved$/, /^confirmation$/],
+];
+
+/**
+ * Of a deletion or a cancellation: what it gave the row. One that another deletion lists is not
+ * counted while that one is pending either (`rowInputs`).
+ */
+const GIVEN = /^(results\/\d+\/(existence|fields\/f\d+\/\d+)|restated\/\d+|summary)$/;
+
+/**
+ * Blocks of events that are none of the row's: the replay reads the row's own events, the slot's
+ * deletions (`GIVEN`) and the switches the row went through, and with one of these it is refused.
+ */
+const ELSEWHERE: readonly RegExp[] = [
+  // source.recorded
+  /^(text|file|request|stated_at)$/,
+  // write.head, write.base and item.* of other rows
+  /^ops\/\d+\/(set\/f\d+|valid|refs|premise_valid\/\d+)$/,
+  CONTENT,
+  /^(ack\/\d+|duplicate)$/,
+  CANDIDATE,
+  /^(scope_valid|(current|previous|proposed|impact)\/\d+|confirmation)$/,
+  // schema.switched, write.derived
+  /^(tables\/[^/]+|backfill\/[^/]+\/[^/]+\/\d+|key|checksum)$/,
+  GIVEN,
+];
 
 /**
  * The first kind of block a cancellation on the row of `events` (`rowEvents`) cannot do without
@@ -119,24 +168,48 @@ export function unreadBeside(events: readonly StoredEvent[], by: Clearing): Unre
         (e.blocks["target"] as { decision?: string } | undefined)?.decision ?? "",
       ),
   );
+  /** What is lost with block `path` of `e`; undefined: nothing, by one of the rules here. */
+  const lost = (e: StoredEvent | undefined, path: string): Unread | undefined => {
+    if (REQUEST_ID.test(path)) return undefined;
+    if (e === undefined) return ELSEWHERE.some((x) => x.test(path)) ? undefined : "unknown";
+    const type = e.header.type;
+    if (NOT_READ.some(([t, p]) => t.test(type) && p.test(path))) return undefined;
+    if (type.startsWith("deletion.")) return GIVEN.test(path) ? undefined : "unknown";
+    if (type === "write.base") {
+      const content = CONTENT.exec(path);
+      if (content === null) return "unknown";
+      if (confirmed(e)) return content[1] === "span" ? "interval" : "content";
+      // Gone as what a pending deletion takes away: the replay leaves it out.
+      if (taken.has(keyOf(e.header.seq, content[2] as string))) return undefined;
+      if (content[1] !== "span") return "content";
+      return chosen ? "interval" : undefined;
+    }
+    if (type.startsWith("item.")) {
+      const k = CANDIDATE.exec(path)?.[1];
+      if (k === undefined) return "unknown";
+      return candidateUnread(events, by, taken, e, k) ? "candidate" : undefined;
+    }
+    const op = type === "write.head" ? /^ops\/(\d+)\/valid$/.exec(path)?.[1] : undefined;
+    if (op === undefined) return "unknown";
+    // The interval as asked for, read with the write: no loss where all the write gave is gone.
+    const stays = events.some((x) => {
+      const t = x.blocks["target"] as { op_index?: number } | undefined;
+      return (
+        x.header.type === "write.base" &&
+        x.header.op === e.header.seq &&
+        t?.op_index === Number(op) &&
+        !((x.blocks["valid_sources"] ?? []) as number[]).some((s) => by.sources.has(s))
+      );
+    });
+    return stays ? "interval" : undefined;
+  };
   const found = new Set<Unread>();
   for (const b of by.blocks) {
     const space = b.indexOf(" ");
-    const e = at.get(Number(b.slice(0, space)));
-    if (e === undefined) continue;
-    const path = b.slice(space + 1);
-    const content = e.header.type === "write.base" ? CONTENT.exec(path) : null;
-    if (content !== null) {
-      if (taken.has(keyOf(e.header.seq, content[2] as string))) continue;
-      if (content[1] !== "span") found.add("content");
-      else if (chosen) found.add("interval");
-      continue;
-    }
-    const candidate = e.header.type.startsWith("item.") ? CANDIDATE.exec(path) : null;
-    if (candidate !== null && candidateUnread(events, by, taken, e, candidate[1] as string))
-      found.add("candidate");
+    const kind = lost(at.get(Number(b.slice(0, space))), b.slice(space + 1));
+    if (kind !== undefined) found.add(kind);
   }
-  return (["content", "candidate", "interval"] as const).find((k) => found.has(k));
+  return (["content", "candidate", "interval", "unknown"] as const).find((k) => found.has(k));
 }
 
 /** Whether the `values.resettled` with these blocks gave the items of row or entity `id` again. */

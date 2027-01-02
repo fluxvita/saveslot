@@ -55,6 +55,55 @@ const TABLES: Any[] = [
       { name: "on", type: "date", required: true, description: "the day" },
     ],
   },
+  {
+    name: "deal",
+    kind: "base",
+    description: "a value over time, named",
+    time: { type: "state", granularity: "date" },
+    fields: [text("amount", { required: true }), text("note"), text("name", { required: true })],
+    entity_key: ["name"],
+  },
+  {
+    name: "trip",
+    kind: "base",
+    description: "what refers to a row",
+    time: { type: "none" },
+    fields: [
+      text("what"),
+      ...["plan", "deal"].map((x) => ({
+        name: `${x}_of`,
+        type: "ref",
+        description: "the one it is of",
+        ref: { table: x, target: "entity" },
+      })),
+      ...["line", "meal"].map((x) => ({
+        name: `${x}_of`,
+        type: "ref",
+        description: "the one it is of",
+        ref: { table: x, target: "row" },
+      })),
+    ],
+  },
+  {
+    name: "memo",
+    kind: "base",
+    description: "what rests on a row",
+    time: { type: "none" },
+    fields: [text("what")],
+  },
+  ...["line", "meal"].map((x) => ({
+    name: `${x}_counts`,
+    kind: "derived",
+    description: "how many of each",
+    rule: {
+      sql: `SELECT amount, count(*) AS n FROM ${x} GROUP BY amount`,
+      time_dependency: "none",
+    },
+    fields: [
+      { name: "amount", description: "the value" },
+      { name: "n", description: "how many" },
+    ],
+  })),
 ];
 
 /** One step of a history. Words (`w`, `as`) name what was said, and the value it gives. */
@@ -71,6 +120,8 @@ export type Step =
       /** The write whose version it had read; the last left out. */
       readonly seen?: string;
       readonly ack?: true;
+      /** By another task, which read none of the row's items. */
+      readonly task?: string;
     }
   | { readonly undo: string; readonly as: string; readonly later?: true }
   | {
@@ -78,11 +129,15 @@ export type Step =
       readonly candidate?: number;
       readonly as: string;
     }
-  /** A schema change that no longer requires `amount`. */
-  | { readonly change: "loosen" };
+  /** A decision on the write awaiting confirmation. */
+  | { readonly settle: "confirm" | "reject"; readonly as: string }
+  /** A row of `trip` that refers to the row, or one of `memo` with the row as its premise. */
+  | { readonly other: "refers" | "rests"; readonly as: string }
+  /** A schema change: `amount` no longer required, or a required field with a constant for the rows there are. */
+  | { readonly change: "loosen" | "fill" };
 
 export interface Case {
-  readonly table?: "plan" | "line" | "meal";
+  readonly table?: "plan" | "line" | "meal" | "deal";
   readonly steps: readonly Step[];
   /** The words each deletion deletes, in the order they are confirmed. */
   readonly deletions: Readonly<Record<string, readonly string[]>>;
@@ -98,7 +153,11 @@ export type End = `x ${string}` | `c ${string}`;
 export interface Ended {
   /** A random history that came to nothing (`Case.random`). */
   readonly void?: true;
-  /** The row, the version table's stretches not replaced, and the items, operations after the confirmations named alike. */
+  /**
+   * The rows of every table, the version tables' stretches not replaced, the items, the premises, the
+   * rows' origins and keys, and what a read of the row gives: operations after the confirmations
+   * named alike.
+   */
   readonly state: unknown;
   /** The blocks carrying each deletion out cleared, each as `"<word> <type> <path>"`: whose operation. */
   readonly cleared: Readonly<Record<string, readonly string[]>>;
@@ -119,7 +178,7 @@ const ofRandom = (e: unknown): undefined => {
     return undefined;
   throw e;
 };
-const NO_CONFLICT = "no conflict to decide on";
+const NO_CONFLICT = "no item to decide on";
 const VOID: Ended = {
   void: true,
   state: undefined,
@@ -141,12 +200,12 @@ export async function besideExecuted() {
   let tick = 0;
   const now = () =>
     new Date(Date.parse("2026-11-10T08:00:00.000Z") + ++tick * 60_000).toISOString();
-  const ctx = () =>
+  const ctx = (task = "w") =>
     createOpsContext({
       tenant: TENANT,
       actor: USER,
       trigger: null,
-      task: "w",
+      task,
       visibility: { kind: "all" },
       idempotency_window: 600_000,
       idempotency_key_window: 86_400_000,
@@ -178,21 +237,48 @@ export async function besideExecuted() {
     let last = "";
     const vers: Record<string, string> = {};
     const ops: Record<string, number> = {};
-    const who = () => (table === "plan" ? { entity: id } : { row: id });
-    const request = (ev: readonly string[], op: Any) =>
-      write(live.store as never, ctx(), {
+    const isState = table === "plan" || table === "deal";
+    const who = () => (isState ? { entity: id } : { row: id });
+    const request = (ev: readonly string[], op: Any, task?: string) =>
+      write(live.store as never, ctx(task), {
         sv,
         evidence: ev.map((x) => ({ kind: "user_message", text: said(x) })),
         ops: [{ table, ...op }],
       } as never) as Promise<Any>;
+    /** The open item of the row of this type decided on, by the words `as`. */
+    const decide = async (type: string, decision: string, as: string, more: Any = {}) => {
+      const [item] = await rows(
+        `SELECT id, version_op::text AS v FROM pending_items
+           WHERE state = 'open' AND type = $2 AND target_row = $1`,
+        [id, type],
+      );
+      if (item === undefined) throw new Error(NO_CONFLICT);
+      await resolve(
+        live.store as never,
+        ctx(),
+        {
+          id: item.id,
+          decision,
+          item_ver: `iv_${item.id.slice(3)}.${item.v}.0`,
+          ...more,
+          evidence: [{ kind: "user_message", text: said(as) }],
+        } as never,
+        { anchor } as never,
+      );
+      ops[as] = Number((await rows("SELECT max(COALESCE(op, seq)) AS m FROM log_events"))[0].m);
+      const q: Any = await query(live.store as never, ctx(), { table, ...who() } as never);
+      last = q.rows[0]?.ver ?? last;
+      vers[as] = last;
+    };
     const step = async (z: Step) => {
       if ("w" in z) {
         const values = Object.entries(z.set ?? { amount: z.w });
         const set = Object.fromEntries([
           ...values.map(([k, v]) => [k, v === null ? v : givenBy(v)]),
           ...(table === "meal" && id === "" ? [["on", "2026-11-01"]] : []),
+          ...(table === "deal" && id === "" ? [["name", givenBy(z.w)]] : []),
         ]);
-        const r = await request(z.ev ?? [z.w], {
+        const op = {
           intent: z.intent ?? (id === "" ? "insert" : "update"),
           ...(id === "" ? {} : { ...who(), ver: z.seen === undefined ? last : vers[z.seen] }),
           ...(z.from === undefined ? {} : { valid_from: z.from }),
@@ -200,7 +286,8 @@ export async function besideExecuted() {
           ...(z.intent === "revoke" ? {} : { set }),
           ...(z.by === undefined ? {} : { evidence_by_field: z.by }),
           ...(z.ack === undefined ? {} : { acknowledge: ["overwrite"] }),
-        });
+        };
+        const r = await request(z.ev ?? [z.w], op, z.task);
         id = id === "" ? (r.ops[0].target.row ?? r.ops[0].target.entity) : id;
         last = r.ops[0].ver ?? last;
         vers[z.w] = last;
@@ -215,30 +302,29 @@ export async function besideExecuted() {
         vers[z.as] = last;
         ops[z.as] = r.seq;
       } else if ("decide" in z) {
-        const [item] = await rows(
-          `SELECT id, version_op::text AS v FROM pending_items
-             WHERE state = 'open' AND type = 'conflict' AND target_row = $1`,
-          [id],
+        await decide(
+          "conflict",
+          z.decide,
+          z.as,
+          z.decide === "take_candidate" ? { candidate: z.candidate ?? 0 } : {},
         );
-        if (item === undefined) throw new Error(NO_CONFLICT);
-        await resolve(
-          live.store as never,
-          ctx(),
-          {
-            id: item.id,
-            decision: z.decide,
-            item_ver: `iv_${item.id.slice(3)}.${item.v}.0`,
-            ...(z.decide === "take_candidate" ? { candidate: z.candidate ?? 0 } : {}),
-            evidence: [{ kind: "user_message", text: said(z.as) }],
-          } as never,
-          { anchor } as never,
-        );
-        ops[z.as] = Number((await rows("SELECT max(COALESCE(op, seq)) AS m FROM log_events"))[0].m);
-        const q: Any = await query(live.store as never, ctx(), { table, ...who() } as never);
-        last = q.rows[0]?.ver ?? last;
+      } else if ("settle" in z) await decide("awaiting_confirmation", z.settle, z.as);
+      else if ("other" in z) {
+        const what = { what: givenBy(z.as) };
+        const r = await request([z.as], {
+          intent: "insert",
+          ...(z.other === "refers"
+            ? { table: "trip", set: { ...what, [`${table}_of`]: id } }
+            : { table: "memo", set: what, premises: [{ table, ...who(), ver: last }] }),
+        });
+        ops[z.as] = r.seq;
       } else {
         const tables = JSON.parse(JSON.stringify(TABLES)) as Any[];
-        for (const t of tables) if (t.name === table) t.fields[0].required = false;
+        for (const t of tables)
+          if (t.name === table) {
+            if (z.change === "loosen") t.fields[0].required = false;
+            else t.fields.push(text("unit", { required: true, backfill: { const: "none" } }));
+          }
         const d: Any = await schemaDraft(live.store, ctx(), {
           document: { ...document, base_version: sv, tables },
         } as never);
@@ -359,21 +445,30 @@ export async function besideExecuted() {
       .flatMap((x) => x.split("|"))
       .filter((x) => x.startsWith("x "))
       .flatMap((x) => c.deletions[x.slice(2)] ?? []);
+    // A value another write gave too, in words of its own, rightly stays.
+    const again = new Set(
+      c.steps.flatMap((z) =>
+        "w" in z ? Object.values(z.set ?? {}).filter((v) => v !== null && v !== z.w) : [],
+      ),
+    );
     const left = gone.flatMap((word) =>
       all
-        .filter(([, j]) => j.includes(said(word)) || j.includes(givenBy(word)))
+        .filter(
+          ([, j]) => j.includes(said(word)) || (!again.has(word) && j.includes(givenBy(word))),
+        )
         .map(([t]) => `${word} in ${t}`),
     );
     const named = (x: string) =>
       x
         .replaceAll(id, "ROW")
-        .replace(/("(?:event|src_event|by_event|op|seen)"\s*:\s*)(\d+)/g, (_, k, n) =>
-          Number(n) > prefix ? `${k}"later"` : `${k}${n}`,
+        .replace(/\b[a-z]{1,3}_[0-9A-Z]{16,26}\b/g, "ID")
+        .replace(
+          /("(?:event|src_event|by_event|op|seen|since|origin_seq)"\s*:\s*)(\d+)/g,
+          (_, k, n) => (Number(n) > prefix ? `${k}"later"` : `${k}${n}`),
         );
     const current: string[] = [];
     for (const [t, j] of all.filter(([x]) => /^t_/.test(x))) {
       const row = JSON.parse(j);
-      if (row.row_id !== id && row.entity_id !== id) continue;
       if (/__ver$/.test(t) && row.rec_to !== null) continue;
       for (const k of ["rec_from", "rec_to", "op", "intent", "last_ver"]) delete row[k];
       current.push(named(`${t} ${JSON.stringify(Object.fromEntries(Object.entries(row).sort()))}`));
@@ -381,10 +476,9 @@ export async function besideExecuted() {
     const items: string[] = [];
     for (const x of await rows(
       `SELECT p.* FROM pending_items p
-         WHERE p.type <> 'deletion' AND p.target_row = $1
+         WHERE p.type <> 'deletion'
          ORDER BY (SELECT min(c.seq) FROM log_content c
            WHERE c.path = 'target' AND c.body LIKE '%' || p.id || '%')`,
-      [id],
     )) {
       const entries = await rows(
         `SELECT e.content_path AS p, c.body FROM pending_entries e
@@ -398,8 +492,15 @@ export async function besideExecuted() {
         ),
       );
     }
+    const stored = all
+      .filter(([t]) => ["premise_decls", "row_origins", "external_keys"].includes(t))
+      .map(([t, j]) => named(`${t} ${j}`));
+    const answer = await query(live.store as never, ctx(), { table, ...who() } as never).then(
+      (q: Any) => q.rows.map(({ ver: _, ...x }: Any) => named(JSON.stringify(x))),
+      (e: Any) => e.code ?? Promise.reject(e),
+    );
     return {
-      state: { current: current.sort(), items },
+      state: { current: current.sort(), items, stored: stored.sort(), answer },
       cleared,
       refused,
       told: [before, await told()],

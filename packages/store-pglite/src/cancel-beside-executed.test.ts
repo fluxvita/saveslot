@@ -48,6 +48,15 @@ describe("refused: A cleared what the cancellation reads", () => {
     { w: "x", from: "2026-10-12", to: "2026-10-18", seen: "c" },
     { decide: "take_candidate", as: "r" },
   ];
+  /** `w` gives the value of `c` again over `d`, and waits; then it is confirmed, `m` written between. */
+  const waited = [
+    { w: "c", from: "2026-10-01" },
+    { w: "d", from: "2026-10-20" },
+    { w: "a", from: "2026-11-20" },
+    { w: "w", set: { amount: "c" }, from: "2026-10-20" },
+    { w: "m", from: "2026-10-25", to: "2026-11-05", task: "other" },
+    { settle: "confirm", as: "k" },
+  ] as const;
   const cases: readonly (readonly [string, RegExp, Case])[] = [
     [
       "an undo gave back a value of A",
@@ -152,6 +161,54 @@ describe("refused: A cleared what the cancellation reads", () => {
         table: "line",
         steps: [{ w: "e" }, { w: "a" }, { w: "b" }, { undo: "b", as: "u" }],
         deletions: { E: ["e"], A: ["a"], B: ["b"] },
+      },
+    ],
+    ...(
+      [
+        ["the write confirmed", ["w"], ["a", "c"]],
+        ["the write confirmed and another", ["w", "d"], ["a", "c"]],
+        ["the write confirmed, A more than what it gave again", ["w"], ["a", "c", "d"]],
+        ["the write between", ["m"], ["a", "c"]],
+        ["the write between and the one confirmed", ["w", "m"], ["a", "c"]],
+        ["the one written over", ["d"], ["a", "c"]],
+        ["the write confirmed, only where it stops deleted by A", ["w"], ["a"]],
+      ] as const
+    ).map(
+      ([what, b, a]) =>
+        [
+          `a confirmed write gave a value of A again, B deletes ${what}`,
+          content("k"),
+          { steps: waited, deletions: of(a, b) },
+        ] as const,
+    ),
+    ...(["b", "n"] as const).map(
+      (b) =>
+        [
+          `a confirmed write gave a value of A again, B deletes ${b === "b" ? "a day long before" : "another field"}`,
+          content("k"),
+          {
+            steps: [
+              ...waited,
+              { w: "b", from: "2026-08-01", to: "2026-08-10" },
+              { w: "n", set: { note: "n" }, from: "2026-12-10" },
+            ],
+            deletions: of(["a", "c"], [b]),
+          },
+        ] as const,
+    ),
+    [
+      "an undo with what came after it was confirmed, and gave back a value of A",
+      content("k"),
+      {
+        table: "line",
+        steps: [
+          { w: "a" },
+          { w: "b" },
+          { w: "d", task: "other" },
+          { undo: "b", as: "u", later: true },
+          { settle: "confirm", as: "k" },
+        ],
+        deletions: of(["a"], ["b"]),
       },
     ],
     [
@@ -428,6 +485,33 @@ describe("cancelled as if it had been first", () => {
     expect([first.refused, after.refused]).toEqual([{}, {}]);
     expect(after.state).toEqual(first.state);
   });
+});
+
+describe("a third deletion, cancelled before", () => {
+  /** `x` stops where `a` begins, and its interval is cleared with `a`. */
+  const steps = [
+    { w: "z", from: "2026-09-01" },
+    { w: "a", from: "2026-11-20" },
+    { w: "x", from: "2026-10-01" },
+    { w: "b", from: "2026-12-10" },
+    { w: "e", from: "2026-12-20" },
+  ] as const;
+  const words = { A: ["a"], B: ["b"], E: ["e"] } as const;
+  for (const order of ["BAE", "ABE", "AEB"] as const)
+    it.each([[["c E", "x A", "c B"]], [["x A", "c E", "c B"]]] as const)(
+      `confirmed ${order}: %j`,
+      async (ends) => {
+        const c: Case = {
+          steps,
+          deletions: Object.fromEntries([...order].map((x) => [x, words[x as "A"]])),
+        };
+        const first = await h.play(c, ["c E", "c B", "x A"]);
+        const after = await h.play(c, ends);
+        clears(after.cleared["A"], span("x"));
+        expect([first.refused, after.refused]).toEqual([{}, {}]);
+        expect(after.state).toEqual(first.state);
+      },
+    );
 });
 
 // Whichever comes first, the other is done after it, as one after the other is.

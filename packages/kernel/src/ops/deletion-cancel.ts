@@ -450,7 +450,9 @@ async function planOn(
       const at = cancelledAt.get(x.id);
       if (x.state !== "cancelled" || x.seq <= d.confirmed || at === undefined) continue;
       if (!withIt.touchedBy.includes(x.seq) && !withIt.touchedBy.includes(at as Seq)) continue;
-      if (await leftInNoItem(tx, ctx, id, d.slot, x, at as Seq, withIt.touchedBy, everOthers)) {
+      if (
+        await leftInNoItem(tx, ctx, id, d.slot, x, at as Seq, withIt.touchedBy, everOthers, prior)
+      ) {
         throw refuse(
           "cancellation_opens_item",
           "before a later one whose cancellation left a write awaiting in no item",
@@ -807,11 +809,13 @@ async function rowCancellation(
   everOthers: boolean,
   /** Whether the row is there as its table has it (`storedThere`), for a cancellation made now. */
   there?: boolean,
+  /** The slot's deletions now, where `events` and `prior` are those of an earlier time. */
+  now?: PriorLog,
 ) {
   const shape = ctx.shape;
   // With the deletion still pending (the state before), and without it (the cancellation's).
-  const withIt = rowInputs(ctx, events, prior, undefined, true);
-  const without = rowInputs(ctx, events, prior, d.id, true);
+  const withIt = rowInputs(ctx, events, prior, undefined, true, now);
+  const without = rowInputs(ctx, events, prior, d.id, true, now);
   for (const x of [withIt, without]) {
     if (!("kind" in x)) continue;
     if (x.kind === "ops_after_deletion")
@@ -907,6 +911,7 @@ async function leftInNoItem(
   at: Seq,
   touchedBy: readonly Seq[],
   everOthers: boolean,
+  now: PriorLog,
 ): Promise<boolean> {
   const then = await priorDeletions(tx, slot, at);
   const d = { id: x.id, confirmed: x.seq };
@@ -923,7 +928,20 @@ async function leftInNoItem(
   const events = (
     await rowEvents(tx, ctx.table, id, { includePendingDeletionBlocks: true })
   ).filter((e) => e.header.seq < at);
-  const worked = await rowCancellation(tx, ctx, id, events, then, d, mine.deleted, everOthers);
+  // What a deletion carried out since took away was pending then, and is taken as gone; its blocks
+  // are cleared now.
+  const worked = await rowCancellation(
+    tx,
+    ctx,
+    id,
+    events,
+    then,
+    d,
+    mine.deleted,
+    everOthers,
+    undefined,
+    now,
+  );
   return worked !== undefined && worked.result.items.opened.length > 0;
 }
 

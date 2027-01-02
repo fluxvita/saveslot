@@ -339,6 +339,8 @@ function clearedOn(
  * `beside`: a row a deletion was carried out on is read too, where nothing a cancellation reads is
  * missing (`clearedOn`): what that deletion took away is then gone as what a pending one takes.
  * Only for the two replays of a cancellation; another reader would go on to what is not tried.
+ * `now`: the slot's deletions now, where `events` and `prior` are those of an earlier time. What was
+ * carried out since has cleared its blocks: it counts as carried out.
  */
 export function rowInputs(
   ctx: RowContext,
@@ -346,6 +348,7 @@ export function rowInputs(
   prior: PriorLog,
   cancelling?: string,
   beside = false,
+  now?: PriorLog,
 ): RowInputs | PriorRefusal {
   // The item events a deletion or cancellation appended after its own event (same operation):
   // not the row's operations. An item.refreshed re-giving candidates is one of them.
@@ -354,10 +357,10 @@ export function rowInputs(
   const rowSeqs = new Set(events.map((e) => e.header.seq as number));
   // A deletion carried out on the row: refused before anything is decoded, as a block its
   // tombstone cleared can no longer be read.
-  const executed = executedAllOn(events, prior);
+  const executed = executedAllOn(events, now ?? prior);
   let erased: ReadonlySet<string> = new Set();
   if (executed.length > 0) {
-    const cleared = beside ? clearedOn(ctx, events, prior, executed) : undefined;
+    const cleared = beside ? clearedOn(ctx, events, now ?? prior, executed) : undefined;
     if (cleared === undefined || "refusedFor" in cleared) {
       const t = executed[0]?.blocks["target"] as { deletion?: string } | undefined;
       return {
