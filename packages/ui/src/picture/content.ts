@@ -88,7 +88,29 @@ export function legendLines(block: ChartBlockType, width: number): number {
 const placeInYear = (monthDay: string) =>
   (Date.parse(`2024-${monthDay}T00:00:00Z`) - Date.UTC(2024, 0, 1)) / 86_400_000;
 
-/** `undefined` where bars do not say how much there was in each stretch of two years. */
+/**
+ * Whether each bar is a day or a calendar month, as far as the dates tell. `undefined` for any other length:
+ * weeks begin on other days each year, and a quarter that is not over would be put beside a whole one.
+ */
+function barLength(
+  days: readonly { readonly year: number; readonly at: number; readonly day: string }[],
+): "day" | "month" | undefined {
+  let [least, common] = [Number.POSITIVE_INFINITY, 0];
+  for (const [i, d] of days.entries()) {
+    const was = days[i - 1];
+    // Within a year: what is counted from its first day on begins anew with it.
+    if (was === undefined || was.year !== d.year || was.at === d.at) continue;
+    const apart =
+      (Date.parse(`${d.year}-${d.day}`) - Date.parse(`${d.year}-${was.day}`)) / 86_400_000;
+    least = Math.min(least, apart);
+    let rest = apart;
+    while (rest > 0) [common, rest] = [rest, common % rest];
+  }
+  if (days.every((d) => d.day.endsWith("-01"))) return least <= 31 ? "month" : undefined;
+  return common === 1 && least < 7 ? "day" : undefined;
+}
+
+/** `undefined` where bars do not say how much there was in each day or month of two years. */
 export function againstLastYear(
   block: ChartBlockType,
   rows: readonly QueryRow[],
@@ -107,7 +129,9 @@ export function againstLastYear(
     days.push({ year: Number(m[1]), at: placeInYear(m[2] ?? ""), day: m[2] ?? "", value });
   }
   days.sort((a, b) => a.year - b.year || a.at - b.at);
-  const monthly = days.every((d) => d.day.endsWith("-01"));
+  const length = barLength(days);
+  if (length === undefined) return;
+  const monthly = length === "month";
   // A month that is not over is less than the whole one of the year before.
   if (
     monthly &&

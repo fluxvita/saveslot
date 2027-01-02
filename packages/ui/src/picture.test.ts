@@ -133,6 +133,47 @@ describe("against last year", () => {
     expect(against(months(2026, 12))).toBeUndefined();
     expect(against([...months(2025, 12).slice(3), ...months(2026, 12)])).toBeUndefined();
   });
+  it("is not for bars of another length: they do not cover the same stretch of both years", () => {
+    /** Bars from `from` on over two years, each `next` after the one before, 1 for each day in it. */
+    const bars = (from: string, next: (d: Date) => void, until: string): [string, number][] => {
+      const out: [string, number][] = [];
+      for (let d = new Date(from); d < new Date(until); ) {
+        const start = d.toISOString().slice(0, 10);
+        const end = new Date(d);
+        next(end);
+        out.push([start, (+end - +d) / 86_400_000]);
+        d = end;
+      }
+      return out;
+    };
+    const months = (n: number) => (d: Date) => d.setUTCMonth(d.getUTCMonth() + n);
+    const days = (n: number) => (d: Date) => d.setUTCDate(d.getUTCDate() + n);
+    const at = "2026-11-15T12:00:00Z";
+    for (const n of [2, 3, 6])
+      expect([n, against(bars("2025-01-01", months(n), at), {}, at)]).toEqual([n, undefined]);
+    // From a Monday on, in a year pair where the weeks begin near enough to be compared.
+    const week = "2025-02-04T12:00:00Z";
+    expect(against(bars("2024-01-01", days(7), week), {}, week)).toBeUndefined();
+    for (const n of [2, 10, 14])
+      expect([n, against(bars("2025-01-01", days(n), at), {}, at)]).toEqual([n, undefined]);
+    // A month from the 15th on is none of the calendar's.
+    expect(against(bars("2025-01-15", months(1), at), {}, at)).toBeUndefined();
+    // By day and by month it is there, and two years alike are 0% apart.
+    expect(against(bars("2025-01-01", days(1), at), {}, at)).toMatchObject({
+      monthly: false,
+      percent: 0,
+    });
+    expect(against(bars("2025-01-01", months(1), at), {}, at)).toMatchObject({
+      monthly: true,
+      to: "10-01",
+      percent: 0,
+    });
+    // Days and months without a bar do not matter.
+    const some = bars("2025-01-01", days(1), at).filter((_, i) => i % 5 === 0 || i % 7 === 0);
+    expect(against(some, {}, at)?.monthly).toBe(false);
+    const most = bars("2025-01-01", months(1), at).filter(([d]) => !d.endsWith("-04-01"));
+    expect(against(most, {}, at)?.monthly).toBe(true);
+  });
   it("has no percentage with a value below zero or nothing in the year before", () => {
     const negative = [...months(2025, 12), ...months(2026, 12)].map(
       ([d, v], i): [string, number] => [d, i === 14 ? -v : v],
