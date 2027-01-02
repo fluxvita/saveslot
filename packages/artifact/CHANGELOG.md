@@ -1,5 +1,11 @@
 # @fluxvita/saveslot-artifact
 
+## 0.7.3
+
+### Patch Changes
+
+- @fluxvita/saveslot-contract-core@0.7.3
+
 ## 0.7.2
 
 ### Patch Changes

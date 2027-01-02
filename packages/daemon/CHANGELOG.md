@@ -1,5 +1,26 @@
 # @fluxvita/saveslot-daemon
 
+## 0.7.3
+
+### Patch Changes
+
+- 843e346: Two hashes that stayed after a deletion no longer tell what was deleted. Deleting content now also erases the hash of what a person confirmed when a pending item that showed the content was decided. And the hash kept of what a deletion would change no longer covers the groups of derived tables; it stayed when the deletion was cancelled. Short content such as a number or a date could be guessed from them. Hashes that earlier versions left are not erased by this. A backup in which an earlier version's deletion left such a hash, or the key of a group of a derived table, is no longer refused (`positions_not_cleared`) after an older backup was restored; `saveslot server restore` says how many of each are left. Nor is a backup refused that was taken before the content of a later deletion was written, when that deletion emptied a group of a derived table the backup has rows of.
+- 312329a: On PostgreSQL, `saveslot server restore` on a tenant whose database is missing or empty, as before the backup is put back, ended in an uncaught error. It now says to put back the backup first, with exit code 5, and, where a restore has begun, that it must be the same backup.
+- Updated dependencies [ae972cd]
+- Updated dependencies [213162f]
+- Updated dependencies [eb8f13c]
+- Updated dependencies [b01ef47]
+- Updated dependencies [33b2306]
+- Updated dependencies [ada4460]
+- Updated dependencies [b206874]
+- Updated dependencies [ebe2f90]
+- Updated dependencies [312329a]
+- Updated dependencies [49c3b37]
+  - @fluxvita/saveslot-server@0.7.3
+  - @fluxvita/saveslot-service@0.7.3
+  - @fluxvita/saveslot-store-pglite@0.7.3
+  - @fluxvita/saveslot-store-postgres@0.7.3
+
 ## 0.7.2
 
 ### Patch Changes

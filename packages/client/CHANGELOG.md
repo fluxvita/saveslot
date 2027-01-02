@@ -1,5 +1,18 @@
 # @fluxvita/saveslot-client
 
+## 0.7.3
+
+### Patch Changes
+
+- d093e92: `saveslot verify --covered` lists the periods where a deletion let a value chosen in a conflict stand over another value that was written, also for deletions carried out long ago. Versions up to 0.7.1 could do so on days where the later value should have stayed. None of the periods is wrong for being listed: each gives both values, and you decide. Where it is certain that the deletion covered the other value, the command that writes it again is given too. Once a deletion was carried out that can no longer be told; those periods are listed apart, without a command. `saveslot verify` by itself mentions only some of these periods, the certain ones: if you deleted something, lately or long ago, run it with `--covered` once. Nothing is changed.
+- Updated dependencies [ae972cd]
+- Updated dependencies [213162f]
+- Updated dependencies [b01ef47]
+- Updated dependencies [d093e92]
+- Updated dependencies [ebe2f90]
+- Updated dependencies [49c3b37]
+  - @fluxvita/saveslot-contract@0.7.3
+
 ## 0.7.2
 
 ### Patch Changes
