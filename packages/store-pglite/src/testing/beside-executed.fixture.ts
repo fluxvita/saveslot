@@ -76,7 +76,7 @@ export interface Case {
   /** The words each deletion deletes, in the order they are confirmed. */
   readonly deletions: Readonly<Record<string, readonly string[]>>;
 }
-/** `"x A"` carries A out, `"c B"` cancels B. */
+/** `"x A"` carries A out, `"c B"` cancels B; with `|` between them, at once, started in that order. */
 export type End = `x ${string}` | `c ${string}`;
 
 export interface Ended {
@@ -252,7 +252,7 @@ export async function besideExecuted() {
     const before = await told();
     const refused: Record<string, Any> = {};
     const cleared: Record<string, string[]> = {};
-    for (const end of ends) {
+    const run = async (end: string) => {
       const [what, name] = end.split(" ") as [string, string];
       const tail = async () => Number((await rows("SELECT max(seq) AS m FROM log_events"))[0].m);
       const was = await tail();
@@ -286,7 +286,8 @@ export async function besideExecuted() {
           appended: (await tail()) - was,
         };
       }
-    }
+    };
+    for (const end of ends) await Promise.all(end.split("|").map(run));
     await scratch.reset();
     const r = await reconcileLog({ live: live.store, scratch: scratch.store } as never);
     if (r.mismatches.length > 0)
@@ -307,6 +308,7 @@ export async function besideExecuted() {
       ),
     );
     const gone = ends
+      .flatMap((x) => x.split("|"))
       .filter((x) => x.startsWith("x "))
       .flatMap((x) => c.deletions[x.slice(2)] ?? []);
     const left = gone.flatMap((word) =>

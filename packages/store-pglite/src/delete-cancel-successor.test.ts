@@ -611,6 +611,32 @@ describe("a restore puts back what a backup lacks in an order live could have ha
       absent: [],
     },
     {
+      name: 'D1 deletes "nine early", D2 "nine wide"; backup; D1 carried out, then D2 cancelled: done again in that order',
+      two: false,
+      steps: [
+        confirmOf("nine early", "D1"),
+        confirmOf("nine wide", "D2"),
+        BACKUP,
+        carryOutOf("D1"),
+        cancelOf("D2"),
+      ],
+      registry: undefined,
+      absent: [],
+    },
+    {
+      name: 'D1 deletes "nine early", D2 "nine wide"; D1 carried out, then D2 cancelled; backup: as it was',
+      two: false,
+      steps: [
+        confirmOf("nine early", "D1"),
+        confirmOf("nine wide", "D2"),
+        carryOutOf("D1"),
+        cancelOf("D2"),
+        BACKUP,
+      ],
+      registry: undefined,
+      absent: [],
+    },
+    {
       name: 'D1 deletes "nine early"; backup; D2 "nine wide" confirmed, D1 carried out: the confirmation before the tombstone',
       two: false,
       steps: [

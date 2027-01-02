@@ -367,3 +367,25 @@ describe("cancelled as if it had been first", () => {
     expect(after.state).toEqual(first.state);
   });
 });
+
+// Whichever comes first, the other is done after it, as one after the other is.
+describe("carried out and cancelled at once", () => {
+  const through: Case = { steps: [C, A, D], deletions: of(["a"], ["d"]) };
+  const inTheWay: Case = {
+    table: "line",
+    steps: [{ w: "a" }, { w: "b" }, { undo: "b", as: "u" }],
+    deletions: of(["a"], ["b"]),
+  };
+  it.each(["x A|c B", "c B|x A"] as const)("%s", async (ends) => {
+    const both = await h.play(through, [ends]);
+    expect([both.refused, both.left]).toEqual([{}, []]);
+    expect(both.state).toEqual((await h.play(through, ["c B", "x A"])).state);
+
+    const one = await h.play(inTheWay, [ends]);
+    expect(one.left).toEqual([]);
+    const refused = one.refused["c B"] !== undefined;
+    if (refused) expect(one.refused["c B"]).toMatchObject({ kind: "executed_deletion_on_row" });
+    const inOrder = await h.play(inTheWay, refused ? ["x A", "c B"] : ["c B", "x A"]);
+    expect(one.state).toEqual(inOrder.state);
+  });
+});

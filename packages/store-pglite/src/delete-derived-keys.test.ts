@@ -209,6 +209,49 @@ afterEach(() => {
 });
 
 describe("deletions whose grace periods overlap", () => {
+  // One line, said twice since; each of the two deleted, the second cancelled.
+  for (const order of ["cancelled first", "the other carried out first"]) {
+    const ends = async (one: string, two: string) => {
+      const steps = [() => cancel(two), () => exec(one)];
+      for (const x of order === "cancelled first" ? steps : steps.reverse()) await x();
+    };
+    it(
+      `both of one row, in one group: ${order}`,
+      async () => {
+        await switchTo([BUDGET, tally("sum(amount)")]);
+        const { row } = await insert("base", WORD);
+        for (const [said, amount] of [
+          ["one", 5],
+          ["two", 7],
+        ] as const)
+          await op(said, { intent: "correct", row, ver: await verOf(row), set: { amount } });
+        await ends(await del("one"), await del("two"));
+        expect(await groups()).toEqual([[WORD, "7"]]);
+        expect(await whereIs("said one")).toEqual([]);
+        await sameAgain();
+        // Nothing of the group is left once the rest goes too.
+        await exec(await del("base", "two"));
+        expect(await groups()).toEqual([]);
+        expect(await whereIs(WORD)).toEqual([]);
+        await sameAgain();
+      },
+      T,
+    );
+    it(
+      `both of one row, in a group each: ${order}`,
+      async () => {
+        const { row } = await insert("base", "bread");
+        await correct("one", row, WORD);
+        await correct("two", row, "cheese");
+        await ends(await del("one"), await del("two"));
+        expect(await groups()).toEqual([["cheese", "1"]]);
+        expect(await whereIs(WORD)).toEqual([]);
+        await sameAgain();
+      },
+      T,
+    );
+  }
+
   /** A line that has nothing to do with the word, one that says it, and its correction. */
   const emptied = async () => {
     await insert("other", "rent");

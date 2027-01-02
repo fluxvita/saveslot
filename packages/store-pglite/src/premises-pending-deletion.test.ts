@@ -315,6 +315,77 @@ describe("what a mark would be is not told, a deletion carried out having erased
   );
 });
 
+describe("two deletions of the row it rests on, one cancelled: the same mark whether the other was carried out before or after", () => {
+  const WORD = { fields: ["word"] };
+  const from = { valid_from: "2026-10-01" };
+  const cases: readonly (readonly [string, () => Promise<readonly [Written, Written, Written]>])[] =
+    [
+      [
+        "it saw the value before both",
+        async () => {
+          const t = await insert("things", { word: "a" }, from);
+          const p = await insert("plans", {}, on("things", t, t.ver, WORD));
+          const one = await change("things", t, { word: "c" });
+          return [p, one, await change("things", t, { word: "d" })];
+        },
+      ],
+      [
+        "it saw the value the cancelled one deletes",
+        async () => {
+          const t = await insert("things", { word: "a" }, from);
+          const one = await change("things", t, { word: "c" });
+          const two = await change("things", t, { word: "d" });
+          return [await insert("plans", {}, on("things", t, two.ver, WORD)), one, two];
+        },
+      ],
+      [
+        "it saw the value the one carried out deletes",
+        async () => {
+          const t = await insert("things", { word: "a" }, from);
+          const one = await change("things", t, { word: "c" });
+          const p = await insert("plans", {}, on("things", t, one.ver, WORD));
+          return [p, one, await change("things", t, { word: "d" })];
+        },
+      ],
+      [
+        "it saw the field empty",
+        async () => {
+          const t = await insert("things", {}, from);
+          const p = await insert("plans", {}, on("things", t, t.ver, WORD));
+          const one = await change("things", t, { word: "c" });
+          return [p, one, await change("things", t, { word: "d" }, NOVEMBER)];
+        },
+      ],
+    ];
+  it.each(cases)(
+    "%s",
+    async (_, play) => {
+      const marks = [];
+      for (const first of ["cancel", "carry out"]) {
+        rmSync(dir, { recursive: true, force: true });
+        await fresh();
+        const [p, one, two] = await play();
+        const a = await remove(one);
+        const d = await remove(two);
+        const carryOut = () =>
+          executeDeletion(s.store, anchor, {
+            tenant: TENANT,
+            id: a.deletion.id,
+            now: instant(),
+          } as never);
+        if (first === "carry out") await carryOut();
+        const at = await cancel(d);
+        if (first === "cancel") await carryOut();
+        const m = await mark(p);
+        marks.push({ ...m, since: m.since === at ? "the cancellation" : m.since });
+        await same();
+      }
+      expect(marks[1]).toEqual(marks[0]);
+    },
+    T,
+  );
+});
+
 it(
   "a constant filled in while a deletion of its days alone is pending: cancelled, the mark is as it was",
   async () => {
