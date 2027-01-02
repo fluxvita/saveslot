@@ -792,7 +792,8 @@ it.each([
   T,
 );
 
-type Days = readonly (readonly [string, number])[];
+/** A day, and the values of the first line and of the second, which is 50 where it is not given. */
+type Days = readonly (readonly [string, number | null, (number | null)?])[];
 const DAYS: Days = [40, 60, 30, 80, 55, 90].map((v, i) => [`2026-12-${i + 21}`, v] as const);
 /** What a chart has on its canvas for `ms`, frame by frame: where its line ends, and how many marks. */
 const drawn = (page: Page, days: Days, ms: number) =>
@@ -849,6 +850,58 @@ it(
 );
 
 it(
+  "of two lines only the points that changed are marked, and none when there are more than 12",
+  async (ctx) => {
+    if (skip) return ctx.skip();
+    const page = await open({}, "two");
+    await page.locator(".ss-chart-box canvas").first().waitFor();
+    const most = async (days: Days) => {
+      const { marks } = await drawn(page, days, 1_200);
+      await page.waitForTimeout(3_600);
+      return Math.max(...marks);
+    };
+    // One line has another value on a day, and the other line has not.
+    expect(await most(DAYS.map((d, i) => (i === 2 ? [d[0], 70] : d)))).toBe(1);
+    // A new day is new on both.
+    expect(await most(MORE)).toBe(2);
+    // Six days of both lines are 12 points; with a seventh day there are 14, on 7 places.
+    const other = (days: Days): Days => days.map(([d, v]) => [d, Number(v) + 1, 51]);
+    expect(await most(other(DAYS))).toBe(12);
+    expect(await most(MORE)).toBe(0);
+    await page.close();
+  },
+  T,
+);
+
+it(
+  "of two rows of one day whose values are written out, only the one that changed is marked",
+  async (ctx) => {
+    if (skip) return ctx.skip();
+    const page = await open({}, "two");
+    const values = page.locator(".ss-few-val");
+    const day = "2026-12-21";
+    await arrive(page, {
+      days: [
+        [day, 5, null],
+        [day, null, 7],
+      ],
+    });
+    await expect.poll(() => values.allInnerTexts()).toEqual(["5", "7"]);
+    await page.waitForTimeout(3_600);
+    await arrive(page, {
+      days: [
+        [day, 5, null],
+        [day, null, 8],
+      ],
+    });
+    await expect.poll(() => values.allInnerTexts()).toEqual(["5", "8"]);
+    expect(await page.locator(".ss-few-val:has(.ss-arrival-tint)").allInnerTexts()).toEqual(["8"]);
+    await page.close();
+  },
+  T,
+);
+
+it(
   "with reduced motion a chart has its new shape at once, with still marks",
   async (ctx) => {
     if (skip) return ctx.skip();
@@ -877,6 +930,23 @@ it(
     expect([await on(".ss-hbar-list"), await on(".ss-funnel"), await on(".ss-cal-weeks")]).toEqual([
       1, 1, 1,
     ]);
+    // The newest day is in the last column: nothing of its frame is out of what the weeks scroll in.
+    await arrive(page, { days: MORE });
+    const frame = page.locator('.ss-cal-cell[title*="27"] .ss-arrival-tint');
+    await frame.waitFor({ state: "attached" });
+    const { shadow, out } = await frame.evaluate((e) => {
+      // biome-ignore lint/suspicious/noExplicitAny: the page's elements
+      const [tint, g] = [e as any, globalThis as any];
+      const [a, b] = [tint, tint.closest(".ss-cal-cols-wrap")].map((x) =>
+        x.getBoundingClientRect(),
+      );
+      return {
+        shadow: g.getComputedStyle(tint).boxShadow as string,
+        out: Math.max(b.left - a.left, a.right - b.right, b.top - a.top, a.bottom - b.bottom),
+      };
+    });
+    expect(shadow).toMatch(/inset/);
+    expect(out).toBeLessThanOrEqual(0);
     await page.close();
   },
   T,

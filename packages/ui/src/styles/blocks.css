@@ -1836,11 +1836,11 @@ button.ss-mark-item-tag:hover {
   position: relative;
   isolation: isolate;
 }
-/* A day of a calendar has a color of its own: a frame around it. */
+/* A day of a calendar has a color of its own: a frame, inside it, as what the weeks scroll in cuts off what
+   is around the days at its edges, and the newest is at one. */
 .ss-cal-cell > .ss-arrival-tint {
-  inset: -1px;
   background: none;
-  box-shadow: 0 0 0 2px var(--ssui-arrival);
+  box-shadow: inset 0 0 0 2px var(--ssui-arrival);
   animation-name: ssui-arrival-frame;
 }
 @keyframes ssui-arrival-frame {

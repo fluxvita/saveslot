@@ -11,7 +11,7 @@ type Shape = InstanceType<typeof graphic.Circle> | InstanceType<typeof graphic.R
 export interface ChartPlace {
   /** On the horizontal axis: a number or a time, or the place among the categories. */
   readonly x: number;
-  /** The values of a line's points; for bars, none. */
+  /** The values that are new or changed: a ring for each, or one tint behind all the bars there. */
   readonly ys: readonly number[];
 }
 
@@ -23,7 +23,8 @@ export function markOnChart(
   bar: number | undefined,
   still: boolean,
 ): () => void {
-  if (places.length === 0 || places.length > MANY) return () => {};
+  const many = bar === undefined ? places.flatMap((p) => p.ys).length : places.length;
+  if (many === 0 || many > MANY) return () => {};
   const color = getComputedStyle(host).getPropertyValue("--ssui-arrival").trim();
   const zr = chart.getZr();
   const drawn: Shape[] = [];

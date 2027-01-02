@@ -31,7 +31,8 @@ interface Data {
   readonly saved: number;
   readonly read: number;
   readonly rows: readonly Row[];
-  readonly days: readonly (readonly [string, number])[];
+  /** The day, `v`, and `w`, which is 50 where it is not given. */
+  readonly days: readonly (readonly [string, number | null, (number | null)?])[];
   readonly spans: readonly Row[];
   /** A parameter's value: another one is another view. */
   readonly month?: string;
@@ -144,6 +145,16 @@ const BLOCKS = [
     y: [{ column: "v", label: t("Minutes", "分钟") }],
   })),
   {
+    id: "two",
+    type: "chart",
+    title: "two",
+    width: "half",
+    query: "days",
+    kind: "line",
+    x: "d",
+    y: ["v", "w"],
+  },
+  {
     id: "funnel",
     type: "funnel",
     title: "funnel",
@@ -219,8 +230,8 @@ const evaluate = (d: Data) => ({
     },
     days: {
       status: "ok",
-      columns: columns(["d", "date"], ["v", "integer"]),
-      rows: d.days,
+      columns: columns(["d", "date"], ["v", "integer"], ["w", "integer"]),
+      rows: d.days.map(([day, v, w = 50]) => [day, v, w]),
       truncated: false,
     },
     spent: {

@@ -277,11 +277,7 @@ function CartesianChartBox({
   const [isNarrow, setIsNarrow] = useState(false);
   const plot = useMemo(() => plotted(block, rows, colMap), [block, rows, colMap]);
   const series = block.y.map((y) => normalizeYSpec(y).column);
-  /** Each row by what is on the horizontal axis, and which of those with the same it is. */
-  const keys = keysOf(plot.rows.map((r) => String(r[block.x])));
-  const changed = useChangedKeys(
-    plot.rows.map((r, i) => [keys[i] ?? "", series.map((c) => r[c] ?? null)]),
-  );
+  const isChanged = useChangedValues(block.x, plot.rows, series);
   const moves = useMoves();
   const { n } = useContext(Arrival);
   const arrivedAt = useRef(n);
@@ -345,12 +341,11 @@ function CartesianChartBox({
     placeMarks.current = () => clearMarks.current();
     const mark = (even: boolean) => {
       clearMarks.current();
-      if (!came || changed.size === 0) return;
+      if (!came) return;
       placeMarks.current = () =>
         performance.now() - at < MOVE_MS ? mark(even) : clearMarks.current();
       const bars = block.kind === "bar" || block.kind === "stacked_bar";
       const places = plot.rows.flatMap((r, i) => {
-        if (!changed.has(keys[i] ?? "")) return [];
         const x =
           plot.time !== undefined && !even
             ? plot.time.places[i]
@@ -358,7 +353,10 @@ function CartesianChartBox({
               ? toFiniteNumber(r[block.x])
               : i;
         if (x === undefined || x === null) return [];
-        const ys = series.map((c) => toFiniteNumber(r[c])).filter((y) => y !== null);
+        const ys = series
+          .filter((c) => isChanged(i, c))
+          .map((c) => toFiniteNumber(r[c]))
+          .filter((y) => y !== null);
         return ys.length > 0 ? [{ x, ys }] : [];
       });
       const step = (at: number) => Number(chart.convertToPixel({ xAxisIndex: 0 }, at));
@@ -456,6 +454,20 @@ function CartesianChartBox({
   );
 }
 
+/**
+ * Whether new data brought or changed the value of a column in the row at a place, while that is marked. Each
+ * value by itself: beside one that changed, that of another series is as it was, and so is that of another
+ * row with the same on the horizontal axis.
+ */
+function useChangedValues(x: string, rows: readonly QueryRow[], columns: readonly string[]) {
+  const keys = keysOf(rows.map((r) => String(r[x])));
+  const keyOf = (i: number, column: string) => JSON.stringify([column, keys[i]]);
+  const changed = useChangedKeys(
+    rows.flatMap((r, i) => columns.map((c) => [keyOf(i, c), r[c] ?? null] as const)),
+  );
+  return (i: number, column: string) => changed.has(keyOf(i, column));
+}
+
 /** The points of a chart that has no line to draw (`tooFewPoints`), written out. */
 function FewPoints({
   block,
@@ -501,13 +513,10 @@ function FewPoints({
     );
   };
   const undated = plot.time?.undated ?? 0;
-  const changed = useChangedKeys(
-    points.flatMap((i) =>
-      series.map((y) => {
-        const r = plot.rows[i] as QueryRow;
-        return [`${r[block.x]}:${y.column}`, r[y.column] ?? null] as const;
-      }),
-    ),
+  const isChanged = useChangedValues(
+    block.x,
+    plot.rows,
+    series.map((y) => y.column),
   );
   return (
     <>
@@ -532,7 +541,7 @@ function FewPoints({
                     />
                     <span className="ss-few-name">{y.label}</span>
                     <span className="ss-few-val num">
-                      <Tint on={changed.has(`${r[block.x]}:${y.column}`)} />
+                      <Tint on={isChanged(i, y.column)} />
                       {formatValue(r[y.column], colMap.get(y.column), { compact: false, locale })}
                     </span>
                   </div>
