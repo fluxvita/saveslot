@@ -183,11 +183,16 @@ describe("the deletions that fall due", () => {
     T,
   );
 
-  it(
-    "held until far later than 7 days after its due time, by a wrong value: carried out 7 days after it",
-    async () => {
+  it.each([
+    ["far later than 7 days after its due time", "9999-12-31T23:59:59.999Z"],
+    ["a month and a day that do not exist", "2026-13-45T08:00:00.000Z"],
+    ["a day that does not exist, before its due time", "2026-11-00T08:00:00.000Z"],
+    ["the 30th of February", "2026-02-30T08:00:00.000Z"],
+  ])(
+    "held until a wrong value, %s: carried out 7 days after its due time",
+    async (_, wrong) => {
       const id = await deletedLunch("a lunch of 12");
-      await hold(id, "9999-12-31T23:59:59.999Z");
+      await hold(id, wrong);
       expect(await run("2026-11-18T07:59:59.999Z")).toEqual({ executed: [], failed: [] });
       expect((await run(HELD)).executed.map((x) => x.id)).toEqual([id]);
       expect(await entryOf(id)).not.toHaveProperty("heldUntil");

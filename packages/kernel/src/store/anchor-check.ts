@@ -294,12 +294,18 @@ export const MAX_HOLD_MS = 7 * 24 * 60 * 60 * 1000;
 
 /**
  * Whether `entry` is held at `now` (03-deletion «A held deletion»): not carried out yet. A
- * `heldUntil` more than `MAX_HOLD_MS` after the due time counts as that, so that a wrong one does not
- * keep a deletion from ever being carried out.
+ * `heldUntil` more than `MAX_HOLD_MS` after the due time, or one that is no moment of the calendar
+ * (`2026-13-45T…`), counts as that long after it: a wrong one neither ends the hold early nor keeps
+ * the deletion from ever being carried out. The server's choice of tenants (`tenantsWithDueDeletions`)
+ * is never later than this.
  */
-export const isHeld = (entry: Pick<DeletionEntry, "dueAt" | "heldUntil">, now: string): boolean =>
-  entry.heldUntil !== undefined &&
-  Math.min(Date.parse(entry.heldUntil), Date.parse(entry.dueAt) + MAX_HOLD_MS) > Date.parse(now);
+export function isHeld(entry: Pick<DeletionEntry, "dueAt" | "heldUntil">, now: string): boolean {
+  if (entry.heldUntil === undefined) return false;
+  const longest = Date.parse(entry.dueAt) + MAX_HOLD_MS;
+  const until = Date.parse(entry.heldUntil);
+  const real = !Number.isNaN(until) && new Date(until).toISOString() === entry.heldUntil;
+  return (real ? Math.min(until, longest) : longest) > Date.parse(now);
+}
 
 /** A deep copy of an entry with exactly the port's keys. */
 export function copyEntry(e: DeletionEntry): DeletionEntry {
