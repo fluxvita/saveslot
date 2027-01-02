@@ -1,5 +1,5 @@
 // Makes the samples left-blocks-sample.test.ts reads: logs in which deletions carried out left
-// blocks they had to clear (#2137, #2139), written by an earlier release's own kernel and exported
+// blocks they had to clear (#2137, #2139), or cancelled ones a hash (#2144), written by an earlier release's own kernel and exported
 // by it.
 //
 // Skipped unless SAVESLOT_LEFT_BLOCKS_OUT names the output directory. The file is copied into a
@@ -47,6 +47,16 @@ interface Steps {
   readonly move: (said: string, of: string, note: string) => Promise<void>;
   /** The amount of that row put right twice from the same version, the item decided. */
   readonly decide: (of: string, one: string, other: string) => Promise<void>;
+  /** A new plan, or `note` put from `from` to `to` in that of `of`. */
+  readonly plan: (
+    said: string,
+    of: string | null,
+    from: string,
+    to: string,
+    note: string,
+    /** `stale`: of the version that plan was said with; `row`: a row with this note added too. */
+    more?: { readonly stale?: true; readonly row?: string },
+  ) => Promise<void>;
   /** In one request, the note of the row `of` was said of put right, and a row with `other` added. */
   readonly moveAndAdd: (said: string, of: string, note: string, other: string) => Promise<void>;
   /** The amount of that row put right. */
@@ -63,14 +73,16 @@ interface Steps {
 const HISTORIES: readonly {
   readonly name: string;
   readonly word?: string;
-  readonly hashes: readonly "confirmation"[];
+  readonly hashes: readonly ("confirmation" | "summary")[];
+  /** With a table of plans over time too. */
+  readonly plans?: true;
   readonly go: (h: Steps) => Promise<void>;
 }[] = [
   {
     // Two deletions list the group's key by turns; the one that did is cancelled.
     name: "overlap",
     word: "marmalade",
-    hashes: [],
+    hashes: ["summary"],
     go: async (h) => {
       await h.add("one", "nutmeg");
       await h.add("two", "marmalade");
@@ -132,6 +144,35 @@ const HISTORIES: readonly {
     },
   },
   {
+    // A cancelled deletion gave a group its row back, whose other row is deleted later.
+    name: "cancelled",
+    hashes: ["summary"],
+    go: async (h) => {
+      await h.add("one", "nutmeg");
+      await h.add("two", "nutmeg");
+      await h.move("three", "one", "clove");
+      await h.cancel(await h.confirm("three"));
+      await h.carryOut(await h.confirm("two"));
+    },
+  },
+  {
+    // The same, and the cancelled one opened an item on its row, which nothing was deleted from: its
+    // hash is there, and is not to be cleared.
+    name: "item-opened",
+    hashes: [],
+    plans: true,
+    go: async (h) => {
+      await h.add("five", "clove");
+      await h.plan("one", null, "2026-11-05", "2026-11-11", "nutmeg");
+      await h.plan("two", "one", "2026-11-05", "2026-11-09", "clove", { row: "clove" });
+      await h.plan("three", "one", "2026-11-03", "2026-11-05", "plum");
+      // In conflict with "two"; without it, it would take the place of two values, and is asked about.
+      await h.plan("four", "one", "2026-11-01", "2026-11-07", "plum", { stale: true });
+      await h.cancel(await h.confirm("two"));
+      await h.carryOut(await h.confirm("five"));
+    },
+  },
+  {
     // Nothing left: the group still has a row.
     name: "none",
     hashes: [],
@@ -152,6 +193,13 @@ const TABLE = {
     { name: "amount", type: "integer", required: true, description: "how much" },
     { name: "note", type: "text", description: "what for" },
   ],
+};
+const PLANS = {
+  name: "plans",
+  kind: "base",
+  description: "a plan over time",
+  time: { type: "state", granularity: "date" },
+  fields: [{ name: "note", type: "text", description: "what for" }],
 };
 const tally = (agg: string) => ({
   name: "tally",
@@ -218,8 +266,9 @@ it.runIf(OUT !== undefined)(
             } as never);
           sv += 1;
         };
-        await draft([tally("count(*)")]);
+        await draft([tally("count(*)"), ...(h.plans ? [PLANS] : [])]);
         const row: Record<string, string> = {};
+        const plans: Record<string, { readonly entity: string; readonly ver: string }> = {};
         const say = async (said: string, op: Record<string, unknown>): Promise<Any> => {
           const r: Any = await write(store, ctx(), {
             sv,
@@ -293,6 +342,27 @@ it.runIf(OUT !== undefined)(
               decision: "keep_effective",
             } as never);
           },
+          plan: async (said, of, from, to, note, more) => {
+            const at =
+              of === null
+                ? { intent: "insert" }
+                : {
+                    intent: "update",
+                    entity: plans[of]?.entity,
+                    ...(more?.stale ? { ver: plans[of]?.ver } : {}),
+                  };
+            const r: Any = await write(store, ctx(), {
+              sv,
+              evidence: [{ kind: "user_message", text: `said ${said}` }],
+              ops: [
+                { table: "plans", ...at, valid_from: from, valid_to: to, set: { note } },
+                ...(more?.row === undefined
+                  ? []
+                  : [{ table: "budget", intent: "insert", set: { amount: 7, note: more.row } }]),
+              ],
+            } as never);
+            plans[said] = { entity: r.ops[0].target.entity, ver: r.ops[0].ver };
+          },
           confirm: async (said) => {
             const [s] = await rowsOf(
               "SELECT s.source_id AS id FROM sources s JOIN log_content c ON c.seq = s.seq WHERE c.path = 'text' AND c.body LIKE $1",
@@ -327,7 +397,7 @@ it.runIf(OUT !== undefined)(
         );
         const there = await rowsOf(
           `SELECT c.seq::text || ' ' || c.path AS at, c.path, c.body FROM log_content c
-           WHERE c.path IN ('key', 'confirmation') AND c.body IS NOT NULL ORDER BY c.seq, c.path`,
+           WHERE c.path IN ('key', 'confirmation', 'summary') AND c.body IS NOT NULL ORDER BY c.seq, c.path`,
         );
         left[h.name] = there
           .filter((b) =>

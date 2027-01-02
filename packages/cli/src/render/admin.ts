@@ -192,6 +192,15 @@ export function logVerified(r: LogVerifyResult): Line[] {
       t`  content deletions of earlier versions left: ${num(leftBlocks.length)}; it still goes into exports and backups; to clear it: saveslot verify --repair`,
       ...leftLines(leftBlocks),
     );
+  const keptBlocks = arr(blocks["kept"]).map(obj);
+  if (keptBlocks.length > 0)
+    out.push(
+      t`  hashes of cancelled deletions of earlier versions, not cleared: ${num(keptBlocks.length)}; from one, something short can be found by trying`,
+      ...keptBlocks.map(
+        (b) =>
+          t`    ${op(b["seq"])} at ${untrusted(String(b["path"] ?? ""))}: ${KEPT_WHY[String(b["why"])] ?? untrusted(String(b["why"] ?? ""))}`,
+      ),
+    );
   // Values that are not what the log gives: not problems of the log (06 §4.8), by ID and name only.
   const differing = obj(x["values"]);
   if (differing["failed"] === true)
@@ -324,6 +333,13 @@ const notChecked = (tables: readonly { slot: string; table: string }[]): Line =>
 const LEFT_KINDS: Readonly<Record<string, Line>> = {
   group_key: t`group keys of derived tables, the deleted text itself`,
   decision: t`hashes of decisions, from which something short can be found by trying`,
+  summary: t`hashes of cancelled deletions, from which something short can be found by trying`,
+};
+
+/** Why one is not cleared, and what has it cleared. */
+const KEPT_WHY: Readonly<Record<string, Line>> = {
+  row_deletable: t`once it is cleared, nothing could be deleted any more from a row it opened an item on; once a deletion was carried out on that row, saveslot verify --repair clears it`,
+  untold: t`whether it holds anything of deleted content cannot be told`,
 };
 
 /** The blocks left, by kind: where each is and which deletion left it, never what it holds. */
