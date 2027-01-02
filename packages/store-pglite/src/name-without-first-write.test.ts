@@ -292,4 +292,64 @@ describe.each(KINDS)("%s table", (kind) => {
     },
     T,
   );
+
+  it.each(["pending", "executed"] as const)(
+    "gone for want of a field made optional since (%s), it is not there until it is recomputed",
+    async (how) => {
+      const m = await made(kind);
+      await w("said note", [
+        {
+          table: "budget",
+          ...m.target,
+          ver: (await read("budget", m.target))[0].ver,
+          intent: "update",
+          ...(kind === "state" ? { valid_from: "2026-10-20" } : {}),
+          set: { note: "tea" },
+        },
+      ]);
+      const d = await drop("said first", "said owner");
+      if (how === "executed") await end("executed", d.id);
+      const refused = async () => {
+        expect(await read("budget", m.target)).toEqual([]);
+        expect(await refusal(byRef(m))).toEqual(NO_REF);
+        expect(await refusal(byPremise(m, { ver: m.first }))).toEqual(noPremise(m));
+      };
+      await refused();
+      await draft([budget([AMOUNT, text("owner"), text("note")], kind), buys(kind)]);
+      await refused();
+      await same();
+      if (how === "executed") return;
+      // The next deletion recomputes it by the definition of now, and brings it back.
+      await drop("said note");
+      const [at] = await read("budget", m.target);
+      expect(at.values).toMatchObject({ amount: "3", owner: null, note: null });
+      // The write left is its first now: it gives all that is required.
+      expect(await registered(m)).toBe(true);
+      const { target } = (await byRef(m)).ops[0];
+      expect((await read("buys", target))[0].marks).toBeUndefined();
+      const p = (await byPremise(m, { ver: at.ver })).ops[0].premises[0];
+      expect(p).toMatchObject({ ver: at.ver, state: "current" });
+      await same();
+    },
+    T,
+  );
+
+  it(
+    "revoked, and gone for want of a field made optional since: it is not there",
+    async () => {
+      const m = await made(kind);
+      const [at] = await read("budget", m.target);
+      await w("revoke it", [{ table: "budget", ...m.target, ver: at.ver, intent: "revoke" }]);
+      await drop("said first", "said owner");
+      const refused = async () => {
+        expect(await refusal(byRef(m))).toEqual(NO_REF);
+        expect(await refusal(byPremise(m, { ver: at.ver }))).toEqual(noPremise(m));
+      };
+      await refused();
+      await draft([budget([AMOUNT, text("owner"), text("note")], kind), buys(kind)]);
+      await refused();
+      await same();
+    },
+    T,
+  );
 });
