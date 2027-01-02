@@ -57,6 +57,35 @@ export const deletionReplayForTests = (
   );
 
 /**
+ * What a deletion restates on its own, which its list of positions is worked out from (09 §3.5
+ * rule 1): its replay with no other deletion pending, against the row with nothing deleted, not
+ * against the blocks as written. The two differ: a replay with nothing deleted may restate a
+ * write-back too (its `deps` then name every contribution with the same end, where those written
+ * name the one that gave it), and that is not this deletion's doing. `latest`: the blocks last
+ * given, those of the pending deletions left out (the records' by default).
+ */
+export const restatedAloneForTests = (
+  table: TableShape,
+  records: readonly OpRecord[],
+  deleted: ReadonlySet<string>,
+  latest: ReadonlyMap<string, GivenBlock[]> = givenByRecords(records),
+  external: ExternalFor = NO_EXTERNAL,
+): readonly Restatement[] => {
+  const nothing = new Set<string>();
+  const replayed = (gone: ReadonlySet<string>, given: ReadonlyMap<string, GivenBlock[]>) =>
+    deletionResult(
+      table,
+      records,
+      gone,
+      nothing,
+      itemsByRecords(new RowState(table, records)),
+      external,
+      given,
+    ).replay.restated;
+  return replayed(deleted, overlay(latest, replayed(nothing, latest), nothing, records));
+};
+
+/**
  * The replay of the row with a pending deletion cancelled (no write since): `deleted` its
  * contributions, `restated` its restatements (the items whose last interval block came from it are
  * those not restated as dropped, 09 §5.9 rule 3); the blocks last given are the records'.
@@ -175,15 +204,13 @@ export class DeletionSessionForTests {
     const alone =
       pending.length === 0
         ? res.replay.restated
-        : deletionResult(
+        : restatedAloneForTests(
             this.table,
             records,
             deleted,
-            new Set(),
-            itemsByRecords(new RowState(this.table, records)),
-            external,
             this.#latest(records, new Set(), pending),
-          ).replay.restated;
+            external,
+          );
     this.#deletions.set(id, { deleted, cancelled: false });
     this.#log.push({ kind: "confirm", id, restated: res.replay.restated });
     return { ...res, alone };

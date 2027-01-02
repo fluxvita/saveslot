@@ -63,6 +63,7 @@ import {
   judged,
   ListedUnknownForTests,
   previewRows,
+  restatedAloneForTests,
   SLOT,
   scenario,
   shape,
@@ -1035,6 +1036,7 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
       // positions: this deletion alone.
       let replay: ReturnType<typeof deletionReplayForTests>;
       let alone: ReturnType<typeof deletionReplayForTests>;
+      let own: ReturnType<typeof restatedAloneForTests>;
       try {
         alone = deletionReplayForTests(
           shape(schema),
@@ -1055,11 +1057,15 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
           creationMarked,
         );
         expect(nothing.result.recreated.length > 0).toBe(unmarked);
+        // With another deletion pending, its own list goes by what it restates against the row with
+        // nothing deleted (09 §3.5 rule 1); alone on the row, by what its event restates.
+        own =
+          earlier.length > 0
+            ? restatedAloneForTests(shape(schema), records, deleted)
+            : alone.replay.restated;
         // Its own list clears blocks the event restates as they are (09 §5.9 rule 2): by a dep
         // or a carried item deleted or restated alone.
-        const byRef = new Map(
-          alone.replay.restated.map((r) => [`${r.item.event}/${r.item.target}/${r.item.k}`, r]),
-        );
+        const byRef = new Map(own.map((r) => [`${r.item.event}/${r.item.target}/${r.item.k}`, r]));
         const ref = (d: { event: number; target: string; k: number }) =>
           `${d.event}/${d.target}/${d.k}`;
         const here = (d: { event: number; target: string }) =>
@@ -1090,7 +1096,6 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
       }
       const restated = replay.replay.restated;
       const self = ((await readTail(tx))?.seq ?? 0) + 1;
-      const own = alone.replay.restated;
       const index = await readPositionIndex(tx, {
         slot: SLOT,
         sources,
@@ -2310,6 +2315,85 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
           valid: { from: "2026-11-01", to: "2026-11-07" },
         }),
       ]);
+    },
+  );
+
+  // Two deletions pending on one state row. #72 is the earlier one's to restate: with nothing
+  // deleted a replay restates it too, as its days' end is also #24's, which its `deps` as written
+  // do not name. So the later deletion, which touches neither, does not list what the earlier gave
+  // for it (09 §3.5 rule 1: against the replay with no pending deletion). Found by the property
+  // (seed -62473076), where the model compared with the blocks as written and listed them.
+  it.runIf(isState)(
+    "what a replay restates with nothing deleted is not listed as the deletion's own",
+    async () => {
+      const g = (from: string, to?: string) => ({
+        valid: {
+          from: { mode: "given", value: from },
+          to: to === undefined ? { mode: "open" } : { mode: "given", value: to },
+        },
+      });
+      const ops = [
+        {
+          kind: "write",
+          op: 10,
+          event: 11,
+          seen: 0,
+          ...g("2026-11-01"),
+          fields: { f2: { value: "1", sources: ["S10"] } },
+          acknowledge: ["overwrite"],
+        },
+        { kind: "revoke", op: 20, event: 21, seen: 10, ...g("2026-11-03", "2026-11-05") },
+        {
+          kind: "write",
+          op: 30,
+          event: 31,
+          ...g("2026-11-01", "2026-11-07"),
+          fields: { f2: { value: "5", sources: ["S30"] } },
+          acknowledge: ["overwrite"],
+        },
+        {
+          kind: "write",
+          op: 40,
+          event: 41,
+          seen: 20,
+          ...g("2026-11-01", "2026-11-07"),
+          fields: { f2: { value: "3", sources: ["S40"] } },
+        },
+        {
+          kind: "resolve",
+          op: 50,
+          event: 51,
+          decision: "take_candidate",
+          candidates: [41],
+          unit: "f2",
+          take: 41,
+        },
+        {
+          kind: "write",
+          op: 60,
+          event: 61,
+          seen: 50,
+          ...g("2026-11-01"),
+          fields: { f2: { value: "1", sources: ["S6"], explicit: true } },
+          acknowledge: ["overwrite"],
+        },
+        {
+          kind: "write",
+          op: 70,
+          event: 71,
+          seen: 60,
+          ...g("2026-11-01", "2026-11-03"),
+          fields: { f2: { value: "1", sources: ["S4"], explicit: true } },
+          acknowledge: ["overwrite"],
+        },
+      ] as unknown as Op[];
+      const decisions = [
+        { after: 1207959546, pick: 0, kind: "previous", flag: 0, focus: false },
+        { after: 8, pick: 0, kind: "undo", flag: 0, focus: true },
+      ] as unknown as Decision[];
+      const earlier = seen.earlier;
+      await checkSample(ops, decisions, 2147483634);
+      expect(seen.earlier).toBe(earlier + 1);
     },
   );
 });
