@@ -9,6 +9,9 @@
 // right and leaves the second. What a cancellation of such a release itself gave an item is in the
 // version of the item's own event, as a write judges it, not of the cancellation's (`givenBefore`);
 // those items are what a `values.resettled` restates (09-event-format §5.14). Reads only.
+//
+// A required field made optional settles no row (05-time «Intervals without a value»): what a row
+// would show by that definition alone, once it is settled again, is not wrong before.
 
 import {
   type CompiledBaseField,
@@ -21,15 +24,25 @@ import {
   type Seq,
 } from "@fluxvita/saveslot-contract-core";
 import { tablesRebuilt } from "../apply/cut-off.ts";
+import {
+  askingOtherwise,
+  definitionsBefore,
+  definitionsSettling,
+  gainedOf,
+  type Listings,
+  listingsBefore,
+  type SaidCell,
+} from "../apply/loosened.ts";
 import { decodeStored } from "../apply/rebuild.ts";
 import { constsOf, givenBefore, type RowItem, rowItems } from "../apply/row-items.ts";
-import type { SettleItem } from "../apply/settle.ts";
+import type { Cell, Settled, SettleItem } from "../apply/settle.ts";
 import { itemsInShape, rebuildsOf, type SlotVersion, slotVersions } from "../apply/shapes.ts";
 import { cellKey, settleRowChanges } from "../apply/write-base.ts";
 import { readPendingTargets } from "../pending/pending-targets.ts";
 import { CONTRIBUTION } from "../store/erased.ts";
 import { physical, selectOf } from "../store/layout.ts";
 import type { ReadTx } from "../store/ports.ts";
+import { type IntervalSet, interval, meet, minus, unionOf, WHOLE } from "../time/index.ts";
 
 /** A value of the row on a stretch (state tables; elsewhere the row's one), before and after. */
 export interface WrongValue {
@@ -186,12 +199,14 @@ export function valuesChanged(
   return out;
 }
 
-/** The row as its tables have it: the business table's rows, and the value of each open cell. */
-async function storedOf(
-  tx: ReadTx,
-  t: CompiledBaseTable,
-  id: string,
-): Promise<{ rows: StoredRow[]; cells: Map<string, { field: string; value: FieldValue }> }> {
+/** The row as its tables have it. `cells`: the open ones of the table's fields, by `cellKey`. */
+interface Stored {
+  readonly rows: StoredRow[];
+  readonly open: SaidCell[];
+  readonly cells: Map<string, { readonly cell: SaidCell; readonly value: FieldValue }>;
+}
+
+async function storedOf(tx: ReadTx, t: CompiledBaseTable, id: string): Promise<Stored> {
   const state = t.time.type === "state";
   const instant = t.time.type === "state" && t.time.granularity === "instant";
   const day = (c: string) =>
@@ -219,11 +234,12 @@ async function storedOf(
      FROM ${p.versions} WHERE row_id = $1 AND rec_to IS NULL`,
     [id],
   );
-  const cells = new Map<string, { field: string; value: FieldValue }>();
+  const said: SaidCell[] = [];
+  const cells: Stored["cells"] = new Map();
   for (const x of open.rows) {
     const field = x["field_id"] as string;
     const f = t.fields.find((y) => y.id === field);
-    const key = cellKey({
+    const cell: SaidCell = {
       field,
       valid_from: x["valid_from"] as string | null,
       valid_to: x["valid_to"] as string | null,
@@ -237,23 +253,126 @@ async function storedOf(
             },
       revoked: x["revoked"] === true,
       no_value: x["no_value"] === true,
-    });
-    if (f !== undefined) cells.set(key, { field, value: value(f, x) });
+    };
+    said.push(cell);
+    if (f !== undefined) cells.set(cellKey(cell), { cell, value: value(f, x) });
   }
   return {
     rows: business.rows.map((x) => ({
       ...at(x),
       values: new Map(t.fields.map((f) => [f.id, value(f, x)])),
     })),
+    open: said,
     cells,
   };
+}
+
+/** After every event of the log. */
+const END = Number.MAX_SAFE_INTEGER as Seq;
+
+/** The listings of table `table` up to the end of the log: read once, for all of its rows. */
+export const listingsNow = (tx: ReadTx, table: string): Listings => listingsBefore(tx, table, END);
+
+/**
+ * By field, where the row comes to show something by the definition of now alone, once something
+ * settles it (../apply/loosened.ts). `listings`: of the table (`listingsNow`).
+ */
+async function shownLater(
+  tx: ReadTx,
+  versions: readonly SlotVersion[],
+  t: CompiledBaseTable,
+  sv: number,
+  id: string,
+  items: readonly SettleItem[],
+  settled: Settled,
+  open: readonly SaidCell[],
+  listings: Listings,
+): Promise<(field: string) => IntervalSet> {
+  const { table } = t.physical;
+  if (askingOtherwise(definitionsBefore(versions, t.id, table, sv), t).length === 0)
+    return () => [];
+  const before = await definitionsSettling(tx, versions, t, table, sv, id, END, listings);
+  return gainedOf(before, t, items, settled, open);
+}
+
+/** Whether the value is only to show later: nothing is there now, and all of it is where the field does. */
+const onlyLater = (v: WrongValue, later: (field: string) => IntervalSet): boolean =>
+  v.before === null && minus(interval(v.from as never, v.to as never), later(v.field)).length === 0;
+
+/**
+ * The open cells against those the row settles to, by what each says (the item giving it, or that it
+ * is empty) and where: not cell by cell, as what shows later moves the ends of those beside it.
+ */
+interface CellsCompared {
+  /** The fields with a cell whose value is another, outside what shows later. */
+  readonly valued: ReadonlySet<FieldId>;
+  /** The fields that say something else somewhere, outside what shows later. */
+  readonly said: ReadonlySet<FieldId>;
+  /** The fields with a cell opened or closed, also by what shows later alone. */
+  readonly moved: ReadonlySet<FieldId>;
+}
+
+function cellsCompared(
+  stored: Stored["cells"],
+  settled: readonly Cell[],
+  later: (field: string) => IntervalSet,
+): CellsCompared {
+  interface Said {
+    readonly field: FieldId;
+    /** Of a field added after the row was written: no item gives it, and it need have no cell. */
+    readonly blank: boolean;
+    readonly was: { readonly on: IntervalSet; readonly value: FieldValue }[];
+    readonly is: { readonly on: IntervalSet; readonly value: FieldValue }[];
+  }
+  const all = new Map<string, Said>();
+  const of = (key: string, field: string, blank: boolean): Said => {
+    const found = all.get(key) ?? { field: field as FieldId, blank, was: [], is: [] };
+    all.set(key, found);
+    return found;
+  };
+  const moved = new Set<FieldId>();
+  const keys = new Set<string>();
+  for (const c of settled) {
+    if (c.field === "existence") continue;
+    const blank = c.by === null && c.noValue !== true;
+    const { valid, ...says } = c;
+    of(cellKey(says), c.field, blank).is.push({
+      on: valid === undefined ? [WHOLE] : [valid],
+      value: c.value,
+    });
+    keys.add(cellKey(c));
+    if (!blank && !stored.has(cellKey(c))) moved.add(c.field);
+  }
+  for (const [key, { cell, value }] of stored) {
+    of(
+      cellKey({ ...cell, valid_from: null, valid_to: null }),
+      cell.field,
+      cell.src === null && !cell.no_value,
+    ).was.push({ on: interval(cell.valid_from as never, cell.valid_to as never), value });
+    if (!keys.has(key)) moved.add(cell.field as FieldId);
+  }
+  const valued = new Set<FieldId>();
+  const said = new Set<FieldId>();
+  for (const { field, blank, was, is } of all.values()) {
+    const outside = (x: IntervalSet) => minus(x, later(field)).length > 0;
+    if (was.some((a) => is.some((b) => !same(a.value, b.value) && outside(meet(a.on, b.on)))))
+      valued.add(field);
+    const [before, after] = [was, is].map((xs) => unionOf(...xs.map((x) => x.on))) as [
+      IntervalSet,
+      IntervalSet,
+    ];
+    if (outside(minus(before, after)) || (!blank && outside(minus(after, before)))) said.add(field);
+  }
+  // With nothing to show later, a cell cut otherwise is as the event lists it.
+  for (const f of moved) if (later(f).length === 0) said.add(f);
+  return { valued, said, moved };
 }
 
 /**
  * The fields of a row the business table has with another value than the row settles to now, as a
  * cancellation of an earlier release left them: a deletion that lists the row puts them right, and
  * says so. None on a table no switch rebuilt, nor where an item does not convert. `versions`: the
- * slot's (`slotVersions`), read once by the caller.
+ * slot's (`slotVersions`), and `listings` the table's (`listingsNow`), each read once by the caller.
  */
 export async function misreadFields(
   tx: ReadTx,
@@ -261,6 +380,7 @@ export async function misreadFields(
   versions: readonly SlotVersion[],
   t: CompiledBaseTable,
   id: string,
+  listings: Listings,
 ): Promise<ReadonlySet<FieldId>> {
   const now = versions.at(-1);
   if (
@@ -273,12 +393,16 @@ export async function misreadFields(
   const shaped = itemsInShape(versions, t.id, now.sv, items);
   if (items.length === 0 || !shaped.ok) return new Set();
   const { settled } = settleRowChanges(t, id, shaped.items, [], 0, 0 as Seq, "");
+  const { rows, open } = await storedOf(tx, t, id);
   const values = valuesChanged(
     t.fields.map((f) => f.id),
-    (await storedOf(tx, t, id)).rows,
+    rows,
     settledRows(t, settled),
   );
-  return new Set(values.map((v) => v.field));
+  if (values.length === 0) return new Set();
+  const { items: given } = shaped;
+  const later = await shownLater(tx, versions, t, now.sv, id, given, settled, open, listings);
+  return new Set(values.filter((v) => !onlyLater(v, later)).map((v) => v.field));
 }
 
 /**
@@ -324,6 +448,7 @@ export async function wrongRows(tx: ReadTx, slot: string): Promise<WrongRow[]> {
   for (const [table, ids] of [...found].sort(([a], [b]) => (a < b ? -1 : 1))) {
     const t = (now.compiled as CompiledSchema).tables.find((x) => x.id === table);
     if (t?.kind !== "base") continue;
+    const listings = listingsNow(tx, table);
     for (const id of [...ids].sort()) {
       const read = await rowItems(tx, table, id, constsOf(tx, slot));
       if (read.length === 0) continue;
@@ -352,11 +477,21 @@ export async function wrongRows(tx: ReadTx, slot: string): Promise<WrongRow[]> {
         stored.rows,
         settledRows(t, settled),
       );
-      for (const v of values) wrong.add(v.field);
-      for (const c of settled.cells) {
-        const s = stored.cells.get(cellKey(c));
-        if (s !== undefined && !same(s.value, c.value)) wrong.add(c.field as FieldId);
-      }
+      const { items: given } = shaped;
+      const later = await shownLater(
+        tx,
+        versions,
+        t,
+        now.sv,
+        id,
+        given,
+        settled,
+        stored.open,
+        listings,
+      );
+      for (const v of values) if (!onlyLater(v, later)) wrong.add(v.field);
+      const cells = cellsCompared(stored.cells, settled.cells, later);
+      for (const f of cells.valued) wrong.add(f);
       if (wrong.size === 0) continue;
       const restate = shaped.items.filter(
         (x, i) =>
@@ -367,16 +502,9 @@ export async function wrongRows(tx: ReadTx, slot: string): Promise<WrongRow[]> {
       for (const x of restate) wrong.add(x.target as FieldId);
       // The row settles with every field's cells, and `apply` stops where one not listed changes: a
       // cell opened or closed is listed with those whose value is wrong (09 §5.14).
-      const after = new Set<string>();
-      for (const c of settled.cells) {
-        after.add(cellKey(c));
-        // Of a field added after the row was written: no item gives it, and it has no cell.
-        const blank = c.by === null && c.noValue !== true;
-        if (c.field === "existence") continue;
-        if (!stored.cells.has(cellKey(c)) && !blank) wrong.add(c.field as FieldId);
-      }
-      for (const [key, c] of stored.cells) if (!after.has(key)) wrong.add(c.field as FieldId);
-      const settles = new Set(wrong);
+      // One that is so by the definition of now alone is listed, and is not wrong.
+      for (const f of cells.said) wrong.add(f);
+      const settles = new Set([...wrong, ...cells.moved]);
       shaped.items.forEach((x, i) => {
         const given = (items[i] as RowItem).content as unknown as JsonValue;
         if (canonicalize(given) !== canonicalize(x.content as unknown as JsonValue))

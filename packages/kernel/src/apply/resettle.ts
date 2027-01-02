@@ -33,25 +33,10 @@ import {
 } from "@fluxvita/saveslot-contract-core";
 import { physical, selectOf } from "../store/layout.ts";
 import type { ReadTx } from "../store/ports.ts";
-import {
-  canonical,
-  type IntervalSet,
-  interval,
-  meet,
-  minus,
-  unionOf,
-  WHOLE,
-} from "../time/index.ts";
+import { canonical, interval, meet, minus, WHOLE } from "../time/index.ts";
 import { movedOutside } from "./deletion.ts";
 import { pendingByRow } from "./deletion-version.ts";
-import {
-  definitionsSettling,
-  gainedByDefinition,
-  gainedEmpties,
-  type Listings,
-  listingsBefore,
-  lostEmpties,
-} from "./loosened.ts";
+import { definitionsSettling, gainedOf, type Listings, listingsBefore } from "./loosened.ts";
 import { ApplyError, type Change } from "./model.ts";
 import { asText, decodeStored } from "./rebuild.ts";
 import { constsOf, type RestatedHere, type RowItem, rowItems } from "./row-items.ts";
@@ -318,18 +303,7 @@ function holdUnlisted(
 ): void {
   const stop = (field: string) =>
     inconsistent(seq, `rows/${n}: ${field} changes and is not in its fields`);
-  const values = gainedByDefinition(row.before, row.table, row.items, settled, row.openCells);
-  const empties = gainedEmpties(row.before, row.table, row.items, settled, row.openCells);
-  const lost = lostEmpties(row.before, row.table, row.items, settled, row.openCells);
-  /** Where the field has a value: a definition gives no empty cell in its place. */
-  const held = (field: string): IntervalSet =>
-    unionOf(
-      ...row.openCells
-        .filter((c) => c.field === field && c.src !== null && !c.no_value && !c.revoked)
-        .map((c) => interval(c.valid_from as never, c.valid_to as never)),
-    );
-  const gained = (field: string): IntervalSet =>
-    canonical([...values, ...minus(empties(field), held(field)), ...lost(field)]);
+  const gained = gainedOf(row.before, row.table, row.items, settled, row.openCells);
   if ([...row.table.fields.map((f) => f.id), "existence"].some((f) => gained(f).length > 0)) {
     const moved = movedOutside(
       row,

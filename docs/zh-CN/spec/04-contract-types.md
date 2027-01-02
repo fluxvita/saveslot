@@ -3124,7 +3124,7 @@ interface ValuesRepairResult {
     partition?: string;         // 登记过的派生分组
     group?: Values;             // 派生分组：它的键；整体聚合为空
     whole?: "extra" | "missing";   // 派生行不该有，或缺了
-    fields?: FieldName[];       // 行或实体：要修的字段；不在 values 里的，现在读得对，按以前的时刻读才错
+    fields?: FieldName[];       // 行或实体：要修的字段；不在 values 里的，现在读得对，按以前的时刻读才错；在 values 里而不在这里的，本来没有错：必填字段改为可选之后，这一行修好时它才显出来
     values: Array<{
       field: FieldName;
       valid?: { from: string | null; to: string | null };   // 状态类表：哪一段，null 是不设端点

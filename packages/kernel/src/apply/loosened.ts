@@ -7,7 +7,15 @@
 
 import type { CompiledBaseTable, Seq } from "@fluxvita/saveslot-contract-core";
 import type { ReadTx } from "../store/ports.ts";
-import { type IntervalSet, interval, meet, minus, unionOf, WHOLE } from "../time/index.ts";
+import {
+  canonical,
+  type IntervalSet,
+  interval,
+  meet,
+  minus,
+  unionOf,
+  WHOLE,
+} from "../time/index.ts";
 import { type Settled, type SettleItem, settle } from "./settle.ts";
 import type { SlotVersion } from "./shapes.ts";
 import { type OpenCell, settleTable } from "./write-base.ts";
@@ -32,6 +40,9 @@ export function definitionsBefore(
       : [];
   });
 }
+
+/** An open cell, as far as what it says and where goes. */
+export type SaidCell = Omit<OpenCell, "rec_from">;
 
 /** The last event that listed a row or entity among those it settled, by its ID. */
 export type Listings = () => Promise<ReadonlyMap<string, Seq>>;
@@ -118,7 +129,7 @@ export function gainedByDefinition(
   now: CompiledBaseTable,
   items: readonly SettleItem[],
   settled: Settled,
-  openCells: readonly OpenCell[],
+  openCells: readonly SaidCell[],
 ): IntervalSet {
   const others = askingOtherwise(before, now);
   if (others.length === 0) return [];
@@ -166,7 +177,7 @@ export function gainedEmpties(
   now: CompiledBaseTable,
   items: readonly SettleItem[],
   settled: Settled,
-  openCells: readonly OpenCell[],
+  openCells: readonly SaidCell[],
 ): (field: string) => IntervalSet {
   if (now.time.type !== "state" || !settled.cells.some((c) => c.noValue || c.revoked))
     return () => [];
@@ -190,7 +201,7 @@ export function lostEmpties(
   now: CompiledBaseTable,
   items: readonly SettleItem[],
   settled: Settled,
-  openCells: readonly OpenCell[],
+  openCells: readonly SaidCell[],
 ): (field: string) => IntervalSet {
   if (now.time.type !== "state" || !openCells.some((c) => c.no_value || c.revoked)) return () => [];
   const others = askingOtherwise(before, now).map((t) => settledBy(t, items));
@@ -201,4 +212,28 @@ export function lostEmpties(
     const gone = minus(unionOf(...open), saying(settled, field));
     return unionOf(...others.map((s) => meet(gone, saying(s, field))));
   };
+}
+
+/**
+ * All three, by field: where the row, its cells settled by `before`, comes to show a value or to say
+ * otherwise why it has none by definition `now` alone, once something settles it.
+ */
+export function gainedOf(
+  before: readonly CompiledBaseTable[],
+  now: CompiledBaseTable,
+  items: readonly SettleItem[],
+  settled: Settled,
+  openCells: readonly SaidCell[],
+): (field: string) => IntervalSet {
+  const values = gainedByDefinition(before, now, items, settled, openCells);
+  const empties = gainedEmpties(before, now, items, settled, openCells);
+  const lost = lostEmpties(before, now, items, settled, openCells);
+  /** Where the field has a value: a definition gives no empty cell in its place. */
+  const held = (field: string): IntervalSet =>
+    unionOf(
+      ...openCells
+        .filter((c) => c.field === field && c.src !== null && !c.no_value && !c.revoked)
+        .map((c) => interval(c.valid_from as never, c.valid_to as never)),
+    );
+  return (field) => canonical([...values, ...minus(empties(field), held(field)), ...lost(field)]);
 }
