@@ -28,7 +28,10 @@ const TYPES: Record<string, string> = {
 };
 /** Serves the viewer for the tests of the file that calls it. */
 export function viewerOnMock(): {
-  /** Opens a page, on a device in `timezoneId` (the machine's by default). */
+  /**
+   * Opens a page, on a device in `timezoneId` (the machine's by default), in a context of its own: closing
+   * that (`page.context().close()`) ends the page's handlers too.
+   */
   readonly open: (path: string, timezoneId?: string) => Promise<Page>;
   /** No browser is installed here, and none is required. */
   readonly skipped: () => boolean;
@@ -116,6 +119,13 @@ export function viewerOnMock(): {
       locale: "en-US",
       ...(timezoneId !== undefined ? { timezoneId } : {}),
     });
+    // A page reads again by itself, also when its test is over. A handler (`page.route`) answering such a
+    // read as the context closes throws outside every test, which fails the run with all of them passed.
+    const close = context.close.bind(context);
+    context.close = async (options) => {
+      await Promise.all(context.pages().map((p) => p.unrouteAll({ behavior: "ignoreErrors" })));
+      await close(options);
+    };
     const page = await context.newPage();
     await page.goto(`${origin}${path}`);
     return page;

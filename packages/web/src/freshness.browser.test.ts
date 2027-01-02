@@ -38,6 +38,6 @@ it.for([390, 320])(
         return d.scrollWidth - d.clientWidth;
       }),
     ).toBeLessThanOrEqual(0);
-    await page.close();
+    await page.context().close();
   },
 );
