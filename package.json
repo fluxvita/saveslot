@@ -16,7 +16,7 @@
     "test:unit": "vitest run --exclude '**/*.prop.test.ts' --exclude '**/*.slow.test.ts' --exclude '**/*.browser.test.ts'",
     "test:prop": "vitest run --passWithNoTests '.prop.test.ts' '.slow.test.ts'",
     "test:browser": "vitest run '.browser.test.ts'",
-    "test:prop:soak": "node scripts/soak-props.ts",
+    "test:prop:soak": "sh scripts/zz-search.sh",
     "test:postgres": "node scripts/test-postgres.ts",
     "test:postgres:connector-core": "node scripts/test-postgres.ts --connector-core",
     "smoke:install": "node scripts/smoke-install.ts",

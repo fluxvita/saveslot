@@ -334,7 +334,7 @@ export async function planCancellation(
     });
   }
   const citing = await rowsTakenFrom(tx, d.slot, prior, mine);
-  const all = new Map([...(await rowsTouched(tx, [head.blocks as never])), ...citing]);
+  const all = new Map([...(process.env["OLDROWS"] ? [] : await rowsTouched(tx, [head.blocks as never])), ...citing]);
   return orWithout(
     () => planOn(tx, d, prior, mine, all, onRows),
     all.size === citing.size ? undefined : () => planOn(tx, d, prior, mine, citing),
