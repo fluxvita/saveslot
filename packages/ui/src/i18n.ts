@@ -125,6 +125,7 @@ export interface UiStrings {
   totalLabel: string;
   untitled: string;
   otherN: (n: number) => string;
+  chartLargestBars: (drawn: number, all: number) => string;
   /** On a picture to share. */
   pictureAsOf: (at: string) => string;
   pictureScan: readonly [string, string];
@@ -260,6 +261,7 @@ const STRINGS: Record<ViewerLocale, UiStrings> = {
     totalLabel: "总计",
     untitled: "未命名",
     otherN: (n) => `其他（${n} 项）`,
+    chartLargestBars: (drawn, all) => `只画了最大的 ${drawn} 个，共 ${all} 个`,
     pictureAsOf: (at) => `数据截至 ${at}`,
     pictureScan: ["扫码看", "最新数据"],
     pictureMore: (n) => `另有 ${n} 项`,
@@ -391,6 +393,7 @@ const STRINGS: Record<ViewerLocale, UiStrings> = {
     totalLabel: "Total",
     untitled: "Untitled",
     otherN: (n) => `Other (${n})`,
+    chartLargestBars: (drawn, all) => `Only the largest ${drawn} of ${all} are drawn`,
     pictureAsOf: (at) => `Data as of ${at}`,
     pictureScan: ["Scan for the", "latest data"],
     pictureMore: (n) => `${n} more`,
