@@ -384,6 +384,37 @@ describe("a deletion by source across a schema switch", () => {
     expect(filled([...log, del(7, "S1")])).toEqual(stretch);
   });
 
+  // S3 and S4 leave `f2` empty from 11-03 to 11-09, and the constant fills it there: its ends are
+  // theirs, so it stays when S1, which created the entity and alone gives `f1`, is deleted.
+  it.each(["pending", "carried out"])(
+    "an entity a constant alone holds up is there to be written to, the deletion %s",
+    (how) => {
+      const log = [
+        put(1, { f1: "1" }, { valid: days("10-01") } as Partial<WriteOp>),
+        put(3, { f2: "a" }, { valid: days("10-01", "11-03"), seen: 1 } as Partial<WriteOp>),
+        put(4, { f2: "b" }, { valid: days("11-09"), seen: 3 } as Partial<WriteOp>),
+        {
+          ...change(5, { kind: "state", required: ["f1", "f2"] as FieldId[] }, {}),
+          constraints: { f2: { required: true } },
+          backfill: { f2: "unset" },
+        },
+        del(6, "S1"),
+        ...(how === "pending" ? [] : [{ kind: "execute", op: 7, id: "d6" }]),
+        put(8, { f1: "2" }, { valid: days("11-03", "11-09"), ...over(7) } as Partial<WriteOp>),
+      ] as unknown as LogEntry[];
+      const run = evaluateLog(STATE, log);
+      const held = run.steps.at(-2)?.state;
+      expect(held?.exists).toBe(true);
+      expect(held?.fields["f2" as FieldId]).toMatchObject([
+        { valid: [{ from: "2026-11-03", to: "2026-11-09" }], value: "unset" },
+      ]);
+      expect(run.steps.at(-1)).toMatchObject({ refused: false });
+      expect(run.final.fields["f1" as FieldId]).toMatchObject([
+        { valid: [{ from: "2026-11-03", to: "2026-11-09" }], value: "2" },
+      ]);
+    },
+  );
+
   it("without a deletion, the log gives what the switch gives on its own", () => {
     const before: LogEntry[] = [
       put(1, { f1: "1.24", f2: "a" }, { from: "10-01" }),
