@@ -71,7 +71,13 @@ import { takingTurns } from "../store/turns.ts";
 import { canonical } from "../time/index.ts";
 import { baseTargetsOf, compareMarks, liftedTargets } from "../write/affected-reads.ts";
 import { premisesOfCancellation } from "../write/cancel-premises.ts";
-import { othersOf, type PriorLog, priorDeletions, rowInputs } from "../write/deletion-row.ts";
+import {
+  changesNothing,
+  othersOf,
+  type PriorLog,
+  priorDeletions,
+  rowInputs,
+} from "../write/deletion-row.ts";
 import { WriteError } from "../write/errors.ts";
 import { type SameKey, sameKeysOf } from "../write/keys.ts";
 import { droppedIn, replayShape } from "../write/plan.ts";
@@ -771,6 +777,7 @@ async function rowCancellation(
     if (!("kind" in x)) continue;
     if (x.kind === "ops_after_deletion")
       throw refuse(x.kind, "on a row written or decided on after a deletion", { row: id, ...x });
+    if (changesNothing(ctx, events, prior, d.id)) return undefined;
     const { kind, deletion, why } = x;
     throw refuse(kind, `on a row a deletion carried out touched${BESIDE[why ?? "cleared"]}`, {
       row: id,

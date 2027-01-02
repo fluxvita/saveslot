@@ -561,6 +561,41 @@ export function rowInputs(
   };
 }
 
+/**
+ * Whether cancelling deletion `id` changes nothing of the row: the deletions carried out on it took
+ * every contribution `id` takes away as well, and `id` gave none of its items the block it has now.
+ * Such a row needs no replay, so one that is not read beside a deletion carried out (`rowInputs`)
+ * does not keep `id` from being cancelled. `apply` holds to it: it refuses a row that changes unlisted.
+ */
+export function changesNothing(
+  ctx: RowContext,
+  events: readonly StoredEvent[],
+  prior: PriorLog,
+  id: string,
+): boolean {
+  const clearings = (of: (d: PriorDeletion) => boolean) =>
+    prior.deletions
+      .filter(of)
+      .flatMap((d) => prior.events.filter((e) => e.header.seq === d.seq))
+      .map((e) => clearingOf(e.blocks));
+  const executed = clearings((d) => d.state === "executed");
+  const [own] = clearings((d) => d.id === id);
+  if (own === undefined || executed.length === 0) return false;
+  const gone = takenBeside(events, executed.reduce(clearingBoth));
+  if ([...takenBeside(events, own).keys()].some((k) => !gone.has(k))) return false;
+  const rowSeqs = new Set(events.map((e) => e.header.seq as number));
+  const { fromCancelled } = cancellingOf(
+    decodeDeletionRecords(ctx, prior.events).filter(
+      (r): r is RowGiving =>
+        r.kind === "deletion" || r.kind === "cancellation" || r.kind === "resettlement",
+    ),
+    new Map(prior.deletions.map((d) => [d.id, d])),
+    id,
+    (r) => r.filter((x) => rowSeqs.has(x.item.event)),
+  );
+  return fromCancelled.size === 0;
+}
+
 /** See `RowInputs.cancelling`. */
 function cancellingOf(
   decoded: readonly RowGiving[],
