@@ -369,7 +369,8 @@ export type Uncancellable =
 export interface CancelLimit {
   /**
    * Only when sooner than its own expiry: another deletion of one of its rows,
-   * `cancellable_until_by`, is carried out then, and this one can no longer be cancelled after it.
+   * `cancellable_until_by`, is carried out then and clears what cancelling this one reads: it can no longer be
+   * cancelled after that.
    */
   cancellable_until?: Instant;
   cancellable_until_by?: ItemId;

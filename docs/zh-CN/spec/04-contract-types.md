@@ -1365,12 +1365,12 @@ interface SchemaChangeDetail extends ItemBase {
 
 /** 除自己的宽限期之外，还有什么限制撤回这项删除，按给出时的情形（data-model 03-deletion「撤回与宽限期」）。已不是待执行的，或自己的宽限期已过而还没执行的，各键都不给。 */
 interface CancelLimit {
-  /** 只在早于自己的到期时刻时给：它影响的某一行上的另一项删除（cancellable_until_by）那时执行，之后这一项不能再撤回。 */
+  /** 只在早于自己的到期时刻时给：它影响的某一行上的另一项删除（cancellable_until_by）那时执行，清空撤回这一项要读的内容，之后这一项不能再撤回。 */
   cancellable_until?: Instant;
   cancellable_until_by?: ItemId;
   /** 仍待执行、但已不能撤回：decisions 为空，不给 cancellable_until。以后的版本可能增加原因；客户端遇到不认识的，按「已不能撤回」处理。 */
   uncancellable?:
-    | { reason: "row_erased"; deletion: ItemId }   // 这项删除已在它影响的某一行上执行
+    | { reason: "row_erased"; deletion: ItemId }   // 这项删除已在它影响的某一行上执行，清空了撤回这一项要读的内容
     | { reason: "row_written"; op: Seq };          // 确认之后写过它影响的某一行、或那一行上的事项的最早一次操作
 }
 

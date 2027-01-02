@@ -1,12 +1,13 @@
 // Until when a deletion can be cancelled (03-deletion «Cancelling a deletion and the grace period»):
 // its own grace period, or the end of that of another deletion of one of its rows, if sooner and if
-// carrying that one out clears what the cancellation reads (write/beside-executed.ts, which the
+// carrying that one out clears what the cancellation reads (./beside-executed.ts, which the
 // refusal `executed_deletion_on_row` goes by too). Rows are told as that refusal tells them: by the
 // events a deletion's `positions` point at.
 
 import type { Instant, ItemId, Seq } from "@fluxvita/saveslot-contract-core";
 import { deletionsMetadata, rowsTouched, rowsTouchedByEach } from "../apply/deletion-version.ts";
 import { partingSwitches, slotVersions } from "../apply/shapes.ts";
+import { rowEvents, type StoredEvent } from "../log/row-events.ts";
 import type { ReadTx } from "../store/ports.ts";
 import { rawContentOf } from "../store/readable-content.ts";
 import {
@@ -14,9 +15,8 @@ import {
   clearingOf,
   firstInTheWay,
   type RowPast,
-} from "../write/beside-executed.ts";
-import { rowEvents } from "../write/reads.ts";
-import type { StoredEvent } from "../write/record.ts";
+  settledAgain,
+} from "./beside-executed.ts";
 
 /** Until when, and the other deletion that ends it sooner than the grace period does, if one does. */
 export interface CancellableUntil {
@@ -64,77 +64,78 @@ async function touching(
   return out;
 }
 
+/** The metadata of each `values.resettled` of the slot that names the rows it settled again. */
+async function resettlements(
+  tx: ReadTx,
+  slot: string,
+): Promise<readonly Readonly<Record<string, unknown>>[]> {
+  const r = await tx.query<{ seq: unknown }>(
+    "SELECT seq FROM log_events WHERE type = 'values.resettled' AND slot = $1",
+    [slot],
+  );
+  if (r.rows.length === 0) return [];
+  const blocks = await tx.query<{ path: string; body: string }>(
+    `SELECT path, body FROM ${rawContentOf("$1", "x.path LIKE 'rows/%'")} c WHERE body IS NOT NULL`,
+    [r.rows.map((x) => Number(x.seq))] as never,
+  );
+  return blocks.rows.map((x) => ({ "rows/0": JSON.parse(x.body) }));
+}
+
 /**
  * Tells the first of some deletions after which another one of the same rows can no longer be
  * cancelled. `inOrder`: each with its event and its rows (`touching`), in the order they were or will be
  * carried out. Each row and deletion read once, whatever is asked.
  */
-function besideOf(tx: ReadTx, slotOf: (row: string) => Promise<{ slot: string; table: string }>) {
+function besideOf(tx: ReadTx) {
   const rowsRead = new Map<string, { events: StoredEvent[]; past: RowPast }>();
   const clearings = new Map<number, Clearing>();
   const versions = new Map<string, Awaited<ReturnType<typeof slotVersions>>>();
-  const rowOf = async (id: string) => {
+  const resettled = new Map<string, readonly Readonly<Record<string, unknown>>[]>();
+  const rowOf = async (slot: string, id: string, table: string) => {
     const known = rowsRead.get(id);
     if (known !== undefined) return known;
-    const { slot, table } = await slotOf(id);
     const of = versions.get(slot) ?? (await slotVersions(tx, slot));
     versions.set(slot, of);
     const events = await rowEvents(tx, table, id, { includePendingDeletionBlocks: true });
-    const again = await tx.query<{ n: unknown }>(
-      `SELECT 1 AS n FROM log_events e JOIN log_content c ON c.seq = e.seq
-         WHERE e.slot = $1 AND e.type = 'values.resettled' AND c.path LIKE 'results/%/target'
-           AND c.body IS NOT NULL AND $2 IN (c.body::jsonb ->> 'row', c.body::jsonb ->> 'entity')
-         LIMIT 1`,
-      [slot, id],
-    );
+    const again = resettled.get(slot) ?? (await resettlements(tx, slot));
+    resettled.set(slot, again);
     const row = {
       events,
       past: {
         switches: partingSwitches(of, table).map((x) => x.at.switchedSeq),
-        resettled: again.rows.length > 0,
+        resettled: again.some((x) => settledAgain(x, id)),
       },
     };
     rowsRead.set(id, row);
     return row;
   };
   return async <T extends { readonly seq: number }>(
-    rows: Iterable<string>,
+    slot: string,
+    rows: ReadonlyMap<string, string>,
     inOrder: readonly T[],
     on: ReadonlyMap<number, ReadonlySet<string>>,
   ): Promise<T | undefined> => {
     let first = inOrder.length;
-    for (const row of rows) {
+    for (const [row, table] of rows) {
       const meets = inOrder.flatMap((x, i) => (on.get(x.seq)?.has(row) ? [i] : []));
       if (meets.length === 0 || (meets[0] as number) >= first) continue;
       const unread = meets.map((i) => (inOrder[i] as T).seq).filter((seq) => !clearings.has(seq));
       const read = await deletionsMetadata(tx, unread as Seq[]);
       for (const [i, seq] of unread.entries()) clearings.set(seq, clearingOf(read[i] as never));
-      const { events, past } = await rowOf(row);
-      const at = firstInTheWay(
+      const { events, past } = await rowOf(slot, row, table);
+      const found = firstInTheWay(
         events,
         past,
         meets.map((i) => clearings.get((inOrder[i] as T).seq) as Clearing),
       );
-      if (at !== undefined) first = Math.min(first, meets[at] as number);
+      if (found !== undefined) first = Math.min(first, meets[found.at] as number);
     }
     return inOrder[first];
   };
 }
 
-/** The slot and the table of a row or an entity, by its first write. */
-const placeOf = (tx: ReadTx) => async (row: string) => {
-  const r = await tx.query<{ slot: string; table: string }>(
-    `SELECT slot, target_table AS table FROM log_events
-       WHERE target_row = $1 AND type = 'write.base' ORDER BY seq LIMIT 1`,
-    [row],
-  );
-  const at = r.rows[0];
-  if (at === undefined) throw new Error("a row a deletion touches has no write");
-  return at;
-};
-
 /**
- * Until when a deletion that touches `rows` (IDs of rows and entities) and is carried out at
+ * Until when a deletion that touches `rows` (IDs of rows and entities, each with its table) and is carried out at
  * `dueAt` can be cancelled, as things stand: a deletion cancelled since no longer counts. `except`:
  * the deletion itself, once confirmed.
  */
@@ -142,12 +143,12 @@ export async function cancellableUntil(
   tx: ReadTx,
   d: {
     readonly slot: string;
-    readonly rows: Iterable<string>;
+    readonly rows: ReadonlyMap<string, string>;
     readonly dueAt: Instant;
     readonly except?: string;
   },
 ): Promise<CancellableUntil> {
-  const rows = new Set(d.rows);
+  const { rows } = d;
   const pending = await tx.query<{ id: string; due_at: string; seq: unknown }>(
     `SELECT d.id, d.due_at, d.confirmed_seq AS seq FROM deletions d
        JOIN log_events e ON e.seq = d.confirmed_seq
@@ -159,12 +160,13 @@ export async function cancellableUntil(
   const on = await touching(
     tx,
     pending.rows.map((x) => Number(x.seq)),
-    rows,
+    rows.keys(),
   );
   const others = pending.rows
     .filter((x) => on.has(Number(x.seq)))
     .sort((a, b) => Date.parse(a.due_at) - Date.parse(b.due_at));
-  const first = await besideOf(tx, placeOf(tx))(
+  const first = await besideOf(tx)(
+    d.slot,
     rows,
     others
       .filter((x) => Date.parse(x.due_at) < Date.parse(d.dueAt))
@@ -188,7 +190,7 @@ export async function othersFirstUntil(
   tx: ReadTx,
   d: Parameters<typeof cancellableUntil>[1],
 ): Promise<Pick<CancellableUntil, "until" | "others">> {
-  const rows = new Set(d.rows);
+  const rows = new Map(d.rows);
   const own = await cancellableUntil(tx, { ...d, rows });
   const followed = new Set<string>();
   for (let reached = own; ; reached = await cancellableUntil(tx, { ...d, rows })) {
@@ -202,7 +204,7 @@ export async function othersFirstUntil(
       tx,
       at.rows.map((x) => Number(x.seq) as Seq),
     );
-    for (const row of (await rowsTouched(tx, confirmed)).keys()) rows.add(row);
+    for (const [row, table] of await rowsTouched(tx, confirmed)) rows.set(row, table);
     for (const x of added) followed.add(x);
   }
 }
@@ -250,12 +252,18 @@ export async function cancelLimits(
   if (ids.length === 0) return out;
   // Every deletion pending, by when it is due: each may limit another.
   const pending = (
-    await tx.query<{ id: string; due_at: string; seq: unknown }>(
-      `SELECT id, due_at, confirmed_seq AS seq FROM deletions
-         WHERE kind = 'privacy' AND state = 'pending' ORDER BY confirmed_seq`,
+    await tx.query<{ id: string; due_at: string; seq: unknown; slot: string }>(
+      `SELECT d.id, d.due_at, d.confirmed_seq AS seq, e.slot FROM deletions d
+         JOIN log_events e ON e.seq = d.confirmed_seq
+         WHERE d.kind = 'privacy' AND d.state = 'pending' ORDER BY d.confirmed_seq`,
     )
   ).rows
-    .map((x) => ({ id: x.id, due: x.due_at as Instant, seq: Number(x.seq) as Seq }))
+    .map((x) => ({
+      id: x.id,
+      due: x.due_at as Instant,
+      seq: Number(x.seq) as Seq,
+      slot: x.slot,
+    }))
     .sort((a, b) => Date.parse(a.due) - Date.parse(b.due));
   const wanted = new Set(ids);
   const asked = pending.filter((x) => wanted.has(x.id) && Date.parse(now) < Date.parse(x.due));
@@ -286,14 +294,14 @@ export async function cancelLimits(
     tx,
     asked.map((x, i) => ({ confirmed: x.seq, rows: touched[i] as ReadonlyMap<string, string> })),
   );
-  const beside = besideOf(tx, placeOf(tx));
+  const beside = besideOf(tx);
   for (const [i, d] of asked.entries()) {
-    const rows = [...(touched[i] as ReadonlyMap<string, string>).keys()];
     const gone = executed.filter((x) => x.at > d.seq);
     const sooner = pending.filter((x) => x.id !== d.id && Date.parse(x.due) < Date.parse(d.due));
     // The first that is in the way: one carried out, else one due before this one.
     const first = await beside(
-      rows,
+      d.slot,
+      touched[i] as ReadonlyMap<string, string>,
       [...gone.map((x) => ({ ...x, due: undefined })), ...sooner],
       on,
     );

@@ -14,7 +14,7 @@
 // conflict criterion, which neither the write path nor this replay reads yet. A row a deletion
 // carried out (`deletion.executed`) touched is refused (`executed_deletion_on_row`): this replay
 // does not read its erased stretch. Only a cancellation asks for such a row (`beside`), and is given
-// it where no block its replay reads is missing (./beside-executed.ts).
+// it where no block its replay reads is missing (../pending/beside-executed.ts).
 
 import {
   type CompiledSchema,
@@ -34,16 +34,18 @@ import { contributionKey, type ItemUnits, type SwitchSuperseded } from "../judge
 import type { ReplayOthers } from "../judge/replay-deletion.ts";
 import { type GivenBlock, givenByRecords, type LatestGiven, overlay } from "../judge/restate.ts";
 import { takenAway } from "../judge/taken.ts";
-import type { ReadTx } from "../store/ports.ts";
-import { READABLE_CONTENT, rawContentOf } from "../store/readable-content.ts";
-import { givesItemsAgain } from "../store/restating.ts";
 import {
   type Clearing,
   clearingBoth,
   clearingOf,
   firstInTheWay,
+  type InTheWay,
+  settledAgain,
   takenBeside,
-} from "./beside-executed.ts";
+} from "../pending/beside-executed.ts";
+import type { ReadTx } from "../store/ports.ts";
+import { READABLE_CONTENT, rawContentOf } from "../store/readable-content.ts";
+import { givesItemsAgain } from "../store/restating.ts";
 import { readCitations } from "./citations.ts";
 import { actorsOf, proposalPolicies } from "./reads.ts";
 import {
@@ -236,7 +238,12 @@ function candidateKeys(e: StoredEvent): string[] {
 /** Why a row with earlier deletions is not read in this version. */
 export type PriorRefusal =
   | { readonly kind: "ops_after_deletion"; readonly op: number }
-  | { readonly kind: "executed_deletion_on_row"; readonly deletion: string };
+  | {
+      readonly kind: "executed_deletion_on_row";
+      readonly deletion: string;
+      /** For a cancellation: what keeps it from being read beside that deletion. */
+      readonly why?: InTheWay;
+    };
 
 /** The records that give a row's items again. */
 type RowGiving = DeletionRecord | CancellationRecord | ResettlementRecord;
@@ -299,10 +306,10 @@ function clearedOn(
   events: readonly StoredEvent[],
   prior: PriorLog,
   executed: readonly StoredEvent[],
-): Clearing | { readonly refusedFor: string } {
+): Clearing | { readonly refusedFor: string; readonly why: InTheWay } {
   const idOf = (e: StoredEvent | undefined) =>
     (e?.blocks["target"] as { deletion?: string } | undefined)?.deletion ?? "";
-  const rowSeqs = new Set(events.map((e) => e.header.seq as number));
+  const rowId = "row" in ctx.target ? ctx.target.row : ctx.target.entity;
   const confirmed = new Map(
     prior.events.filter((e) => e.header.type === "deletion.confirmed").map((e) => [idOf(e), e]),
   );
@@ -314,13 +321,13 @@ function clearedOn(
   const past = {
     switches: (ctx.crossings ?? []).map((x) => x.event),
     resettled: prior.events.some(
-      (e) =>
-        e.header.type === "values.resettled" &&
-        restatementBlocks(ctx, e.blocks).some((x) => rowSeqs.has(x.restatement.item.event)),
+      (e) => e.header.type === "values.resettled" && settledAgain(e.blocks, rowId),
     ),
   };
   const first = firstInTheWay(events, past, inOrder);
-  return first === undefined ? inOrder.reduce(clearingBoth) : { refusedFor: idOf(executed[first]) };
+  return first === undefined
+    ? inOrder.reduce(clearingBoth)
+    : { refusedFor: idOf(executed[first.at]), why: first.why };
 }
 
 /**
@@ -356,9 +363,12 @@ export function rowInputs(
       return {
         kind: "executed_deletion_on_row",
         deletion: cleared?.refusedFor ?? t?.deletion ?? "",
+        ...(cleared === undefined ? {} : { why: cleared.why }),
       };
     }
-    erased = takenBeside(events, cleared);
+    erased = new Set(
+      [...takenBeside(events, cleared).values()].map((x) => contributionKey(x.event, x.target)),
+    );
   }
   const crossings = (ctx.crossings ?? []).map((known) => {
     const x = {

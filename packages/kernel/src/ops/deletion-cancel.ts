@@ -58,6 +58,7 @@ import { onlyCancelledGave } from "../judge/restate.ts";
 import type { NewEvent } from "../log/build.ts";
 import { type CallEffect, noteEffect, restoresAt } from "../log/effect.ts";
 import { appendOperation, continueOperation, readEvents, readTail } from "../log/log.ts";
+import type { InTheWay } from "../pending/beside-executed.ts";
 import { othersFirstUntil } from "../pending/cancellable-until.ts";
 import { type PendingDeletionRef, stillPending } from "../read/deletion-order.ts";
 import { privacyDeletionSeen } from "../read/sources.ts";
@@ -219,6 +220,13 @@ const refuse = (kind: string, message: string, detail: Record<string, unknown> =
     ...detail,
   });
 
+/** What keeps a row from being read beside a deletion carried out on it, as the refusal says it. */
+const BESIDE: Readonly<Record<InTheWay, string>> = {
+  cleared: ", clearing what this cancellation has to read,",
+  switched: ", its table changed by a schema switch since the row was written,",
+  resettled: ", its values settled again before,",
+};
+
 /**
  * What the caller is told of a cancellation that did not go through, whatever stopped it: the
  * deletion is still pending and is carried out at `expires_at`. `others`, where cancelling one of
@@ -261,7 +269,7 @@ async function withUncancelled(store: TenantStore, e: unknown, d: DeletionRow): 
       const rows = await rowsTouched(tx, [await deletionMetadata(tx, d.confirmed)]);
       const { until, others } = await othersFirstUntil(tx, {
         slot: d.slot,
-        rows: rows.keys(),
+        rows,
         dueAt: d.dueAt as Instant,
         except: d.id,
       });
@@ -764,15 +772,15 @@ async function rowCancellation(
   const withIt = rowInputs(ctx, events, prior, undefined, true);
   const without = rowInputs(ctx, events, prior, d.id, true);
   for (const x of [withIt, without]) {
-    if ("kind" in x) {
-      throw refuse(
-        x.kind,
-        x.kind === "ops_after_deletion"
-          ? "on a row written or decided on after a deletion"
-          : "on a row where a deletion carried out cleared what cancelling this one reads",
-        { row: id, ...x },
-      );
-    }
+    if (!("kind" in x)) continue;
+    if (x.kind === "ops_after_deletion")
+      throw refuse(x.kind, "on a row written or decided on after a deletion", { row: id, ...x });
+    const { kind, deletion, why } = x;
+    throw refuse(kind, `on a row a deletion carried out touched${BESIDE[why ?? "cleared"]}`, {
+      row: id,
+      kind,
+      deletion,
+    });
   }
   if ("kind" in withIt || "kind" in without || without.cancelling === undefined) return undefined;
   const cancelling = without.cancelling;

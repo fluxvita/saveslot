@@ -70,6 +70,7 @@ import type {
   WriteRecord,
 } from "../judge/index.ts";
 import { uniqueRefs } from "../judge/index.ts";
+import type { StoredEvent } from "../log/row-events.ts";
 import { type RestorePoint, restoreAt, seenOfVer } from "../store/restore-point.ts";
 import { type Interval, WHOLE } from "../time/index.ts";
 import { WriteError } from "./errors.ts";
@@ -100,17 +101,7 @@ export interface RowContext {
   readonly deleting?: ReadonlySet<string>;
 }
 
-/** A stored event, parsed: its header fields this mapping reads, and its blocks by path. */
-export interface StoredEvent {
-  readonly header: {
-    readonly type: string;
-    readonly seq: Seq;
-    readonly op?: OpNumber;
-    /** Read only for an event that gives a row's items again (`givenIn`). */
-    readonly v?: number;
-  };
-  readonly blocks: Readonly<Blocks>;
-}
+export type { StoredEvent } from "../log/row-events.ts";
 
 // --- values ------------------------------------------------------------------------------------
 

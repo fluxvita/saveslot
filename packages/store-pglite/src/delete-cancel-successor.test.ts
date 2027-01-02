@@ -558,13 +558,13 @@ const without = (state: Any, absent: readonly string[]) => {
 };
 
 describe("a restore puts back what a backup lacks in an order live could have had (03-deletion «Cancelling a deletion and the grace period»; 07-scope-v1 «Execution and restore in this version»)", () => {
-  // Each history: refused in the registry's order (`registry`), restored in another, the restored
+  // Each history: refused in the registry's order (`registry`; undefined: not), restored in another, the restored
   // tenant reading as the live one.
   const cases: {
     name: string;
     two: boolean;
     steps: readonly Step[];
-    registry: string;
+    registry: string | undefined;
     absent: readonly string[];
   }[] = [
     {
@@ -597,7 +597,7 @@ describe("a restore puts back what a backup lacks in an order live could have ha
     },
     {
       // Tombstones after every confirmation and withdrawal.
-      name: 'D1 deletes "nine early", D2 "nine wide"; backup; D2 cancelled, D1 carried out: the withdrawal before the tombstone',
+      name: 'D1 deletes "nine early", D2 "nine wide"; backup; D2 cancelled, D1 carried out: the withdrawal, in either order',
       two: false,
       steps: [
         confirmOf("nine early", "D1"),
@@ -606,7 +606,8 @@ describe("a restore puts back what a backup lacks in an order live could have ha
         cancelOf("D2"),
         carryOutOf("D1"),
       ],
-      registry: "executed_deletion_on_row",
+      // The tombstone first too: it clears nothing the withdrawal reads.
+      registry: undefined,
       absent: [],
     },
     {
@@ -628,10 +629,12 @@ describe("a restore puts back what a backup lacks in an order live could have ha
       async () => {
         const { backup, now } = await play(c.two, c.steps);
         const both = await h.restoreBoth(backup);
-        expect(restoreError(both.registry.error)).toMatchObject({
-          code: "deletion_again_not_implemented",
-          kind: c.registry,
-        });
+        if (c.registry === undefined) expect(restoreError(both.registry.error)).toBeUndefined();
+        else
+          expect(restoreError(both.registry.error)).toMatchObject({
+            code: "deletion_again_not_implemented",
+            kind: c.registry,
+          });
         expect(restoreError(both.now.error)).toBeUndefined();
         const put = h.put?.store as never;
         expect(without(await h.state(put), c.absent)).toEqual(without(now, c.absent));
@@ -1495,8 +1498,18 @@ it.each([false, true])(
   "until when cancelling another first can be tried: the deletion of another row that one touches counts, due first (03-deletion «Cancelling a deletion and the grace period»); carried out: %s",
   async (out) => {
     await h.history(false);
-    await h.history(false, false, " #2");
-    const z = await h.deleteAll(["nine early #2"], "Z");
+    // Another entity, where an undo that stays gave back what Z deletes: Z limits X.
+    const first = await h.write(
+      { intent: "insert", valid_from: "2026-11-05", set: { note: "3" } },
+      ["three #2"],
+    );
+    const { entity } = first.ops[0].target;
+    const second = await h.write(
+      { intent: "update", entity, valid_from: "2026-11-05", set: { note: "5" } },
+      ["five #2"],
+    );
+    await h.write({ entity, revert: { undo: second.seq } }, ["not five #2"]);
+    const z = await h.deleteAll(["three #2"], "Z");
     const d = await h.deleteAll(["nine wide"], "d");
     const x = await h.deleteAll(["five", "five #2"], "X");
     const [due] = await h.rows("SELECT due_at FROM deletions WHERE id = $1", [z.id]);

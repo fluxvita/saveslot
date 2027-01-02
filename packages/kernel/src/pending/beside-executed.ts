@@ -11,12 +11,18 @@
 //
 // Told from the positions the deletion lists and from metadata alone, which no deletion clears, so
 // that the answer is the same before the deletion is carried out and after: the limit told of a
-// deletion (pending/cancellable-until.ts) and the refusal of its cancellation (./deletion-row.ts)
+// deletion (./cancellable-until.ts) and the refusal of its cancellation (../write/deletion-row.ts)
 // are this one.
 
-import type { Seq } from "@fluxvita/saveslot-contract-core";
-import { contributionKey, type Target } from "../judge/model.ts";
-import type { StoredEvent } from "./record.ts";
+import type { FieldId, Seq } from "@fluxvita/saveslot-contract-core";
+import type { StoredEvent } from "../log/row-events.ts";
+
+/** A contribution: its event, and the field it gives or the row's existence. */
+export interface Given {
+  readonly event: Seq;
+  readonly target: FieldId | "existence";
+}
+const keyOf = (event: number, target: string): string => `${event} ${target}`;
 
 /** What a deletion deletes and the blocks it clears, as its event says. */
 export interface Clearing {
@@ -56,8 +62,13 @@ const writesBack = (e: StoredEvent) =>
  * out: of a write that is no write-back, every value source is source data, so its content is
  * listed where one of them is deleted, and only there.
  */
-export function takenBeside(events: readonly StoredEvent[], by: Clearing): Set<string> {
-  const out = new Set<string>();
+export function takenBeside(
+  events: readonly StoredEvent[],
+  by: Clearing,
+): ReadonlyMap<string, Given> {
+  const out = new Map<string, Given>();
+  const add = (event: Seq, target: string) =>
+    out.set(keyOf(event, target), { event, target: target as Given["target"] });
   const listed = new Map<number, string[]>();
   for (const b of by.blocks) {
     const at = b.indexOf(" ");
@@ -72,22 +83,27 @@ export function takenBeside(events: readonly StoredEvent[], by: Clearing): Set<s
       for (const path of paths) {
         const t =
           CONTENT.exec(path)?.[2] ?? (/^existence\/\d+$/.test(path) ? "existence" : undefined);
-        if (t !== undefined) out.add(contributionKey(e.header.seq as Seq, t as Target));
+        if (t !== undefined) add(e.header.seq, t);
       }
       continue;
     }
     if (writesBack(e)) continue;
     for (const path of listed.get(e.header.seq) ?? []) {
       const m = CONTENT.exec(path);
-      if (m !== null && m[1] !== "span")
-        out.add(contributionKey(e.header.seq as Seq, m[2] as Target));
+      if (m !== null && m[1] !== "span") add(e.header.seq, m[2] as string);
     }
   }
   return out;
 }
 
 /** The kind of block that is missing, see the file's head. */
-export type Unread = "content" | "candidate" | "interval";
+type Unread = "content" | "candidate" | "interval";
+
+/**
+ * Why a row is not read beside a deletion carried out: a block is missing (`cleared`), or its table
+ * was switched since it was written, or `values.resettled` gave its items again.
+ */
+export type InTheWay = "cleared" | "switched" | "resettled";
 
 /**
  * The first kind of block a cancellation on the row of `events` (`rowEvents`) cannot do without
@@ -111,7 +127,7 @@ export function unreadBeside(events: readonly StoredEvent[], by: Clearing): Unre
     const path = b.slice(space + 1);
     const content = e.header.type === "write.base" ? CONTENT.exec(path) : null;
     if (content !== null) {
-      if (taken.has(contributionKey(e.header.seq as Seq, content[2] as Target))) continue;
+      if (taken.has(keyOf(e.header.seq, content[2] as string))) continue;
       if (content[1] !== "span") found.add("content");
       else if (chosen) found.add("interval");
       continue;
@@ -122,6 +138,13 @@ export function unreadBeside(events: readonly StoredEvent[], by: Clearing): Unre
   }
   return (["content", "candidate", "interval"] as const).find((k) => found.has(k));
 }
+
+/** Whether the `values.resettled` with these blocks gave the items of row or entity `id` again. */
+export const settledAgain = (blocks: Readonly<Record<string, unknown>>, id: string): boolean =>
+  Object.entries(blocks).some(([path, b]) => {
+    const x = b as { row?: string; entity?: string };
+    return /^rows\/\d+$/.test(path) && (x.row ?? x.entity) === id;
+  });
 
 /** What is known of a row besides its events. */
 export interface RowPast {
@@ -142,14 +165,15 @@ export function firstInTheWay(
   events: readonly StoredEvent[],
   past: RowPast,
   inOrder: readonly Clearing[],
-): number | undefined {
+): { readonly at: number; readonly why: InTheWay } | undefined {
   if (inOrder.length === 0) return undefined;
   const written = Math.min(...events.map((e) => e.header.seq as number));
-  if (past.resettled || past.switches.some((x) => x > written)) return 0;
+  if (past.switches.some((x) => x > written)) return { at: 0, why: "switched" };
+  if (past.resettled) return { at: 0, why: "resettled" };
   let all: Clearing | undefined;
   for (const [i, x] of inOrder.entries()) {
     all = all === undefined ? x : clearingBoth(all, x);
-    if (unreadBeside(events, all) !== undefined) return i;
+    if (unreadBeside(events, all) !== undefined) return { at: i, why: "cleared" };
   }
   return undefined;
 }
@@ -158,7 +182,7 @@ export function firstInTheWay(
 function candidateUnread(
   events: readonly StoredEvent[],
   by: Clearing,
-  taken: ReadonlySet<string>,
+  taken: ReadonlyMap<string, Given>,
   e: StoredEvent,
   k: string,
 ): boolean {
@@ -201,8 +225,5 @@ function candidateUnread(
       return t !== undefined && unit.includes(t) ? [t] : [];
     }),
   );
-  return (
-    targets.size === 0 ||
-    [...targets].some((t) => !taken.has(contributionKey(write as Seq, t as Target)))
-  );
+  return targets.size === 0 || [...targets].some((t) => !taken.has(keyOf(write as number, t)));
 }

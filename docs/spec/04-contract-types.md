@@ -1363,12 +1363,12 @@ interface SchemaChangeDetail extends ItemBase {
 
 /** What limits cancelling a deletion besides its own grace period, as things stand when it is given (data-model 03-deletion "Cancelling a deletion and the grace period"). Empty for one not pending, or past its own grace period and not carried out yet. */
 interface CancelLimit {
-  /** Given only when sooner than its own expiry: another deletion of one of its rows (cancellable_until_by) is carried out then, and this one can no longer be cancelled after it. */
+  /** Given only when sooner than its own expiry: another deletion of one of its rows (cancellable_until_by) is carried out then and clears what cancelling this one reads, so this one can no longer be cancelled after it. */
   cancellable_until?: Instant;
   cancellable_until_by?: ItemId;
   /** It can no longer be cancelled though still pending: decisions is empty and cancellable_until is not given. Later versions may add reasons; a client reads one it does not know as "it can no longer be cancelled". */
   uncancellable?:
-    | { reason: "row_erased"; deletion: ItemId }   // this deletion was carried out on one of its rows
+    | { reason: "row_erased"; deletion: ItemId }   // this deletion was carried out on one of its rows and cleared what cancelling this one reads
     | { reason: "row_written"; op: Seq };          // the first operation that wrote to one of its rows, or to an item on it, after its confirmation
 }
 

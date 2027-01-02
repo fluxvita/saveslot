@@ -307,6 +307,31 @@ describe("cancelled as if it had been first", () => {
     expect(after.told[0]?.["B"]).toEqual({ state: "open" });
   });
 
+  // Writes over one another, one of them in conflict, and a revoke: every two of them, but for
+  // those where A cleared what the candidate was in conflict with (delete-cancel.test.ts).
+  const words = ["five", "four", "three", "none"];
+  const pairs = words.flatMap((a) =>
+    a === "four" ? [] : words.filter((b) => b !== a).map((b) => [a, b] as const),
+  );
+  it.each(pairs)("%s deleted by A, %s by B", async (a, b) => {
+    const seen = "five";
+    const c: Case = {
+      steps: [
+        { w: "five", from: "2026-10-01" },
+        { w: "four", from: "2026-11-10", to: "2026-11-20", seen },
+        { w: "three", from: "2026-09-01", to: "2026-12-01", seen },
+        { w: "none", intent: "revoke", from: "2026-11-01", to: "2026-11-07", seen },
+      ],
+      deletions: of([a], [b]),
+    };
+    const first = await h.play(c, ["c B", "x A"]);
+    const after = await h.play(c, ["x A", "c B"]);
+    clears(after.cleared["A"], a === "none" ? span(a) : content(a));
+    expect([first.refused, after.refused]).toEqual([{}, {}]);
+    expect(after.state).toEqual(first.state);
+    expect([first.left, after.left]).toEqual([[], []]);
+  });
+
   it("a candidate on two pieces of evidence, one deleted by each", async () => {
     const c: Case = {
       steps: [C, D, { w: "x", ev: ["a", "b"], from: "2026-11-01", to: "2026-12-01", seen: "c" }],

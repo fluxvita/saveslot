@@ -2,7 +2,7 @@
 // carrying out and cancelling: what the row and its items are then, to compare one order with another
 // (03-deletion «Cancelling a deletion and the grace period»). Fictional content.
 
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -101,6 +101,8 @@ export async function besideExecuted() {
   const scratch: ReusableStore = await openReusable("beside-scratch-");
   const rows = async (q: string, p: unknown[] = []): Promise<Any[]> =>
     (await live.store.read((tx: ReadTx) => tx.query(q, p as never))).rows as Any[];
+  const dir = mkdtempSync(join(tmpdir(), "beside-"));
+  let plays = 0;
   let tick = 0;
   const now = () =>
     new Date(Date.parse("2026-11-10T08:00:00.000Z") + ++tick * 60_000).toISOString();
@@ -131,7 +133,7 @@ export async function besideExecuted() {
   async function play(c: Case, ends: readonly End[]): Promise<Ended> {
     await live.reset();
     tick = 0;
-    const anchor = openFileAnchorStore(join(mkdtempSync(join(tmpdir(), "beside-")), "a.json"));
+    const anchor = openFileAnchorStore(join(dir, `a-${++plays}.json`));
     await createTenant(live.store, ctx());
     const document = { slot: "home", base_version: null, timezone: "UTC", tables: TABLES };
     await schemaDraft(live.store, ctx(), { document } as never);
@@ -364,6 +366,7 @@ export async function besideExecuted() {
     close: async () => {
       await live.close();
       await scratch.close();
+      rmSync(dir, { recursive: true, force: true });
     },
   };
 }
