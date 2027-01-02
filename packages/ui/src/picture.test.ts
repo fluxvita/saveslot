@@ -108,6 +108,25 @@ describe("against last year", () => {
     // Once the month is over it counts.
     expect(against(rows, {}, "2027-01-02T00:00:00Z")?.to).toBe("12-01");
   });
+  it("by day it leaves out today, which is not over, by the time zone of the data", () => {
+    const rows: [string, number][] = [2026, 2027].flatMap((y) =>
+      Array.from({ length: 9 }, (_, i): [string, number] => [`${y}-01-0${i + 1}`, 10]),
+    );
+    const to = (at: string, timezone = "UTC") =>
+      pictureContent(
+        [chart()],
+        { queries: { q: dated(...rows) }, timezone, at } as unknown as ShownEvaluation,
+        "en",
+      ).charts[0]?.lastYear;
+    // The last bar is today's.
+    expect(to("2027-01-09T12:00:00Z")).toMatchObject({ to: "01-08", percent: 0 });
+    expect(to("2027-01-09T12:00:00Z")?.before.at(-1)?.[1]).toBe(80);
+    // It is yesterday's.
+    expect(to("2027-01-10T00:00:00Z")).toMatchObject({ to: "01-09", percent: 0 });
+    // The same instant is another day elsewhere.
+    expect(to("2027-01-10T00:00:00Z", "America/New_York")?.to).toBe("01-08");
+    expect(to("2027-01-09T20:00:00Z", "Asia/Shanghai")?.to).toBe("01-09");
+  });
   it("by day it goes up to the same day, and 29 February is a day of its own", () => {
     const got = against(
       [
@@ -120,7 +139,7 @@ describe("against last year", () => {
         ["2028-03-01", 6],
       ],
       {},
-      "2028-03-01T12:00:00Z",
+      "2028-03-02T12:00:00Z",
     );
     expect(got).toMatchObject({ from: "01-01", to: "03-01", monthly: false, percent: 20 });
     expect(got?.before.at(-1)?.[1]).toBe(15);

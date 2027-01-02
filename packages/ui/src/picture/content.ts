@@ -132,12 +132,9 @@ export function againstLastYear(
   const length = barLength(days);
   if (length === undefined) return;
   const monthly = length === "month";
-  // A month that is not over is less than the whole one of the year before.
-  if (
-    monthly &&
-    days.at(-1)?.year === Number(today.slice(0, 4)) &&
-    days.at(-1)?.day.slice(0, 2) === today.slice(5, 7)
-  )
+  // A day or a month that is not over is less than the whole one of the year before.
+  const end = days.at(-1);
+  if (end !== undefined && `${end.year}-${end.day}`.startsWith(monthly ? today.slice(0, 7) : today))
     days.pop();
   const last = days.at(-1);
   if (last === undefined) return;
