@@ -714,7 +714,8 @@ export async function resolveInTx(tx: Tx, input: WriteInput): Promise<ResolveRec
     writable(input.visibility, slot.slot, item.table);
   // What the caller can see, for what a receipt lists (`premise_affected.rows`) and for refs: the
   // tables in range, as the write path takes them (04-contract «Names are resolved only within the visible range»).
-  const inRange = tableInRange(await visibleSlotRows(tx, input.visibility));
+  const visibleSlots = await visibleSlotRows(tx, input.visibility);
+  const inRange = tableInRange(visibleSlots);
   if (hit !== undefined) {
     // A decision taken on this item by this caller: out of range now when a user session narrowed
     // the caller's range since (04-contract §12, `resolve` step 1): refused as an item that does
@@ -1015,7 +1016,7 @@ export async function resolveInTx(tx: Tx, input: WriteInput): Promise<ResolveRec
     items: j === undefined ? [] : givenItems(j.record),
     known: (id) =>
       id === item.row ? { table: table.id as TableId, state: work.state } : undefined,
-    visible: inRange,
+    inRange: visibleSlots,
     stored: new Map(),
     at: { upTo: (op - 1) as OpNumber },
   });

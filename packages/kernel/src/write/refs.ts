@@ -12,31 +12,19 @@
 // row or entity of the table the field names (`ref_wrong_table`, only for a visible target), and be
 // there now: an event or timeless row not revoked, a state table's entity with a value over some
 // stretch of business time (`ref_not_found` otherwise). "Now" is before this op: the ops before it
-// in the request count. A target in a confirmed deletion is not checked in this version: deletion
-// comes later.
+// in the request count. A row confirmed deletions took away whole is not there; one the writes left
+// still give is, its first write deleted or not (./named-row.ts).
 
 import type {
   CompiledBaseTable,
   CompiledTable,
-  EntityId,
   FieldId,
-  RowId,
   TableId,
 } from "@fluxvita/saveslot-contract-core";
-import {
-  type Limit,
-  type OpRecord,
-  type RecordedItem,
-  type RowState,
-  stateFromRecord,
-} from "../judge/index.ts";
+import type { Limit, OpRecord, RecordedItem, RowState } from "../judge/index.ts";
 import { qualifiedTable, type WriteValidationDetail } from "../request/index.ts";
 import type { Tx } from "../store/ports.ts";
-import { restoreHistory } from "../store/restore-point.ts";
-import { tableShape } from "./plan.ts";
-import { rowEvents, rowTable } from "./reads.ts";
-import { readRowRecords } from "./row-as-given.ts";
-import { recordsInShape } from "./switched.ts";
+import { namedRow, namedState } from "./named-row.ts";
 
 /** A row or entity this request has worked on so far: its table and state. */
 export interface KnownRow {
@@ -56,8 +44,8 @@ export interface RefCheck {
   readonly items: readonly RecordedItem[];
   /** The rows and entities the request has worked on, before this op. */
   readonly known: (id: string) => KnownRow | undefined;
-  /** Whether the caller can see a table. */
-  readonly visible: (table: TableId) => boolean;
+  /** The visible slots, by which the caller can see a table or not (`tableInRange`). */
+  readonly inRange: readonly { readonly tables: readonly CompiledTable[] }[];
   /** What this request has read from the store of the targets it has not worked on: read once. */
   readonly stored: StoredTargets;
   /** Before this op. */
@@ -127,7 +115,7 @@ async function targetProblem(
   const table = known?.table ?? stored?.table;
   // Not visible is answered as not there (04-contract «Nonexistent and invisible report the same error»): a target in a
   // table out of range, as one that does not exist.
-  if (table === undefined || !c.visible(table)) return "ref_not_found";
+  if (table === undefined || !tableInRange(c.inRange)(table)) return "ref_not_found";
   if (table !== named) return "ref_wrong_table";
   const state = known?.state ?? stored?.state;
   if (state === undefined) return "ref_not_found";
@@ -149,26 +137,14 @@ function storedTarget(tx: Tx, c: RefCheck, id: string): Promise<StoredTarget> {
 }
 
 async function readTarget(tx: Tx, c: RefCheck, id: string): Promise<StoredTarget> {
-  const table = (await rowTable(tx, id)) as TableId | undefined;
-  if (table === undefined) return {};
-  const t = c.tableOf(table);
+  const found = await namedRow(
+    tx,
+    id,
+    c.inRange.flatMap((s) => s.tables),
+  );
+  if (found === undefined) return {};
+  const t = c.tableOf(found.table);
   // Another slot's table: its state is not needed (the target is in another table than named).
-  if (t === undefined) return { table };
-  const shape = tableShape(t);
-  const isState = shape.kind === "state";
-  const ctx = {
-    table,
-    target: isState ? { entity: id as EntityId } : { row: id as RowId },
-    shape,
-    granularity: isState && t.time.type === "state" ? t.time.granularity : "date",
-    restores: await restoreHistory(tx),
-  } as const;
-  // As a write judges a row (./row-as-given.ts): on the state pending deletions leave, or as the
-  // log last gave it.
-  const events = await rowEvents(tx, table, id);
-  const { records } = await readRowRecords(tx, ctx, id, events);
-  return {
-    table,
-    state: stateFromRecord(shape, await recordsInShape(tx, table, id, records)),
-  };
+  if (t === undefined) return { table: found.table };
+  return { table: found.table, state: found.state ?? (await namedState(tx, t, id)) };
 }
