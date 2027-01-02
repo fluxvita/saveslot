@@ -311,7 +311,7 @@ From this moment, the deleted content can no longer be read, and the current val
 
 ### The 24-hour grace period
 
-For 24 hours after confirmation, the deletion can be cancelled, unless a row it changes is written to in the meantime: the cancellation is then refused, and the content is erased when the 24 hours end. The receipt of such a write says so, naming the deletion and when it is due. If you have changed your mind, cancel first, then write. In this version, a row written to after a cancelled deletion can no longer be deleted by source, so cancel only when the content is to stay. During the grace period the content is still in storage, only unreadable. This is the only path of regret for a deletion.
+For 24 hours after confirmation, the deletion can be cancelled, unless a row it changes is written to in the meantime: the cancellation is then refused, and the content is erased when the 24 hours end. The receipt of such a write says so, naming the deletion and when it is due. Another deletion of the same row, carried out first, can also end it sooner, where it erases something the cancellation has to read: the preview, the receipt and the deletion's details then say until when. If you have changed your mind, cancel first, then write. In this version, a row written to after a cancelled deletion can no longer be deleted by source, so cancel only when the content is to stay. During the grace period the content is still in storage, only unreadable. This is the only path of regret for a deletion.
 
 During this period:
 
