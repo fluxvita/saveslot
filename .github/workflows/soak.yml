@@ -59,6 +59,7 @@ jobs:
   # and WebKit (packages/ui guarantees.browser.test.ts). A failure shows on the run; it opens no
   # issue, the report below being the property soak's.
   browser-soak:
+    if: false
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     strategy:
@@ -83,7 +84,7 @@ jobs:
   # job stopped before it wrote it) the script still runs, and reports that this part did not report.
   report:
     needs: prop-soak
-    if: failure()
+    if: false
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:

@@ -246,7 +246,9 @@ export function firstInTheWay(
   let all: Clearing | undefined;
   for (const [i, x] of inOrder.entries()) {
     all = all === undefined ? x : clearingBoth(all, x);
-    if (unreadBeside(events, all) !== undefined) return { at: i, why: "cleared" };
+    const zz = unreadBeside(events, all);
+    if (zz !== undefined) (globalThis as { zzUnread?: string }).zzUnread = zz;
+    if (zz !== undefined) return { at: i, why: "cleared" };
   }
   return undefined;
 }
