@@ -33,7 +33,7 @@ import {
 } from "@fluxvita/saveslot-contract-core";
 import { physical, selectOf } from "../store/layout.ts";
 import type { ReadTx } from "../store/ports.ts";
-import { canonical, interval, meet, minus, WHOLE } from "../time/index.ts";
+import { canonical, type IntervalSet, interval, meet, minus, WHOLE } from "../time/index.ts";
 import { movedOutside } from "./deletion.ts";
 import { pendingByRow } from "./deletion-version.ts";
 import { definitionsSettling, gainedOf, type Listings, listingsBefore } from "./loosened.ts";
@@ -221,17 +221,19 @@ export async function withValues<T extends { readonly openCells: readonly OpenCe
   const instant = t.time.type === "state" && t.time.granularity === "instant";
   const selects = t.fields.flatMap((f) => selectOf(f).map((s, i) => `${s} AS "v_${f.id}_${i}"`));
   const r = await tx.query<Record<string, unknown>>(
-    `SELECT ${["field_id", `${t.time.type === "state" ? asText("valid_from", instant) : "NULL"} AS valid_from`, ...selects].join(", ")}
+    `SELECT ${["field_id", `${t.time.type === "state" ? asText("valid_from", instant) : "NULL"} AS valid_from`, "rec_from", ...selects].join(", ")}
      FROM ${physical(t).versions} WHERE row_id = $1 AND rec_to IS NULL`,
     [rowId],
   );
-  // A row has at most one open cell of a field at one start.
-  const at = (field: unknown, from: unknown) => JSON.stringify([field, from ?? null]);
-  const stored = new Map(r.rows.map((c) => [at(c["field_id"], c["valid_from"]), c]));
+  // By all that names a cell, the version table's key: an empty cell and the constant a switch filled
+  // over it are open at one start, and the database gives them in any order.
+  const at = (field: unknown, from: unknown, rec: unknown) =>
+    JSON.stringify([field, from ?? null, Number(rec)]);
+  const stored = new Map(r.rows.map((c) => [at(c["field_id"], c["valid_from"], c["rec_from"]), c]));
   const openValues = new Map<string, FieldValue>();
   for (const c of read.openCells) {
     const f = t.fields.find((x) => x.id === c.field);
-    const own = stored.get(at(c.field, c.valid_from));
+    const own = stored.get(at(c.field, c.valid_from, c.rec_from));
     openValues.set(
       cellKey(c),
       f === undefined || own === undefined
@@ -270,8 +272,14 @@ export function planResettled(seq: Seq, rows: readonly ResettledRow[]): Change[]
       new Set(),
       row.fields,
     );
-    const kept = changes.map((c) => (c.kind === "cells" ? withoutBlanks(c, row.fields) : c));
-    holdUnlisted(seq, n, row, settled, kept);
+    const gained = gainedOf(row.before, row.table, row.items, settled, row.openCells);
+    const shows = [...row.table.fields.map((f) => f.id), "existence"].some(
+      (f) => gained(f).length > 0,
+    );
+    const kept = changes.map((c) =>
+      c.kind === "cells" ? withoutBlanks(c, row.fields, shows ? [] : row.openCells) : c,
+    );
+    holdUnlisted(seq, n, row, settled, kept, shows ? gained : undefined);
     return [
       ...row.given.map(
         ({ path, item }): Change => ({
@@ -300,11 +308,12 @@ function holdUnlisted(
   row: ResettledRow,
   settled: Settled,
   changes: readonly Change[],
+  /** What the change of definition alone gives a field, where it gives the row anything. */
+  gained: ((field: string) => IntervalSet) | undefined,
 ): void {
   const stop = (field: string) =>
     inconsistent(seq, `rows/${n}: ${field} changes and is not in its fields`);
-  const gained = gainedOf(row.before, row.table, row.items, settled, row.openCells);
-  if ([...row.table.fields.map((f) => f.id), "existence"].some((f) => gained(f).length > 0)) {
+  if (gained !== undefined) {
     const moved = movedOutside(
       row,
       settled,
@@ -344,10 +353,17 @@ function holdUnlisted(
 }
 
 /**
- * Without the empty cells of fields not listed that no item gives: a field added to the table after
- * the row was written has none, and this event does not speak of it.
+ * Without the empty cells of fields not listed that no item gives, which this event does not speak
+ * of. It opens none: a field added to the table after the row was written has none. And it closes
+ * none of `open`: a constant a switch filled in leaves the empty cell it lies over open as it is
+ * (`planRebuildRow`), and where such a cell starts and ends moves with what is filled beside it, in a
+ * replay with what a later deletion cleared, too.
  */
-function withoutBlanks(c: Extract<Change, { kind: "cells" }>, listed: ReadonlySet<string>): Change {
+function withoutBlanks(
+  c: Extract<Change, { kind: "cells" }>,
+  listed: ReadonlySet<string>,
+  open: readonly OpenCell[],
+): Change {
   const at = (name: string) => c.columns.indexOf(name);
   const [field, src, revoked, noValue] = [
     at("field_id"),
@@ -355,8 +371,14 @@ function withoutBlanks(c: Extract<Change, { kind: "cells" }>, listed: ReadonlySe
     at("revoked"),
     at("no_value"),
   ];
+  const blank = new Set(
+    open
+      .filter((x) => !listed.has(x.field) && x.src === null && !x.no_value && !x.revoked)
+      .map((x) => `${x.field} ${x.valid_from} ${x.rec_from}`),
+  );
   return {
     ...c,
+    close: c.close.filter((x) => !blank.has(`${x.field} ${x.valid_from} ${x.rec_from}`)),
     rows: c.rows.filter(
       (r) =>
         listed.has(r[field] as string) ||
