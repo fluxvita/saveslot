@@ -3,6 +3,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
   changedColumns,
+  changedRanks,
   createGate,
   GATHER_MS,
   MOVE_MS,
@@ -121,4 +122,25 @@ it("every row of both results is in what is given once, in the order after", () 
       expect(from).toEqual(a.map((_, i) => i));
       expect(to).toEqual(b.map((_, i) => i));
     }
+});
+
+it("tints what a chart adds up as other for what is in it, not for what went into it or came out", () => {
+  const was = [
+    ["a", "9"],
+    ["b", "8"],
+    ["c", "7"],
+    ["d", "6"],
+  ] as const;
+  const of = (after: readonly (readonly [string, string])[]) => {
+    const { items, other } = changedRanks(was, after, 2);
+    return [[...items], other];
+  };
+  // A new one pushes `b` into it.
+  expect(of([["n", "10"], ...was])).toEqual([["n"], false]);
+  // The first is gone and `c` comes out of it.
+  expect(of(was.slice(1))).toEqual([[], false]);
+  // One in it changed, came, went.
+  expect(of([...was.slice(0, 3), ["d", "5"]])).toEqual([["d"], true]);
+  expect(of([...was, ["n", "1"]])).toEqual([["n"], true]);
+  expect(of(was.slice(0, 3))).toEqual([[], true]);
 });

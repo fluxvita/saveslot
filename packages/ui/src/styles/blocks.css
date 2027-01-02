@@ -167,6 +167,8 @@
   overflow-wrap: anywhere;
 }
 .ss-few-val {
+  position: relative;
+  isolation: isolate;
   font-size: 18px;
   font-weight: 600;
   color: var(--ssui-ink);
@@ -491,6 +493,9 @@ p.ss-note-foot {
   width: 100%;
   height: 100%;
 }
+.ss-donut-old {
+  pointer-events: none;
+}
 .ss-donut-center {
   position: absolute;
   inset: 0;
@@ -540,6 +545,8 @@ p.ss-note-foot {
   flex: none;
 }
 .ss-donut-val {
+  position: relative;
+  isolation: isolate;
   color: var(--ssui-ink);
   font-weight: 500;
   text-align: right;
@@ -578,6 +585,8 @@ p.ss-note-foot {
   overflow-wrap: break-word;
 }
 .ss-hbar-val {
+  position: relative;
+  isolation: isolate;
   color: var(--ssui-ink);
   font-weight: 600;
   white-space: nowrap;
@@ -1431,6 +1440,8 @@ button.ss-mark-item-tag:hover {
   gap: var(--ssui-cal-gap, 3px);
 }
 .ss-cal-cell {
+  position: relative;
+  isolation: isolate;
   width: var(--ssui-cal-cell-h, 14px);
   height: var(--ssui-cal-cell-h, 14px);
   border-radius: 3px;
@@ -1523,6 +1534,8 @@ button.ss-mark-item-tag:hover {
   border-radius: 2px;
 }
 .ss-funnel-val {
+  position: relative;
+  isolation: isolate;
   color: var(--ssui-ink);
   font-weight: 600;
   font-family: var(--ssui-mono);
@@ -1682,6 +1695,8 @@ button.ss-mark-item-tag:hover {
   flex-direction: column;
 }
 .ss-span-row {
+  position: relative;
+  isolation: isolate;
   display: grid;
   grid-template-columns: minmax(110px, 168px) minmax(0, 1fr);
   align-items: center;
@@ -1821,6 +1836,19 @@ button.ss-mark-item-tag:hover {
   position: relative;
   isolation: isolate;
 }
+/* A day of a calendar has a color of its own: a frame, inside it, as what the weeks scroll in cuts off what
+   is around the days at its edges, and the newest is at one. */
+.ss-cal-cell > .ss-arrival-tint {
+  background: none;
+  box-shadow: inset 0 0 0 2px var(--ssui-arrival);
+  animation-name: ssui-arrival-frame;
+}
+@keyframes ssui-arrival-frame {
+  0%,
+  40% {
+    opacity: 1;
+  }
+}
 /* Cells side by side make one tint; a card has an edge of its own. */
 :is(.ss-tbl td, .ss-item-card, .ss-board-card) > .ss-arrival-tint {
   border-radius: 0;
@@ -1956,6 +1984,8 @@ button.ss-mark-item-tag:hover {
   }
 }
 .ss-bar-bg.is-moving,
+.ss-hbar-fill.is-moving,
+.ss-funnel-fill.is-moving,
 .ss-goal-fill.is-moving {
   transition: width 0.45s cubic-bezier(0.2, 0.7, 0.2, 1);
 }
@@ -1984,6 +2014,8 @@ button.ss-mark-item-tag:hover {
     animation: none;
   }
   .ss-bar-bg.is-moving,
+  .ss-hbar-fill.is-moving,
+  .ss-funnel-fill.is-moving,
   .ss-goal-fill.is-moving {
     transition: none;
   }

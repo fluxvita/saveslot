@@ -72,6 +72,8 @@ type Data = Partial<
   Record<"spent" | "month" | "artifact", string> & Record<"runs" | "saved" | "read", number>
 > & {
   readonly rows?: readonly Row[];
+  readonly days?: Days;
+  readonly spans?: readonly Row[];
 };
 type Row = readonly [string, string, string, string];
 const ROWS: readonly Row[] = [
@@ -785,6 +787,284 @@ it.each([
     // The row did come.
     expect(got.higher).toBeGreaterThan(20);
     expect(got.off).toBeLessThanOrEqual(1);
+    await page.close();
+  },
+  T,
+);
+
+/** A day, and the values of the first line and of the second, which is 50 where it is not given. */
+type Days = readonly (readonly [string, number | null, (number | null)?])[];
+const DAYS: Days = [40, 60, 30, 80, 55, 90].map((v, i) => [`2026-12-${i + 21}`, v] as const);
+/** What a chart has on its canvas for `ms`, frame by frame: where its line ends, and how many marks. */
+const drawn = (page: Page, days: Days, ms: number) =>
+  page.evaluate(
+    async ([data, time]) => {
+      // biome-ignore lint/suspicious/noExplicitAny: the page's globals
+      const g = globalThis as any;
+      const chart = g.__echarts.getInstanceByDom(g.document.querySelector(".ss-chart-box"));
+      const look = () => {
+        // biome-ignore lint/suspicious/noExplicitAny: zrender's elements
+        const all = chart.getZr().storage.getDisplayList(true) as any[];
+        const line = [...(all.find((e) => e.type === "ec-polyline")?.shape.points ?? [])];
+        const color = g
+          .getComputedStyle(g.document.querySelector(".ss-chart-box"))
+          .getPropertyValue("--ssui-arrival")
+          .trim();
+        const marks = all.filter((e) => e.style.stroke === color || e.style.fill === color);
+        return { end: line.slice(-2).map(Math.round).join(), marks: marks.length };
+      };
+      const frames = [look()];
+      g.__arrive({ days: data });
+      const until = g.performance.now() + time;
+      while (g.performance.now() < until) {
+        await new Promise((r) => g.requestAnimationFrame(r));
+        frames.push(look());
+      }
+      return { ends: [...new Set(frames.map((f) => f.end))], marks: frames.map((f) => f.marks) };
+    },
+    [days, ms] as const,
+  );
+const MORE: Days = [
+  ...DAYS.map((d, i) => (i === 2 ? ([d[0], 70] as const) : d)),
+  ["2026-12-27", 45],
+];
+
+it(
+  "a line goes from its old shape to the new one, its two new points are marked, and the marks go",
+  async (ctx) => {
+    if (skip) return ctx.skip();
+    const page = await open({}, "line,bar");
+    await page.locator(".ss-chart-box canvas").nth(1).waitFor();
+    const got = await drawn(page, MORE, 1_200);
+    // In between, not from one to the other.
+    expect(got.ends.length).toBeGreaterThan(4);
+    expect(Math.max(...got.marks)).toBe(2);
+    // The same again draws nothing.
+    await page.waitForTimeout(3_600);
+    const again = await drawn(page, MORE, 700);
+    expect(again.ends).toEqual([got.ends.at(-1)]);
+    expect(Math.max(...again.marks)).toBe(0);
+    await page.close();
+  },
+  T,
+);
+
+it(
+  "of two lines only the points that changed are marked, and none when there are more than 12",
+  async (ctx) => {
+    if (skip) return ctx.skip();
+    const page = await open({}, "two");
+    await page.locator(".ss-chart-box canvas").first().waitFor();
+    const most = async (days: Days) => {
+      const { marks } = await drawn(page, days, 1_200);
+      await page.waitForTimeout(3_600);
+      return Math.max(...marks);
+    };
+    // One line has another value on a day, and the other line has not.
+    expect(await most(DAYS.map((d, i) => (i === 2 ? [d[0], 70] : d)))).toBe(1);
+    // A new day is new on both.
+    expect(await most(MORE)).toBe(2);
+    // Six days of both lines are 12 points; with a seventh day there are 14, on 7 places.
+    const other = (days: Days): Days => days.map(([d, v]) => [d, Number(v) + 1, 51]);
+    expect(await most(other(DAYS))).toBe(12);
+    expect(await most(MORE)).toBe(0);
+    await page.close();
+  },
+  T,
+);
+
+it(
+  "of two rows of one day whose values are written out, only the one that changed is marked",
+  async (ctx) => {
+    if (skip) return ctx.skip();
+    const page = await open({}, "two");
+    const values = page.locator(".ss-few-val");
+    const day = "2026-12-21";
+    await arrive(page, {
+      days: [
+        [day, 5, null],
+        [day, null, 7],
+      ],
+    });
+    await expect.poll(() => values.allInnerTexts()).toEqual(["5", "7"]);
+    await page.waitForTimeout(3_600);
+    await arrive(page, {
+      days: [
+        [day, 5, null],
+        [day, null, 8],
+      ],
+    });
+    await expect.poll(() => values.allInnerTexts()).toEqual(["5", "8"]);
+    expect(await page.locator(".ss-few-val:has(.ss-arrival-tint)").allInnerTexts()).toEqual(["8"]);
+    await page.close();
+  },
+  T,
+);
+
+it(
+  "with reduced motion a chart has its new shape at once, with still marks",
+  async (ctx) => {
+    if (skip) return ctx.skip();
+    const page = await open({ reducedMotion: "reduce" }, "line,bar");
+    await page.locator(".ss-chart-box canvas").nth(1).waitFor();
+    const got = await drawn(page, MORE, 1_000);
+    expect(got.ends).toHaveLength(2);
+    expect(got.marks.at(-1)).toBe(2);
+    await page.close();
+  },
+  T,
+);
+
+it(
+  "a donut, bars across, a funnel and a calendar mark what changed, and nothing else",
+  async (ctx) => {
+    if (skip) return ctx.skip();
+    const page = await open(
+      { viewport: { width: 1000, height: 1400 } },
+      "donut,hbar,funnel,calendar",
+    );
+    await page.locator(".ss-donut-canvas canvas").waitFor();
+    await arrive(page, { days: DAYS.map((d, i) => (i === 2 ? ([d[0], 70] as const) : d)) });
+    const on = (sel: string) => page.locator(`${sel} .ss-arrival-tint`).count();
+    await expect.poll(() => on(".ss-donut-list")).toBe(1);
+    expect([await on(".ss-hbar-list"), await on(".ss-funnel"), await on(".ss-cal-weeks")]).toEqual([
+      1, 1, 1,
+    ]);
+    // The newest day is in the last column: nothing of its frame is out of what the weeks scroll in.
+    await arrive(page, { days: MORE });
+    const frame = page.locator('.ss-cal-cell[title*="27"] .ss-arrival-tint');
+    await frame.waitFor({ state: "attached" });
+    const { shadow, out } = await frame.evaluate((e) => {
+      // biome-ignore lint/suspicious/noExplicitAny: the page's elements
+      const [tint, g] = [e as any, globalThis as any];
+      const [a, b] = [tint, tint.closest(".ss-cal-cols-wrap")].map((x) =>
+        x.getBoundingClientRect(),
+      );
+      return {
+        shadow: g.getComputedStyle(tint).boxShadow as string,
+        out: Math.max(b.left - a.left, a.right - b.right, b.top - a.top, a.bottom - b.bottom),
+      };
+    });
+    expect(shadow).toMatch(/inset/);
+    expect(out).toBeLessThanOrEqual(0);
+    await page.close();
+  },
+  T,
+);
+
+it(
+  "the ring of a donut is whole in every frame, and other is not marked for what is only pushed into it",
+  async (ctx) => {
+    if (skip) return ctx.skip();
+    const page = await open({ viewport: { width: 1000, height: 1400 } }, "donut,hbar");
+    await page.locator(".ss-donut-canvas canvas").waitFor();
+    await page.waitForTimeout(300);
+    const got = await page.evaluate(
+      async (days) => {
+        // biome-ignore lint/suspicious/noExplicitAny: the page's globals
+        const g = globalThis as any;
+        const box = g.document.querySelector(".ss-donut-canvas-inner");
+        /** The longest stretch of the ring's middle, in degrees, with nothing drawn on any canvas. */
+        const gap = () => {
+          const layers = [...box.querySelectorAll("canvas")].map((c) => ({
+            at: c.getContext("2d"),
+            shown: Number(g.getComputedStyle(c).opacity),
+            w: c.width,
+            h: c.height,
+          }));
+          let [longest, run] = [0, 0];
+          for (let a = 0; a < 720; a++) {
+            const drawn = layers.reduce((most, { at, shown, w, h }) => {
+              const r = (Math.min(w, h) / 2) * 0.77;
+              const angle = (a * Math.PI) / 360;
+              const x = Math.round(w / 2 + r * Math.cos(angle));
+              const y = Math.round(h / 2 + r * Math.sin(angle));
+              return Math.max(most, (at.getImageData(x, y, 1, 1).data[3] / 255) * shown);
+            }, 0);
+            run = drawn > 0.9 ? 0 : run + 1;
+            longest = Math.max(longest, run);
+          }
+          return longest / 2;
+        };
+        const still = gap();
+        const gaps: number[] = [];
+        let layers = 0;
+        g.__arrive({ days });
+        const until = g.performance.now() + 1_100;
+        while (g.performance.now() < until) {
+          await new Promise((r) => g.requestAnimationFrame(r));
+          gaps.push(gap());
+          layers = Math.max(layers, box.querySelectorAll("canvas").length);
+        }
+        return {
+          still,
+          most: Math.max(...gaps),
+          layers,
+          left: box.querySelectorAll("canvas").length,
+        };
+      },
+      [...DAYS, ["2026-12-27", 45]] as Days,
+    );
+    // It did fade, and nothing of it is left.
+    expect([got.layers, got.left]).toEqual([2, 1]);
+    // Between two parts there is always a little room.
+    expect(got.still).toBeGreaterThan(0);
+    expect(got.most).toBeLessThanOrEqual(got.still + 2);
+    // The new one is marked; what it pushed out of the first six is as it was.
+    const marked = (sel: string) =>
+      page
+        .locator(`${sel}:has(.ss-arrival-tint)`)
+        .evaluateAll((all) =>
+          all.map((e) => (e as unknown as { textContent: string }).textContent.trim()),
+        );
+    expect([await marked(".ss-donut-val"), await marked(".ss-hbar-val")]).toEqual([["45"], ["45"]]);
+    await page.close();
+  },
+  T,
+);
+
+it(
+  "a bar across that comes up among the largest is not new, and how many there are is said anew",
+  async (ctx) => {
+    if (skip) return ctx.skip();
+    const page = await open({ viewport: { width: 1000, height: 1400 } }, "hbar");
+    const values = () => page.locator(".ss-hbar-val").allInnerTexts();
+    const foot = page.locator(".ss-note-foot");
+    // A seventh, the smallest: it is counted and not drawn, so nothing is marked.
+    await arrive(page, { days: [...DAYS, ["2026-12-27", 20]] });
+    await expect.poll(() => foot.innerText()).toMatch(/6.*7/);
+    expect(await values()).toEqual(["90", "80", "60", "55", "40", "30"]);
+    expect(await page.locator(".ss-hbar-list .ss-arrival-tint").count()).toBe(0);
+    // The largest goes and it comes up, while another one changes: that one alone is marked.
+    const next = DAYS.filter(([, v]) => v !== 90).map(([d, v]) => [d, v === 30 ? 35 : v] as const);
+    await arrive(page, { days: [...next, ["2026-12-27", 20]] });
+    await expect.poll(values).toEqual(["80", "60", "55", "40", "35", "20"]);
+    expect(await page.locator(".ss-hbar-val:has(.ss-arrival-tint)").allInnerTexts()).toEqual([
+      "35",
+    ]);
+    expect(await foot.count()).toBe(0);
+    await page.close();
+  },
+  T,
+);
+
+it(
+  "a row of spans is marked when a stretch of it changed, and the others are not",
+  async (ctx) => {
+    if (skip) return ctx.skip();
+    const page = await open({}, "stats,spans");
+    const spans = (to: string): readonly Row[] => [
+      ["Kitchen", "Plan", "2026-11-01", "2026-11-20"],
+      ["Kitchen", "Build", "2026-11-21", to],
+      ["Garden", "Plan", "2026-12-01", "2026-12-15"],
+    ];
+    await arrive(page, { spans: spans("2026-12-20") });
+    await page.waitForTimeout(500);
+    expect(await marks(page)).toBe(0);
+    await arrive(page, { spans: spans("2026-12-24") });
+    const marked = page.locator(".ss-span-row:has(.ss-arrival-tint)");
+    await expect.poll(() => marked.count()).toBe(1);
+    expect(await marked.textContent()).toContain("Kitchen");
     await page.close();
   },
   T,

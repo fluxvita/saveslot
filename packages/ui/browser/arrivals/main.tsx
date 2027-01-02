@@ -3,6 +3,7 @@
 
 import { useState } from "react";
 import { createRoot } from "react-dom/client";
+import { echarts } from "../../src/blocks/echarts-setup.ts";
 import { ArtifactView } from "../../src/index.ts";
 import "../../src/styles.css";
 
@@ -18,18 +19,35 @@ const ROWS: readonly Row[] = [
   ["2026-12-25", t("Dinner", "晚饭"), t("Old town", "老城"), "320.00"],
   ["2026-12-24", t("Train", "火车票"), t("Station", "车站"), "553.00"],
 ];
+const DAYS = [40, 60, 30, 80, 55, 90].map((v, i) => [`2026-12-${i + 21}`, v] as const);
+const SPANS: readonly Row[] = [
+  [t("Kitchen", "厨房"), t("Plan", "计划"), "2026-11-01", "2026-11-20"],
+  [t("Kitchen", "厨房"), t("Build", "施工"), "2026-11-21", "2026-12-20"],
+  [t("Garden", "花园"), t("Plan", "计划"), "2026-12-01", "2026-12-15"],
+];
 interface Data {
   readonly spent: string;
   readonly runs: number;
   readonly saved: number;
   readonly read: number;
   readonly rows: readonly Row[];
+  /** The day, `v`, and `w`, which is 50 where it is not given. */
+  readonly days: readonly (readonly [string, number | null, (number | null)?])[];
+  readonly spans: readonly Row[];
   /** A parameter's value: another one is another view. */
   readonly month?: string;
   /** Another Artifact, given to the same view. */
   readonly artifact?: string;
 }
-const FIRST: Data = { spent: "1234.50", runs: 12, saved: 3200, read: 7, rows: ROWS };
+const FIRST: Data = {
+  spent: "1234.50",
+  runs: 12,
+  saved: 3200,
+  read: 7,
+  rows: ROWS,
+  days: DAYS,
+  spans: SPANS,
+};
 
 const columns = (...cs: [string, string, string?][]) =>
   cs.map(([name, type, unit]) => ({ name, type, ...(unit !== undefined ? { unit } : {}) }));
@@ -116,13 +134,67 @@ const BLOCKS = [
     title_column: "what",
     value_column: "amount",
   },
+  ...(["line", "area", "bar", "stacked_bar", "scatter", "donut", "hbar"] as const).map((kind) => ({
+    id: kind,
+    type: "chart",
+    title: kind,
+    width: "half",
+    query: "days",
+    kind,
+    x: "d",
+    y: [{ column: "v", label: t("Minutes", "分钟") }],
+  })),
+  {
+    id: "two",
+    type: "chart",
+    title: "two",
+    width: "half",
+    query: "days",
+    kind: "line",
+    x: "d",
+    y: ["v", "w"],
+  },
+  {
+    id: "funnel",
+    type: "funnel",
+    title: "funnel",
+    width: "half",
+    query: "days",
+    stage_column: "d",
+    value_column: "v",
+  },
+  {
+    id: "calendar",
+    type: "calendar",
+    title: "calendar",
+    width: "half",
+    query: "days",
+    date_column: "d",
+    value_column: "v",
+  },
+  {
+    id: "spans",
+    type: "spans",
+    title: "spans",
+    query: "spans",
+    label_column: "who",
+    stage_column: "stage",
+    start_column: "from",
+    end_column: "to",
+  },
 ];
 /** `?show=table,list`: only these blocks. */
 const shown = (asked.get("show") ?? "hero,stats,goals,text").split(",");
 const spec = {
   spec_version: 1,
   title: "Arrivals",
-  queries: { month: { sql: "SELECT 1" }, goals: { sql: "SELECT 1" }, spent: { sql: "SELECT 1" } },
+  queries: {
+    month: { sql: "SELECT 1" },
+    goals: { sql: "SELECT 1" },
+    spent: { sql: "SELECT 1" },
+    days: { sql: "SELECT 1" },
+    spans: { sql: "SELECT 1" },
+  },
   blocks: BLOCKS.filter((b) => shown.includes(b.id)),
 };
 let etag = 0;
@@ -150,6 +222,18 @@ const evaluate = (d: Data) => ({
       ],
       truncated: false,
     },
+    spans: {
+      status: "ok",
+      columns: columns(["who", "text"], ["stage", "text"], ["from", "date"], ["to", "date"]),
+      rows: d.spans,
+      truncated: false,
+    },
+    days: {
+      status: "ok",
+      columns: columns(["d", "date"], ["v", "integer"], ["w", "integer"]),
+      rows: d.days.map(([day, v, w = 50]) => [day, v, w]),
+      truncated: false,
+    },
     spent: {
       status: "ok",
       columns: columns(
@@ -170,7 +254,8 @@ document.body.style.margin = "0";
 document.body.style.fontFamily = "var(--ssui-sans)";
 document.body.style.background = theme === "dark" ? "#060708" : "#fafaf8";
 
-const w = window as unknown as { __arrive: (d: Partial<Data>) => void };
+const w = window as unknown as { __arrive: (d: Partial<Data>) => void; __echarts: unknown };
+w.__echarts = echarts;
 let data = FIRST;
 function Page() {
   const [evaluation, setEvaluation] = useState(() => evaluate(data));

@@ -324,6 +324,11 @@ An open page takes in new data by itself ([`../13-web-viewer/02-sessions.md`](..
 | A number of `hero` or `stats` | The characters that differ move to the new ones, the number is tinted, and by how much it changed stands beside it for a moment, or on the line of its label where there is no room; it covers no other text, and is left out where neither has room |
 | A row of `goals` | The bar moves to its new length and the row is tinted |
 | A row of `table`, `list`, `cards`, `timeline` or `board` | A new row opens its place, tinted and with an edge; one that is gone is tinted and then closes; one at another place moves there. A changed cell of a table is tinted alone, a changed row of the others whole |
+| A `chart` drawn with axes | The line, the bars or the points move from the old shape to the new one. A ring spreads once from each point of a line, an area or a scatter that is new or changed; where a bar is new or changed, there is a tint behind all the bars of that place. With more than 12 such points, or places with bars, only the shape moves |
+| A `hbar` chart or a `funnel` | The bars move to their new length, and the numbers that changed are tinted |
+| A `donut` chart | The new ring is there at once and the old one fades over it, and the numbers that changed are tinted |
+| "Other" of a `donut` chart | It is tinted when something in it came, went or changed, not when an item only moved into it or out of it |
+| A day of `calendar`, a row of `spans` | The day has a frame; the row is tinted |
 | The body of `text`, `callout` or `insight`, through a value in it | The new text fades in, tinted |
 | The evaluation instant | It says "Just updated" while the marks are there |
 

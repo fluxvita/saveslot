@@ -11,7 +11,15 @@ import {
   useRef,
   useState,
 } from "react";
-import { changedColumns, createGate, type Gate, MARK_MS, MOVE_MS, matchRows } from "./arrival.ts";
+import {
+  changedColumns,
+  changedRanks,
+  createGate,
+  type Gate,
+  MARK_MS,
+  MOVE_MS,
+  matchRows,
+} from "./arrival.ts";
 import type { QueryRow, ShownEvaluation } from "./outcome.ts";
 
 /**
@@ -153,6 +161,37 @@ function useBefore<T extends string | number | boolean | null | undefined>(
     setSeen(now);
   }
   return phase === undefined ? undefined : now.before;
+}
+
+const NO_KEYS: ReadonlySet<string> = new Set();
+
+/** Which keys of `values` new data brought or gave another value, while that is marked. */
+export function useChangedKeys(values: Iterable<readonly [string, unknown]>): ReadonlySet<string> {
+  const now = [...values].map(([key, value]) => [key, JSON.stringify(value)] as const);
+  const before = useBefore(JSON.stringify(now));
+  if (before === undefined) return NO_KEYS;
+  const was = new Map(JSON.parse(before.value) as [string, string][]);
+  return new Set(now.filter(([key, value]) => was.get(key) !== value).map(([key]) => key));
+}
+
+const NO_RANKS = { items: NO_KEYS, other: false };
+
+/** What new data changed in a chart with an "other" beside its `top` largest items, while that is marked. */
+export function useChangedRanks(
+  items: readonly (readonly [string, unknown])[],
+  top: number,
+): { readonly items: ReadonlySet<string>; readonly other: boolean } {
+  const now = items.map(([key, value]) => [key, JSON.stringify(value)] as const);
+  const before = useBefore(JSON.stringify(now));
+  return before === undefined ? NO_RANKS : changedRanks(JSON.parse(before.value), now, top);
+}
+
+/** `value` as long as `key` is the same: a result that says the same draws nothing anew. */
+export function useSame<T>(value: T, key: string): T {
+  const [kept, setKept] = useState({ key, value });
+  if (kept.key === key) return kept.value;
+  setKept({ key, value });
+  return value;
 }
 
 /** The tint over what changed. Its box is the nearest positioned element around it. */
