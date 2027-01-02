@@ -5,8 +5,15 @@
 // Nothing in a confirmation says which way its hash was worked out. So it is worked out again the way
 // this version does, from the log as of the confirmation (`affectedAsOf`): one that comes out the same
 // covers no content. All that goes into it is metadata, which no deletion clears: a deletion carried
-// out since does not change what comes out. A dependent row's version is taken from the log's events
-// for that reason, not from its version table, whose cells such a deletion takes.
+// out since does not change what comes out. A dependent row's version is the exception: the plan took
+// it from the row's version table, whose cells such a deletion, a dropped field or a dropped table
+// takes. It was the operation of one of the row's writes, a deletion or cancellation that touched it,
+// or 0: each is tried, and one that comes out the same covers no content.
+//
+// That one comes out otherwise does not show that an earlier version wrote it: what is worked out
+// here may be wrong, or not enough be known. It is cleared only where the log shows that one did: it
+// was confirmed before `RECORDED_APART`, and none before it is of the newer way (as after a clock
+// set back). Any other is only told of (`untold`), and never cleared.
 //
 // Only of a deletion whose operation has derived writes: without them the earlier way covers no
 // content either. And only once a deletion confirmed later was carried out that took a write, from
@@ -35,7 +42,7 @@ export interface LeftSummary {
   readonly deletion: string;
 }
 
-/** One not cleared: `row_deletable`, as above; `untold`: what its hash would be cannot be worked out. */
+/** One not cleared: `row_deletable`, as above; `untold`: nothing shows that it covers content. */
 export interface KeptSummary extends LeftSummary {
   readonly why: "row_deletable" | "untold";
 }
@@ -43,11 +50,50 @@ export interface KeptSummary extends LeftSummary {
 /** What the hash in the log covers. */
 type Affected = Parameters<typeof recordedHash>[0];
 
+/** The same as far as the log tells: of each dependent row, the versions it may have been at. */
+interface AsOf {
+  readonly affected: Omit<Affected, "dependents">;
+  /** The latest first: the one it was at, unless its version table had less. */
+  readonly dependents: readonly { readonly id: string; readonly lasts: readonly number[] }[];
+}
+
+/**
+ * When the code that leaves the derived groups out of the hash came to be (merged then, first
+ * released in 0.7.3): a confirmation recorded before it is of an earlier version. By its event's `at`,
+ * which never goes backward in a log (09-event-format «2.1 Fields»).
+ */
+export const RECORDED_APART = Date.parse("2027-01-01T07:26:54.000Z");
+
+/** How many combinations of the dependent rows' versions are tried. */
+const TRIED = 4096;
+
+/** Whether `hash` is what this version works out over `x`, at some version of each dependent row. */
+function coversNoContent({ affected, dependents }: AsOf, hash: string): boolean {
+  if (dependents.length === 0) return recordedHash(affected) === hash;
+  const all = dependents.reduce((n, d) => Math.min(TRIED, n * d.lasts.length), 1);
+  for (let n = 0; n < all; n++) {
+    let rest = n;
+    const at = dependents.map(({ id, lasts }) => {
+      const last = lasts[rest % lasts.length] as number;
+      rest = Math.floor(rest / lasts.length);
+      return { id, last };
+    });
+    if (recordedHash({ ...affected, dependents: at }) === hash) return true;
+  }
+  return false;
+}
+
 /** Each cancelled deletion to be looked at, with its hash. */
 async function candidates(tx: ReadTx) {
-  const r = await tx.query<{ seq: unknown; slot: string; hash: string; deletion: string }>(
+  const r = await tx.query<{
+    seq: unknown;
+    slot: string;
+    at: string;
+    hash: string;
+    deletion: string;
+  }>(
     `WITH d AS (
-       SELECT x.confirmed_seq AS seq, e.slot, c.body::jsonb ->> 'hash' AS hash
+       SELECT x.confirmed_seq AS seq, e.slot, e.header::jsonb ->> 'at' AS at, c.body::jsonb ->> 'hash' AS hash
        FROM deletions x JOIN log_events e ON e.seq = x.confirmed_seq
          JOIN log_content c ON c.seq = x.confirmed_seq AND c.path = 'summary' AND c.body IS NOT NULL
        WHERE x.state = 'cancelled' AND x.kind <> 'slot'
@@ -65,7 +111,7 @@ async function candidates(tx: ReadTx) {
          AND EXISTS (SELECT 1 FROM reads)
        GROUP BY x.id, x.confirmed_seq, b.target_table
      )
-     SELECT DISTINCT ON (d.seq) d.seq, d.slot, d.hash, t.id AS deletion
+     SELECT DISTINCT ON (d.seq) d.seq, d.slot, d.at, d.hash, t.id AS deletion
      FROM d JOIN reads r ON r.seq = d.seq
        JOIN took t ON t."table" = r."table" AND t.confirmed_seq > d.seq AND t.first < d.seq
      ORDER BY d.seq, t.confirmed_seq`,
@@ -140,16 +186,43 @@ const seqsOf = (events: readonly RowEvent[]): Set<number> =>
     ),
   );
 
+/** A block of a deletion, of a cancellation or of values put right, parsed. */
+interface Giving {
+  readonly seq: number;
+  readonly type: string;
+  readonly path: string;
+  readonly body: unknown;
+}
+
+/**
+ * The blocks of the slot's deletions, cancellations and values put right that say which rows each
+ * touched and which items it put back. Not those of a whole slot's deletion, cancelled since: the
+ * plan does not count it (../write/deletion-row.ts `priorDeletions`).
+ */
+async function givingOf(tx: ReadTx, slot: string): Promise<readonly Giving[]> {
+  const r = await tx.query<{ seq: unknown; type: string; path: string; body: string }>(
+    `SELECT e.seq, e.type, c.path, c.body FROM log_events e JOIN log_content c ON c.seq = e.seq
+     WHERE e.slot = $1 AND ${givesItemsAgain("e")} AND c.body IS NOT NULL
+       AND (c.path IN ('positions', 'restored_items') OR c.path LIKE 'restated/%'
+         OR c.path LIKE 'results/%/target' OR c.path LIKE 'rows/%')
+       AND NOT EXISTS (SELECT 1 FROM log_content t JOIN deletions d
+         ON d.id = t.body::jsonb ->> 'deletion'
+         WHERE t.seq = e.seq AND t.path = 'target' AND d.kind = 'slot')`,
+    [slot],
+  );
+  return r.rows.map((x) => ({ ...x, seq: Number(x.seq), body: JSON.parse(x.body) }));
+}
+
 /**
  * The affected set of the deletion confirmed at `confirmed` as its plan had it (../ops/
  * deletion-plan.ts), the derived groups left out, worked out from the log's metadata alone;
- * undefined where a block it needs has no body.
+ * undefined where a block it needs has no body. `all`: its slot's (`givingOf`).
  */
 async function affectedAsOf(
   tx: ReadTx,
-  slot: string,
   confirmed: Seq,
-): Promise<Affected | undefined> {
+  all: readonly Giving[],
+): Promise<AsOf | undefined> {
   const own = await tx.query<{ path: string; body: string }>(
     "SELECT path, body FROM log_content WHERE seq = $1 AND path IN ('target', 'positions') AND body IS NOT NULL",
     [confirmed],
@@ -164,15 +237,7 @@ async function affectedAsOf(
      WHERE type = 'write.base' AND seq = ANY($1)`,
     [cited] as never,
   );
-  // The deletions, the cancellations and the values put right before it: which rows each touched.
-  const given = await tx.query<{ seq: unknown; type: string; path: string; body: string }>(
-    `SELECT e.seq, e.type, c.path, c.body FROM log_events e JOIN log_content c ON c.seq = e.seq
-     WHERE e.slot = $1 AND e.seq < $2 AND ${givesItemsAgain("e")} AND c.body IS NOT NULL
-       AND (c.path IN ('positions', 'restored_items') OR c.path LIKE 'restated/%'
-         OR c.path LIKE 'results/%/target' OR c.path LIKE 'rows/%')`,
-    [slot, confirmed],
-  );
-  const giving = given.rows.map((x) => ({ ...x, seq: Number(x.seq), body: JSON.parse(x.body) }));
+  const giving = all.filter((x) => x.seq < confirmed);
   const touching = (id: string, seqs: ReadonlySet<number>): number[] =>
     giving.flatMap(({ seq, type, path, body }) => {
       const touches =
@@ -234,7 +299,7 @@ async function affectedAsOf(
     })
     .map((d) => `${d.op}/${d.i}/${d.j}`)
     .sort();
-  const dependents: { id: string; last: number }[] = [];
+  const dependents: { id: string; lasts: number[] }[] = [];
   if (premises.length > 0) {
     const on = await tx.query<{ id: string; table: string }>(
       `SELECT DISTINCT dep_row AS id, dep_table AS "table" FROM premise_decls
@@ -248,15 +313,20 @@ async function affectedAsOf(
       const seqs = seqsOf(written);
       dependents.push({
         id: row.id,
-        last: Math.max(0, ...written.map((e) => e.op), ...touching(row.id, seqs)),
+        lasts: [...new Set([0, ...written.map((e) => e.op), ...touching(row.id, seqs)])].sort(
+          (a, b) => b - a,
+        ),
       });
     }
   }
   return {
-    rows: affected,
-    sources: [...sources].sort((a, b) => a - b).map((seq) => ({ seq, state: "present" })),
-    items: items.sort(byId),
-    ...(premises.length > 0 ? { premises, dependents } : {}),
+    affected: {
+      rows: affected,
+      sources: [...sources].sort((a, b) => a - b).map((seq) => ({ seq, state: "present" })),
+      items: items.sort(byId),
+      ...(premises.length > 0 ? { premises } : {}),
+    },
+    dependents,
   };
 }
 
@@ -283,20 +353,21 @@ export async function summariesLeftBehind(
 ): Promise<{ readonly left: readonly LeftSummary[]; readonly kept: readonly KeptSummary[] }> {
   const left: LeftSummary[] = [];
   const kept: KeptSummary[] = [];
-  for (const { seq, slot, hash, deletion } of await candidates(tx)) {
+  const giving = new Map<string, readonly Giving[]>();
+  // Whether one of the newer way was found, in log order.
+  let newer = false;
+  for (const { seq, slot, at: when, hash, deletion } of await candidates(tx)) {
     const at = { seq, path: "summary", slot, deletion } as const;
-    const affected = await affectedAsOf(tx, slot, seq);
-    if (affected === undefined) kept.push({ ...at, why: "untold" });
-    else if (recordedHash(affected) === hash) continue;
+    const all = giving.get(slot) ?? (await givingOf(tx, slot));
+    giving.set(slot, all);
+    const x = await affectedAsOf(tx, seq, all);
+    if (x !== undefined && coversNoContent(x, hash)) {
+      newer = true;
+      continue;
+    }
+    if (newer || !(Date.parse(when) < RECORDED_APART)) kept.push({ ...at, why: "untold" });
     else if (await keepsARow(tx, seq)) kept.push({ ...at, why: "row_deletable" });
     else left.push(at);
   }
   return { left, kept };
-}
-
-/** Of the confirmations `seqs`, those whose `summary` is left. */
-export async function summariesDue(tx: ReadTx, seqs: readonly number[]): Promise<Set<number>> {
-  if (seqs.length === 0) return new Set();
-  const left = new Set<number>((await summariesLeftBehind(tx)).left.map((x) => x.seq));
-  return new Set(seqs.filter((x) => left.has(x)));
 }

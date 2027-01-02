@@ -45,7 +45,6 @@ import type { Instant, Seq } from "@fluxvita/saveslot-contract-core";
 import { decisionsDue } from "../apply/confirmation.ts";
 import { applyEvents, eventsOf } from "../apply/index.ts";
 import { readOperationsCiting } from "../delete/index.ts";
-import { summariesDue } from "../delete/left-summaries.ts";
 import { appendOperation, readMetaBlocks, readTail } from "../log/log.ts";
 import { isMetaBlock } from "../log/verify.ts";
 import { loadRsql } from "../rules/index.ts";
@@ -2745,15 +2744,13 @@ async function operationEnd(tx: ReadTx, seq: number): Promise<number> {
 
 /**
  * Whether the register's listing of `p` does not say that it has to be gone from this log: the group
- * key of a derived write, the hash of a decision, the hash of a cancelled deletion's summary. A
- * group's key is listed by the deletion that leaves the group without rows, though the events it is in may be older than every source that deletion
+ * key of a derived write, the hash of a decision. A group's key is listed by the deletion that leaves
+ * the group without rows, though the events it is in may be older than every source that deletion
  * took: in a log without them the group can have its rows, and the key is the log's as it should be.
- * And a deletion of an earlier release had to list the first two and did not always; the third is on
- * no deletion's own list, only on a clearing's, and this log may have that deletion still pending.
- * Which of them are due in this log is worked out from the log (`stillDue`).
+ * And a deletion of an earlier release had to list both kinds and did not always. Which of them are
+ * due in this log is worked out from the log (`stillDue`).
  */
-const byThisLog = (p: BlockPosition): boolean =>
-  ["key", "confirmation", "summary"].includes(p.path);
+const byThisLog = (p: BlockPosition): boolean => p.path === "key" || p.path === "confirmation";
 
 /** Of `blocks`, each there and of `byThisLog`'s kinds, those a deletion this log has had to clear. */
 async function stillDue(tx: ReadTx, blocks: readonly BlockPosition[]): Promise<BlockPosition[]> {
@@ -2761,7 +2758,6 @@ async function stillDue(tx: ReadTx, blocks: readonly BlockPosition[]): Promise<B
   const due = {
     key: await keysDue(tx, of("key")),
     confirmation: await decisionsDue(tx, of("confirmation")),
-    summary: await summariesDue(tx, of("summary")),
   };
   return blocks.filter((p) => due[p.path as keyof typeof due].has(p.seq));
 }

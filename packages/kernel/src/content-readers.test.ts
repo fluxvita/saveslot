@@ -317,7 +317,7 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
     },
     "delete/left-summaries.ts": {
       why: "the `summary` of cancelled deletions an earlier version's hash was worked out for (summariesLeftBehind, 03-deletion «Clearing what earlier versions left»): that hash, compared, never returned; else metadata: confirmations' `target` and `positions`, the items' and premises' `target`, and what deletions and cancellations on the rows gave (`results/<k>/target`, `restated/<k>` for its `event`, `restored_items`, `rows/<k>`)",
-      readers: { candidates: 2, eventsOfRow: 2, affectedAsOf: 3, keepsARow: 2 },
+      readers: { candidates: 2, eventsOfRow: 2, givingOf: 2, affectedAsOf: 2, keepsARow: 2 },
     },
     "delete/left-blocks.ts": {
       why: "the same of every kind (blocksLeftBehind): the deletions' `positions` (metadata)",

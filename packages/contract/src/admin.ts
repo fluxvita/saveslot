@@ -402,7 +402,8 @@ export interface LeftBlock {
 /**
  * A `summary` an earlier version left that is not cleared. `row_deletable`: once it is, nothing could
  * be deleted any more from a row the cancelled deletion opened an item on; `values.repair` clears it
- * once a deletion was carried out on that row. `untold`: whether it covers content cannot be told.
+ * once a deletion was carried out on that row. `untold`: it could not be checked, which does not say
+ * that it covers content; never cleared.
  */
 export interface KeptBlock {
   seq: number;

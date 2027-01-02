@@ -2765,7 +2765,7 @@ interface LogVerifyResult {
       };
   /** 更早版本执行的删除该清而没清的块（03-deletion「清掉旧版本漏下的」）。不算日志有问题，但内容还在日志里，会进入导出和备份；values.repair（8.12）清掉它们。
    *  kind：group_key 是派生表的分组键，原文；decision 是已决事项的 confirmation，summary 是已撤回的删除的 summary，这两种是哈希，内容短时能试出原文。deletion：漏下它的那项删除；summary 的是之后第一项执行了的删除。只给位置，不含内容。服务器模式按租户给。
-   *  kept：留着不清的 summary，没有就不给。why：row_deletable，清掉后它开过事项的某一行就再也删不掉内容，那一行执行过删除后再运行 values.repair 就会清掉；untold，判断不了它有没有算进内容。 */
+   *  kept：留着不清的 summary，没有就不给。why：row_deletable，清掉后它开过事项的某一行就再也删不掉内容，那一行执行过删除后再运行 values.repair 就会清掉；untold，没法核对它，不说明它算进了内容，不会清，不用做什么。 */
   left_blocks?:         // 0.7.4 起给；更早的服务没有这一节
     | { failed: true }    // 算不出来；结果的其余部分照常
     | {
