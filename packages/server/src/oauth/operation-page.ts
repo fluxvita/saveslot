@@ -52,6 +52,8 @@ const DO = "do";
 /** The query of the link that signs in again, and of its way back. */
 const SIGN_IN = "sign_in";
 const AGAIN = "again";
+/** Of the page, when it was not the first such way back: only what it puts first. */
+const TWICE = "2";
 
 /**
  * How long a download waits for the browser to take what was written. Longer than for a program
@@ -145,9 +147,10 @@ export async function operationPage(o: OperationPage): Promise<number> {
         oauthTexts(o.lang),
       );
     }
-    // Not newer, or the same signing in that carried out another: asking once more would not help.
+    // Not newer, or the same signing in that carried out another: the page says what is needed.
     if (o.ident.query.get(AGAIN) === mark && !(await usable())) {
       await pending.reloginFailed(who.user, p.id);
+      if (p.reloginFailed) return redirect(res, `${CONFIRM_PATH}${token}?${AGAIN}=${TWICE}`);
     }
     return redirect(res, `${CONFIRM_PATH}${token}`);
   }
@@ -160,7 +163,9 @@ export async function operationPage(o: OperationPage): Promise<number> {
     if (token === undefined || back === undefined || !(await confirmations.show(e, now))) {
       return tell(410, t.expired);
     }
-    const onPage = good || p.reloginFailed !== true;
+    const failed = !good && p.reloginFailed === true;
+    // A login that says when the person signed in can be a newer one the next time.
+    const onPage = !failed || who.authenticatedAt !== undefined;
     const doable = good && !isOldSharing(p.kind);
     const offered = doable ? `${DO} ${DECLINE}` : DECLINE;
     const formToken = randomBytes(32).toString("base64url");
@@ -178,21 +183,24 @@ export async function operationPage(o: OperationPage): Promise<number> {
       at: utc(p.expiresAt),
     });
     const scopes = oauthTexts(o.lang).scope;
+    const link = `<p><a href="${CONFIRM_RETURN_PATH}${escapeHtml(back)}?${SIGN_IN}=1">${escapeHtml(w.signInAgain)}</a></p>`;
+    const signingIn = () => {
+      if (good) return [];
+      if (!failed) return [para(w.again), link];
+      if (!onPage) return [para(w.commandLine(p.id))];
+      const signIn = [para(w.notAgain), link];
+      const command = para(w.orCommandLine(p.id, p.kind === "export"));
+      // Not round and round: from the second time on, the way that does not depend on it is first.
+      return o.ident.query.get(AGAIN) === TWICE ? [command, ...signIn] : [...signIn, command];
+    };
     const body = [
       ...(notice === undefined ? [] : [`<p role="alert">${escapeHtml(notice)}</p>`]),
       para(started),
       para(t.signedInAs(who.name)),
       operationParams(w, p, (s) => scopes[s as Scope] ?? s),
       para(words.consequence),
-      ...(p.kind === "export" && onPage ? [para(w.downloadOr(p.id))] : []),
-      ...(!onPage
-        ? [para(w.commandLine(p.id))]
-        : good
-          ? []
-          : [
-              para(w.again),
-              `<p><a href="${CONFIRM_RETURN_PATH}${escapeHtml(back)}?${SIGN_IN}=1">${escapeHtml(w.signInAgain)}</a></p>`,
-            ]),
+      ...(p.kind === "export" && !failed ? [para(w.downloadOr(p.id))] : []),
+      ...signingIn(),
       `<form method="post" action="${CONFIRM_PATH}${escapeHtml(token)}" autocomplete="off">`,
       `<input type="hidden" name="form_token" value="${escapeHtml(formToken)}">`,
       `<input type="hidden" name="offered" value="${offered}">`,

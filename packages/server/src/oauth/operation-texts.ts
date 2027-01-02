@@ -57,6 +57,10 @@ export interface OperationTexts {
   readonly gone: string;
   readonly again: string;
   readonly signInAgain: string;
+  /** After signing in again brought no newer sign-in. */
+  readonly notAgain: string;
+  /** Beside signing in again; `file`: an export, which is written to one. */
+  readonly orCommandLine: (id: string, file: boolean) => string;
   readonly commandLine: (id: string) => string;
   readonly unsure: string;
   /** An export that failed before its first line: no file was given. */
@@ -108,6 +112,10 @@ const EN: OperationTexts = {
   gone: "This link is not valid. Go back to where you started and start again.",
   again: "Sign in again before this is done, so that no other page can do it for you.",
   signInAgain: "Sign in again to continue",
+  notAgain:
+    "You came back with a sign-in from before, so this cannot be done yet. Sign in again in full: the sign-in page has to check that it is you, with your password or a code, for example. Going on there without that is not enough.",
+  orCommandLine: (id, file) =>
+    `It can also be done on the command line: saveslot approve ${id}${file ? " -o <file> [--encrypt]" : ""}`,
   commandLine: (id) =>
     `This can only be done on the command line here. Run: saveslot approve ${id}. You can still refuse it on this page.`,
   unsure:
@@ -218,6 +226,10 @@ const ZH: OperationTexts = {
   gone: "这个链接无效。请回到发起的地方重新发起。",
   again: "执行之前要重新登录一次，防止别的页面替你点。",
   signInAgain: "重新登录后继续",
+  notAgain:
+    "刚才沿用了之前的登录，所以还不能执行。请完整地重新登录一次：登录页要重新验证是你本人才算，例如让你输入密码或验证码。在那里不经验证直接继续是不够的。",
+  orCommandLine: (id, file) =>
+    `也可以在命令行执行：saveslot approve ${id}${file ? " -o <文件> [--encrypt]" : ""}`,
   commandLine: (id) =>
     `这里只能在命令行执行这项操作。请运行：saveslot approve ${id}。在这一页上仍然可以拒绝。`,
   unsure: "没有收到结果，可能已经执行了。先回到发起的地方看列表，再决定要不要重新发起。",
