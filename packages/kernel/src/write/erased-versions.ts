@@ -20,7 +20,7 @@ import {
 } from "../store/erased.ts";
 import type { ReadTx } from "../store/ports.ts";
 import { rawContentOf, taskKnown, taskOfOperation } from "../store/readable-content.ts";
-import { deletionChanges, resettledOn, rowChangedSince, rowTable } from "./reads.ts";
+import { deletionChanges, resettledOn, rowChangedSince } from "./reads.ts";
 
 export type { ErasedStretch };
 
@@ -223,12 +223,11 @@ export async function rowChangedAfter(
  */
 export async function ownWriteInStretch(
   tx: ReadTx,
+  table: string,
   row: string,
   actor: string,
   task: string | null,
 ): Promise<number | undefined> {
-  const table = await rowTable(tx, row);
-  if (table === undefined) return undefined;
   const stretches = await stretchesOf(tx, table, row);
   if (stretches.length === 0) return undefined;
   const r = await tx.query<{ op: unknown }>(
