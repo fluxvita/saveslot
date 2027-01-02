@@ -1077,6 +1077,12 @@ export async function readDeletion(
     listings.set(table, known);
     return known;
   };
+  const resettled = new Map<string, ReturnType<typeof resettledFields>>();
+  const resettledOf = (table: string) => {
+    const known = resettled.get(table) ?? resettledFields(tx, table, ev.seq);
+    resettled.set(table, known);
+    return known;
+  };
   const versions = await slotVersions(tx, ev.header["slot"] as string);
   const constOf = constsOf(tx, ev.header["slot"] as string);
   const listed = new Set<string>();
@@ -1168,6 +1174,9 @@ export async function readDeletion(
     const addedSince = new Set<string>(
       was === undefined ? [] : table.fields.flatMap((f) => (before.has(f.id) ? [] : [f.id])),
     );
+    // Nor one a `values.resettled` lists: it opened the field's cells again, an empty one too.
+    if (addedSince.size > 0)
+      for (const f of (await resettledOf(tableId)()).get(rowId) ?? []) addedSince.delete(f);
     const read = await cellsOf(tx, table, rowId);
     const { openCells, count } = read;
     const openValues =
@@ -3132,6 +3141,40 @@ const sameRows = (
 ) =>
   "rows" in r &&
   canonicalize(given as unknown as JsonValue) === canonicalize(r.rows as unknown as JsonValue);
+
+/**
+ * The fields the `values.resettled` before `seq` list of each row of table `table`: metadata, which no
+ * deletion clears. Read once and when first asked for, as `listingsBefore`.
+ */
+function resettledFields(
+  tx: ReadTx,
+  table: string,
+  seq: Seq,
+): () => Promise<ReadonlyMap<string, ReadonlySet<string>>> {
+  let read: Promise<ReadonlyMap<string, ReadonlySet<string>>> | undefined;
+  const all = async () => {
+    const r = await tx.query<{ id: string; fields: string }>(
+      // The events first, then the blocks of each by its key, as `listingsBefore` reads them.
+      `WITH e AS MATERIALIZED (
+         SELECT seq FROM log_events WHERE type = 'values.resettled' AND seq < $2)
+       SELECT coalesce(x.b ->> 'row', x.b ->> 'entity') AS id, x.b ->> 'fields' AS fields
+       FROM e CROSS JOIN LATERAL (
+         SELECT c.body::jsonb AS b FROM log_content c
+         WHERE c.seq = e.seq AND c.body IS NOT NULL AND c.path LIKE 'rows/%'
+         OFFSET 0) x
+       WHERE x.b ->> 'table' = $1`,
+      [table, seq],
+    );
+    const out = new Map<string, Set<string>>();
+    for (const x of r.rows) {
+      const of = out.get(x.id) ?? new Set<string>();
+      for (const f of JSON.parse(x.fields) as string[]) of.add(f);
+      out.set(x.id, of);
+    }
+    return out;
+  };
+  return () => (read ??= all());
+}
 
 /** `present` with every backfill address of `paths` (a cleared block's as `null`). */
 function withBackfillAddresses(present: Obj, paths: readonly string[]): Obj {
