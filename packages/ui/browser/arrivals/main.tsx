@@ -10,60 +10,120 @@ const asked = new URLSearchParams(location.search);
 const zh = asked.get("locale") === "zh-CN";
 const t = (en: string, cn: string) => (zh ? cn : en);
 
+/** Day, what for, place, amount. */
+type Row = readonly [string, string, string, string];
+const ROWS: readonly Row[] = [
+  ["2026-12-27", t("Market", "菜市场"), t("By the river", "河边"), "86.50"],
+  ["2026-12-26", t("Fruit", "水果"), t("Corner shop", "街角小店"), "74.00"],
+  ["2026-12-25", t("Dinner", "晚饭"), t("Old town", "老城"), "320.00"],
+  ["2026-12-24", t("Train", "火车票"), t("Station", "车站"), "553.00"],
+];
 interface Data {
   readonly spent: string;
   readonly runs: number;
   readonly saved: number;
   readonly read: number;
+  readonly rows: readonly Row[];
   /** A parameter's value: another one is another view. */
   readonly month?: string;
   /** Another Artifact, given to the same view. */
   readonly artifact?: string;
 }
-const FIRST: Data = { spent: "1234.50", runs: 12, saved: 3200, read: 7 };
+const FIRST: Data = { spent: "1234.50", runs: 12, saved: 3200, read: 7, rows: ROWS };
 
 const columns = (...cs: [string, string, string?][]) =>
   cs.map(([name, type, unit]) => ({ name, type, ...(unit !== undefined ? { unit } : {}) }));
+const BLOCKS = [
+  {
+    id: "hero",
+    type: "hero",
+    title: asked.get("title") ?? t("This month", "这个月"),
+    query: "month",
+    value: { label: t("Spent", "花了"), column: "spent" },
+  },
+  {
+    id: "stats",
+    type: "stats",
+    width: "half",
+    query: "month",
+    items: [
+      { label: t("Spent", "花了"), column: "spent" },
+      { label: t("Runs", "跑步"), column: "runs" },
+    ],
+  },
+  {
+    id: "goals",
+    type: "goals",
+    title: t("Goals", "目标"),
+    width: "half",
+    query: "goals",
+    label_column: "name",
+    current_column: "now",
+    target_column: "goal",
+  },
+  {
+    id: "text",
+    type: "insight",
+    title: t("Reading", "解读"),
+    based_on: ["month"],
+    body: t("{{month.runs}} runs so far this month.", "这个月到现在跑了 {{month.runs}} 次。"),
+  },
+  {
+    id: "table",
+    type: "table",
+    title: t("Latest", "最近的记录"),
+    query: "spent",
+    columns: [
+      { label: t("Date", "日期"), column: "d" },
+      { label: t("What for", "用途"), column: "what" },
+      { label: t("Place", "地点"), column: "place" },
+      { label: t("Amount", "金额"), column: "amount" },
+    ],
+  },
+  {
+    id: "list",
+    type: "list",
+    title: t("List", "列表"),
+    width: "half",
+    query: "spent",
+    column: "what",
+    secondary_column: "amount",
+  },
+  {
+    id: "cards",
+    type: "cards",
+    width: "half",
+    query: "spent",
+    title_column: "what",
+    fields: [{ label: t("Amount", "金额"), column: "amount" }],
+  },
+  {
+    id: "timeline",
+    type: "timeline",
+    title: t("Days", "按天"),
+    width: "half",
+    query: "spent",
+    time_column: "d",
+    title_column: "what",
+  },
+  {
+    id: "board",
+    type: "board",
+    title: t("Places", "按地点"),
+    width: "half",
+    query: "spent",
+    group_column: "place",
+    title_column: "what",
+    value_column: "amount",
+  },
+];
+/** `?show=table,list`: only these blocks. */
+const shown = (asked.get("show") ?? "hero,stats,goals,text").split(",");
 const spec = {
   spec_version: 1,
   title: "Arrivals",
-  queries: { month: { sql: "SELECT 1" }, goals: { sql: "SELECT 1" } },
-  blocks: [
-    {
-      id: "hero",
-      type: "hero",
-      title: asked.get("title") ?? t("This month", "这个月"),
-      query: "month",
-      value: { label: t("Spent", "花了"), column: "spent" },
-    },
-    {
-      id: "stats",
-      type: "stats",
-      width: "half",
-      query: "month",
-      items: [
-        { label: t("Spent", "花了"), column: "spent" },
-        { label: t("Runs", "跑步"), column: "runs" },
-      ],
-    },
-    {
-      id: "goals",
-      type: "goals",
-      title: t("Goals", "目标"),
-      width: "half",
-      query: "goals",
-      label_column: "name",
-      current_column: "now",
-      target_column: "goal",
-    },
-    {
-      id: "text",
-      type: "insight",
-      title: t("Reading", "解读"),
-      based_on: ["month"],
-      body: t("{{month.runs}} runs so far this month.", "这个月到现在跑了 {{month.runs}} 次。"),
-    },
-  ],
+  queries: { month: { sql: "SELECT 1" }, goals: { sql: "SELECT 1" }, spent: { sql: "SELECT 1" } },
+  blocks: BLOCKS.filter((b) => shown.includes(b.id)),
 };
 let etag = 0;
 const evaluate = (d: Data) => ({
@@ -88,6 +148,17 @@ const evaluate = (d: Data) => ({
         [t("Saved", "存款"), d.saved, 5000],
         [t("Books read", "读完的书"), d.read, 12],
       ],
+      truncated: false,
+    },
+    spent: {
+      status: "ok",
+      columns: columns(
+        ["d", "date"],
+        ["what", "text"],
+        ["place", "text"],
+        ["amount", "quantity", "CNY"],
+      ),
+      rows: d.rows,
       truncated: false,
     },
   },

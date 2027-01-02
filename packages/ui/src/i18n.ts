@@ -181,6 +181,8 @@ export interface UiStrings {
   justUpdated: string;
   /** What a screen reader is told when new data came in. */
   blocksChanged: (n: number) => string;
+  /** On a button: new rows wait while the person is at a row they would move. */
+  rowsWaiting: (n: number) => string;
   refreshNow: string;
   paramsAria: string;
   customRange: string;
@@ -297,6 +299,7 @@ const STRINGS: Record<ViewerLocale, UiStrings> = {
     unchangedBadge: "已是最新",
     justUpdated: "刚更新",
     blocksChanged: (n) => `数据已更新，${n} 个区块有变化`,
+    rowsWaiting: (n) => `有 ${n} 行变化，点此显示`,
     refreshNow: "立即刷新",
     paramsAria: "页面筛选参数",
     customRange: "自定义日期",
@@ -415,6 +418,7 @@ const STRINGS: Record<ViewerLocale, UiStrings> = {
     unchangedBadge: "Up to date",
     justUpdated: "Just updated",
     blocksChanged: (n) => `New data: ${n} ${n === 1 ? "block" : "blocks"} changed`,
+    rowsWaiting: (n) => `Show ${n} changed ${n === 1 ? "row" : "rows"}`,
     refreshNow: "Refresh",
     paramsAria: "Artifact parameters",
     customRange: "Custom range",

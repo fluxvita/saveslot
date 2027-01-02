@@ -755,6 +755,8 @@ button.ss-mark-item-tag:hover {
   white-space: nowrap;
 }
 .ss-tbl td {
+  position: relative;
+  isolation: isolate;
   padding: 13px 18px 13px 0;
   border-bottom: 1px solid var(--ssui-line-1);
   color: var(--ssui-ink-2);
@@ -1003,6 +1005,8 @@ button.ss-mark-item-tag:hover {
   gap: 10px;
 }
 .ss-item-card {
+  position: relative;
+  isolation: isolate;
   background: var(--ssui-row);
   border: 1px solid var(--ssui-line-1);
   border-radius: 10px;
@@ -1050,6 +1054,8 @@ button.ss-mark-item-tag:hover {
   flex-direction: column;
 }
 .ss-list-row {
+  position: relative;
+  isolation: isolate;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1114,6 +1120,7 @@ button.ss-mark-item-tag:hover {
 }
 .ss-tl-item {
   position: relative;
+  isolation: isolate;
   min-width: 0;
 }
 .ss-tl-item::before {
@@ -1591,6 +1598,8 @@ button.ss-mark-item-tag:hover {
   flex: none;
 }
 .ss-board-card {
+  position: relative;
+  isolation: isolate;
   background: var(--ssui-card);
   border: 1px solid var(--ssui-line-1);
   box-shadow: var(--ssui-card-shadow);
@@ -1784,13 +1793,18 @@ button.ss-mark-item-tag:hover {
 }
 
 /* New data on an open page (ArrivalMarks.tsx): only what changed is marked. */
-.ss-arrival-told {
+.ss-arrival-told,
+.ss-arrival-read {
   position: absolute;
   width: 1px;
   height: 1px;
   overflow: hidden;
   clip-path: inset(50%);
   white-space: nowrap;
+}
+/* It is there beside the same text, which is the one to select. */
+.ss-arrival-read {
+  user-select: none;
 }
 .ss-arrival-tint {
   position: absolute;
@@ -1806,6 +1820,36 @@ button.ss-mark-item-tag:hover {
 /* Clear of the label above the number. */
 .ss-kpi-num > .ss-arrival-tint {
   inset: 3px 0 2px;
+}
+.ss-total {
+  position: relative;
+  isolation: isolate;
+}
+/* Cells side by side make one tint; a card has an edge of its own. */
+:is(.ss-tbl td, .ss-item-card, .ss-board-card) > .ss-arrival-tint {
+  border-radius: 0;
+  box-shadow: none;
+}
+/* A row that came has an edge. */
+.ss-arrival-tint.is-new {
+  background: none;
+  box-shadow: none;
+  opacity: 1;
+  animation: ssui-arrival-new 2.6s linear;
+}
+@keyframes ssui-arrival-new {
+  0%,
+  19% {
+    background-color: color-mix(in srgb, var(--ssui-arrival) 26%, transparent);
+    box-shadow: inset 2.5px 0 var(--ssui-arrival);
+  }
+}
+/* It comes and goes with nothing moving for it. */
+.ss-rows-waiting {
+  margin-block: -8px;
+}
+.ss-rows-waiting.is-loose {
+  float: right;
 }
 @keyframes ssui-arrival-tint {
   0%,
@@ -1915,6 +1959,7 @@ button.ss-mark-item-tag:hover {
     transform: translateY(55%);
   }
 }
+.ss-bar-bg.is-moving,
 .ss-goal-fill.is-moving {
   transition: width 0.45s cubic-bezier(0.2, 0.7, 0.2, 1);
 }
@@ -1925,6 +1970,9 @@ button.ss-mark-item-tag:hover {
   }
   .ss-arrival-by {
     animation: ssui-arrival-shown 4s;
+  }
+  .ss-arrival-tint.is-new {
+    animation: ssui-arrival-still-new 4s;
   }
   .ss-arrival-text {
     animation: ssui-arrival-still-text 4s;
@@ -1939,6 +1987,7 @@ button.ss-mark-item-tag:hover {
   .ss-arrival-ch > span {
     animation: none;
   }
+  .ss-bar-bg.is-moving,
   .ss-goal-fill.is-moving {
     transition: none;
   }
@@ -1947,6 +1996,13 @@ button.ss-mark-item-tag:hover {
   0%,
   100% {
     opacity: 0.15;
+  }
+}
+@keyframes ssui-arrival-still-new {
+  0%,
+  100% {
+    background-color: color-mix(in srgb, var(--ssui-arrival) 15%, transparent);
+    box-shadow: inset 2.5px 0 var(--ssui-arrival);
   }
 }
 @keyframes ssui-arrival-still-text {

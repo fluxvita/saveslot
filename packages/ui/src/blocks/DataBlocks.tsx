@@ -4,6 +4,7 @@
 import type { Block } from "@fluxvita/saveslot-artifact";
 import {
   type CSSProperties,
+  type ReactNode,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -25,7 +26,8 @@ import {
   toLocalDateKey,
   type ViewerLocale,
 } from "../i18n.ts";
-import { ArrivedText, Tint, useMoving, useRows } from "./ArrivalMarks.tsx";
+import { ArrivedText, Tint, useMoving, useRows, ValueTint } from "./ArrivalMarks.tsx";
+import { type ArrivingRow, RowMark, useArrivingRows, WaitingRows } from "./ArrivingRows.tsx";
 import { paletteColor, type ThemeMode } from "./chart-theme.ts";
 import { type GoalProgress, goalKind, goalProgress } from "./goal-progress.ts";
 import { useOpened } from "./opened.ts";
@@ -110,20 +112,6 @@ function columnSizes(table: HTMLTableElement, wrapping: readonly boolean[]): Col
   return sizes;
 }
 
-/**
- * What names each row while the table is shown: what it holds, and which of the rows holding the same it
- * is. The row's object will not do, as it is made anew at every render of the blocks.
- */
-function contentKeys(rows: readonly QueryRow[]): string[] {
-  const seen = new Map<string, number>();
-  return rows.map((row) => {
-    const content = JSON.stringify(row);
-    const n = (seen.get(content) ?? 0) + 1;
-    seen.set(content, n);
-    return `${n}:${content}`;
-  });
-}
-
 export function TableBlockView({
   block,
   rows,
@@ -143,7 +131,7 @@ export function TableBlockView({
   const tableRef = useRef<HTMLTableElement>(null);
   /** The columns' widths in a narrow block, where they do not all fit on one line. */
   const [widths, setWidths] = useState<readonly number[]>();
-  /** The cells, `<column>:<the row's content key>`, whose text is longer than its two lines, and those opened. */
+  /** The cells, `<column>:<the row's ID>`, whose text is longer than its two lines, and those opened. */
   const [cut, setCut] = useState<ReadonlySet<string>>(new Set());
   const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
   const [scrollState, setScrollState] = useState<{
@@ -154,7 +142,10 @@ export function TableBlockView({
   const defaultLimit = 10;
   const visibleRows = expanded ? rows : rows.slice(0, defaultLimit);
   const hiddenCount = Math.max(0, rows.length - visibleRows.length);
-  const keys = contentKeys(visibleRows);
+  const arriving = useArrivingRows(visibleRows, rows.slice(visibleRows.length), block);
+  const moving = useMoving();
+  /** The rows with a changed cell out of sight to a side: marked in their first cell too. */
+  const [aside, setAside] = useState<ReadonlySet<number>>(new Set());
 
   const syncScrollState = useCallback(() => {
     const el = wrapRef.current;
@@ -187,11 +178,11 @@ export function TableBlockView({
     layOutNow.current = layOut;
     layOut();
     const now = new Set<string>();
-    for (const [r, row] of [...(tableRef.current?.tBodies[0]?.rows ?? [])].entries())
+    for (const row of tableRef.current?.tBodies[0]?.rows ?? [])
       for (const [c, cell] of [...row.cells].entries()) {
         const text = cell.querySelector(".ss-trunc");
         if (widths === undefined || wrapping[c] !== true || text === null) continue;
-        const key = `${c}:${keys[r]}`;
+        const key = `${c}:${row.dataset["row"]}`;
         if (opened.has(key) || text.scrollHeight > text.clientHeight + 1) now.add(key);
       }
     setCut((prev) => (String([...prev]) === String([...now]) ? prev : now));
@@ -214,6 +205,28 @@ export function TableBlockView({
     window.addEventListener("resize", onResize);
     return () => window.removeEventListener("resize", onResize);
   }, [syncScrollState]);
+
+  const marked = arriving.items.filter((i) => i.at !== undefined && i.was !== undefined);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: looked at once for each change
+  useLayoutEffect(() => {
+    const wrap = wrapRef.current?.getBoundingClientRect();
+    const rowsAside = new Set<number>();
+    for (const { id, row, was } of marked) {
+      const cells = tableRef.current?.querySelector<HTMLTableRowElement>(
+        `[data-row="${id}"]`,
+      )?.cells;
+      if (wrap === undefined || cells === undefined) continue;
+      const changed = block.columns.flatMap((c, i) => (was?.[c.column] === row[c.column] ? [] : i));
+      // The first column stays in sight, and what scrolled under it does not.
+      const from = Math.max(wrap.left, cells[0]?.getBoundingClientRect().right ?? 0);
+      const inSight = (i: number) => {
+        const r = cells[i]?.getBoundingClientRect();
+        return i === 0 || (r !== undefined && r.right > from && r.left < wrap.right);
+      };
+      if (!changed.some(inSight)) rowsAside.add(id);
+    }
+    setAside((prev) => (String([...prev]) === String([...rowsAside]) ? prev : rowsAside));
+  }, [marked.map((i) => `${i.id}:${i.at}`).join()]);
 
   const barCol = block.bar_column;
   const hasBarCol = barCol !== undefined;
@@ -240,7 +253,8 @@ export function TableBlockView({
 
   return (
     <>
-      <div className={outerClasses}>
+      <WaitingRows rows={arriving} locale={locale} />
+      <div ref={arriving.box} className={outerClasses}>
         <div ref={wrapRef} className="ss-tbl-wrap" onScroll={syncScrollState}>
           <table
             ref={tableRef}
@@ -276,7 +290,8 @@ export function TableBlockView({
               </tr>
             </thead>
             <tbody>
-              {visibleRows.map((row, ri) => {
+              {arriving.items.map((item) => {
+                const { id, row } = item;
                 const barRaw = barCol !== undefined ? row[barCol] : null;
                 const barNum =
                   barRaw !== null && barRaw !== undefined ? Number(barRaw) : Number.NaN;
@@ -288,7 +303,7 @@ export function TableBlockView({
                   rawBarPct >= 2 ? Math.min(100, Math.max(4, Math.round(rawBarPct))) : 0;
 
                 return (
-                  <tr key={rowKey(row)}>
+                  <tr key={id} data-row={id}>
                     {block.columns.map((c, ci) => {
                       const meta = colMap.get(c.column);
                       const isNum =
@@ -318,7 +333,7 @@ export function TableBlockView({
                       ) : (
                         <span className="ss-trunc">{text}</span>
                       );
-                      const at = `${ci}:${keys[ri]}`;
+                      const at = `${ci}:${id}`;
                       const open = opened.has(at);
                       return (
                         <td
@@ -326,8 +341,16 @@ export function TableBlockView({
                           className={`${ci === 0 ? "sticky-col td-main" : ""} ${wrapping[ci] ? "wraps" : ""} ${open ? "is-open" : ""} ${isNum ? "r num" : ""} ${raw === null || raw === undefined ? "td-null" : ""} ${!isTag && tone !== "" ? `td-${tone}` : ""} ${isBarCol ? "ss-bar-col" : ""} ${isBarCol && barPct > 0 ? "ss-bar-cell" : ""}`}
                           title={hoverText(raw, meta, text, locale)}
                         >
+                          {ci === 0 && aside.has(id) ? (
+                            <RowMark item={item} />
+                          ) : (
+                            <RowMark item={item} column={c.column} edge={ci === 0} />
+                          )}
                           {isBarCol && barPct > 0 && (
-                            <span className="ss-bar-bg" style={{ width: `${barPct}%` }} />
+                            <span
+                              className={`ss-bar-bg ${moving ? "is-moving" : ""}`}
+                              style={{ width: `${barPct}%` }}
+                            />
                           )}
                           {cut.has(at) ? (
                             <button
@@ -360,7 +383,9 @@ export function TableBlockView({
 
       <div className="ss-tbl-foot">
         <span className="ss-note-foot ss-note-foot-flush">
-          {truncated ? s.showingFirstTruncated(rows.length) : s.totalItems(rows.length)}
+          <Total of={rows.length} under={arriving.under}>
+            {truncated ? s.showingFirstTruncated(rows.length) : s.totalItems(rows.length)}
+          </Total>
           {isWide && (
             <span className="ss-mobile-hint">{s.swipeColsHint(block.columns.length)}</span>
           )}
@@ -372,6 +397,24 @@ export function TableBlockView({
         )}
       </div>
     </>
+  );
+}
+
+/** How many rows there are, marked when that changed or what changed is behind the fold. */
+function Total({
+  of,
+  under,
+  children,
+}: {
+  readonly of: number;
+  readonly under: boolean;
+  readonly children: ReactNode;
+}) {
+  return (
+    <span className="ss-total">
+      {under ? <Tint on={true} /> : <ValueTint of={of} />}
+      {children}
+    </span>
   );
 }
 
@@ -390,54 +433,71 @@ export function CardsBlockView({
   const [expanded, setExpanded] = useOpened(block.id);
   const defaultLimit = 12;
   const visible = expanded ? rows : rows.slice(0, defaultLimit);
+  const arriving = useArrivingRows(visible, rows.slice(visible.length), block);
   const hiddenCount = Math.max(0, rows.length - visible.length);
 
   return (
     <>
-      <div className="ss-cards-grid">
-        {visible.map((row) => (
-          <div key={rowKey(row)} className="ss-item-card">
-            <div
-              className="ss-item-card-title"
-              title={instantHover(row[block.title_column], colMap.get(block.title_column), locale)}
-            >
-              {formatValue(row[block.title_column], colMap.get(block.title_column), { locale })}
-            </div>
-            {block.subtitle_column !== undefined && (
+      <WaitingRows rows={arriving} locale={locale} />
+      <div ref={arriving.box} className="ss-cards-grid">
+        {arriving.items.map((item) => {
+          const { id, row } = item;
+          return (
+            <div key={id} data-row={id} className="ss-item-card">
+              <RowMark item={item} />
               <div
-                className="ss-note-foot"
+                className="ss-item-card-title"
                 title={instantHover(
-                  row[block.subtitle_column],
-                  colMap.get(block.subtitle_column),
+                  row[block.title_column],
+                  colMap.get(block.title_column),
                   locale,
                 )}
               >
-                {formatValue(row[block.subtitle_column], colMap.get(block.subtitle_column), {
-                  locale,
-                })}
+                {formatValue(row[block.title_column], colMap.get(block.title_column), { locale })}
               </div>
-            )}
-            {block.fields !== undefined && block.fields.length > 0 && (
-              <div className="ss-item-fields">
-                {block.fields.slice(0, 4).map((f) => (
-                  <div key={f.column} className="ss-item-field">
-                    <span className="ss-item-field-lbl">{f.label}</span>
-                    <strong
-                      className="num ss-item-field-val"
-                      title={instantHover(row[f.column], colMap.get(f.column), locale)}
-                    >
-                      {formatValue(row[f.column], colMap.get(f.column), { compact: false, locale })}
-                    </strong>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        ))}
+              {block.subtitle_column !== undefined && (
+                <div
+                  className="ss-note-foot"
+                  title={instantHover(
+                    row[block.subtitle_column],
+                    colMap.get(block.subtitle_column),
+                    locale,
+                  )}
+                >
+                  {formatValue(row[block.subtitle_column], colMap.get(block.subtitle_column), {
+                    locale,
+                  })}
+                </div>
+              )}
+              {block.fields !== undefined && block.fields.length > 0 && (
+                <div className="ss-item-fields">
+                  {block.fields.slice(0, 4).map((f) => (
+                    <div key={f.column} className="ss-item-field">
+                      <span className="ss-item-field-lbl">{f.label}</span>
+                      <strong
+                        className="num ss-item-field-val"
+                        title={instantHover(row[f.column], colMap.get(f.column), locale)}
+                      >
+                        {formatValue(row[f.column], colMap.get(f.column), {
+                          compact: false,
+                          locale,
+                        })}
+                      </strong>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          );
+        })}
       </div>
       {rows.length > defaultLimit && (
         <div className="ss-tbl-foot">
-          <span className="ss-note-foot ss-note-foot-flush">{s.totalItems(rows.length)}</span>
+          <span className="ss-note-foot ss-note-foot-flush">
+            <Total of={rows.length} under={arriving.under}>
+              {s.totalItems(rows.length)}
+            </Total>
+          </span>
           <button type="button" className="ss-fold-btn" onClick={() => setExpanded((e) => !e)}>
             {expanded ? s.collapseCards(defaultLimit) : s.expandCards(hiddenCount)}
           </button>
@@ -462,39 +522,49 @@ export function ListBlockView({
   const [expanded, setExpanded] = useOpened(block.id);
   const defaultLimit = 20;
   const visible = expanded ? rows : rows.slice(0, defaultLimit);
+  const arriving = useArrivingRows(visible, rows.slice(visible.length), block);
   const hiddenCount = Math.max(0, rows.length - visible.length);
 
   return (
     <>
-      <div className="ss-list">
-        {visible.map((row) => (
-          <div key={rowKey(row)} className="ss-list-row">
-            <span
-              className="ss-list-main ss-trunc"
-              title={instantHover(row[block.column], colMap.get(block.column), locale)}
-            >
-              {formatValue(row[block.column], colMap.get(block.column), { locale })}
-            </span>
-            {block.secondary_column !== undefined && (
+      <WaitingRows rows={arriving} locale={locale} />
+      <div ref={arriving.box} className="ss-list">
+        {arriving.items.map((item) => {
+          const { id, row } = item;
+          return (
+            <div key={id} data-row={id} className="ss-list-row">
+              <RowMark item={item} />
               <span
-                className="ss-list-sec num"
-                title={instantHover(
-                  row[block.secondary_column],
-                  colMap.get(block.secondary_column),
-                  locale,
-                )}
+                className="ss-list-main ss-trunc"
+                title={instantHover(row[block.column], colMap.get(block.column), locale)}
               >
-                {formatValue(row[block.secondary_column], colMap.get(block.secondary_column), {
-                  locale,
-                })}
+                {formatValue(row[block.column], colMap.get(block.column), { locale })}
               </span>
-            )}
-          </div>
-        ))}
+              {block.secondary_column !== undefined && (
+                <span
+                  className="ss-list-sec num"
+                  title={instantHover(
+                    row[block.secondary_column],
+                    colMap.get(block.secondary_column),
+                    locale,
+                  )}
+                >
+                  {formatValue(row[block.secondary_column], colMap.get(block.secondary_column), {
+                    locale,
+                  })}
+                </span>
+              )}
+            </div>
+          );
+        })}
       </div>
       {rows.length > defaultLimit && (
         <div className="ss-tbl-foot">
-          <span className="ss-note-foot ss-note-foot-flush">{s.totalItems(rows.length)}</span>
+          <span className="ss-note-foot ss-note-foot-flush">
+            <Total of={rows.length} under={arriving.under}>
+              {s.totalItems(rows.length)}
+            </Total>
+          </span>
           <button type="button" className="ss-fold-btn" onClick={() => setExpanded((e) => !e)}>
             {expanded ? s.collapseCards(defaultLimit) : s.expandCards(hiddenCount)}
           </button>
@@ -541,19 +611,22 @@ export function TimelineBlockView({
   const visible = expanded ? sortedRows : sortedRows.slice(0, defaultLimit);
   const hiddenCount = Math.max(0, sortedRows.length - visible.length);
 
-  const grouped = new Map<string, QueryRow[]>();
-  for (const r of visible) {
+  const arriving = useArrivingRows(visible, sortedRows.slice(visible.length), block);
+  const grouped = new Map<string, ArrivingRow[]>();
+  for (const item of arriving.items) {
+    const r = item.row;
     const day =
       toLocalDateKey(r[block.time_column], timeMeta?.type, timeMeta?.timeZone) ?? s.unknownDate;
     const list = grouped.get(day);
-    if (list !== undefined) list.push(r);
-    else grouped.set(day, [r]);
+    if (list !== undefined) list.push(item);
+    else grouped.set(day, [item]);
   }
   const useTwoCol = isFullWidth && visible.length >= 6;
 
   return (
     <div>
-      <div className={useTwoCol ? "ss-tl-two-col" : undefined}>
+      <WaitingRows rows={arriving} locale={locale} />
+      <div ref={arriving.box} className={useTwoCol ? "ss-tl-two-col" : undefined}>
         {[...grouped.entries()].map(([day, items]) => (
           <div key={day} className="ss-tl-group">
             <div className="ss-tl-day num">
@@ -572,36 +645,40 @@ export function TimelineBlockView({
               )}
             </div>
             <div className="ss-tl-items">
-              {items.map((it) => (
-                <div key={rowKey(it)} className="ss-tl-item">
-                  <div
-                    className="ss-tl-title"
-                    title={instantHover(
-                      it[block.title_column],
-                      colMap.get(block.title_column),
-                      locale,
-                    )}
-                  >
-                    {formatValue(it[block.title_column], colMap.get(block.title_column), {
-                      locale,
-                    })}
-                  </div>
-                  {block.detail_column !== undefined && (
+              {items.map((item) => {
+                const { id, row: it } = item;
+                return (
+                  <div key={id} data-row={id} className="ss-tl-item">
+                    <RowMark item={item} />
                     <div
-                      className="ss-tl-desc"
+                      className="ss-tl-title"
                       title={instantHover(
-                        it[block.detail_column],
-                        colMap.get(block.detail_column),
+                        it[block.title_column],
+                        colMap.get(block.title_column),
                         locale,
                       )}
                     >
-                      {formatValue(it[block.detail_column], colMap.get(block.detail_column), {
+                      {formatValue(it[block.title_column], colMap.get(block.title_column), {
                         locale,
                       })}
                     </div>
-                  )}
-                </div>
-              ))}
+                    {block.detail_column !== undefined && (
+                      <div
+                        className="ss-tl-desc"
+                        title={instantHover(
+                          it[block.detail_column],
+                          colMap.get(block.detail_column),
+                          locale,
+                        )}
+                      >
+                        {formatValue(it[block.detail_column], colMap.get(block.detail_column), {
+                          locale,
+                        })}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           </div>
         ))}
@@ -609,9 +686,11 @@ export function TimelineBlockView({
       {(truncated || sortedRows.length > defaultLimit) && (
         <div className="ss-tbl-foot">
           <span className="ss-note-foot ss-note-foot-flush">
-            {truncated
-              ? s.showingFirstTruncated(sortedRows.length)
-              : s.totalItems(sortedRows.length)}
+            <Total of={sortedRows.length} under={arriving.under}>
+              {truncated
+                ? s.showingFirstTruncated(sortedRows.length)
+                : s.totalItems(sortedRows.length)}
+            </Total>
           </span>
           {sortedRows.length > defaultLimit && (
             <button type="button" className="ss-fold-btn" onClick={() => setExpanded((e) => !e)}>
@@ -992,12 +1071,18 @@ export function BoardBlockView({
   const [expandedCols, setExpandedCols] = useState<Record<string, boolean>>({});
   const effectiveActive = groups.includes(activeGroup) ? activeGroup : (groups[0] ?? "");
   const defaultPerCol = 3;
+  const groupOf = (r: QueryRow) => String(r[block.group_column] ?? s.ungrouped);
+  const [inSight, folded]: [QueryRow[], QueryRow[]] = [[], []];
+  for (const g of groups)
+    for (const [i, r] of rows.filter((x) => groupOf(x) === g).entries())
+      (expandedCols[g] === true || i < defaultPerCol ? inSight : folded).push(r);
+  const arriving = useArrivingRows(inSight, folded, block);
 
   return (
     <div>
       <div className="ss-board-tabs">
         {groups.map((g) => {
-          const cnt = rows.filter((r) => String(r[block.group_column] ?? s.ungrouped) === g).length;
+          const cnt = rows.filter((r) => groupOf(r) === g).length;
           return (
             <button
               key={g}
@@ -1010,7 +1095,9 @@ export function BoardBlockView({
           );
         })}
       </div>
+      <WaitingRows rows={arriving} locale={locale} />
       <div
+        ref={arriving.box}
         className="ss-board-cols"
         style={
           {
@@ -1019,19 +1106,24 @@ export function BoardBlockView({
         }
       >
         {groups.map((g) => {
-          const list = rows.filter((r) => String(r[block.group_column] ?? s.ungrouped) === g);
+          const list = rows.filter((r) => groupOf(r) === g);
           const isExpanded = expandedCols[g] === true;
-          const visible = isExpanded ? list : list.slice(0, defaultPerCol);
+          const visible = arriving.items.filter((i) => groupOf(i.row) === g);
           return (
             <div key={g} className={`ss-board-col ${effectiveActive !== g ? "m-hidden" : ""}`}>
               <div className="ss-board-col-head">
                 <span>{groupText(g)}</span>
-                <span className="ss-board-cnt num">{list.length}</span>
+                <span className="ss-board-cnt num">
+                  <Total of={list.length} under={false}>
+                    {list.length}
+                  </Total>
+                </span>
               </div>
-              {list.length === 0 ? (
+              {list.length === 0 && visible.length === 0 ? (
                 <div className="ss-empty-compact is-centered">{s.noRecords}</div>
               ) : (
-                visible.map((r) => {
+                visible.map((item) => {
+                  const { id, row: r } = item;
                   const titleText = cardText(r, block.title_column, "—");
                   const valText =
                     block.value_column !== undefined
@@ -1045,7 +1137,8 @@ export function BoardBlockView({
                   const hasMeta = metaText !== "";
 
                   return (
-                    <div key={rowKey(r)} className="ss-board-card">
+                    <div key={id} data-row={id} className="ss-board-card">
+                      <RowMark item={item} />
                       <div
                         className="ss-board-card-title"
                         title={cardHover(r, block.title_column, titleText)}

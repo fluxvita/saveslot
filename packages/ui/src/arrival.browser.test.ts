@@ -70,15 +70,28 @@ afterAll(async () => {
 
 type Data = Partial<
   Record<"spent" | "month" | "artifact", string> & Record<"runs" | "saved" | "read", number>
->;
+> & {
+  readonly rows?: readonly Row[];
+};
+type Row = readonly [string, string, string, string];
+const ROWS: readonly Row[] = [
+  ["2026-12-27", "Market", "By the river", "86.50"],
+  ["2026-12-26", "Fruit", "Corner shop", "74.00"],
+  ["2026-12-25", "Dinner", "Old town", "320.00"],
+  ["2026-12-24", "Train", "Station", "553.00"],
+];
+const NEW: Row = ["2026-12-28", "Books", "Harbour", "45.00"];
 
-async function open(more: Parameters<Browser["newPage"]>[0] = {}): Promise<Page> {
+async function open(
+  more: Parameters<Browser["newPage"]>[0] = {},
+  show = "hero,stats,goals,text",
+): Promise<Page> {
   const page = await (browser as Browser).newPage({
     viewport: { width: 900, height: 900 },
     ...more,
   });
-  await page.goto(origin);
-  await page.locator(".ss-hero .ss-kpi-val").waitFor();
+  await page.goto(`${origin}/?show=${show}`);
+  await page.locator(".ss-bento > *").nth(1).waitFor();
   return page;
 }
 const arrive = (page: Page, data: Data) =>
@@ -103,9 +116,17 @@ it(
         MutationObserver: new (f: () => void) => { observe(e: unknown, o: object): void };
       };
       g.__texts = [];
-      new g.MutationObserver(() =>
-        g.__texts.push((e as unknown as { textContent: string }).textContent),
-      ).observe(e, { subtree: true, childList: true, characterData: true });
+      // biome-ignore lint/suspicious/noExplicitAny: an element
+      const seen = (of: any) => {
+        const copy = of.cloneNode(true);
+        for (const hidden of copy.querySelectorAll(".ss-arrival-read")) hidden.remove();
+        return copy.textContent;
+      };
+      new g.MutationObserver(() => g.__texts.push(seen(e))).observe(e, {
+        subtree: true,
+        childList: true,
+        characterData: true,
+      });
     });
     const before = await page.locator(HERO).textContent();
     await arrive(page, { spent: "1362.50" });
@@ -288,7 +309,8 @@ it(
       await arrive(page, { spent: "1390.00" });
       await page.locator(".ss-kpi-card .ss-arrival-gone").first().waitFor({ state: "attached" });
       // Drawn, and no text; the first and last characters are in place at once.
-      expect((await page.locator(HERO).textContent())?.length).toBeLessThan((long ?? "").length);
+      const now = await page.locator(`${HERO} .ss-arrival-read`).textContent();
+      expect(now?.length).toBeLessThan((long ?? "").length);
       expect(new Set(await seen).size).toBe(1);
       const at = await page.evaluate(() => {
         // biome-ignore lint/suspicious/noExplicitAny: the page's globals
@@ -367,6 +389,27 @@ it(
 );
 
 it(
+  "a screen reader has a moving number as one text, the new value, and as it was before and after",
+  async (ctx) => {
+    if (skip) return ctx.skip();
+    const page = await open();
+    const read = () => page.locator(HERO).ariaSnapshot();
+    const before = await read();
+    await arrive(page, { spent: "7362.75" });
+    await page.locator(`${HERO} .ss-arrival-ch`).first().waitFor({ state: "attached" });
+    const moving = await read();
+    expect(await page.locator(`${HERO} .ss-arrival-ch`).count()).toBeGreaterThan(0);
+    await page.locator(`${HERO} .ss-arrival-ch`).first().waitFor({ state: "detached" });
+    expect(moving).toBe(await read());
+    expect(moving).toContain("7,362.75");
+    expect(moving).not.toBe(before);
+    expect(await page.locator(".ss-arrival-read").count()).toBe(0);
+    await page.close();
+  },
+  T,
+);
+
+it(
   "what came while the page was hidden is shown once it is seen again, as one, and marked",
   async (ctx) => {
     if (skip) return ctx.skip();
@@ -398,6 +441,350 @@ it(
       return el.querySelector(".ss-arrival-text").getBoundingClientRect().width / el.clientWidth;
     });
     expect(wide).toBeLessThan(0.6);
+    await page.close();
+  },
+  T,
+);
+
+const rowsOf = (page: Page) =>
+  page
+    .locator("tbody tr")
+    .evaluateAll((all) =>
+      all.map((r) => (r as unknown as { cells: { textContent: string }[] }).cells[1]?.textContent),
+    );
+const marked = (page: Page) =>
+  page.locator("tbody .ss-arrival-tint").evaluateAll((all) =>
+    all.map((e) => {
+      // biome-ignore lint/suspicious/noExplicitAny: the page's globals
+      const cell = (e as any).closest("td");
+      return `${cell.parentElement.cells[1].textContent}:${cell.cellIndex}`;
+    }),
+  );
+/** How many rows of the table are moving now. */
+const moving = (page: Page) =>
+  page
+    .locator("tbody tr")
+    .evaluateAll(
+      (all) =>
+        all.filter(
+          (r) => (r as unknown as { getAnimations(): unknown[] }).getAnimations().length > 0,
+        ).length,
+    );
+
+it(
+  "a table: a row that came opens its place, a changed cell is marked alone, a row gone is seen going",
+  async (ctx) => {
+    if (skip) return ctx.skip();
+    const page = await open({}, "stats,table");
+    await arrive(page, { rows: [NEW, ...ROWS] });
+    await expect.poll(() => rowsOf(page)).toEqual(["Books", "Market", "Fruit", "Dinner", "Train"]);
+    expect(await marked(page)).toEqual(["Books:0", "Books:1", "Books:2", "Books:3"]);
+    await expect.poll(() => moving(page), { timeout: 3_000 }).toBe(0);
+    const changed = ROWS.map((r): Row => (r[1] === "Fruit" ? [r[0], r[1], r[2], "79.00"] : r));
+    await arrive(page, { rows: [NEW, ...changed] });
+    await expect.poll(() => marked(page)).toContain("Fruit:3");
+    expect((await marked(page)).filter((m) => m.startsWith("Fruit"))).toEqual(["Fruit:3"]);
+    await page.waitForTimeout(600);
+    await arrive(page, { rows: changed });
+    // Marked while it is still there, then away.
+    await expect.poll(() => marked(page)).toContain("Books:1");
+    await expect.poll(() => rowsOf(page)).toEqual(["Market", "Fruit", "Dinner", "Train"]);
+    await expect.poll(() => marks(page), { timeout: 8_000 }).toBe(0);
+    await page.close();
+  },
+  T,
+);
+
+it(
+  "a row that would move the one under the pointer waits, a cell changes at once; the button shows it, and so does time",
+  async (ctx) => {
+    if (skip) return ctx.skip();
+    const page = await open({}, "stats,table");
+    const top = () =>
+      page
+        .locator("tbody tr", { hasText: "Dinner" })
+        .evaluate((e) =>
+          Math.round(
+            (e as unknown as { getBoundingClientRect(): { top: number } }).getBoundingClientRect()
+              .top,
+          ),
+        );
+    await page.locator("tbody tr", { hasText: "Dinner" }).hover();
+    const at = await top();
+    const cheaper = ROWS.map((r): Row => (r[1] === "Market" ? [r[0], r[1], r[2], "80.00"] : r));
+    await arrive(page, { rows: [NEW, ...cheaper] });
+    const button = page.getByRole("button", { name: "Show 1 changed row" });
+    await button.waitFor();
+    expect(await marked(page)).toEqual(["Market:3"]);
+    expect(await rowsOf(page)).toEqual(["Market", "Fruit", "Dinner", "Train"]);
+    expect(await top()).toBe(at);
+    await button.click();
+    await expect.poll(() => rowsOf(page)).toEqual(["Books", "Market", "Fruit", "Dinner", "Train"]);
+    expect(await button.count()).toBe(0);
+    // One after the row the pointer is at does not wait.
+    await page.locator("tbody tr", { hasText: "Fruit" }).hover();
+    await arrive(page, { rows: [NEW, ...cheaper, ["2026-12-23", "Shoes", "Old town", "210.00"]] });
+    await expect.poll(() => rowsOf(page)).toContain("Shoes");
+    // And a pointer that keeps still is not waited for longer than 5 s.
+    await page.locator("tbody tr", { hasText: "Train" }).hover();
+    await arrive(page, { rows: cheaper });
+    await page.getByRole("button", { name: /changed row/ }).waitFor();
+    expect(await rowsOf(page)).toContain("Books");
+    await expect
+      .poll(() => rowsOf(page), { timeout: 9_000 })
+      .toEqual(["Market", "Fruit", "Dinner", "Train"]);
+    await page.close();
+  },
+  T,
+);
+
+it(
+  "a folded table: the row pushed under the fold is no news, and a change under the fold marks the total",
+  async (ctx) => {
+    if (skip) return ctx.skip();
+    const page = await open({}, "stats,table");
+    const many = Array.from(
+      { length: 14 },
+      (_, i): Row => ["2026-12-20", `Row ${i}`, "Old town", `${i + 1}.00`],
+    );
+    await arrive(page, { month: "2026-11", rows: many });
+    await expect.poll(async () => (await rowsOf(page)).length).toBe(10);
+    await arrive(page, { rows: [NEW, ...many] });
+    await expect.poll(() => rowsOf(page)).toEqual(["Books", ...many.slice(0, 9).map((r) => r[1])]);
+    expect(new Set((await marked(page)).map((m) => m.split(":")[0]))).toEqual(new Set(["Books"]));
+    await expect.poll(() => marks(page), { timeout: 8_000 }).toBe(0);
+    const total = page.locator(".ss-tbl-foot .ss-arrival-tint");
+    await arrive(page, {
+      rows: [NEW, ...many.slice(0, 13), ["2026-12-20", "Row 13", "Old town", "99.00"]],
+    });
+    await expect.poll(() => total.count()).toBe(1);
+    expect(await marked(page)).toEqual([]);
+    await page.close();
+  },
+  T,
+);
+
+it(
+  "a cell out of sight to the side marks the first cell of its row too, and the table does not scroll",
+  async (ctx) => {
+    if (skip) return ctx.skip();
+    const page = await open({ viewport: { width: 330, height: 900 } }, "stats,table");
+    // Wide enough in any font that the second column is out of sight at the far end.
+    const LONG = "987654321098765";
+    const wide = ROWS.map(
+      (r): Row => [r[0], r[1], `${r[2]} and a longer name that needs its room`, `${LONG}${r[3]}`],
+    );
+    await arrive(page, { month: "2026-11", rows: wide });
+    await expect.poll(() => page.locator("tbody").textContent()).toContain("longer");
+    const wrap = page.locator(".ss-tbl-wrap");
+    const left = () => wrap.evaluate((e) => (e as unknown as { scrollLeft: number }).scrollLeft);
+    await wrap.evaluate((e) => {
+      const el = e as unknown as { scrollLeft: number; scrollWidth: number };
+      el.scrollLeft = el.scrollWidth;
+    });
+    const at = await left();
+    expect(at).toBeGreaterThan(80);
+    await arrive(page, {
+      rows: wide.map((r, i): Row => (i === 1 ? [r[0], "Pears", r[2], r[3]] : r)),
+    });
+    await expect.poll(() => marked(page)).toEqual(["Pears:0", "Pears:1"]);
+    // The one in sight is marked alone.
+    await arrive(page, {
+      rows: wide.map((r, i): Row => (i === 1 ? [r[0], "Pears", r[2], `${LONG}.00`] : r)),
+    });
+    await expect.poll(() => marked(page)).toEqual(["Pears:3"]);
+    expect(await left()).toBe(at);
+    await page.close();
+  },
+  T,
+);
+
+it(
+  "a list, cards, a timeline and a board take a row in, let one go, and end with what the data has",
+  async (ctx) => {
+    if (skip) return ctx.skip();
+    const page = await open(
+      { viewport: { width: 1100, height: 1400 } },
+      "list,cards,timeline,board",
+    );
+    const kinds = [".ss-list", ".ss-cards-grid", ".ss-tl-item", ".ss-board-cols"];
+    const names = (sel: string) =>
+      page
+        .locator(sel)
+        .allTextContents()
+        .then((all) => all.join(" "));
+    await arrive(page, { rows: [NEW, ...ROWS.slice(0, 3)] });
+    for (const kind of kinds) {
+      await expect.poll(() => names(kind)).toContain("Books");
+      await expect.poll(() => names(kind)).not.toContain("Train");
+    }
+    expect(await page.locator("[data-row] > .ss-arrival-tint.is-new").count()).toBe(4);
+    await expect.poll(() => marks(page), { timeout: 8_000 }).toBe(0);
+    await page.close();
+  },
+  T,
+);
+
+it(
+  "with reduced motion a row comes and goes at once, still marked",
+  async (ctx) => {
+    if (skip) return ctx.skip();
+    const page = await open({ reducedMotion: "reduce" }, "stats,table");
+    await arrive(page, { rows: [NEW, ...ROWS.slice(0, 3)] });
+    await expect.poll(() => rowsOf(page)).toEqual(["Books", "Market", "Fruit", "Dinner"]);
+    expect(await moving(page)).toBe(0);
+    expect(await marked(page)).toHaveLength(4);
+    await page.close();
+  },
+  T,
+);
+
+it(
+  "a row at another place slides there as the same row, and waits where the person is on its way",
+  async (ctx) => {
+    if (skip) return ctx.skip();
+    const page = await open({}, "stats,table");
+    const [a, b, c, d] = ROWS as [Row, Row, Row, Row];
+    const train = page.locator("tbody tr", { hasText: "Train" });
+    await train.evaluate((e) => {
+      (e as unknown as { __same: boolean }).__same = true;
+    });
+    await arrive(page, { rows: [d, a, b, c] });
+    await expect.poll(() => rowsOf(page)).toEqual(["Train", "Market", "Fruit", "Dinner"]);
+    expect(await train.evaluate((e) => (e as unknown as { __same?: boolean }).__same)).toBe(true);
+    expect(await marked(page)).toEqual([]);
+    await page.waitForTimeout(600);
+    await page.locator("tbody tr", { hasText: "Fruit" }).hover();
+    await arrive(page, { rows: [a, b, c, d] });
+    await page.getByRole("button", { name: "Show 1 changed row" }).waitFor();
+    expect(await rowsOf(page)).toEqual(["Train", "Market", "Fruit", "Dinner"]);
+    await page.mouse.move(5, 5);
+    await expect.poll(() => rowsOf(page)).toEqual(["Market", "Fruit", "Dinner", "Train"]);
+    await page.close();
+  },
+  T,
+);
+
+it.each([
+  ["is at its new place still", true],
+  ["is gone altogether", false],
+] as const)(
+  "a row waiting to move, and new data once more, in which it %s: shown once while it waits, and then as the data has it",
+  async (_, stays) => {
+    if (skip) return;
+    const page = await open({}, "stats,table");
+    const [a, b, c, d] = ROWS as [Row, Row, Row, Row];
+    await arrive(page, { rows: [d, a, b, c] });
+    await expect.poll(() => rowsOf(page)).toEqual(["Train", "Market", "Fruit", "Dinner"]);
+    await page.waitForTimeout(600);
+    await page.locator("tbody tr", { hasText: "Fruit" }).hover();
+    await arrive(page, { rows: [a, b, c, d] });
+    const button = page.getByRole("button", { name: "Show 1 changed row" });
+    await button.waitFor();
+    const dearer: Row = [a[0], a[1], a[2], "99.00"];
+    await arrive(page, { rows: stays ? [dearer, b, c, d] : [dearer, b, c] });
+    await expect.poll(() => marked(page)).toEqual(["Market:3"]);
+    expect(await rowsOf(page)).toEqual(["Train", "Market", "Fruit", "Dinner"]);
+    expect(await button.count()).toBe(1);
+    await page.mouse.move(5, 5);
+    await expect
+      .poll(() => rowsOf(page))
+      .toEqual(["Market", "Fruit", "Dinner", ...(stays ? ["Train"] : [])]);
+    expect(await button.count()).toBe(0);
+    await page.close();
+  },
+  T,
+);
+
+it.each([
+  ["up", ["Market", "Fruit", "Dinner", "Train"], ["Train", "Market", "Fruit", "Dinner"]],
+  ["down", ["Train", "Market", "Fruit", "Dinner"], ["Market", "Fruit", "Dinner", "Train"]],
+] as const)(
+  "a row just come that waits to move %s is there while it waits, and moves once its mark is over",
+  async (_, was, is) => {
+    if (skip) return;
+    const page = await open({}, "stats,table");
+    const named = (names: readonly string[]) =>
+      names.map((n) => ROWS.find((r) => r[1] === n) as Row);
+    await arrive(page, { rows: named(was.filter((n) => n !== "Train")) });
+    await expect.poll(() => rowsOf(page)).toEqual(["Market", "Fruit", "Dinner"]);
+    await arrive(page, { rows: named(was) });
+    await expect.poll(() => rowsOf(page)).toEqual(was);
+    await page.waitForTimeout(600);
+    await page.locator("tbody tr", { hasText: "Fruit" }).hover();
+    await arrive(page, { rows: named(is) });
+    await page.getByRole("button", { name: "Show 1 changed row" }).waitFor();
+    await expect.poll(() => marks(page), { timeout: 8_000 }).toBe(0);
+    expect(await rowsOf(page)).toEqual(was);
+    await page.mouse.move(5, 5);
+    await expect.poll(() => rowsOf(page)).toEqual(is);
+    // No second one of it stays behind, and it is no news.
+    await page.waitForTimeout(600);
+    expect(await rowsOf(page)).toEqual(is);
+    expect(await marked(page)).toEqual([]);
+    await page.close();
+  },
+  T,
+);
+
+it(
+  "on a touch screen the row touched last is where the person is, for a while",
+  async (ctx) => {
+    if (skip) return ctx.skip();
+    const page = await open(
+      { hasTouch: true, viewport: { width: 390, height: 900 } },
+      "stats,table",
+    );
+    await page.locator("tbody tr", { hasText: "Dinner" }).tap();
+    await arrive(page, { rows: [NEW, ...ROWS] });
+    await page.getByRole("button", { name: "Show 1 changed row" }).waitFor();
+    expect(await rowsOf(page)).toEqual(["Market", "Fruit", "Dinner", "Train"]);
+    await expect.poll(() => rowsOf(page), { timeout: 9_000 }).toContain("Books");
+    await page.close();
+  },
+  T,
+);
+
+it.each([
+  ["above the screen", ".ss-hbar-list", {}],
+  ["above the screen, with reduced motion", ".ss-hbar-list", { reducedMotion: "reduce" }],
+  ["in a table that is in sight", "tbody tr:nth-child(3)", {}],
+] as const)(
+  "a row that comes %s leaves what is in sight in its place, in a browser that does not anchor",
+  async (_, sel, more) => {
+    if (skip) return;
+    const page = await open({ ...more, viewport: { width: 900, height: 400 } }, "table,stats");
+    const got = await page.evaluate(
+      async ([selector, rows]) => {
+        // biome-ignore lint/suspicious/noExplicitAny: the page's globals
+        const g = globalThis as any;
+        const root = g.document.documentElement;
+        // As Safari 26 is.
+        root.style.overflowAnchor = "none";
+        const supports = g.CSS.supports.bind(g.CSS);
+        g.CSS.supports = (...a: string[]) => a[0] !== "overflow-anchor" && supports(...a);
+        const below = g.document.createElement("div");
+        below.className = "ss-hbar-list";
+        below.style.cssText = "grid-column: 1 / -1; height: 1500px";
+        g.document.querySelector(".ss-bento").append(below);
+        const el = g.document.querySelector(selector);
+        g.scrollTo(0, el.getBoundingClientRect().top + g.scrollY - 20);
+        await new Promise((r) => setTimeout(r, 100));
+        const [top, height] = [el.getBoundingClientRect().top, root.scrollHeight];
+        let off = 0;
+        g.__arrive({ rows });
+        const until = g.performance.now() + 1_300;
+        while (g.performance.now() < until) {
+          await new Promise((r) => g.requestAnimationFrame(r));
+          off = Math.max(off, Math.abs(el.getBoundingClientRect().top - top));
+        }
+        return { off, higher: root.scrollHeight - height };
+      },
+      [sel, [NEW, ...ROWS]] as const,
+    );
+    // The row did come.
+    expect(got.higher).toBeGreaterThan(20);
+    expect(got.off).toBeLessThanOrEqual(1);
     await page.close();
   },
   T,

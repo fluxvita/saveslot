@@ -105,7 +105,7 @@ export function usePhase(shown: Pick<Shown, "n" | "changed"> | null): Phase {
   return past?.n === n ? past.phase : "moving";
 }
 
-const Arrival = createContext<{ readonly n: number; readonly phase: Phase }>({
+export const Arrival = createContext<{ readonly n: number; readonly phase: Phase }>({
   n: 0,
   phase: undefined,
 });
@@ -200,16 +200,20 @@ export function ArrivedText({
   );
   return (
     <>
-      {t.map((ch, i) => {
-        const was = o[i + shift] ?? "";
-        if (was === ch || (was !== "" && !OF_A_NUMBER.test(was))) return ch;
-        return (
-          // biome-ignore lint/suspicious/noArrayIndexKey: a character is its place
-          <span key={i} className="ss-arrival-ch" data-old={was}>
-            <span>{ch}</span>
-          </span>
-        );
-      })}
+      {/* The moving characters are a text each: a screen reader is given the number whole. */}
+      <span className="ss-arrival-read">{text}</span>
+      <span aria-hidden="true">
+        {t.map((ch, i) => {
+          const was = o[i + shift] ?? "";
+          if (was === ch || (was !== "" && !OF_A_NUMBER.test(was))) return ch;
+          return (
+            // biome-ignore lint/suspicious/noArrayIndexKey: a character is its place
+            <span key={i} className="ss-arrival-ch" data-old={was}>
+              <span>{ch}</span>
+            </span>
+          );
+        })}
+      </span>
       {gone.length > 0 && (
         <span className={`ss-arrival-gone is-${from}`} aria-hidden="true">
           {gone.map((ch, i) => (

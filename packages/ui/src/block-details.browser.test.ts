@@ -384,6 +384,8 @@ it(
     await page.getByRole("button", { name: /^Train tickets/ }).click();
     const first = page.locator(".ss-tbl tbody tr").first();
     await page.evaluate('location.hash = "#turned"');
+    // The pointer and the focus are at the text just opened: what would move it waits to be asked for.
+    await page.getByRole("button", { name: "Show 1 changed row" }).click();
     await expect.poll(() => first.innerText()).toContain("Fruit and flowers");
     // "Market" is now where the long text was: it is no button, and the long one is still open.
     const buttons = page.locator(".ss-cell-btn");
