@@ -5,7 +5,8 @@
 // account" on that page: the sign-in ends, the same request goes to the platform again, and the
 // code is the other account's; the old login's cookie and code are refused. And `prompt=login`:
 // the request comes back to the consent page only under a login made after it. And a confirmation
-// asked for in the web viewer, on the platforms where signing in again cannot carry it out. The platform is the
+// asked for in the web viewer, on a platform that does not say when a person signed in, and on one
+// where they can go on with the sign-in there is. The platform is the
 // test's: it signs assertions with the test key. On either backend (`pnpm test:postgres` runs this
 // file on PostgreSQL). Fictional names.
 
@@ -39,7 +40,6 @@ import type { ServerConfig } from "./server-config.ts";
 type Store = Awaited<ReturnType<ReturnType<typeof testBackend>["open"]>>;
 
 const T = 120_000;
-const NOW = "2026-11-21T08:00:00.000Z";
 const PUBLIC = "http://127.0.0.1:8080";
 const VIEWER = "https://view.example";
 const PLATFORM = "https://platform.example";
@@ -115,7 +115,7 @@ beforeAll(async () => {
     version: "0.0.0-test",
     openControl: async () => db,
     backend,
-    now: () => NOW,
+    now: () => new Date().toISOString(),
     webFiles,
     // The host's client document, as its address would give it: nothing goes to the network.
     fetchClient: async () => ({
@@ -219,7 +219,7 @@ async function platformSignsIn(
   expect(at.searchParams.get("login_hint")).toBe(expected.loginHint ?? null);
   expect(sentTo).not.toContain("host.example");
   const assertion = signAssertion(GOOD_HEADER, {
-    ...goodClaims(Date.parse(NOW), { purpose: "authorize", nonce: state, sub }),
+    ...goodClaims(Date.now(), { purpose: "authorize", nonce: state, sub }),
     iss: PLATFORM,
     aud: PUBLIC,
     name: `${sub}@example.com`,
@@ -552,24 +552,15 @@ async function toViewer(
   };
 }
 
-describe("asked for in the web viewer, where signing in again cannot carry it out", () => {
+describe("asked for in the web viewer, where signing in again may bring no newer sign-in", () => {
   // The accounts of the cases above: one address may make only so many new ones.
-  // Signed in an hour ago, and the platform does not ask again: it cannot be told beforehand.
-  const HOUR_AGO = Math.floor(Date.parse(NOW) / 1000) - 3600;
-  it.each([
-    ["never says when the person signed in: the viewer is told at once", "ext_ada", {}, false],
-    [
-      "does not ask the person again: only the page can tell",
-      "ext_bo",
-      { auth_time: HOUR_AGO },
-      undefined,
-    ],
-  ] as const)(
-    "a platform that %s; the page then gives the command line",
-    async (_, sub, claims, told) => {
+  it(
+    "a platform that never says when the person signed in: the viewer is told at once; the page then gives the command line",
+    async () => {
+      const sub = "ext_ada";
       const b = new Browser();
       const out = await b.fetch(`/oauth/web?code_challenge=${CHALLENGE}`);
-      const back = await platformSignsIn(b, out.headers.get("location") as string, sub, {}, claims);
+      const back = await platformSignsIn(b, out.headers.get("location") as string, sub);
       expect(back.status).toBe(303);
       const entry = await b.fetch(back.headers.get("location") as string);
       const code = decodeURIComponent(
@@ -579,9 +570,9 @@ describe("asked for in the web viewer, where signing in again cannot carry it ou
       expect(made.status).toBe(200);
       const own = { cookie: made.cookie, "x-csrf-token": made.json.session.csrf };
       // The same from the code and read again, as a page loaded later does.
-      expect(made.json.session.confirms_in_browser).toBe(told);
+      expect(made.json.session.confirms_in_browser).toBe(false);
       const read = await toViewer("GET", "/web/session", own);
-      expect([read.status, read.json.confirms_in_browser]).toEqual([200, told]);
+      expect([read.status, read.json.confirms_in_browser]).toEqual([200, false]);
 
       const asked = await toViewer("POST", "/web/connections", own, {
         name: "helper",
@@ -598,7 +589,6 @@ describe("asked for in the web viewer, where signing in again cannot carry it ou
         (await b.fetch(link)).headers.get("location") as string,
         sub,
         { prompt: "login" },
-        claims,
       );
       const marked = await b.fetch(again.headers.get("location") as string);
       expect(marked.headers.get("location")).toBe(page);
@@ -606,6 +596,74 @@ describe("asked for in the web viewer, where signing in again cannot carry it ou
       expect(after).not.toContain(AGAIN);
       expect(after).not.toContain('value="do"');
       expect(after).toContain(`saveslot approve ${asked.json.error.pending}`);
+    },
+    T,
+  );
+
+  it(
+    "going on with the platform's sign-in from before leaves the link, and signing in again then does it",
+    async () => {
+      const b = new Browser();
+      const old = { auth_time: Math.floor(Date.now() / 1000) - 3600 };
+      const out = await b.fetch(`/oauth/web?code_challenge=${CHALLENGE}`);
+      const sentTo = out.headers.get("location") as string;
+      const back = await platformSignsIn(b, sentTo, "ext_cy", {}, old);
+      const entry = await b.fetch(back.headers.get("location") as string);
+      const code = decodeURIComponent(
+        new URL(entry.headers.get("location") as string).hash.slice("#code=".length),
+      );
+      const made = await toViewer("POST", "/web/session", {}, { code, code_verifier: VERIFIER });
+      const own = { cookie: made.cookie, "x-csrf-token": made.json.session.csrf };
+      // Only this page can tell.
+      expect(made.json.session.confirms_in_browser).toBeUndefined();
+      const asked = await toViewer("POST", "/web/connections", own, {
+        name: "helper",
+        scopes: ["saveslot.read"],
+      });
+      const page = new URL(asked.json.error.confirm_url).pathname;
+      const command = `saveslot approve ${asked.json.error.pending}`;
+      const linkOn = (html: string) =>
+        /<a href="([^"]+)">Sign in again to continue<\/a>/.exec(html)?.[1] as string;
+      const signIn = async (link: string, claims: Readonly<Record<string, unknown>>) => {
+        const to = (await b.fetch(link)).headers.get("location") as string;
+        const r = await platformSignsIn(b, to, "ext_cy", { prompt: "login" }, claims);
+        const marked = await b.fetch(r.headers.get("location") as string);
+        return (await b.fetch(marked.headers.get("location") as string)).text();
+      };
+      const first = await (await b.fetch(page)).text();
+      expect(first).not.toContain("a sign-in from before");
+
+      const once = await signIn(linkOn(first), old);
+      expect(once).toContain("a sign-in from before");
+      expect(once).not.toContain('value="do"');
+      expect(linkOn(once)).toBeDefined();
+      expect(once.indexOf(command)).toBeGreaterThan(once.indexOf(linkOn(once)));
+
+      const twice = await signIn(linkOn(once), old);
+      expect(twice).not.toContain('value="do"');
+      expect(twice.indexOf(command)).toBeGreaterThan(0);
+      expect(twice.indexOf(command)).toBeLessThan(twice.indexOf(linkOn(twice)));
+
+      const really = await signIn(linkOn(twice), { auth_time: Math.floor(Date.now() / 1000) });
+      expect(really).toContain('value="do"');
+      expect(really).not.toContain(command);
+      expect(really).not.toContain("a sign-in from before");
+      const field = (name: string) =>
+        new RegExp(`name="${name}" value="([^"]*)"`).exec(really)?.[1] as string;
+      // Not before the page has been there for a second.
+      await new Promise((done) => setTimeout(done, 1_100));
+      const done = await b.fetch(page, {
+        method: "POST",
+        headers: { ...FORM, origin: PUBLIC },
+        body: new URLSearchParams({
+          form_token: field("form_token"),
+          offered: field("offered"),
+          choice: "do",
+        }).toString(),
+      });
+      const token = /<code>([^<]+)<\/code>/.exec(await done.text())?.[1] as string;
+      expect(done.status).toBe(200);
+      expect((await cp.credential(tokenHash(token)))?.tenant).toBe(await tenantOf("ext_cy"));
     },
     T,
   );
