@@ -526,6 +526,35 @@ describe("several deletions of one state entity", () => {
     T,
   );
 
+  it.each(["pending", "carried out", "given back"])(
+    "a revoke whose end came from one deleted stays; deleted later, the moment before keeps `revoked` (the first deletion %s)",
+    async (how) => {
+      const m = await made("state");
+      await revoke(m, { valid_from: "2026-10-04", valid_to: "2026-10-08" });
+      const words = "revoke to where that begins";
+      const r = await later(m, words, { intent: "revoke", valid_from: "2026-10-01" });
+      for (const item of r.pending ?? []) {
+        const { item_ver }: Any = await pending(s.store, ctx(), { id: item.id } as never);
+        await resolve(s.store, ctx(), { id: item.id, decision: "confirm", item_ver } as never);
+      }
+      const first = await drop("said first", "revoke it");
+      const at = await latest();
+      await both(m, REVOKED);
+      await drop(words);
+      const then = await latest();
+      await both(m, DELETED);
+      expect((await markedAt(m, at))?.dangling_ref).toEqual(REVOKED);
+      if (how === "pending") return;
+      await end(how === "carried out" ? "executed" : "cancelled", first.id);
+      const marks = await markedAt(m, at);
+      // Carried out, the stretch can be erased: then it says so, and not that it was deleted.
+      if (marks?.partially_deleted !== true) expect(marks?.dangling_ref).toEqual(REVOKED);
+      const after = await markedAt(m, then);
+      if (after?.partially_deleted !== true) expect(after?.dangling_ref).toEqual(DELETED);
+    },
+    T,
+  );
+
   it(
     "a revoke taken back is none: `deleted` once the write is",
     async () => {

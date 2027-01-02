@@ -441,7 +441,7 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
     "read/catalog.ts": { why: META, readers: { policyOf: 1 } },
     "read/dangling.ts": {
       why: "the revokes of an entity: a `write.base`'s `existence/<k>` and `revert`, a deletion's `positions` and a cancellation's `target`: metadata, never the stretch of a revoke a deletion took",
-      readers: { revokedEntities: 1, takenAt: 3 },
+      readers: { deletionsAt: 2, revertedAt: 2, revokedEntities: 1 },
     },
     // A deletion item's confirmation `target` and `results/<k>/target` (its sources and rows, by
     // ID), and the `target` of what closed it (which deletion, the tombstone's reason): metadata.

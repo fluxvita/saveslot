@@ -59,6 +59,16 @@ const ALWAYS: readonly (readonly Step[])[] = [
   [of("delete", 0), of("cancel", 0), R],
   // The revoke deleted after the write: the moment between keeps its mark.
   [R, of("delete", 0), of("delete", 0), of("execute", 0), of("cancel", 0)],
+  // A revoke with no end given, which takes it from one beside it: that one deleted, it stays, its
+  // end cleared and given again; then it is deleted too, or the other given back.
+  ...[of("delete", 0), of("cancel", 1), of("cancel", 0)].map((last): Step[] => [
+    { do: "revoke", from: 4, days: 4 },
+    R,
+    of("delete", 0),
+    of("delete", 0),
+    last,
+    of("execute", 0),
+  ]),
   // A revoke taken back counts no more.
   [R, of("undo", 0), of("delete", 0), of("cancel", 0)],
 ];

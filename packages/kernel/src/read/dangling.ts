@@ -175,20 +175,7 @@ async function revokedEntities(
   const out = new Set<string>();
   if (r.rows.length === 0) return out;
   const events = [...new Set(r.rows.map((x) => Number(x.event)))];
-  // A deletion's replay can turn a revoke into one taken back, or back, and put it in effect or out.
-  const given = new Map(
-    (
-      await restatedIn(
-        tx,
-        false,
-        r.rows.find((x) => x.slot !== null)?.slot ?? null,
-        events,
-        asOf === undefined ? undefined : ((asOf + 1) as Seq),
-      )
-    )
-      .filter((x) => "existence" in x.body)
-      .map((x) => [`${x.body["event"]}/${x.body["existence"]}`, x.body]),
-  );
+  const slot = r.rows.find((x) => x.slot !== null)?.slot ?? null;
   // As of a moment no deletion was confirmed or cancelled after, the source table has what the
   // deletions left then; the later pages of a `query` are all so.
   const since =
@@ -200,20 +187,39 @@ async function revokedEntities(
         [asOf],
       )
     ).rows.length > 0;
-  const taken = since ? await takenAt(tx, table, ids, events, asOf) : undefined;
+  const then = since ? await deletionsAt(tx, events, asOf) : undefined;
+  // A deletion's replay can turn a revoke into one taken back, or back, and put it in effect or out.
+  const restated = (
+    await restatedIn(
+      tx,
+      false,
+      slot,
+      events,
+      asOf === undefined ? undefined : ((asOf + 1) as Seq),
+      then?.cancelledSince,
+    )
+  ).filter((x) => "existence" in x.body);
+  const given = new Map<string, (typeof restated)[number]>(
+    restated.map((x) => [`${x.body["event"]}/${x.body["existence"]}`, x]),
+  );
+  const revertedThen = since ? await revertedAt(tx, table, ids, asOf) : undefined;
   const items = r.rows.flatMap((x) => {
     const key = `${Number(x.event)}/${x.k}`;
     const own = JSON.parse(x.body) as Said;
-    const last = given.get(key) as Said | undefined;
-    const status = taken === undefined ? x.status : (last?.status ?? own.status);
-    if (status !== "applied" || taken?.listed.has(key) === true) return [];
+    const from = given.get(key);
+    const last = from?.body as Said | undefined;
+    const status = then === undefined ? x.status : (last?.status ?? own.status);
+    // A deletion clears the interval of a revoke it takes away, and of one it leaves whose end came
+    // from what it took; it gives the latter again (03-deletion «The resolved interval of a
+    // contribution (state table)»). So one cleared and not given since is gone.
+    if (status !== "applied" || (then?.cleared.get(key) ?? 0) > (from?.seq ?? 0)) return [];
     const reverted = (
       JSON.parse(x.reverted ?? "[]") as { op: number; valid: StoredInterval[] }[]
     ).filter((t) => asOf === undefined || t.op <= asOf);
     // Of one the source table has no more, what it covered is not kept: taken back, it is so whole.
     const left =
       x.reverted === null
-        ? taken?.reverted.has(Number(x.event)) === true
+        ? revertedThen?.has(Number(x.event)) === true
           ? []
           : [stored(null, null)]
         : minus(
@@ -233,46 +239,73 @@ interface Said {
 }
 
 /**
- * Of the existence items of `events`, as of `asOf`: those a deletion in effect then lists
- * (`<event>/<k>`), one cancelled only since among them; and the events whose revoke a write up to
- * then took back.
+ * The deletions in effect as of `asOf`, as to the existence items of `events`: the latest of them
+ * (its `seq`) that clears the interval of each (`<event>/<k>`), and those of them cancelled since.
  */
-async function takenAt(
+async function deletionsAt(
+  tx: ReadTx,
+  events: readonly number[],
+  asOf: number,
+): Promise<{
+  readonly cleared: ReadonlyMap<string, number>;
+  readonly cancelledSince: readonly number[];
+}> {
+  // A list that names none of the events, by its text, is not parsed: a deletion of much else has
+  // a long one.
+  const r = await tx.query<{
+    seq: unknown;
+    cancelled: boolean;
+    event: unknown;
+    path: string | null;
+  }>(
+    `SELECT d.confirmed_seq AS seq, d.state = 'cancelled' AS cancelled,
+       q.p ->> 'seq' AS event, q.p ->> 'path' AS path
+     FROM deletions d JOIN log_content c ON c.seq = d.confirmed_seq AND c.path = 'positions'
+     LEFT JOIN LATERAL jsonb_array_elements(
+         CASE WHEN EXISTS (SELECT 1 FROM unnest(CAST($1 AS bigint[])) v(n)
+           WHERE strpos(c.body, '"seq":' || v.n || '}') > 0) THEN c.body::jsonb ELSE '[]' END) q(p)
+       ON (q.p ->> 'seq')::bigint = ANY($1) AND q.p ->> 'path' LIKE 'span/existence/%'
+     WHERE d.confirmed_seq <= $2
+       AND NOT (d.state = 'cancelled' AND EXISTS (
+         SELECT 1 FROM log_events x JOIN log_content y ON y.seq = x.seq AND y.path = 'target'
+         WHERE x.type = 'deletion.cancelled' AND x.seq <= $2 AND y.body::jsonb ->> 'deletion' = d.id))
+     ORDER BY d.confirmed_seq`,
+    [events, asOf] as never,
+  );
+  return {
+    cleared: new Map(
+      r.rows.flatMap((x) =>
+        x.path === null
+          ? []
+          : [[`${Number(x.event)}/${x.path.slice("span/existence/".length)}`, Number(x.seq)]],
+      ),
+    ),
+    cancelledSince: r.rows.filter((x) => x.cancelled).map((x) => Number(x.seq)),
+  };
+}
+
+/** The events whose revoke a write of `ids` up to `asOf` took back; not one that waited, or was refused. */
+async function revertedAt(
   tx: ReadTx,
   table: CompiledBaseTable,
   ids: readonly string[],
-  events: readonly number[],
   asOf: number,
-): Promise<{ readonly listed: ReadonlySet<string>; readonly reverted: ReadonlySet<number> }> {
-  const listed = await tx.query<{ event: unknown; path: string }>(
-    `SELECT q.p ->> 'seq' AS event, q.p ->> 'path' AS path
-     FROM deletions d JOIN log_content c ON c.seq = d.confirmed_seq AND c.path = 'positions'
-     CROSS JOIN LATERAL jsonb_array_elements(c.body::jsonb) q(p)
-     WHERE d.confirmed_seq <= $2 AND (q.p ->> 'seq')::bigint = ANY($1)
-       AND q.p ->> 'path' LIKE 'span/existence/%'
-       AND NOT (d.state = 'cancelled' AND EXISTS (
-         SELECT 1 FROM log_events x JOIN log_content y ON y.seq = x.seq AND y.path = 'target'
-         WHERE x.type = 'deletion.cancelled' AND x.seq <= $2 AND y.body::jsonb ->> 'deletion' = d.id))`,
-    [events, asOf] as never,
-  );
-  const reverts = await tx.query<{ body: string }>(
+): Promise<ReadonlySet<number>> {
+  const r = await tx.query<{ body: string }>(
     `SELECT c.body FROM log_events e JOIN log_content c ON c.seq = e.seq AND c.path = 'revert'
      WHERE e.target_table = $1 AND e.target_row = ANY($2) AND e.type = 'write.base' AND e.op <= $3
-       AND c.body IS NOT NULL`,
+       AND c.body IS NOT NULL
+       AND NOT EXISTS (SELECT 1 FROM log_content x WHERE x.seq = e.seq
+         AND x.path LIKE 'existence/%' AND x.body::jsonb ->> 'status' = 'awaiting')`,
     [table.id, ids, asOf] as never,
   );
-  return {
-    listed: new Set(
-      listed.rows.map((x) => `${Number(x.event)}/${x.path.slice("span/existence/".length)}`),
+  return new Set(
+    r.rows.flatMap((x) =>
+      (JSON.parse(x.body) as { items: { event: number; existence?: boolean }[] }).items
+        .filter((y) => y.existence === true)
+        .map((y) => y.event),
     ),
-    reverted: new Set(
-      reverts.rows.flatMap((x) =>
-        (JSON.parse(x.body) as { items: { event: number; existence?: boolean }[] }).items
-          .filter((y) => y.existence === true)
-          .map((y) => y.event),
-      ),
-    ),
-  };
+  );
 }
 
 interface StoredInterval {
