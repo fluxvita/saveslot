@@ -110,17 +110,13 @@ export const refKey = (r: ItemRef): string => `${r.event}/${r.target}/${r.k}`;
 export const effective = (s: ItemStatus): boolean => s === "applied" || s === "corroborated";
 
 /**
- * The fields a first creation must give: those that make the row or entity have a value
- * (`TableShape.valued`: the required ones without a constant backfill, which a schema switch gave
- * the rows already there, not the write that created them), or else any field, one the schema has
- * dropped since too. A write gives a field by an item of its own in effect, or by one a decision on its item put in effect, carrying
- * its item: a `take_candidate` taking its candidate, a `confirm` of it awaiting (03-deletion
+ * What of the write `event` is in effect: its own items, and those by which a decision put its item
+ * in effect, carrying it: a `take_candidate` taking its candidate, a `confirm` of it awaiting (03-deletion
  * «First-creation mark (recomputed)»: what counts is that they are in effect after the replay). Not
  * a same-valued candidate the take carries along (01-objects, `take_candidate`: it does not take
  * effect), nor a value a take carries from the merge base, nor a write-back of a revert.
  */
-export function givesFirstCreation(state: RowState, event: Seq): boolean {
-  const req = state.table.valued;
+function inEffectOf(state: RowState, event: Seq): Item[] {
   const decisions = new Map(
     state.records.flatMap((r) =>
       (r.kind === "take_candidate" && r.take === event) ||
@@ -132,9 +128,18 @@ export function givesFirstCreation(state: RowState, event: Seq): boolean {
   const mine = (x: Item) =>
     x.event === event ||
     (decisions.has(x.event) && (x.carried ?? []).some((c) => c.event === event));
-  const given = new Set<Target>(
-    state.items.filter((x) => effective(x.status) && mine(x)).map((x) => x.target),
-  );
+  return state.items.filter((x) => effective(x.status) && mine(x));
+}
+
+/**
+ * Whether the write `event` gives (`inEffectOf`) the fields a first creation must: those that make
+ * the row or entity have a value (`TableShape.valued`: the required ones without a constant
+ * backfill, which a schema switch gave the rows already there, not the write that created them), or
+ * else any field, one the schema has dropped since too.
+ */
+export function givesFirstCreation(state: RowState, event: Seq): boolean {
+  const req = state.table.valued;
+  const given = new Set<Target>(inEffectOf(state, event).map((x) => x.target));
   given.delete("existence");
   return req.length > 0 ? req.every((f) => given.has(f)) : given.size > 0;
 }
@@ -364,6 +369,13 @@ export class RowState {
   /** Each field's conflict unit. */
   readonly unitOf: ReadonlyMap<FieldId, readonly FieldId[]>;
 
+  /**
+   * The write marked as the first creation when the row was read (`row_origins`), and before it, on
+   * a row marked twice, the one whose mark counts; a state made from this one has the same. Set by
+   * who reads the row; not there in a replay.
+   */
+  marked: readonly Seq[] = [];
+
   /** Items not in the records: a tentative judgement being tried. */
   private readonly extra: readonly Item[];
 
@@ -402,6 +414,7 @@ export class RowState {
   ) {
     this.table = table;
     this.records = records;
+    this.marked = from?.marked ?? [];
     this.extra = extra;
     this.extraRegs = extraRegs;
     const base = from?.follows === true && from.extra.length === 0 ? from : undefined;
@@ -465,6 +478,20 @@ export class RowState {
         added.flatMap((x) => x.valid),
       );
     }
+  }
+
+  /**
+   * The first creation, for whether an `undo` may take it back: the write marked, which a schema
+   * change leaves as it was (03-deletion «First-creation mark (recomputed)»); of two, the first of
+   * which anything is in effect, as a deletion may have taken the other. Without a mark, or where
+   * nothing of a write marked is in effect (a deletion by a release before 0.7.2 could leave the
+   * mark on a write it took), the earliest write that is one by the definition of now.
+   */
+  creation(): Seq | undefined {
+    return (
+      this.marked.find((event) => inEffectOf(this, event).length > 0) ??
+      this.records.find((r) => r.kind === "write" && givesFirstCreation(this, r.event))?.event
+    );
   }
 
   /** The state with one more record, going on from what this one worked out. */

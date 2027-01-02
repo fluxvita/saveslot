@@ -187,7 +187,7 @@ import {
   readSlots,
   readUnderAnotherTask,
   recordedCreation,
-  registeredCreation,
+  registeredRow,
   resettledOn,
   rowEvents,
   rowTable,
@@ -1488,14 +1488,15 @@ export async function loadRow(tx: Tx, given: RowContext, param: string): Promise
   const ctx =
     given.restores !== undefined ? given : { ...given, restores: await restoreHistory(tx) };
   const id = ("row" in ctx.target ? ctx.target.row : ctx.target.entity) as string;
-  const origin = await rowTable(tx, id);
+  const registered = await registeredRow(tx, id);
+  const origin = registered?.table;
   const asWritten = await rowEvents(tx, ctx.table, id, { ownOpsOnly: true });
   let row: RowRead | undefined;
   const reading = async () => (row ??= await readRowRecords(tx, ctx, id, asWritten));
   if (origin !== ctx.table) {
     // Removed whole by deletions still pending: absent now, present with every pending deletion
     // taken out; then every one touching its contributions, by operation (03-deletion «Cancelling a deletion and the grace period»,
-    // 04-contract-types `not_found` `deletions`). Absent now is read off `row_origins` (`rowTable`):
+    // 04-contract-types `not_found` `deletions`). Absent now is read off `row_origins` (`registeredRow`):
     // a deletion's replay gives a row's first creation again by existence (`recreated/*`; apply drops
     // the origin of a row no write creates any longer), so the two agree. Otherwise the ordinary
     // `not_found`: a pending deletion touching the row is not why it is gone.
@@ -1537,6 +1538,13 @@ export async function loadRow(tx: Tx, given: RowContext, param: string): Promise
   const replayed = read.replayed;
   // In the current version's shape, with the constants schema switches gave it.
   const state = stateFromRecord(ctx.shape, await recordsInShape(tx, ctx.table, id, read.records));
+  // Marked twice by the writes themselves: by 0.6.1, or created again after a deletion.
+  const twice =
+    asWritten.filter(
+      (e) => (e.blocks["target"] as { created?: boolean } | undefined)?.created === true,
+    ).length > 1;
+  const held = twice ? (await recordedCreation(tx, ctx.table, id)).held : undefined;
+  state.marked = [held, registered?.creation].filter((x) => x !== undefined);
   if (replayed !== undefined || (read.given?.touchedBy.length ?? 0) > 0)
     await heldToSource(tx, ctx, id, asWritten, state, param);
   // The replay's first creation and the register of first creations agree (03-deletion
@@ -1549,7 +1557,7 @@ export async function loadRow(tx: Tx, given: RowContext, param: string): Promise
   if (
     replayed !== undefined &&
     created !== (origin === ctx.table) &&
-    !(await registeredByEarlierDefinition(tx, ctx.table, id, await registeredCreation(tx, id)))
+    !(await registeredByEarlierDefinition(tx, ctx.table, id, registered?.creation))
   ) {
     throw new WriteError(
       "internal",
