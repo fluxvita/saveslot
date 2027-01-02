@@ -36,7 +36,7 @@ export interface RowOf {
 }
 
 /** An event that settled a row whole. */
-interface Settler {
+export interface Settler {
   readonly seq: Seq;
   /** The operation it is of: what the cells it opened are recorded at, and their intent. */
   readonly op: Seq;
@@ -72,7 +72,7 @@ const lastOf = (d: Pick<RowFromLog, "settlers">) => d.settlers.at(-1) as Settler
  * back as the blocks have them, whichever version each was given in, is replayed as it was written:
  * from there on they are values of the version in effect then, which a later rebuild converts.
  */
-function asLeft(row: DeletionRow, settlers: readonly Settler[]): DeletionRow {
+export function asLeft(row: DeletionRow, settlers: readonly Settler[]): DeletionRow {
   const last = settlers.filter((s) => s.intent !== SWITCH).at(-1);
   const { inShape } = row;
   return last?.asInBlocks === true && inShape !== undefined
@@ -81,7 +81,7 @@ function asLeft(row: DeletionRow, settlers: readonly Settler[]): DeletionRow {
 }
 
 /** `rows` as the log before event `seq` gives them. */
-async function readRows(tx: ReadTx, slot: string, rows: readonly RowOf[], seq: Seq) {
+export async function readRows(tx: ReadTx, slot: string, rows: readonly RowOf[], seq: Seq) {
   const present = Object.fromEntries(
     rows.map((r, i) => [`results/${i}/target`, { table: r.table, row: r.id }]),
   );
@@ -316,11 +316,12 @@ async function putBack(tx: Tx, slot: string, d: RowFromLog): Promise<void> {
     await write(tx, d.seq, { kind: "entity_key", table: d.row.table, entity: d.id });
 }
 
-/**
- * Row `d` as the log before event `seq` gives it: what the deletions stand at is set back to what it
- * was then, for the reading only.
- */
-async function readRowAsOf(tx: Tx, slot: string, d: RowOf, seq: Seq) {
+/** Row `d` as the log before event `seq` gives it. */
+const readRowAsOf = (tx: Tx, slot: string, d: RowOf, seq: Seq) =>
+  asOf(tx, seq, () => readRows(tx, slot, [d], seq));
+
+/** `read` with what the deletions stand at set back to what it was before event `seq`, for it only. */
+export async function asOf<T>(tx: Tx, seq: Seq, read: () => Promise<T>): Promise<T> {
   await tx.query("SAVEPOINT as_of");
   try {
     const since = await tx.query<{ confirmed_seq: unknown }>(
@@ -339,7 +340,7 @@ async function readRowAsOf(tx: Tx, slot: string, d: RowOf, seq: Seq) {
        WHERE q.body IS NOT NULL`,
       [since.rows.map((x) => Number(x.confirmed_seq))] as never,
     );
-    return await readRows(tx, slot, [d], seq);
+    return await read();
   } finally {
     await tx.query("ROLLBACK TO SAVEPOINT as_of");
     await tx.query("RELEASE SAVEPOINT as_of");
@@ -347,7 +348,7 @@ async function readRowAsOf(tx: Tx, slot: string, d: RowOf, seq: Seq) {
 }
 
 /** Whether the cell of `cellKey` `key` is one without a value that no item gives. */
-function saysNothing(key: string): boolean {
+export function saysNothing(key: string): boolean {
   const [, , , src, noValue, revoked] = JSON.parse(key) as unknown[];
   return src === null && noValue === false && revoked === false;
 }
@@ -538,7 +539,11 @@ async function asOpened(tx: Tx, d: RowFromLog, history: History, c: Cells): Prom
 }
 
 /** The register's first creation of `row`, as the log's events left it, in order; none where it has none. */
-async function originOf(tx: ReadTx, slot: string, row: DeletionRow): Promise<Seq | undefined> {
+export async function originOf(
+  tx: ReadTx,
+  slot: string,
+  row: DeletionRow,
+): Promise<Seq | undefined> {
   const own = row.events.map((e) => e.seq);
   const again = await tx.query<{ seq: unknown; body: string }>(
     `SELECT e.seq, c.body FROM log_events e JOIN log_content c ON c.seq = e.seq

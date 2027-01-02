@@ -51,6 +51,7 @@ const CLOCK_READS: readonly [string, RegExp][] = [
 
 /** The reads each file may have, by label: counted, so a third one is not let in with them. */
 const ALLOWED: Record<string, Record<string, number>> = {
+  "ops/compare-with-log.ts": { "performance.now": 2 },
   "ops/within.ts": { "performance.now": 2 },
   "read/sql.ts": { "performance.now": 2 },
   "store/turns.ts": { "performance.now": 5 },

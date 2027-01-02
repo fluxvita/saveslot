@@ -236,9 +236,13 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
       why: "apply: a row's items in effect and the content that gives them, as settling them must see it (moved from readRow); a version's compiled definition (metadata)",
       readers: { rowItems: 2, constsOf: 1 },
     },
+    "apply/compare.ts": {
+      why: "a row held to the log: the row an external key was taken from, in the request head's `ops/<i>/target` (metadata)",
+      readers: { keyFrom: 1 },
+    },
     "apply/from-log.ts": {
       why: "a damaged row put back to what the log gives: which deletions, cancellations and `values.resettled` touched or list it (`target`, `positions`, `results/<k>/target`, `rows/<k>`: addresses), and the first creations they moved (`recreated/<n>`, metadata); the row's items themselves are read as a cancellation reads them (apply/apply.ts `readDeletion`)",
-      readers: { settlersOf: 4, readRowAsOf: 2, originOf: 1 },
+      readers: { settlersOf: 4, asOf: 2, originOf: 1 },
     },
     "apply/resettle.ts": {
       why: "apply: the block that gave an item a `values.resettled` restates, a block a pending deletion lists included: whether the event is accepted goes by the log, not by what is visible now, and only its `sources` and `deps` are compared",
