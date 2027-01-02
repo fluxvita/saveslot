@@ -111,6 +111,7 @@ import {
   isObj,
   type NormalizedField,
   type NormalizedOp,
+  type NormalizedPremise,
   type NormalizedWrite,
   nearest,
   normalizeWrite,
@@ -190,7 +191,6 @@ import {
   registeredRow,
   resettledOn,
   rowEvents,
-  rowTable,
   rowVersions,
   rowVersionsEver,
   type SeenSlot,
@@ -223,7 +223,7 @@ import {
   type StoredEvent,
 } from "./record.ts";
 import { type Referrer, referrersOf } from "./referrers.ts";
-import { givenItems, refProblems, type StoredTargets, tableInRange } from "./refs.ts";
+import { givenItems, refProblems, type StoredTargets } from "./refs.ts";
 import { findWriteRequest, requestKeyOf } from "./request-key.ts";
 import { exemptions, type RowRead, readRowRecords, recordsWithoutPending } from "./row-as-given.ts";
 import { evidenceSource, placeEvidence } from "./sources.ts";
@@ -2636,7 +2636,7 @@ async function writeIn(
             verFromWrite(tx, verTable, target, actor, task),
           );
           if ("found" in f) return f;
-          const t = tableOf((await rowTable(tx, target)) as TableId);
+          const t = tableOf((premises[j] as NormalizedPremise).table);
           const ref = {
             table: `${slot.name}.${t.name}`,
             ...(t.time.type === "state" ? { entity: target } : { row: target }),
@@ -3554,7 +3554,7 @@ async function writeIn(
         const w = rows.get(id);
         return w === undefined ? undefined : { table: w.ctx.table, state: w.state };
       },
-      visible: tableInRange(visible),
+      inRange: visible,
       stored: storedTargets,
       at: { upTo: (op - 1) as OpNumber, request: { op, below: o.index } },
     });
