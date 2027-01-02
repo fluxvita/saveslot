@@ -441,6 +441,7 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
     "read/catalog.ts": { why: META, readers: { policyOf: 1 } },
     // A deletion item's confirmation `target` and `results/<k>/target` (its sources and rows, by
     // ID), and the `target` of what closed it (which deletion, the tombstone's reason): metadata.
+    "read/dangling.ts": { why: META, readers: { revokedEntities: 1 } },
     "read/deletion-item.ts": { why: META, readers: { deletionItemOf: 2 } },
     "read/premise-entries.ts": { why: META, readers: { declaringOps: 1 } },
     "read/select.ts": { why: META, readers: { correctSpansOf: 1, deletionChangedAt: 1 } },
